@@ -1,0 +1,56 @@
+{
+  "id": "mr-tremolo",
+  "title": "Mr Tremolo: beat-locked tremolo and constant-power autopan",
+  "summary": "Zero-latency stereo tremolo and equal-power autopan with beat-locked tempo sync, four waveforms, edge smoothing, and a full-width smoothed gain rhythm display.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "mode-and-phase",
+      "title": "Tremolo vs AutoPan and how Phase works",
+      "body": "Tremolo modulates left and right loudness with unipolar attenuation, and Phase (0 to 180 degrees) offsets the right channel so both sides breathe together at 0 degrees or alternate at 180 degrees. AutoPan moves audio across the stereo field using a constant-power (-3 dB) law that stays at unity in the center and reaches +3.01 dB on full pan; in AutoPan, Phase shifts the shared panning oscillator. Depth at 0% leaves only Output trim.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "At 0% Depth and 0.0 dB Output, Mr Tremolo passes a bit-exact dry signal in both modes."
+    },
+    {
+      "id": "clock-and-rate",
+      "title": "Sync vs Free clock and independent rates",
+      "body": "Switch Clock between Sync and Free at any time. Sync locks the modulation cycle to the host tempo and transport beat grid across 11 divisions from 1/32 to 4 bars (T marks triplets and a dot marks dotted values), staying aligned after seeks and loops. Free runs continuously from 0.10 to 20.00 Hz. Both rates are stored separately so switching modes never loses your other setting. Init restores 1/8 note (4 Hz at 120 BPM).",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Click the Sync Rate readout to pick a division from the menu, or drag the dial vertically."
+    },
+    {
+      "id": "shape-and-smooth",
+      "title": "Waveforms, single-cycle preview and edge smoothing",
+      "body": "The Shape display always shows one raw bipolar cycle of the selected oscillator (Sine, Triangle, Soft Square, or Saw), staying clear even at 0% Depth. Use the four exclusive Waveform buttons to switch shapes in one click. Smooth (0% to 100%) rounds the gain envelope from 0.8 ms to 22 ms so hard Soft Square gates and falling Saw ramps stay punchy without clicks.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Raise Smooth to 15% to 30% on Soft Square and Saw presets for tight, click-free pumping."
+    },
+    {
+      "id": "rhythm-display",
+      "title": "Reading and inspecting the Rhythm gain display",
+      "body": "The Rhythm graph plots the exact smoothed stereo gain envelope before Output trim. A solid trace marks Left and a dashed trace marks Right; matching channels share a single L + R line. In Sync, the 1, 2, and 4 span buttons frame musical bars using the song time signature (or cycles in Free) strictly as a local viewing window without touching presets or audio. Drag or use arrow keys across the plot to inspect exact L/R gain percentages.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Changing the 1, 2, or 4 viewing span never alters sound, automation, or preset dirty state."
+    },
+    {
+      "id": "output-and-bypass",
+      "title": "Output trim, headroom and host Bypass",
+      "body": "Output trims the processed level from -12.0 to +12.0 dB with a centered 0.0 dB detent so you can match loudness when comparing heavy gating or deep tremolo against the dry sound. When post-insert stereo peak readings are available, the Output meter shows peak dBFS with a red 0 dBFS reference tick. Switching the header Active toggle off bypasses the insert cleanly while keeping all parameters and traces visible for review.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Double-click the Output dial to return immediately to 0.0 dB."
+    },
+    {
+      "id": "controls-presets-scaling",
+      "title": "Presets, A/B banks, keyboard control and scaling",
+      "body": "Browse Default and all five factory presets or save your own from the header preset menu. Use A/B and directional copy to compare ideas, Restore to revert the active bank, and Controls - 9 in the footer to reach all nine parameters at once. Every dial supports vertical drag, Shift fine adjustment, double-click reset, arrow keys, Home/End, and direct value entry. Resize smoothly from 50% to 200% with the Zoom menu or corner grip.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Press Enter or click any readout pill to type an exact value or pick a Sync division."
+    }
+  ]
+}

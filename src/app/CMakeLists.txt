@@ -73,7 +73,15 @@ juce_add_binary_data(ms_guide_data
         ${PROJECT_SOURCE_DIR}/resources/guides/mr-fab-pi.json
         ${PROJECT_SOURCE_DIR}/resources/guides/mr-soother.json
         ${PROJECT_SOURCE_DIR}/resources/guides/mr-vocal-studio.json
-        ${PROJECT_SOURCE_DIR}/resources/guides/mr-lovendor.json)
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-lovendor.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-space-reverb.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-delay.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-chorus.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-doubler.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-flanger.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-tremolo.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-phaser.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-saturator.json)
 add_library(ms_guides STATIC GuideLibrary.cpp)
 target_include_directories(ms_guides PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_guides PUBLIC ms_model ms_juce PRIVATE ms_guide_data)

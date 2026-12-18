@@ -1,0 +1,56 @@
+{
+  "id": "mr-phaser",
+  "title": "Mr Phaser: six-stage swept stereo phaser",
+  "summary": "Six first-order all-pass stages swept by a quadrature stereo sine LFO with one-sample feedback and dry/wet cancellation blending. Covers Modulation preview, Response vs Phase views, Centre graph tuning, Feedback resonance, the Mix law, and presets.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "modulation-and-stereo-lfo",
+      "title": "Rate, Depth and the 90-degree stereo sweep",
+      "body": "Rate (0.02 to 8 Hz, logarithmic) sets the sine sweep speed; Cycle shows one full period (1 / Rate). Depth (0 to 100%) sets the sweep width up to two octaves above and below Centre. The right channel LFO runs 90 degrees ahead of the left for stereo motion. When live oscillator phase telemetry is not exposed by the audio engine, the Modulation display is marked Preview and runs independently of the timeline. Drag or use arrow keys across Modulation to inspect one cycle without writing automation or moving transport.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "At 0% Depth both channels stay stationary at Centre and trace the same curve."
+    },
+    {
+      "id": "response-and-phase-views",
+      "title": "Response and Phase displays (display-only)",
+      "body": "Response plots the instantaneous stereo transfer function of the six cascaded all-pass stages with one sample of feedback delay and the dry/wet Mix blend (left solid, right dashed). Phase plots the unwrapped phase of the six all-pass stages alone from 0 to -1080 degrees before feedback and dry blending, so it stays readable even at 0% Mix. Hover across the graph to inspect frequency and level. Switching tabs or hovering never changes audio, undo history, automation, or saved project state.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Notice how the 1-sample feedback delay shapes upper-band resonances in Response mode."
+    },
+    {
+      "id": "centre-and-graph-tuning",
+      "title": "Tuning Centre from the dial or gold graph marker",
+      "body": "Centre (100 Hz to 4 kHz, logarithmic) sets the geometric midpoint of the all-pass sweep. Drag the gold marker horizontally across the logarithmic frequency grid or turn the large Centre dial; both share one parameter binding with a single undo checkpoint and paired host automation gestures. Hold Shift for fine adjustment, press Escape during a drag to cancel, double-click to reset to 700 Hz, or click a control label (or press Enter) to type an exact Hz or kHz value.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Dragging the gold graph marker and typing Hz on the Centre dial produce identical state."
+    },
+    {
+      "id": "feedback-and-resonance",
+      "title": "Feedback resonance and upper limit",
+      "body": "Feedback (0 to 95%) returns the previous output sample of the six-stage all-pass chain to its input. Low values produce gentle, broad notch sweeps; higher values sharpen resonant peaks between notches and automatically expand the Response grid from +/-12 dB to +/-24 dB when peaks grow large. Feedback is capped at 95% to keep the loop stable across all sample rates.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Try 30% to 50% Feedback on guitars and keys, or 60% to 75% for vocal-like resonant sweeps."
+    },
+    {
+      "id": "mix-law-and-output",
+      "title": "Mix blend law and output readouts",
+      "body": "Mix (0 to 100%, Dry to Max) uses a maximum wet coefficient of 50% so dry and wet phase cancellations stay deep: 0% Mix is 100% dry (flat response), 50% Mix is 75% dry / 25% wet, 76% Mix is 62% dry / 38% wet, and 100% Mix is 50% dry / 50% wet. The caption under the Mix slider shows these exact coefficients before feedback changes wet level. Stereo peak meters appear only when real post-insert peaks are provided; otherwise the readout shows Cycle period and Sweep range.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "At 100% Mix (Max), equal 50/50 dry and wet coefficients yield the deepest cancellation notches."
+    },
+    {
+      "id": "presets-ab-bypass-and-keyboard",
+      "title": "Presets, A/B compare, Bypass and accessibility",
+      "body": "Mr Phaser includes Default plus 20 named factory presets across Guitar, Keys, Rhythm, and Texture. Use A/B and directional copy to audition ideas, Restore to revert the active bank, and Active/Bypass to pass dry audio cleanly while dimming saved curves and pausing animation. Drag the corner grip or use Zoom for 50% to 200% scaling, switch Looks live at any time, and open Controls in the footer for keyboard access to all five parameters.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Use Tab to move across controls, arrows to step, Shift for fine control, and Home/End for limits."
+    }
+  ]
+}

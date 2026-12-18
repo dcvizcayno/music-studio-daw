@@ -1,0 +1,56 @@
+{
+  "id": "mr-doubler",
+  "title": "Mr Doubler: dual-voice stereo vocal doubler",
+  "summary": "Zero-latency dual-voice vocal doubler with independent Left and Right voice delay and pitch detune, slow organic drift, wet-only high-pass filtering, wet-only stereo width, and full-output Mono Check.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "two-voice-overview",
+      "title": "Two independent wet voices with zero latency",
+      "body": "Mr Doubler adds two pitch-shifted, micro-delayed voices (Left Voice and Right Voice) around your dry signal with zero latency. Each voice has its own base delay (5.0 to 40.0 ms) and signed pitch detune (-35 to +35 ct), plus shared slow organic Drift so doubles stay natural and deterministic across offline renders.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Opposite detune signs (such as -9 ct on Left and +11 ct on Right) with staggered times create wide, balanced thickness."
+    },
+    {
+      "id": "time-detune-2d",
+      "title": "Time and Detune 2D graph",
+      "body": "Drag the L or R target directly on the Time and Detune plane. Moving horizontally sets base delay (5 to 40 ms) and moving vertically sets signed pitch detune (-35 to +35 ct). Use the L and R selector buttons above the graph whenever both points overlap. Hold Shift while dragging for fine control, use Arrow keys to nudge the selected voice, or double-click or press Enter to type exact numbers. One Undo step restores both coordinates together.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "The soft rings around L and R illustrate how Drift modulates delay and pitch; rings stop when Drift is 0% or bypassed."
+    },
+    {
+      "id": "stereo-field-width",
+      "title": "Stereo Field and wet-only Width",
+      "body": "The Stereo Field diagram illustrates your configured wet spread from 0% (mono wet pair) to 200% (extra-wide wet pair). Width acts only on the wet mid/side stage, so your dry lead stays centered and solid. Drag right across the field to widen the doubled voices, or use the Width knob. The white center dot shows the dry reference and disappears at 100% Blend; wet L and R markers disappear at 0% Blend (exact bit-transparent dry identity).",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "The Stereo Field is a schematic of your settings rather than a live vectorscope."
+    },
+    {
+      "id": "mono-check-fold",
+      "title": "Mono Check folds the entire mixed output",
+      "body": "Click Mono Check to audition phase compatibility in mono. Mono Check folds the entire post-Blend output, including the dry signal, to equal left and right channels without changing your Width, delay, or detune settings. When active, the Stereo Field collapses to the center line and displays Mono output so you can verify that vocal presence holds up when summed to mono.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Even at 0% Blend, Mono Check folds a stereo dry signal to mono; turn Mono Check off to return to exact dry identity."
+    },
+    {
+      "id": "wet-hpf-filter",
+      "title": "Wet-only high-pass filter",
+      "body": "Wet HPF applies a second-order Butterworth high-pass filter to the doubled voices only while leaving the dry signal completely unfiltered. At 20.5 Hz and below, the filter is Off and displays a flat line. Above 20.5 Hz, drag the amber cutoff handle horizontally across the logarithmic frequency plot or turn the Wet HPF knob (up to 600 Hz) to clear low-end mud from doubled vocals or acoustic guitars.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Setting Wet HPF between 180 Hz and 240 Hz keeps chest rumble out of the stereo doubles."
+    },
+    {
+      "id": "presets-and-returns",
+      "title": "Factory presets, aux returns, A/B and scaling",
+      "body": "Explore Default plus five factory presets: Lead Vocal Subtle, Wide Chorus Hook, Backing Vocal Return (100% Wet, with -14 dB send metadata for aux buses), Tight Micro-Double, and Acoustic Guitar Double. Use A/B banks and directional copy to audition settings, Restore to revert edits, the Controls drawer for keyboard access to all nine controls, and the bottom-right grip or Zoom menu to scale from 50% to 200%.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Double-click any knob to reset it to default, or click any numerical readout to type an exact value."
+    }
+  ]
+}

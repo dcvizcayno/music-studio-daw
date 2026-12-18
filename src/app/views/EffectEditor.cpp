@@ -4,7 +4,9 @@
 #include "../SetupSettings.h"
 #include "../ui/TablerIcons.h"
 #include <ms/dsp/BuiltInPresets.h>
+#include "../GuideLibrary.h"
 #include <ms/dsp/Dynamics.h>
+#include <ms/dsp/Space.h>
 #include "MrAmpView.h"
 #include "MrAutoPitchView.h"
 #include "MrBritieView.h"
@@ -121,7 +123,7 @@ namespace ms::app
 
         void paint (juce::Graphics& g) override
         {
-            if (gateHostMode || filterHostMode || fetHostMode || transientHostMode)
+            if (gateHostMode || filterHostMode || fetHostMode || transientHostMode || chorusHostMode || phaserHostMode || saturatorHostMode)
                 return;
             const float s = owner.currentScale();
             auto r = getLocalBounds();
@@ -139,7 +141,7 @@ namespace ms::app
 
         void resized() override
         {
-            if (gateHostMode || filterHostMode || fetHostMode || transientHostMode)
+            if (gateHostMode || filterHostMode || fetHostMode || transientHostMode || chorusHostMode || phaserHostMode || saturatorHostMode)
             {
                 if (! spec.toggle && dsp::choiceCount (spec) == 0)
                     knob.setBounds (getLocalBounds());
@@ -174,6 +176,9 @@ namespace ms::app
         bool filterHostMode = false;
         bool fetHostMode = false;
         bool transientHostMode = false;
+        bool chorusHostMode = false;
+        bool phaserHostMode = false;
+        bool saturatorHostMode = false;
     };
 
     // =========================================================================
@@ -8843,6 +8848,11481 @@ namespace ms::app
         float lastAtk = 0.0f, lastSus = 0.0f, lastOut = 0.0f, lastMix = 1.0f;
     };
 
+
+    // =========================================================================
+    // Isolated Mr Space Reverb v5.1 Presenter
+    // (instantiated ONLY for EffectType::spaceReverb)
+    // =========================================================================
+    namespace
+    {
+        struct SpaceKindMeta
+        {
+            const char* name;
+            float earlyLevel;
+            float earlySpread;
+        };
+
+        constexpr std::array<SpaceKindMeta, 6> kSpaceKinds { {
+            { "Room",     0.55f, 0.50f },
+            { "Chamber",  0.40f, 0.80f },
+            { "Plate",    0.00f, 1.00f },
+            { "Hall",     0.28f, 1.60f },
+            { "Spring",   0.00f, 1.00f },
+            { "Ambience", 0.80f, 0.35f },
+        } };
+
+        constexpr std::array<float, 8> kSpaceEarlyMs   { 7.1f, 11.3f, 16.9f, 21.7f, 27.3f, 33.1f, 41.9f, 49.3f };
+        constexpr std::array<float, 8> kSpaceEarlyGain { 0.85f, 0.75f, 0.66f, 0.58f, 0.50f, 0.42f, 0.35f, 0.28f };
+        constexpr std::array<float, 18> kSpaceSpanStepsMs {
+            150.0f, 200.0f, 250.0f, 400.0f, 500.0f, 750.0f, 1000.0f, 1250.0f, 1500.0f,
+            2000.0f, 2500.0f, 3000.0f, 4000.0f, 5000.0f, 6000.0f, 8000.0f, 10000.0f, 12500.0f
+        };
+
+        constexpr float kSpaceDesignW = 960.0f;
+        constexpr float kSpaceDesignH = 508.0f;
+
+        [[nodiscard]] juce::Colour spaceAccentPrimary (bool active) noexcept
+        {
+            return active ? colour::accent : colour::textDim;
+        }
+
+        [[nodiscard]] juce::Colour spaceAccentAmber (bool active) noexcept
+        {
+            if (! active)
+                return colour::textDim;
+            if (currentLook().dark)
+                return colour::warning.interpolatedWith (colour::danger, 0.42f).brighter (0.14f);
+            return colour::warning.interpolatedWith (colour::danger, 0.55f).darker (0.44f);
+        }
+
+        [[nodiscard]] juce::Colour spaceAccentYellow (bool active) noexcept
+        {
+            if (! active)
+                return colour::textDim;
+            if (currentLook().dark)
+                return colour::band6.brighter (0.28f);
+            return colour::band6.darker (0.50f);
+        }
+
+        [[nodiscard]] juce::Colour spaceAccentCyan (bool active) noexcept
+        {
+            if (! active)
+                return colour::textDim;
+            if (currentLook().dark)
+                return colour::band4.brighter (0.24f);
+            return colour::band4.darker (0.48f);
+        }
+
+        [[nodiscard]] juce::Colour spaceDialColour (int paramIdx, bool active) noexcept
+        {
+            switch (paramIdx)
+            {
+                case dsp::space::preDelayIndex:   return spaceAccentYellow (active);
+                case dsp::space::decayIndex:
+                case dsp::space::modulationIndex:
+                case dsp::space::widthIndex:      return spaceAccentAmber (active);
+                case dsp::space::lowCutIndex:
+                case dsp::space::dampingIndex:
+                case dsp::space::highCutIndex:    return spaceAccentCyan (active);
+                case dsp::space::duckIndex:
+                case dsp::space::mixIndex:
+                default:                          return spaceAccentPrimary (active);
+            }
+        }
+
+        [[nodiscard]] float spaceParamToNorm (const dsp::ParamSpec& spec, float v) noexcept
+        {
+            const float clamped = std::clamp (v, spec.min, spec.max);
+            if (spec.logarithmic && spec.min > 0.0f && spec.max > spec.min)
+                return std::clamp (std::log (clamped / spec.min) / std::log (spec.max / spec.min), 0.0f, 1.0f);
+            const float range = spec.max - spec.min;
+            return range > 0.0f ? std::clamp ((clamped - spec.min) / range, 0.0f, 1.0f) : 0.0f;
+        }
+
+        [[nodiscard]] float spaceNormToParam (const dsp::ParamSpec& spec, float norm) noexcept
+        {
+            const float n = std::clamp (norm, 0.0f, 1.0f);
+            if (spec.logarithmic && spec.min > 0.0f && spec.max > spec.min)
+                return std::clamp (spec.min * std::pow (spec.max / spec.min, n), spec.min, spec.max);
+            return std::clamp (spec.min + n * (spec.max - spec.min), spec.min, spec.max);
+        }
+
+        [[nodiscard]] float spaceKeyStep (int paramIdx, bool fine) noexcept
+        {
+            constexpr std::array<float, 10> coarse { 1.0f, 5.0f, 0.05f, 100.0f, 0.01f, 0.01f, 5.0f, 100.0f, 0.5f, 0.01f };
+            const size_t i = static_cast<size_t> (std::clamp (paramIdx, 0, 9));
+            if (! fine)
+                return coarse[i];
+            return i == 2 ? (coarse[i] / 5.0f) : (coarse[i] / 10.0f);
+        }
+
+        void drawSpaceChevronDown (juce::Graphics& g, juce::Point<float> centre, float size, juce::Colour col)
+        {
+            juce::Path p;
+            const float hw = size * 0.30f;
+            const float hh = size * 0.17f;
+            p.startNewSubPath (centre.x - hw, centre.y - hh);
+            p.lineTo (centre.x, centre.y + hh);
+            p.lineTo (centre.x + hw, centre.y - hh);
+            g.setColour (col);
+            g.strokePath (p, juce::PathStrokeType (std::max (1.2f, size * 0.11f),
+                                                   juce::PathStrokeType::mitered,
+                                                   juce::PathStrokeType::rounded));
+        }
+
+        void drawSpaceInfoIcon (juce::Graphics& g, juce::Rectangle<float> box, juce::Colour col)
+        {
+            const float s = std::min (box.getWidth(), box.getHeight());
+            const auto c = box.getCentre();
+            const float r = s * 0.44f;
+            const float sw = std::max (1.1f, s * 0.105f);
+            g.setColour (col);
+            g.drawEllipse (c.x - r, c.y - r, r * 2.0f, r * 2.0f, sw);
+            g.fillEllipse (c.x - sw * 0.65f, c.y - r * 0.50f, sw * 1.3f, sw * 1.3f);
+            g.drawLine (c.x, c.y - r * 0.10f, c.x, c.y + r * 0.52f, sw);
+        }
+
+        juce::Component::SafePointer<juce::DialogWindow>& spaceReverbHelpWindow()
+        {
+            static juce::Component::SafePointer<juce::DialogWindow> w;
+            return w;
+        }
+
+        struct SpaceReverbHelpPanel final : public juce::Component
+        {
+            explicit SpaceReverbHelpPanel (const model::guides::Guide* guide)
+            {
+                setOpaque (true);
+                if (guide != nullptr)
+                {
+                    titleText = juce::String::fromUTF8 (guide->title.c_str());
+                    bodyText = juce::String::fromUTF8 (guide->summary.c_str()) + "\n\n";
+                    for (size_t i = 0; i < guide->steps.size(); ++i)
+                    {
+                        bodyText += juce::String (static_cast<int> (i + 1)) + ". "
+                                  + juce::String::fromUTF8 (guide->steps[i].title.c_str()) + "\n"
+                                  + juce::String::fromUTF8 (guide->steps[i].body.c_str()) + "\n\n";
+                    }
+                }
+                else
+                {
+                    titleText = "Mr Space Reverb";
+                    bodyText = "Decay shows a nominal -60 dB RT60 guide from Pre-delay to Pre-delay plus Decay. "
+                               "Reflections magnifies the first 100 ms after Pre-delay on a linear tap gain axis "
+                               "(Plate and Spring have no separate early taps).\n\n"
+                               "Damping darkens high frequencies inside the recirculating feedback loop over time. "
+                               "Low cut and High cut filter the wet return output directly.\n\n"
+                               "Drag handles or scrub DECAY digits vertically, click DECAY or readouts to type values, "
+                               "hold Shift for fine control, double-click to reset, and press Escape to cancel.";
+                }
+
+                editor.setMultiLine (true);
+                editor.setReadOnly (true);
+                editor.setScrollbarsShown (true);
+                editor.setCaretVisible (false);
+                editor.setPopupMenuEnabled (true);
+                editor.setFont (font (13.0f, Weight::regular));
+                editor.setColour (juce::TextEditor::backgroundColourId, colour::canvas);
+                editor.setColour (juce::TextEditor::textColourId, colour::text);
+                editor.setColour (juce::TextEditor::outlineColourId, colour::line);
+                editor.setText (bodyText, false);
+                addAndMakeVisible (editor);
+
+                closeBtn.setButtonText ("Close");
+                closeBtn.onClick = [this]
+                {
+                    if (auto* dw = findParentComponentOfClass<juce::DialogWindow>())
+                        dw->exitModalState (0);
+                    if (auto* w = spaceReverbHelpWindow().getComponent())
+                        w->setVisible (false);
+                };
+                addAndMakeVisible (closeBtn);
+                setSize (540, 420);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                g.fillAll (colour::panel);
+                g.setColour (colour::text);
+                g.setFont (font (16.0f, Weight::semibold));
+                g.drawText (titleText, 18, 14, getWidth() - 36, 26, juce::Justification::centredLeft, true);
+                g.setColour (colour::hairline);
+                g.drawHorizontalLine (46, 18.0f, static_cast<float> (getWidth() - 18));
+            }
+
+            void resized() override
+            {
+                auto area = getLocalBounds().reduced (18);
+                area.removeFromTop (38);
+                auto foot = area.removeFromBottom (34);
+                area.removeFromBottom (10);
+                editor.setBounds (area);
+                closeBtn.setBounds (foot.removeFromRight (88));
+            }
+
+            juce::String titleText;
+            juce::String bodyText;
+            juce::TextEditor editor;
+            juce::TextButton closeBtn;
+        };
+    }
+
+    struct EffectEditor::SpaceReverbPresenter final
+    {
+        struct ViewTabButton final : public juce::Component, public juce::SettableTooltipClient
+        {
+            ViewTabButton (SpaceReverbPresenter& p, int idx, juce::String text, juce::String tip)
+                : presenter (p), modeIndex (idx), label (std::move (text))
+            {
+                setWantsKeyboardFocus (true);
+                setTitle (label);
+                setDescription (tip);
+                setTooltip (tip);
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const float s = presenter.scale();
+                const auto b = getLocalBounds().toFloat();
+                const bool selected = (presenter.viewMode == modeIndex);
+                const bool active = ! presenter.bypassed;
+                const float rad = std::max (3.0f, 5.0f * s);
+                if (selected)
+                {
+                    g.setColour (spaceAccentPrimary (active));
+                    g.fillRoundedRectangle (b, rad);
+                }
+                else if (hovered)
+                {
+                    g.setColour (colour::controlHover);
+                    g.fillRoundedRectangle (b, rad);
+                }
+                g.setColour (selected ? (active ? colour::onAccent : colour::panel) : colour::text);
+                const float fs = presenter.isCompact() ? std::clamp (14.5f * s, 9.0f, 15.0f)
+                                                       : std::clamp (13.0f * s, 9.5f, 18.0f);
+                g.setFont (font (fs, Weight::semibold));
+                g.drawText (label, getLocalBounds(), juce::Justification::centred, true);
+
+                if (hasKeyboardFocus (true))
+                {
+                    g.setColour (colour::accent);
+                    g.drawRoundedRectangle (b.reduced (1.0f), rad, std::max (1.2f, 1.5f * s));
+                }
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit (const juce::MouseEvent&) override { hovered = false; repaint(); }
+            void mouseUp (const juce::MouseEvent& e) override
+            {
+                if (getLocalBounds().contains (e.getPosition()))
+                    presenter.setViewMode (modeIndex);
+            }
+
+            bool keyPressed (const juce::KeyPress& key) override
+            {
+                if (key == juce::KeyPress::returnKey || key == juce::KeyPress::spaceKey)
+                {
+                    presenter.setViewMode (modeIndex);
+                    return true;
+                }
+                if (key == juce::KeyPress::leftKey || key == juce::KeyPress::rightKey)
+                {
+                    presenter.setViewMode (presenter.viewMode == 0 ? 1 : 0);
+                    return true;
+                }
+                return false;
+            }
+
+            SpaceReverbPresenter& presenter;
+            int modeIndex = 0;
+            juce::String label;
+            bool hovered = false;
+        };
+
+        struct GraphNodeHandle final : public juce::Component, public juce::SettableTooltipClient
+        {
+            GraphNodeHandle (SpaceReverbPresenter& p, int idx)
+                : presenter (p), paramIdx (idx)
+            {
+                setWantsKeyboardFocus (true);
+                setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+                updateAccessibility();
+            }
+
+            void updateAccessibility()
+            {
+                const auto& spec = dsp::space::specs()[static_cast<size_t> (paramIdx)];
+                const float v = presenter.valueOf (paramIdx);
+                const auto formatted = EffectEditor::formatSpaceReverbParamValue (spec.id, v);
+                setTitle (juce::String (spec.name) + " graph handle");
+                setDescription (juce::String (spec.name) + " (" + formatted
+                                + "). Drag horizontally, hold Shift for fine control, double-click to reset, Escape cancels.");
+                setTooltip (juce::String (spec.name) + ": " + formatted + " (drag horizontally, Escape cancels)");
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const float s = presenter.scale();
+                const auto c = getLocalBounds().toFloat().getCentre();
+                const float rOuter = std::max (4.5f, 8.2f * s);
+                const float rInner = std::max (1.8f, 3.3f * s);
+                const bool active = ! presenter.bypassed;
+                const auto col = (paramIdx == dsp::space::preDelayIndex)
+                               ? spaceAccentYellow (active)
+                               : spaceAccentAmber (active);
+
+                if (hasKeyboardFocus (true))
+                {
+                    g.setColour (colour::accent.withAlpha (0.9f));
+                    g.drawEllipse (c.x - rOuter - 2.5f * s, c.y - rOuter - 2.5f * s,
+                                   (rOuter + 2.5f * s) * 2.0f, (rOuter + 2.5f * s) * 2.0f,
+                                   std::max (1.2f, 1.5f * s));
+                }
+                if (hovered || dragging)
+                {
+                    g.setColour (col.withAlpha (0.24f));
+                    g.fillEllipse (c.x - rOuter - 3.0f * s, c.y - rOuter - 3.0f * s,
+                                   (rOuter + 3.0f * s) * 2.0f, (rOuter + 3.0f * s) * 2.0f);
+                }
+                g.setColour (colour::canvas);
+                g.fillEllipse (c.x - rOuter, c.y - rOuter, rOuter * 2.0f, rOuter * 2.0f);
+                g.setColour (col);
+                g.drawEllipse (c.x - rOuter, c.y - rOuter, rOuter * 2.0f, rOuter * 2.0f, std::max (1.4f, 2.0f * s));
+                g.fillEllipse (c.x - rInner, c.y - rInner, rInner * 2.0f, rInner * 2.0f);
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit (const juce::MouseEvent&) override { hovered = false; repaint(); }
+
+            void mouseDown (const juce::MouseEvent& e) override
+            {
+                if (! e.mods.isLeftButtonDown())
+                    return;
+                grabKeyboardFocus();
+                dragging = true;
+                gestureBegun = false;
+                cancelled = false;
+                dragStartScreenX = e.getScreenX();
+                dragStartValue = presenter.valueOf (paramIdx);
+                presenter.lockedSpanMs = presenter.activeTimeSpanMs();
+                repaint();
+            }
+
+            void mouseDrag (const juce::MouseEvent& e) override
+            {
+                if (! dragging || cancelled)
+                    return;
+                const int dxPx = e.getScreenX() - dragStartScreenX;
+                if (! gestureBegun && std::abs (dxPx) < 2)
+                    return;
+                const float plotW = std::max (40.0f, presenter.plotBoundsScreen().getWidth());
+                const float spanMs = presenter.lockedSpanMs > 0.0f ? presenter.lockedSpanMs : presenter.activeTimeSpanMs();
+                const float fineDiv = e.mods.isShiftDown() ? 8.0f : 1.0f;
+                const float deltaMs = (static_cast<float> (dxPx) / plotW) * spanMs / fineDiv;
+                const float deltaUnit = (paramIdx == dsp::space::preDelayIndex) ? deltaMs : (deltaMs * 0.001f);
+                const bool checkpoint = ! gestureBegun;
+                gestureBegun = true;
+                presenter.setParamValue (paramIdx, dragStartValue + deltaUnit, checkpoint);
+            }
+
+            void mouseUp (const juce::MouseEvent&) override
+            {
+                dragging = false;
+                gestureBegun = false;
+                cancelled = false;
+                presenter.lockedSpanMs = 0.0f;
+                presenter.updateNodeBounds();
+                presenter.repaintAll();
+            }
+
+            void mouseDoubleClick (const juce::MouseEvent&) override
+            {
+                dragging = false;
+                presenter.lockedSpanMs = 0.0f;
+                const auto& spec = dsp::space::specs()[static_cast<size_t> (paramIdx)];
+                presenter.setParamValue (paramIdx, spec.defaultValue, true);
+            }
+
+            bool keyPressed (const juce::KeyPress& key) override
+            {
+                if (key == juce::KeyPress::escapeKey && dragging)
+                {
+                    cancelled = true;
+                    dragging = false;
+                    presenter.lockedSpanMs = 0.0f;
+                    presenter.setParamValue (paramIdx, dragStartValue, false);
+                    return true;
+                }
+                return presenter.handleParamKeyPress (paramIdx, key, getScreenBounds());
+            }
+
+            SpaceReverbPresenter& presenter;
+            int paramIdx = 0;
+            bool hovered = false;
+            bool dragging = false;
+            bool gestureBegun = false;
+            bool cancelled = false;
+            int dragStartScreenX = 0;
+            float dragStartValue = 0.0f;
+        };
+
+        struct DecayScrubPanel final : public juce::Component, public juce::SettableTooltipClient
+        {
+            explicit DecayScrubPanel (SpaceReverbPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+                updateAccessibility();
+            }
+
+            void updateAccessibility()
+            {
+                const float v = presenter.valueOf (dsp::space::decayIndex);
+                const auto formatted = EffectEditor::formatSpaceReverbParamValue ("decay", v);
+                setTitle ("Decay " + formatted);
+                setDescription ("Decay RT60 (" + formatted
+                                + "). Drag vertically to scrub, click DECAY or press Enter to type seconds, Shift for fine control, double-click to reset.");
+                setTooltip ("Decay: " + formatted + " (drag vertically; click DECAY to type)");
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const float s = presenter.scale();
+                const auto b = getLocalBounds().toFloat();
+                const bool active = ! presenter.bypassed;
+                const bool small = presenter.isCompact();
+                const auto amber = spaceAccentAmber (active);
+                const auto strokeCol = colour::line;
+                const auto cardRad = std::max (4.0f, 7.0f * s);
+
+                // Header: DECAY (left, clickable to edit) + RT60 (right)
+                const float padX = 14.0f * s;
+                const float headerY = 12.0f * s;
+                const float headerH = 22.0f * s;
+                g.setColour (headerHovered ? colour::text : colour::textDim);
+                g.setFont (font (small ? std::clamp (13.5f * s, 9.0f, 15.0f) : std::clamp (12.0f * s, 9.0f, 16.0f), Weight::semibold));
+                g.drawText ("DECAY",
+                            juce::Rectangle<float> (padX, headerY, b.getWidth() * 0.55f, headerH),
+                            juce::Justification::centredLeft, false);
+
+                g.setColour (amber);
+                g.setFont (monoFont (std::clamp (13.0f * s, 9.0f, 18.0f)));
+                g.drawText ("RT60",
+                            juce::Rectangle<float> (b.getWidth() * 0.5f, headerY, b.getWidth() * 0.5f - padX, headerH),
+                            juce::Justification::centredRight, false);
+
+                // Large tabular seconds readout ("1.14" + "s")
+                const float decayVal = presenter.valueOf (dsp::space::decayIndex);
+                const juce::String digits = juce::String (decayVal, 2);
+                const float digitY = 36.0f * s;
+                const float digitH = 56.0f * s;
+                const float sColW = 28.0f * s;
+                g.setColour (amber);
+                g.setFont (monoFont (std::clamp (46.0f * s, 22.0f, 92.0f)).boldened());
+                g.drawText (digits,
+                            juce::Rectangle<float> (padX, digitY, b.getWidth() - padX * 2.0f - sColW, digitH),
+                            juce::Justification::centredRight, false);
+                g.setFont (font (std::clamp (24.0f * s, 12.0f, 48.0f), Weight::semibold));
+                g.drawText ("s",
+                            juce::Rectangle<float> (b.getWidth() - padX - sColW + 4.0f * s, digitY + 14.0f * s, sColW, digitH - 14.0f * s),
+                            juce::Justification::centredLeft, false);
+
+                // 37-tick log scale ruler (y=181..190 in 960x508, relative y=95..104 in card)
+                const auto& spec = dsp::space::specs()[dsp::space::decayIndex];
+                const float norm = spaceParamToNorm (spec, decayVal);
+                const float rulerLeft = 16.0f * s;
+                const float rulerRight = b.getWidth() - 16.0f * s;
+                const float rulerYBottom = 104.0f * s;
+                const float tickW = std::max (1.2f, 2.1f * s);
+                for (int j = 0; j < 37; ++j)
+                {
+                    const float frac = static_cast<float> (j) / 36.0f;
+                    const float xx = rulerLeft + (rulerRight - rulerLeft) * frac;
+                    const float topY = (j % 6 == 0) ? (95.0f * s) : (99.0f * s);
+                    g.setColour (static_cast<float> (j) <= norm * 36.0f + 0.001f ? amber : strokeCol);
+                    g.drawLine (xx, rulerYBottom, xx, topY, tickW);
+                }
+
+                if (hasKeyboardFocus (true))
+                {
+                    g.setColour (colour::accent);
+                    g.drawRoundedRectangle (b.reduced (1.5f), cardRad, std::max (1.2f, 1.5f * s));
+                }
+            }
+
+            void mouseMove (const juce::MouseEvent& e) override
+            {
+                const bool overHdr = e.y < juce::roundToInt (36.0f * presenter.scale());
+                if (overHdr != headerHovered)
+                {
+                    headerHovered = overHdr;
+                    setMouseCursor (overHdr ? juce::MouseCursor::PointingHandCursor
+                                            : juce::MouseCursor::UpDownResizeCursor);
+                    repaint();
+                }
+            }
+
+            void mouseExit (const juce::MouseEvent&) override
+            {
+                if (headerHovered)
+                {
+                    headerHovered = false;
+                    repaint();
+                }
+            }
+
+            void mouseDown (const juce::MouseEvent& e) override
+            {
+                if (! e.mods.isLeftButtonDown())
+                    return;
+                grabKeyboardFocus();
+                if (e.y < juce::roundToInt (36.0f * presenter.scale()))
+                {
+                    dragging = false;
+                    presenter.openInlineEditor (dsp::space::decayIndex, getScreenBounds().withHeight (juce::roundToInt (36.0f * presenter.scale())));
+                    return;
+                }
+                dragging = true;
+                gestureBegun = false;
+                cancelled = false;
+                dragStartY = e.y;
+                dragStartValue = presenter.valueOf (dsp::space::decayIndex);
+            }
+
+            void mouseDrag (const juce::MouseEvent& e) override
+            {
+                if (! dragging || cancelled)
+                    return;
+                const int dy = dragStartY - e.y;
+                if (! gestureBegun && std::abs (dy) < 2)
+                    return;
+                const auto& spec = dsp::space::specs()[dsp::space::decayIndex];
+                const float fineDiv = e.mods.isShiftDown() ? 8.0f : 1.0f;
+                const float s = std::max (0.5f, presenter.scale());
+                const float deltaNorm = (static_cast<float> (dy) / (162.0f * s)) / fineDiv;
+                const float startNorm = spaceParamToNorm (spec, dragStartValue);
+                const float nextVal = spaceNormToParam (spec, startNorm + deltaNorm);
+                const bool checkpoint = ! gestureBegun;
+                gestureBegun = true;
+                presenter.setParamValue (dsp::space::decayIndex, nextVal, checkpoint);
+            }
+
+            void mouseUp (const juce::MouseEvent&) override
+            {
+                dragging = false;
+                gestureBegun = false;
+                cancelled = false;
+            }
+
+            void mouseDoubleClick (const juce::MouseEvent&) override
+            {
+                dragging = false;
+                const auto& spec = dsp::space::specs()[dsp::space::decayIndex];
+                presenter.setParamValue (dsp::space::decayIndex, spec.defaultValue, true);
+            }
+
+            void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
+            {
+                if (! hasKeyboardFocus (true) || std::abs (wheel.deltaY) < 1.0e-4f)
+                    return;
+                const float step = spaceKeyStep (dsp::space::decayIndex, e.mods.isShiftDown());
+                const float dir = wheel.deltaY > 0.0f ? 1.0f : -1.0f;
+                presenter.setParamValue (dsp::space::decayIndex,
+                                         presenter.valueOf (dsp::space::decayIndex) + dir * step, true);
+            }
+
+            bool keyPressed (const juce::KeyPress& key) override
+            {
+                if (key == juce::KeyPress::escapeKey && dragging)
+                {
+                    cancelled = true;
+                    dragging = false;
+                    presenter.setParamValue (dsp::space::decayIndex, dragStartValue, false);
+                    return true;
+                }
+                return presenter.handleParamKeyPress (dsp::space::decayIndex, key,
+                                                      getScreenBounds().withHeight (juce::roundToInt (36.0f * presenter.scale())));
+            }
+
+            SpaceReverbPresenter& presenter;
+            bool headerHovered = false;
+            bool dragging = false;
+            bool gestureBegun = false;
+            bool cancelled = false;
+            int dragStartY = 0;
+            float dragStartValue = 1.8f;
+        };
+
+        struct TypeSelectorButton final : public juce::Component, public juce::SettableTooltipClient
+        {
+            explicit TypeSelectorButton (SpaceReverbPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+                updateAccessibility();
+            }
+
+            void updateAccessibility()
+            {
+                const int idx = std::clamp (static_cast<int> (std::lround (presenter.valueOf (dsp::space::typeIndex))), 0, 5);
+                const juce::String name = kSpaceKinds[static_cast<size_t> (idx)].name;
+                setTitle ("Type " + name);
+                setDescription ("Reverb algorithm type (" + name + "). Press Enter or click to choose among Room, Chamber, Plate, Hall, Spring, Ambience.");
+                setTooltip ("Reverb Type: " + name);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const float s = presenter.scale();
+                const auto b = getLocalBounds().toFloat();
+                const bool small = presenter.isCompact();
+                const float rad = std::max (4.0f, 6.0f * s);
+
+                g.setColour (hovered ? colour::controlHover : colour::raised);
+                g.fillRoundedRectangle (b, rad);
+                g.setColour (hasKeyboardFocus (true) ? colour::accent : colour::line);
+                g.drawRoundedRectangle (b.reduced (0.5f), rad, hasKeyboardFocus (true) ? std::max (1.2f, 1.5f * s) : 1.0f);
+
+                const int idx = std::clamp (static_cast<int> (std::lround (presenter.valueOf (dsp::space::typeIndex))), 0, 5);
+                const juce::String name = kSpaceKinds[static_cast<size_t> (idx)].name;
+
+                const float padL = 12.0f * s;
+                const float chevW = 22.0f * s;
+                g.setColour (colour::textDim);
+                g.setFont (font (small ? std::clamp (13.0f * s, 9.0f, 15.0f) : std::clamp (13.0f * s, 9.5f, 18.0f), Weight::medium));
+                g.drawText ("Type",
+                            juce::Rectangle<float> (padL, 0.0f, b.getWidth() * 0.36f, b.getHeight()),
+                            juce::Justification::centredLeft, false);
+
+                g.setColour (colour::text);
+                g.setFont (font (small ? std::clamp (14.5f * s, 9.5f, 16.0f) : std::clamp (15.0f * s, 10.0f, 20.0f), Weight::semibold));
+                g.drawText (name,
+                            juce::Rectangle<float> (b.getWidth() * 0.34f, 0.0f, b.getWidth() * 0.66f - chevW - 4.0f * s, b.getHeight()),
+                            juce::Justification::centredRight, true);
+
+                drawSpaceChevronDown (g, { b.getRight() - chevW * 0.55f, b.getCentreY() }, std::clamp (15.0f * s, 10.0f, 20.0f), colour::textDim);
+            }
+
+            void showMenu()
+            {
+                const int cur = std::clamp (static_cast<int> (std::lround (presenter.valueOf (dsp::space::typeIndex))), 0, 5);
+                juce::PopupMenu menu;
+                for (int i = 0; i < 6; ++i)
+                    menu.addItem (i + 1, kSpaceKinds[static_cast<size_t> (i)].name, true, i == cur);
+
+                juce::Component::SafePointer<TypeSelectorButton> safe (this);
+                menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this),
+                                    [safe] (int chosen)
+                                    {
+                                        if (safe != nullptr && chosen >= 1 && chosen <= 6)
+                                            safe->presenter.setParamValue (dsp::space::typeIndex, static_cast<float> (chosen - 1), true);
+                                    });
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit (const juce::MouseEvent&) override { hovered = false; repaint(); }
+            void mouseUp (const juce::MouseEvent& e) override
+            {
+                grabKeyboardFocus();
+                if (getLocalBounds().contains (e.getPosition()))
+                    showMenu();
+            }
+
+            bool keyPressed (const juce::KeyPress& key) override
+            {
+                const int cur = std::clamp (static_cast<int> (std::lround (presenter.valueOf (dsp::space::typeIndex))), 0, 5);
+                if (key == juce::KeyPress::returnKey || key == juce::KeyPress::spaceKey)
+                {
+                    showMenu();
+                    return true;
+                }
+                if (key == juce::KeyPress::upKey || key == juce::KeyPress::leftKey)
+                {
+                    presenter.setParamValue (dsp::space::typeIndex, static_cast<float> (std::max (0, cur - 1)), true);
+                    return true;
+                }
+                if (key == juce::KeyPress::downKey || key == juce::KeyPress::rightKey)
+                {
+                    presenter.setParamValue (dsp::space::typeIndex, static_cast<float> (std::min (5, cur + 1)), true);
+                    return true;
+                }
+                if (key == juce::KeyPress::homeKey)
+                {
+                    presenter.setParamValue (dsp::space::typeIndex, 0.0f, true);
+                    return true;
+                }
+                if (key == juce::KeyPress::endKey)
+                {
+                    presenter.setParamValue (dsp::space::typeIndex, 5.0f, true);
+                    return true;
+                }
+                return false;
+            }
+
+            SpaceReverbPresenter& presenter;
+            bool hovered = false;
+        };
+
+        struct SpaceDialControl final : public juce::Component, public juce::SettableTooltipClient
+        {
+            SpaceDialControl (SpaceReverbPresenter& p, int idx, float radiusLogical)
+                : presenter (p), paramIdx (idx), baseRadius (radiusLogical)
+            {
+                setWantsKeyboardFocus (true);
+                setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+                updateAccessibility();
+            }
+
+            void updateAccessibility()
+            {
+                const auto& spec = dsp::space::specs()[static_cast<size_t> (paramIdx)];
+                const float v = presenter.valueOf (paramIdx);
+                const auto formatted = EffectEditor::formatSpaceReverbParamValue (spec.id, v);
+                setTitle (juce::String (spec.name) + " " + formatted);
+                setDescription (juce::String (spec.name) + " (" + formatted
+                                + "). Drag vertically, Shift for fine control, double-click to reset, click readout or press Enter to type.");
+                setTooltip (juce::String (spec.name) + ": " + formatted);
+            }
+
+            [[nodiscard]] juce::Rectangle<int> readoutHitRect() const noexcept
+            {
+                const float s = presenter.scale();
+                const int h = std::max (16, juce::roundToInt (24.0f * s));
+                return { 2, getHeight() - h - 2, std::max (20, getWidth() - 4), h };
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const float s = presenter.scale();
+                const bool active = ! presenter.bypassed;
+                const bool small = presenter.isCompact();
+                const auto& spec = dsp::space::specs()[static_cast<size_t> (paramIdx)];
+                const float val = presenter.valueOf (paramIdx);
+                const float norm = spaceParamToNorm (spec, val);
+                const auto col = spaceDialColour (paramIdx, active);
+
+                const float cx = getWidth() * 0.5f;
+                const float cy = (369.0f - 314.0f) * s;
+                const float r = baseRadius * s;
+
+                constexpr float kStartDeg = -138.0f;
+                constexpr float kEndDeg = 138.0f;
+                const float angleDeg = kStartDeg + 276.0f * norm;
+                const float startRad = juce::degreesToRadians (kStartDeg);
+                const float endRad = juce::degreesToRadians (kEndDeg);
+                const float angleRad = juce::degreesToRadians (angleDeg);
+
+                // Subtle drop shadow + well ring
+                g.setColour (colour::canvas.withAlpha (currentLook().dark ? 0.52f : 0.16f));
+                g.fillEllipse (cx - (r + 5.0f * s), cy - (r + 3.0f * s) + 3.0f * s,
+                               (r + 5.0f * s) * 2.0f, (r + 5.0f * s) * 2.0f);
+
+                g.setColour (colour::canvas);
+                g.fillEllipse (cx - (r + 3.0f * s), cy - (r + 3.0f * s), (r + 3.0f * s) * 2.0f, (r + 3.0f * s) * 2.0f);
+                g.setColour (colour::hairline);
+                g.drawEllipse (cx - (r + 3.0f * s), cy - (r + 3.0f * s), (r + 3.0f * s) * 2.0f, (r + 3.0f * s) * 2.0f, 1.0f);
+
+                // Perimeter radial ticks (25 ticks at normal zoom; 7 major-only at compact < 70%)
+                const int tickStep = small ? 4 : 1;
+                for (int j = 0; j <= 24; j += tickStep)
+                {
+                    const bool major = (j % 4 == 0);
+                    const float a = juce::degreesToRadians (kStartDeg + 276.0f * static_cast<float> (j) / 24.0f);
+                    const float r0 = r + 5.0f * s;
+                    const float r1 = r + (major ? 9.5f : 6.2f) * s;
+                    const float sn = std::sin (a);
+                    const float cs = std::cos (a);
+                    g.setColour (major ? colour::textDim : colour::line);
+                    g.drawLine (cx + r0 * sn, cy - r0 * cs, cx + r1 * sn, cy - r1 * cs,
+                                std::max (0.8f, (major ? 1.5f : 1.0f) * s));
+                }
+
+                // 276 deg track arc
+                juce::Path track;
+                track.addCentredArc (cx, cy, r, r, 0.0f, startRad, endRad, true);
+                g.setColour (colour::line);
+                g.strokePath (track, juce::PathStrokeType (std::max (1.6f, 3.0f * s),
+                                                           juce::PathStrokeType::curved,
+                                                           juce::PathStrokeType::rounded));
+
+                // Active value arc (Duck grows counterclockwise from +138 deg down to angleRad!)
+                const float arcFrom = (paramIdx == dsp::space::duckIndex) ? endRad : startRad;
+                const float arcA = std::min (arcFrom, angleRad);
+                const float arcB = std::max (arcFrom, angleRad);
+                if (arcB - arcA > 0.004f)
+                {
+                    juce::Path valArc;
+                    valArc.addCentredArc (cx, cy, r, r, 0.0f, arcA, arcB, true);
+                    g.setColour (col.withAlpha (0.16f));
+                    g.strokePath (valArc, juce::PathStrokeType (std::max (3.0f, 7.0f * s),
+                                                                juce::PathStrokeType::curved,
+                                                                juce::PathStrokeType::rounded));
+                    g.setColour (col);
+                    g.strokePath (valArc, juce::PathStrokeType (std::max (1.8f, 3.2f * s),
+                                                                juce::PathStrokeType::curved,
+                                                                juce::PathStrokeType::rounded));
+                }
+
+                // Restrained metallic bevel + dial face
+                const float rOuter = r - 3.0f * s;
+                const float rBatten = r - 5.2f * s;
+                const float rFace = std::max (5.0f, r - 11.5f * s);
+                {
+                    juce::ColourGradient outerGrad (colour::control.interpolatedWith (colour::text, currentLook().dark ? 0.28f : 0.08f),
+                                                    cx, cy - rOuter,
+                                                    colour::canvas.interpolatedWith (colour::control, 0.55f),
+                                                    cx, cy + rOuter, false);
+                    g.setGradientFill (outerGrad);
+                    g.fillEllipse (cx - rOuter, cy - rOuter, rOuter * 2.0f, rOuter * 2.0f);
+                }
+                {
+                    juce::ColourGradient battenGrad (colour::control.interpolatedWith (colour::text, currentLook().dark ? 0.14f : 0.04f),
+                                                     cx - rBatten * 0.12f, cy - rBatten * 0.45f,
+                                                     colour::canvas.interpolatedWith (colour::panel, 0.55f),
+                                                     cx, cy + rBatten, true);
+                    g.setGradientFill (battenGrad);
+                    g.fillEllipse (cx - rBatten, cy - rBatten, rBatten * 2.0f, rBatten * 2.0f);
+                    g.setColour (colour::canvas.withAlpha (0.7f));
+                    g.drawEllipse (cx - rBatten, cy - rBatten, rBatten * 2.0f, rBatten * 2.0f, 0.9f);
+                }
+                {
+                    juce::ColourGradient faceGrad (colour::controlHover.interpolatedWith (colour::raised, 0.45f),
+                                                   cx - rFace * 0.12f, cy - rFace * 0.35f,
+                                                   colour::panel.interpolatedWith (colour::canvas, 0.35f),
+                                                   cx, cy + rFace, true);
+                    g.setGradientFill (faceGrad);
+                    g.fillEllipse (cx - rFace, cy - rFace, rFace * 2.0f, rFace * 2.0f);
+                    g.setColour (colour::line.withAlpha (0.75f));
+                    g.drawEllipse (cx - rFace, cy - rFace, rFace * 2.0f, rFace * 2.0f, 0.75f);
+                }
+
+                // Pointer + arc-tip indicator dot
+                const float sn = std::sin (angleRad);
+                const float cs = std::cos (angleRad);
+                g.setColour (colour::text);
+                g.drawLine (cx + (r * 0.34f) * sn, cy - (r * 0.34f) * cs,
+                            cx + (r - 5.0f * s) * sn, cy - (r - 5.0f * s) * cs,
+                            std::max (1.5f, 2.7f * s));
+                const float dotR = std::max (1.6f, 2.8f * s);
+                const float dotX = cx + r * sn;
+                const float dotY = cy - r * cs;
+                g.setColour (col);
+                g.fillEllipse (dotX - dotR, dotY - dotR, dotR * 2.0f, dotR * 2.0f);
+                g.setColour (colour::canvas);
+                g.drawEllipse (dotX - dotR, dotY - dotR, dotR * 2.0f, dotR * 2.0f, std::max (0.8f, 1.0f * s));
+
+                // Label at logical y=418 (relative y=104)
+                const float labelTop = (406.0f - 314.0f) * s;
+                const float labelH = 20.0f * s;
+                g.setColour (colour::text);
+                g.setFont (font (small ? std::clamp (13.5f * s, 9.0f, 15.0f) : std::clamp (14.0f * s, 9.5f, 19.0f), Weight::semibold));
+                g.drawFittedText (spec.name,
+                                  juce::Rectangle<int> (2, juce::roundToInt (labelTop), std::max (20, getWidth() - 4), std::max (12, juce::roundToInt (labelH))),
+                                  juce::Justification::centred, 1, 0.80f);
+
+                // Value readout at logical y=442 (relative y=128)
+                const auto rBox = readoutHitRect();
+                if (readoutHovered)
+                {
+                    g.setColour (colour::controlHover.withAlpha (0.65f));
+                    g.fillRoundedRectangle (rBox.toFloat().reduced (4.0f * s, 1.0f), std::max (3.0f, 4.0f * s));
+                }
+                g.setColour (col);
+                g.setFont (monoFont (small ? std::clamp (13.0f * s, 8.5f, 15.0f) : std::clamp (14.0f * s, 9.5f, 18.5f)).boldened());
+                g.drawFittedText (EffectEditor::formatSpaceReverbParamValue (spec.id, val),
+                                  rBox, juce::Justification::centred, 1, 0.78f);
+
+                if (hasKeyboardFocus (true))
+                {
+                    g.setColour (colour::accent);
+                    g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1.0f), std::max (4.0f, 6.0f * s), std::max (1.2f, 1.5f * s));
+                }
+            }
+
+            void mouseMove (const juce::MouseEvent& e) override
+            {
+                const bool overVal = readoutHitRect().contains (e.getPosition());
+                if (overVal != readoutHovered)
+                {
+                    readoutHovered = overVal;
+                    setMouseCursor (overVal ? juce::MouseCursor::PointingHandCursor
+                                            : juce::MouseCursor::UpDownResizeCursor);
+                    repaint();
+                }
+            }
+
+            void mouseExit (const juce::MouseEvent&) override
+            {
+                if (readoutHovered)
+                {
+                    readoutHovered = false;
+                    repaint();
+                }
+            }
+
+            void mouseDown (const juce::MouseEvent& e) override
+            {
+                if (! e.mods.isLeftButtonDown())
+                    return;
+                grabKeyboardFocus();
+                if (readoutHitRect().contains (e.getPosition()))
+                {
+                    dragging = false;
+                    presenter.openInlineEditor (paramIdx, localAreaToGlobal (readoutHitRect()));
+                    return;
+                }
+                dragging = true;
+                gestureBegun = false;
+                cancelled = false;
+                dragStartY = e.y;
+                dragStartValue = presenter.valueOf (paramIdx);
+            }
+
+            void mouseDrag (const juce::MouseEvent& e) override
+            {
+                if (! dragging || cancelled)
+                    return;
+                const int dy = dragStartY - e.y;
+                if (! gestureBegun && std::abs (dy) < 2)
+                    return;
+                const auto& spec = dsp::space::specs()[static_cast<size_t> (paramIdx)];
+                const float fineDiv = e.mods.isShiftDown() ? 8.0f : 1.0f;
+                const float s = std::max (0.5f, presenter.scale());
+                const float deltaNorm = (static_cast<float> (dy) / (162.0f * s)) / fineDiv;
+                const float startNorm = spaceParamToNorm (spec, dragStartValue);
+                const float nextVal = spaceNormToParam (spec, startNorm + deltaNorm);
+                const bool checkpoint = ! gestureBegun;
+                gestureBegun = true;
+                presenter.setParamValue (paramIdx, nextVal, checkpoint);
+            }
+
+            void mouseUp (const juce::MouseEvent&) override
+            {
+                dragging = false;
+                gestureBegun = false;
+                cancelled = false;
+            }
+
+            void mouseDoubleClick (const juce::MouseEvent&) override
+            {
+                dragging = false;
+                const auto& spec = dsp::space::specs()[static_cast<size_t> (paramIdx)];
+                presenter.setParamValue (paramIdx, spec.defaultValue, true);
+            }
+
+            void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
+            {
+                if (! hasKeyboardFocus (true) || std::abs (wheel.deltaY) < 1.0e-4f)
+                    return;
+                const float step = spaceKeyStep (paramIdx, e.mods.isShiftDown());
+                const float dir = wheel.deltaY > 0.0f ? 1.0f : -1.0f;
+                presenter.setParamValue (paramIdx, presenter.valueOf (paramIdx) + dir * step, true);
+            }
+
+            bool keyPressed (const juce::KeyPress& key) override
+            {
+                if (key == juce::KeyPress::escapeKey && dragging)
+                {
+                    cancelled = true;
+                    dragging = false;
+                    presenter.setParamValue (paramIdx, dragStartValue, false);
+                    return true;
+                }
+                return presenter.handleParamKeyPress (paramIdx, key, localAreaToGlobal (readoutHitRect()));
+            }
+
+            SpaceReverbPresenter& presenter;
+            int paramIdx = 0;
+            float baseRadius = 32.0f;
+            bool readoutHovered = false;
+            bool dragging = false;
+            bool gestureBegun = false;
+            bool cancelled = false;
+            int dragStartY = 0;
+            float dragStartValue = 0.0f;
+        };
+
+        struct HelpButton final : public juce::Component, public juce::SettableTooltipClient
+        {
+            explicit HelpButton (SpaceReverbPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setTitle ("Help");
+                setDescription ("Open Mr Space Reverb guide explaining Decay vs Reflections and Damping vs High cut.");
+                setTooltip ("Mr Space Reverb Help (Decay vs Reflections, Damping vs High cut)");
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const float s = presenter.scale();
+                const auto b = getLocalBounds().toFloat();
+                const float rad = std::max (3.0f, 6.0f * s);
+                const bool compactIconOnly = getWidth() < juce::roundToInt (46.0f * s);
+                g.setColour (hovered ? colour::controlHover : (compactIconOnly ? colour::raised : colour::canvas));
+                g.fillRoundedRectangle (b, rad);
+                if (compactIconOnly)
+                {
+                    g.setColour (colour::line);
+                    g.drawRoundedRectangle (b.reduced (0.5f), rad, 1.0f);
+                }
+                const float iconSz = std::clamp (15.0f * s, 10.0f, 19.0f);
+                if (compactIconOnly)
+                {
+                    drawSpaceInfoIcon (g, b.withSizeKeepingCentre (iconSz, iconSz), colour::textDim);
+                }
+                else
+                {
+                    const float pad = std::max (4.0f, 6.0f * s);
+                    auto iconBox = juce::Rectangle<float> (b.getX() + pad, b.getCentreY() - iconSz * 0.5f, iconSz, iconSz);
+                    drawSpaceInfoIcon (g, iconBox, colour::textDim);
+                    g.setColour (colour::text);
+                    g.setFont (font (std::clamp (12.5f * s, 8.5f, 16.0f), Weight::medium));
+                    g.drawText ("Help",
+                                juce::Rectangle<float> (iconBox.getRight() + 4.0f * s, b.getY(),
+                                                        std::max (12.0f, b.getRight() - iconBox.getRight() - pad), b.getHeight()),
+                                juce::Justification::centredLeft, true);
+                }
+                if (hasKeyboardFocus (true))
+                {
+                    g.setColour (colour::accent);
+                    g.drawRoundedRectangle (b.reduced (1.0f), rad, std::max (1.2f, 1.5f * s));
+                }
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit (const juce::MouseEvent&) override { hovered = false; repaint(); }
+            void mouseUp (const juce::MouseEvent& e) override
+            {
+                if (getLocalBounds().contains (e.getPosition()))
+                    presenter.showHelp();
+            }
+            bool keyPressed (const juce::KeyPress& key) override
+            {
+                if (key == juce::KeyPress::returnKey || key == juce::KeyPress::spaceKey)
+                {
+                    presenter.showHelp();
+                    return true;
+                }
+                return false;
+            }
+
+            SpaceReverbPresenter& presenter;
+            bool hovered = false;
+        };
+
+        struct InlineEditor final : public juce::TextEditor, private juce::TextEditor::Listener
+        {
+            InlineEditor (SpaceReverbPresenter& p, int idx) : presenter (p), paramIdx (idx)
+            {
+                setMultiLine (false);
+                setReturnKeyStartsNewLine (false);
+                setSelectAllWhenFocused (true);
+                setJustification (juce::Justification::centred);
+                setFont (monoFont (std::clamp (13.0f * presenter.scale(), 9.5f, 17.0f)));
+                setColour (juce::TextEditor::backgroundColourId, colour::raised);
+                setColour (juce::TextEditor::textColourId, colour::text);
+                setColour (juce::TextEditor::outlineColourId, colour::accent);
+                setColour (juce::TextEditor::focusedOutlineColourId, colour::accent);
+                addListener (this);
+            }
+
+            void textEditorReturnKeyPressed (juce::TextEditor&) override { commitAndClose (true); }
+            void textEditorEscapeKeyPressed (juce::TextEditor&) override { commitAndClose (false); }
+            void textEditorFocusLost (juce::TextEditor&) override { commitAndClose (true); }
+
+            void commitAndClose (bool commit)
+            {
+                if (closed)
+                    return;
+                closed = true;
+                const auto text = getText();
+                const int idx = paramIdx;
+                auto& p = presenter;
+                if (commit)
+                {
+                    const auto& spec = dsp::space::specs()[static_cast<size_t> (idx)];
+                    if (const auto parsed = EffectEditor::parseSpaceReverbParamText (spec.id, text))
+                        p.setParamValue (idx, *parsed, true);
+                }
+                juce::MessageManager::callAsync ([&p] { p.dismissInlineEditor(); });
+            }
+
+            SpaceReverbPresenter& presenter;
+            int paramIdx = 0;
+            bool closed = false;
+        };
+
+        explicit SpaceReverbPresenter (EffectEditor& ed) : owner (ed)
+        {
+            const auto& specs = dsp::space::specs();
+            for (size_t i = 0; i < specs.size() && i < values.size(); ++i)
+                values[i] = specs[i].defaultValue;
+
+            // Add all presenter children at z-index 0 so PluginChrome's ControlsDrawer stays cleanly in front.
+            tabDecay = std::make_unique<ViewTabButton> (*this, 0, "Decay", "Nominal -60 dB RT60 decay guide with early-tap markers");
+            tabReflections = std::make_unique<ViewTabButton> (*this, 1, "Reflections", "0-100 ms early reflections close-up relative to pre-delay");
+            owner.addAndMakeVisible (*tabDecay, 0);
+            owner.addAndMakeVisible (*tabReflections, 0);
+
+            preDelayNode = std::make_unique<GraphNodeHandle> (*this, dsp::space::preDelayIndex);
+            decayNode = std::make_unique<GraphNodeHandle> (*this, dsp::space::decayIndex);
+            owner.addAndMakeVisible (*preDelayNode, 0);
+            owner.addAndMakeVisible (*decayNode, 0);
+
+            decayPanel = std::make_unique<DecayScrubPanel> (*this);
+            typeBtn = std::make_unique<TypeSelectorButton> (*this);
+            owner.addAndMakeVisible (*decayPanel, 0);
+            owner.addAndMakeVisible (*typeBtn, 0);
+
+            constexpr std::array<std::pair<int, float>, 8> dialSpecs { {
+                { dsp::space::preDelayIndex,   32.0f },
+                { dsp::space::modulationIndex, 32.0f },
+                { dsp::space::widthIndex,      32.0f },
+                { dsp::space::lowCutIndex,     32.0f },
+                { dsp::space::dampingIndex,    32.0f },
+                { dsp::space::highCutIndex,    32.0f },
+                { dsp::space::duckIndex,       32.0f },
+                { dsp::space::mixIndex,        36.0f },
+            } };
+            for (size_t i = 0; i < dialSpecs.size(); ++i)
+            {
+                dials[i] = std::make_unique<SpaceDialControl> (*this, dialSpecs[i].first, dialSpecs[i].second);
+                owner.addAndMakeVisible (*dials[i], 0);
+            }
+
+            helpBtn = std::make_unique<HelpButton> (*this);
+            owner.addAndMakeVisible (*helpBtn, 0);
+
+            refreshFromModel();
+        }
+
+        ~SpaceReverbPresenter()
+        {
+            dismissInlineEditor();
+            if (auto* w = spaceReverbHelpWindow().getComponent())
+                w->setVisible (false);
+        }
+
+        [[nodiscard]] float scale() const noexcept { return currentUiScale; }
+        [[nodiscard]] bool isCompact() const noexcept { return currentUiScale < 0.70f; }
+        [[nodiscard]] bool hasMeters() const noexcept
+        {
+            return telemetryOverride.has_value() && telemetryOverride->available;
+        }
+
+        [[nodiscard]] float valueOf (int paramIdx) const noexcept
+        {
+            return values[static_cast<size_t> (std::clamp (paramIdx, 0, 9))];
+        }
+
+        [[nodiscard]] juce::Rectangle<float> toScreenRect (float lx, float ly, float lw, float lh) const noexcept
+        {
+            const float sx = static_cast<float> (lastBounds.getWidth()) / kSpaceDesignW;
+            const float sy = static_cast<float> (lastBounds.getHeight()) / kSpaceDesignH;
+            return { static_cast<float> (lastBounds.getX()) + lx * sx,
+                     static_cast<float> (lastBounds.getY()) + ly * sy,
+                     lw * sx,
+                     lh * sy };
+        }
+
+        [[nodiscard]] juce::Rectangle<float> graphCardLogical() const noexcept
+        {
+            return hasMeters() ? juce::Rectangle<float> (112.0f, 86.0f, 520.0f, 179.0f)
+                               : juce::Rectangle<float> (22.0f, 86.0f, 698.0f, 179.0f);
+        }
+
+        [[nodiscard]] juce::Rectangle<float> plotBoundsLogical() const noexcept
+        {
+            const auto gc = graphCardLogical();
+            return { gc.getX() + 48.0f, 139.0f, gc.getWidth() - 70.0f, 93.0f };
+        }
+
+        [[nodiscard]] juce::Rectangle<float> plotBoundsScreen() const noexcept
+        {
+            const auto pl = plotBoundsLogical();
+            return toScreenRect (pl.getX(), pl.getY(), pl.getWidth(), pl.getHeight());
+        }
+
+        [[nodiscard]] juce::Rectangle<float> decayCardLogical() const noexcept
+        {
+            return hasMeters() ? juce::Rectangle<float> (642.0f, 86.0f, 206.0f, 179.0f)
+                               : juce::Rectangle<float> (730.0f, 86.0f, 208.0f, 179.0f);
+        }
+
+        [[nodiscard]] float activeTimeSpanMs() const noexcept
+        {
+            if (viewMode == 1)
+                return 100.0f;
+            if (lockedSpanMs > 0.0f)
+                return std::max (lockedSpanMs, (valueOf (dsp::space::preDelayIndex) + valueOf (dsp::space::decayIndex) * 1000.0f) * 1.02f);
+            return EffectEditor::spaceReverbTimeSpanMs (valueOf (dsp::space::preDelayIndex),
+                                                        valueOf (dsp::space::decayIndex));
+        }
+
+        void setViewMode (int next)
+        {
+            const int clamped = std::clamp (next, 0, 1);
+            if (viewMode == clamped)
+                return;
+            viewMode = clamped;
+            updateNodeBounds();
+            repaintAll();
+        }
+
+        void setInsertTelemetry (std::optional<EffectEditor::SpaceReverbInsertTelemetry> next)
+        {
+            const bool prevMeters = hasMeters();
+            telemetryOverride = next;
+            if (prevMeters != hasMeters() && ! lastBounds.isEmpty())
+                layout (lastBounds, currentUiScale);
+            repaintAll();
+        }
+
+        void setParamValue (int paramIdx, float rawValue, bool checkpoint)
+        {
+            const auto& specs = dsp::space::specs();
+            if (paramIdx < 0 || paramIdx >= static_cast<int> (specs.size()))
+                return;
+            const auto& spec = specs[static_cast<size_t> (paramIdx)];
+            float clamped = std::clamp (rawValue, spec.min, spec.max);
+            if (paramIdx == dsp::space::typeIndex)
+                clamped = std::round (clamped);
+            values[static_cast<size_t> (paramIdx)] = clamped;
+            owner.edit ([id = std::string (spec.id), clamped] (model::Effect& e) { e.params[id] = clamped; }, checkpoint);
+            syncControlsAccessibility();
+            updateNodeBounds();
+            repaintAll();
+        }
+
+        bool handleParamKeyPress (int paramIdx, const juce::KeyPress& key, juce::Rectangle<int> editTargetScreen)
+        {
+            if (key == juce::KeyPress::returnKey || key == juce::KeyPress::spaceKey)
+            {
+                openInlineEditor (paramIdx, editTargetScreen);
+                return true;
+            }
+            const auto& spec = dsp::space::specs()[static_cast<size_t> (paramIdx)];
+            const float cur = valueOf (paramIdx);
+            const float step = spaceKeyStep (paramIdx, key.getModifiers().isShiftDown());
+            if (key == juce::KeyPress::homeKey)
+            {
+                setParamValue (paramIdx, spec.min, true);
+                return true;
+            }
+            if (key == juce::KeyPress::endKey)
+            {
+                setParamValue (paramIdx, spec.max, true);
+                return true;
+            }
+            if (key == juce::KeyPress::upKey || key == juce::KeyPress::rightKey)
+            {
+                setParamValue (paramIdx, cur + step, true);
+                return true;
+            }
+            if (key == juce::KeyPress::downKey || key == juce::KeyPress::leftKey)
+            {
+                setParamValue (paramIdx, cur - step, true);
+                return true;
+            }
+            if (key == juce::KeyPress::pageUpKey)
+            {
+                setParamValue (paramIdx, cur + step * 10.0f, true);
+                return true;
+            }
+            if (key == juce::KeyPress::pageDownKey)
+            {
+                setParamValue (paramIdx, cur - step * 10.0f, true);
+                return true;
+            }
+            return false;
+        }
+
+        void openInlineEditor (int paramIdx, juce::Rectangle<int> screenTarget)
+        {
+            dismissInlineEditor();
+            const auto& spec = dsp::space::specs()[static_cast<size_t> (paramIdx)];
+            inlineEditor = std::make_unique<InlineEditor> (*this, paramIdx);
+            const auto localRect = owner.getLocalArea (nullptr, screenTarget);
+            const int w = std::max (76, localRect.getWidth());
+            const int h = std::max (22, localRect.getHeight());
+            const auto clamped = juce::Rectangle<int> (localRect.getCentreX() - w / 2, localRect.getCentreY() - h / 2, w, h)
+                                     .constrainedWithin (owner.getLocalBounds().reduced (4));
+            inlineEditor->setText (EffectEditor::formatSpaceReverbParamValue (spec.id, valueOf (paramIdx)), false);
+            inlineEditor->setBounds (clamped);
+            owner.addAndMakeVisible (*inlineEditor);
+            inlineEditor->grabKeyboardFocus();
+            inlineEditor->selectAll();
+        }
+
+        void dismissInlineEditor()
+        {
+            if (inlineEditor != nullptr)
+            {
+                owner.removeChildComponent (inlineEditor.get());
+                inlineEditor.reset();
+            }
+        }
+
+        void showHelp()
+        {
+            auto& win = spaceReverbHelpWindow();
+            if (auto* existing = win.getComponent())
+            {
+                existing->setVisible (true);
+                existing->toFront (true);
+                return;
+            }
+            auto* panel = new SpaceReverbHelpPanel (guides::find ("mr-space-reverb"));
+            juce::DialogWindow::LaunchOptions opts;
+            opts.content.setOwned (panel);
+            opts.dialogTitle = "Mr Space Reverb - Help";
+            opts.dialogBackgroundColour = colour::panel;
+            opts.escapeKeyTriggersCloseButton = true;
+            opts.useNativeTitleBar = true;
+            opts.resizable = false;
+            win = opts.launchAsync();
+        }
+
+        void refreshFromModel()
+        {
+            const auto* e = owner.effect();
+            bypassed = (e != nullptr && e->bypassed);
+            const auto& specs = dsp::space::specs();
+            for (size_t i = 0; i < specs.size() && i < values.size(); ++i)
+            {
+                float v = specs[i].defaultValue;
+                if (e != nullptr)
+                    if (const auto it = e->params.find (specs[i].id); it != e->params.end())
+                        v = std::clamp (it->second, specs[i].min, specs[i].max);
+                values[i] = v;
+            }
+            syncControlsAccessibility();
+            updateNodeBounds();
+            repaintAll();
+        }
+
+        void onTimerSync()
+        {
+            if (! owner.isVisible())
+                return;
+            bool changed = false;
+            if (const auto ch = owner.channel(); ch >= 0)
+            {
+                const auto& specs = dsp::space::specs();
+                for (size_t i = 0; i < specs.size() && i < values.size(); ++i)
+                {
+                    if (const auto av = owner.studio.automatedValue (model::AutomationTarget::effectParam, ch, owner.effectId, specs[i].id))
+                    {
+                        const float clamped = std::clamp (*av, specs[i].min, specs[i].max);
+                        if (std::abs (values[i] - clamped) > 1.0e-5f)
+                        {
+                            values[i] = clamped;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if (const auto* e = owner.effect())
+            {
+                if (e->bypassed != bypassed)
+                {
+                    bypassed = e->bypassed;
+                    changed = true;
+                }
+            }
+            if (changed)
+            {
+                syncControlsAccessibility();
+                updateNodeBounds();
+                repaintAll();
+            }
+        }
+
+        void lookAndFeelChanged()
+        {
+            repaintAll();
+        }
+
+        void syncControlsAccessibility()
+        {
+            if (preDelayNode != nullptr) preDelayNode->updateAccessibility();
+            if (decayNode != nullptr) decayNode->updateAccessibility();
+            if (decayPanel != nullptr) decayPanel->updateAccessibility();
+            if (typeBtn != nullptr) typeBtn->updateAccessibility();
+            for (auto& d : dials)
+                if (d != nullptr)
+                    d->updateAccessibility();
+        }
+
+        void updateNodeBounds()
+        {
+            const bool showNodes = (viewMode == 0 && ! lastBounds.isEmpty());
+            if (preDelayNode != nullptr) preDelayNode->setVisible (showNodes);
+            if (decayNode != nullptr) decayNode->setVisible (showNodes);
+            if (! showNodes)
+                return;
+
+            const auto plot = plotBoundsLogical();
+            const float span = std::max (1.0f, activeTimeSpanMs());
+            const float preMs = valueOf (dsp::space::preDelayIndex);
+            const float endMs = preMs + valueOf (dsp::space::decayIndex) * 1000.0f;
+            const float lx = plot.getX() + plot.getWidth() * std::clamp (preMs / span, 0.0f, 1.0f);
+            const float rx = plot.getX() + plot.getWidth() * std::clamp (endMs / span, 0.0f, 1.0f);
+
+            const auto pRect = toScreenRect (lx - 13.0f, plot.getY() - 13.0f, 26.0f, 26.0f).getSmallestIntegerContainer();
+            const auto dRect = toScreenRect (rx - 13.0f, plot.getBottom() - 13.0f, 26.0f, 26.0f).getSmallestIntegerContainer();
+            if (preDelayNode != nullptr) preDelayNode->setBounds (pRect);
+            if (decayNode != nullptr) decayNode->setBounds (dRect);
+        }
+
+        void layout (juce::Rectangle<int> bounds, float scaleIn)
+        {
+            lastBounds = bounds;
+            currentUiScale = scaleIn;
+
+            const auto gc = graphCardLogical();
+            if (tabDecay != nullptr)
+                tabDecay->setBounds (toScreenRect (gc.getX() + 12.0f, 96.0f, 85.0f, 25.0f).getSmallestIntegerContainer());
+            if (tabReflections != nullptr)
+                tabReflections->setBounds (toScreenRect (gc.getX() + 97.0f, 96.0f, 109.0f, 25.0f).getSmallestIntegerContainer());
+
+            const auto dc = decayCardLogical();
+            if (decayPanel != nullptr)
+                decayPanel->setBounds (toScreenRect (dc.getX(), dc.getY(), dc.getWidth(), 116.0f).getSmallestIntegerContainer());
+            if (typeBtn != nullptr)
+                typeBtn->setBounds (toScreenRect (dc.getX() + 12.0f, 206.0f, dc.getWidth() - 24.0f, 44.0f).getSmallestIntegerContainer());
+
+            // 8 lower dials aligned to exact SVG x-centers (74, 186, 298, 424, 536, 648, 773, 884)
+            constexpr std::array<float, 8> dialX { 74.0f, 186.0f, 298.0f, 424.0f, 536.0f, 648.0f, 773.0f, 884.0f };
+            for (size_t i = 0; i < dials.size(); ++i)
+            {
+                if (dials[i] == nullptr)
+                    continue;
+                const float halfW = (i == 7) ? 56.0f : 53.0f;
+                dials[i]->setBounds (toScreenRect (dialX[i] - halfW, 314.0f, halfW * 2.0f, 138.0f).getSmallestIntegerContainer());
+            }
+
+            // Footer Help button tucked cleanly just left of PluginChrome's sidechain keyBox
+            if (helpBtn != nullptr)
+            {
+                const float sx = static_cast<float> (bounds.getWidth()) / kSpaceDesignW;
+                const float sy = static_cast<float> (bounds.getHeight()) / kSpaceDesignH;
+                const int footH = std::max (28, juce::roundToInt (static_cast<float> (PluginChrome::footerHeight) * sy));
+                const int footY = bounds.getBottom() - footH - std::max (2, juce::roundToInt (6.0f * sy));
+                const int btnH = std::clamp (juce::roundToInt (28.0f * sy), 18, 32);
+                const int btnY = footY + (footH - btnH) / 2;
+                const int gripSz = std::clamp (juce::roundToInt (20.0f * sy), 14, 24);
+                const int zoomW = std::clamp (juce::roundToInt (56.0f * sx), 42, 72);
+                const int famReserve = std::clamp (juce::roundToInt (82.0f * sx), 56, 110);
+                const int keyW = std::clamp (juce::roundToInt (136.0f * sx), 86, 172);
+                const int footRight = bounds.getRight() - std::max (8, juce::roundToInt (12.0f * sx));
+                const int zoomX = footRight - gripSz - zoomW - 8;
+                const int keyX = zoomX - famReserve - keyW - 8;
+                const int helpW = std::clamp (juce::roundToInt (66.0f * sx), 26, 86);
+                const int helpX = keyX - helpW - std::max (6, juce::roundToInt (10.0f * sx));
+                helpBtn->setBounds (helpX, btnY, helpW, btnH);
+            }
+
+            updateNodeBounds();
+        }
+
+        void repaintAll()
+        {
+            owner.repaint();
+            if (tabDecay != nullptr) tabDecay->repaint();
+            if (tabReflections != nullptr) tabReflections->repaint();
+            if (preDelayNode != nullptr) preDelayNode->repaint();
+            if (decayNode != nullptr) decayNode->repaint();
+            if (decayPanel != nullptr) decayPanel->repaint();
+            if (typeBtn != nullptr) typeBtn->repaint();
+            for (auto& d : dials)
+                if (d != nullptr)
+                    d->repaint();
+            if (helpBtn != nullptr) helpBtn->repaint();
+        }
+
+        void paintMeterWell (juce::Graphics& g, float wellX, bool isOut, float peakL, float peakR) const
+        {
+            const float s = currentUiScale;
+            const bool active = ! bypassed;
+            const bool small = isCompact();
+            const auto well = toScreenRect (wellX, 86.0f, 80.0f, 179.0f);
+            const float rad = std::max (4.0f, 7.0f * s);
+            const auto barCol = isOut ? spaceAccentYellow (active) : spaceAccentCyan (active);
+
+            g.setColour (colour::canvas);
+            g.fillRoundedRectangle (well, rad);
+            g.setColour (colour::hairline);
+            g.drawRoundedRectangle (well.reduced (0.5f), rad, 1.0f);
+
+            const float cx = wellX + 40.0f;
+            g.setColour (colour::text);
+            g.setFont (font (small ? std::clamp (13.0f * s, 9.0f, 15.0f) : std::clamp (13.0f * s, 9.5f, 18.0f), Weight::semibold));
+            g.drawText (isOut ? "OUT" : "IN",
+                        toScreenRect (wellX, 90.0f, 80.0f, 20.0f),
+                        juce::Justification::centred, false);
+
+            const float peaks[2] { active ? peakL : 0.0f, active ? peakR : 0.0f };
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                const float bx = cx - 27.0f + 15.0f * static_cast<float> (ch);
+                const auto track = toScreenRect (bx, 115.0f, 11.0f, 107.0f);
+                g.setColour (colour::meterTrack);
+                g.fillRoundedRectangle (track, std::max (1.0f, 2.0f * s));
+                g.setColour (colour::line.withAlpha (0.7f));
+                g.drawRoundedRectangle (track, std::max (1.0f, 2.0f * s), 0.7f);
+
+                const float frac = EffectEditor::spaceReverbMeterFillFraction (peaks[ch]);
+                if (frac > 0.001f)
+                {
+                    const float fillH = track.getHeight() * frac;
+                    const float topY = track.getBottom() - fillH;
+                    g.setColour (barCol);
+                    g.fillRoundedRectangle (track.getX(), topY, track.getWidth(), fillH, std::max (1.0f, 1.2f * s));
+
+                    g.setColour (colour::canvas);
+                    for (int seg = 1; seg < 22; ++seg)
+                    {
+                        const float sy = track.getY() + track.getHeight() * static_cast<float> (seg) / 22.0f;
+                        g.drawHorizontalLine (juce::roundToInt (sy), track.getX(), track.getRight());
+                    }
+
+                    const bool clipped = peaks[ch] > 1.0f;
+                    g.setColour (clipped ? colour::danger : colour::text);
+                    g.drawLine (track.getX() - 1.0f * s, topY, track.getRight() + 1.0f * s, topY, std::max (1.1f, 1.5f * s));
+                }
+                else
+                {
+                    g.setColour (colour::canvas);
+                    for (int seg = 1; seg < 22; ++seg)
+                    {
+                        const float sy = track.getY() + track.getHeight() * static_cast<float> (seg) / 22.0f;
+                        g.drawHorizontalLine (juce::roundToInt (sy), track.getX(), track.getRight());
+                    }
+                }
+
+                g.setColour (colour::textDim);
+                g.setFont (font (std::clamp (10.5f * s, 7.5f, 14.0f), Weight::medium));
+                g.drawText (ch == 0 ? "L" : "R",
+                            toScreenRect (bx - 2.0f, 224.0f, 15.0f, 15.0f),
+                            juce::Justification::centred, false);
+            }
+
+            constexpr std::array<int, 5> kTicks { 0, -12, -24, -36, -48 };
+            g.setFont (monoFont (std::clamp (10.0f * s, 7.5f, 13.5f)));
+            for (const int dbTick : kTicks)
+            {
+                const float norm = std::clamp ((static_cast<float> (dbTick) + 48.0f) / 54.0f, 0.0f, 1.0f);
+                const float ly = 222.0f - 107.0f * norm;
+                const auto tickLine = toScreenRect (cx + 3.0f, ly, 6.0f, 1.0f);
+                g.setColour (dbTick == 0 ? colour::danger : colour::line);
+                g.drawLine (tickLine.getX(), tickLine.getY(), tickLine.getRight(), tickLine.getY(), std::max (0.8f, 1.0f * s));
+
+                g.setColour (colour::textDim);
+                g.drawText (juce::String (dbTick),
+                            toScreenRect (cx + 10.0f, ly - 7.0f, 25.0f, 14.0f),
+                            juce::Justification::centredRight, false);
+            }
+
+            const float pk = std::max (peaks[0], peaks[1]);
+            g.setColour (pk > 1.0f ? colour::danger : colour::text);
+            g.setFont (monoFont (small ? std::clamp (13.0f * s, 8.5f, 15.0f) : std::clamp (13.5f * s, 9.5f, 18.0f)).boldened());
+            g.drawText (EffectEditor::formatSpaceReverbPeakDb (pk),
+                        toScreenRect (wellX + 2.0f, 241.0f, 76.0f, 20.0f),
+                        juce::Justification::centred, true);
+        }
+
+        void paintGraphCard (juce::Graphics& g) const
+        {
+            const float s = currentUiScale;
+            const bool active = ! bypassed;
+            const bool small = isCompact();
+            const auto gc = graphCardLogical();
+            const auto gcScreen = toScreenRect (gc.getX(), gc.getY(), gc.getWidth(), gc.getHeight());
+            const float rad = std::max (4.0f, 7.0f * s);
+
+            g.setColour (colour::canvas);
+            g.fillRoundedRectangle (gcScreen, rad);
+            g.setColour (colour::hairline);
+            g.drawRoundedRectangle (gcScreen.reduced (0.5f), rad, 1.0f);
+
+            const auto segShell = toScreenRect (gc.getX() + 10.0f, 94.0f, 198.0f, 29.0f);
+            g.setColour (colour::raised);
+            g.fillRoundedRectangle (segShell, std::max (3.5f, 6.0f * s));
+            g.setColour (colour::line);
+            g.drawRoundedRectangle (segShell.reduced (0.5f), std::max (3.5f, 6.0f * s), 1.0f);
+
+            const int typeIdx = std::clamp (static_cast<int> (std::lround (valueOf (dsp::space::typeIndex))), 0, 5);
+            const auto& kind = kSpaceKinds[static_cast<size_t> (typeIdx)];
+            const bool hasTaps = kind.earlyLevel > 0.0f;
+            const juce::String statusText = (viewMode == 1)
+                ? juce::String::fromUTF8 ("After pre-delay \xc2\xb7 100 ms")
+                : ((hasTaps ? juce::String ("8 taps / ") : juce::String ("No taps / "))
+                   + EffectEditor::formatSpaceReverbParamValue ("preDelay", valueOf (dsp::space::preDelayIndex))
+                   + " pre-delay");
+
+            g.setColour (colour::textDim);
+            g.setFont (font (small ? std::clamp (11.5f * s, 8.0f, 14.0f) : std::clamp (12.5f * s, 9.0f, 16.0f), Weight::medium));
+            g.drawText (statusText,
+                        toScreenRect (gc.getX() + 216.0f, 96.0f, gc.getWidth() - 231.0f, 25.0f),
+                        juce::Justification::centredRight, true);
+
+            const auto plotL = plotBoundsLogical();
+            const auto plotS = toScreenRect (plotL.getX(), plotL.getY(), plotL.getWidth(), plotL.getHeight());
+            const float span = std::max (1.0f, activeTimeSpanMs());
+
+            auto timeToScreenX = [&] (float tMs) noexcept -> float
+            {
+                return plotS.getX() + plotS.getWidth() * std::clamp (tMs / span, 0.0f, 1.0f);
+            };
+
+            const auto amber = spaceAccentAmber (active);
+            const auto yellow = spaceAccentYellow (active);
+            const auto cyan = spaceAccentCyan (active);
+
+            g.setFont (monoFont (std::clamp (11.2f * s, 8.0f, 15.0f)));
+            for (int j = 0; j <= 5; ++j)
+            {
+                const float tMs = span * static_cast<float> (j) / 5.0f;
+                const float xx = timeToScreenX (tMs);
+                g.setColour (colour::hairline);
+                g.drawLine (xx, plotS.getY(), xx, plotS.getBottom(), std::max (0.8f, 0.9f * s));
+
+                juce::String lbl;
+                if (viewMode == 1)
+                    lbl = juce::String (juce::roundToInt (tMs)) + (j == 5 ? "ms" : "");
+                else
+                    lbl = juce::String (tMs * 0.001f, 2) + (j == 5 ? "s" : "");
+
+                g.setColour (colour::textDim);
+                const float lw = 56.0f * s;
+                const float lx = (j == 5) ? (xx - lw) : (xx - lw * 0.5f);
+                g.drawText (lbl,
+                            juce::Rectangle<float> (lx, plotS.getBottom() + 6.0f * s, lw, 16.0f * s),
+                            j == 5 ? juce::Justification::centredRight : juce::Justification::centred,
+                            false);
+            }
+
+            if (viewMode == 0)
+            {
+                for (int j = 0; j <= 3; ++j)
+                {
+                    const float yy = plotS.getY() + plotS.getHeight() * static_cast<float> (j) / 3.0f;
+                    g.setColour (colour::hairline);
+                    g.drawLine (plotS.getX(), yy, plotS.getRight(), yy, 1.0f);
+
+                    g.setColour (colour::textDim);
+                    const juce::String lbl = (j == 0) ? "0 dB" : ("-" + juce::String (j * 20));
+                    g.drawText (lbl,
+                                juce::Rectangle<float> (gcScreen.getX() + 4.0f * s, yy - 8.0f * s, plotS.getX() - gcScreen.getX() - 12.0f * s, 16.0f * s),
+                                juce::Justification::centredRight, false);
+                }
+
+                const float preMs = valueOf (dsp::space::preDelayIndex);
+                const float endMs = preMs + valueOf (dsp::space::decayIndex) * 1000.0f;
+                const float xStart = timeToScreenX (preMs);
+                const float xEnd = timeToScreenX (endMs);
+
+                juce::Path fillPath;
+                fillPath.startNewSubPath (xStart, plotS.getY());
+                fillPath.lineTo (xEnd, plotS.getBottom());
+                fillPath.lineTo (xStart, plotS.getBottom());
+                fillPath.closeSubPath();
+                juce::ColourGradient tailGrad (amber.withAlpha (active ? 0.34f : 0.14f),
+                                               xStart, plotS.getY(),
+                                               amber.withAlpha (0.02f),
+                                               xStart, plotS.getBottom(), false);
+                g.setGradientFill (tailGrad);
+                g.fillPath (fillPath);
+
+                const int barCount = std::max (40, std::min (150, juce::roundToInt ((xEnd - xStart) / std::max (2.2f, 2.8f * s))));
+                if (xEnd > xStart + 2.0f)
+                {
+                    g.setColour (amber.withAlpha (active ? 0.18f : 0.10f));
+                    for (int j = 0; j < barCount; ++j)
+                    {
+                        const float u = static_cast<float> (j) / static_cast<float> (barCount);
+                        const float xx = xStart + (xEnd - xStart) * u;
+                        const float mod = 0.29f + 0.66f * std::abs (std::sin (static_cast<float> (j) * 9.2f) * std::cos (static_cast<float> (j) * 1.98f));
+                        const float hh = plotS.getHeight() * (1.0f - u) * mod;
+                        g.drawLine (xx, plotS.getBottom() - 1.0f, xx, plotS.getBottom() - hh, std::max (0.8f, 1.1f * s));
+                    }
+                }
+
+                {
+                    const float dashes[2] { std::max (2.0f, 3.0f * s), std::max (2.5f, 4.0f * s) };
+                    juce::Path preLine, dashed;
+                    preLine.startNewSubPath (xStart, plotS.getY());
+                    preLine.lineTo (xStart, plotS.getBottom());
+                    juce::PathStrokeType (std::max (1.0f, 1.4f * s)).createDashedStroke (dashed, preLine, dashes, 2);
+                    g.setColour (yellow);
+                    g.fillPath (dashed);
+                }
+
+                if (hasTaps)
+                {
+                    g.setColour (yellow);
+                    const auto taps = EffectEditor::spaceReverbEarlyTaps (typeIdx);
+                    for (const auto& tap : taps)
+                    {
+                        const float tx = timeToScreenX (preMs + tap.timeMs);
+                        const float dbClamped = std::clamp (tap.gainDb, -60.0f, 0.0f);
+                        const float ty = plotS.getY() + plotS.getHeight() * (-dbClamped / 60.0f);
+                        g.drawLine (tx, plotS.getBottom() - 1.0f, tx, ty, std::max (1.2f, 1.75f * s));
+                    }
+                }
+
+                juce::Path slope;
+                slope.startNewSubPath (xStart, plotS.getY());
+                slope.lineTo (xEnd, plotS.getBottom());
+                g.setColour (amber.withAlpha (active ? 0.16f : 0.08f));
+                g.strokePath (slope, juce::PathStrokeType (std::max (3.5f, 7.5f * s),
+                                                           juce::PathStrokeType::curved,
+                                                           juce::PathStrokeType::rounded));
+                g.setColour (amber);
+                g.strokePath (slope, juce::PathStrokeType (std::max (1.6f, 2.6f * s),
+                                                           juce::PathStrokeType::curved,
+                                                           juce::PathStrokeType::rounded));
+            }
+            else
+            {
+                constexpr const char* yLbls[3] { "1.0", "0.5", "0" };
+                for (int j = 0; j <= 2; ++j)
+                {
+                    const float yy = plotS.getY() + plotS.getHeight() * static_cast<float> (j) * 0.5f;
+                    g.setColour (colour::hairline);
+                    g.drawLine (plotS.getX(), yy, plotS.getRight(), yy, 1.0f);
+
+                    g.setColour (colour::textDim);
+                    g.drawText (yLbls[j],
+                                juce::Rectangle<float> (gcScreen.getX() + 4.0f * s, yy - 8.0f * s, plotS.getX() - gcScreen.getX() - 12.0f * s, 16.0f * s),
+                                juce::Justification::centredRight, false);
+                }
+
+                if (hasTaps)
+                {
+                    const auto taps = EffectEditor::spaceReverbEarlyTaps (typeIdx);
+                    for (const auto& tap : taps)
+                    {
+                        const float tx = timeToScreenX (tap.timeMs);
+                        const float ty = plotS.getBottom() - plotS.getHeight() * std::clamp (tap.gain, 0.0f, 1.0f);
+                        const auto col = tap.isRight ? cyan : yellow;
+                        g.setColour (col);
+                        g.drawLine (tx, plotS.getBottom() - 1.0f, tx, ty, std::max (1.8f, 3.0f * s));
+                        const float dr = std::max (2.2f, 3.6f * s);
+                        g.fillEllipse (tx - dr, ty - dr, dr * 2.0f, dr * 2.0f);
+                        g.setColour (colour::canvas);
+                        g.drawEllipse (tx - dr, ty - dr, dr * 2.0f, dr * 2.0f, std::max (0.8f, 1.0f * s));
+                    }
+
+                    const float legRight = plotS.getRight() - 10.0f * s;
+                    g.setColour (colour::textDim);
+                    g.setFont (font (std::clamp (12.0f * s, 8.5f, 15.0f), Weight::semibold));
+                    g.drawText ("Tap gain",
+                                juce::Rectangle<float> (legRight - 84.0f * s, plotS.getY() + 6.0f * s, 84.0f * s, 16.0f * s),
+                                juce::Justification::centredRight, false);
+                    g.setColour (colour::text);
+                    g.setFont (font (std::clamp (13.5f * s, 9.0f, 17.0f), Weight::semibold));
+                    g.drawText ("L  /  R",
+                                juce::Rectangle<float> (legRight - 64.0f * s, plotS.getY() + 26.0f * s, 64.0f * s, 18.0f * s),
+                                juce::Justification::centredRight, false);
+                    const float swY = plotS.getY() + 47.0f * s;
+                    g.setColour (yellow);
+                    g.drawLine (legRight - 51.0f * s, swY, legRight - 32.0f * s, swY, std::max (1.5f, 2.0f * s));
+                    g.setColour (cyan);
+                    g.drawLine (legRight - 19.0f * s, swY, legRight, swY, std::max (1.5f, 2.0f * s));
+                }
+                else
+                {
+                    const auto box = juce::Rectangle<float> (plotS.getCentreX() - 165.0f * s,
+                                                             plotS.getCentreY() - 22.0f * s,
+                                                             330.0f * s, 44.0f * s)
+                                         .getIntersection (plotS.reduced (8.0f * s, 6.0f * s));
+                    g.setColour (colour::canvas);
+                    g.fillRoundedRectangle (box, std::max (4.0f, 6.0f * s));
+                    g.setColour (colour::textDim);
+                    g.setFont (font (std::clamp (14.5f * s, 9.5f, 18.0f), Weight::semibold));
+                    g.drawFittedText (juce::String (kind.name) + " has no separate early taps",
+                                      box.toNearestInt(), juce::Justification::centred, 1, 0.80f);
+                }
+            }
+        }
+
+        void paint (juce::Graphics& g, juce::Rectangle<int> bounds, float scaleIn) const
+        {
+            const float s = scaleIn;
+            const bool active = ! bypassed;
+            const bool small = (scaleIn < 0.70f);
+            juce::ignoreUnused (bounds);
+
+            const auto upperDeck = toScreenRect (12.0f, 78.0f, 936.0f, 195.0f);
+            const float deckRad = std::max (5.0f, 11.0f * s);
+            g.setColour (colour::panel);
+            g.fillRoundedRectangle (upperDeck, deckRad);
+            g.setColour (colour::hairline);
+            g.drawRoundedRectangle (upperDeck.reduced (0.5f), deckRad, 1.0f);
+
+            if (hasMeters())
+            {
+                paintMeterWell (g, 22.0f,  false, telemetryOverride->inL,  telemetryOverride->inR);
+                paintMeterWell (g, 858.0f, true,  telemetryOverride->outL, telemetryOverride->outR);
+            }
+
+            paintGraphCard (g);
+
+            // Decay & Type card shell behind decayPanel + typeBtn
+            {
+                const auto dc = decayCardLogical();
+                const auto dcScreen = toScreenRect (dc.getX(), dc.getY(), dc.getWidth(), dc.getHeight());
+                const float dcRad = std::max (4.0f, 7.0f * s);
+                g.setColour (colour::canvas);
+                g.fillRoundedRectangle (dcScreen, dcRad);
+                g.setColour (colour::hairline);
+                g.drawRoundedRectangle (dcScreen.reduced (0.5f), dcRad, 1.0f);
+            }
+
+            struct GroupSpec { float x, w; const char* title; juce::Colour col; };
+            const std::array<GroupSpec, 3> groups { {
+                { 12.0f,  348.0f, "SPACE",          spaceAccentAmber (active) },
+                { 370.0f, 332.0f, "RETURN FILTERS", spaceAccentCyan (active) },
+                { 712.0f, 236.0f, "BLEND",          spaceAccentPrimary (active) },
+            } };
+
+            const float groupRad = std::max (5.0f, 10.0f * s);
+            const float titleFs = small ? std::clamp (13.0f * s, 8.5f, 14.5f) : std::clamp (12.0f * s, 9.0f, 16.0f);
+            g.setFont (font (titleFs, Weight::semibold));
+
+            for (const auto& grp : groups)
+            {
+                const auto card = toScreenRect (grp.x, 283.0f, grp.w, 173.0f);
+                juce::ColourGradient grad (colour::panel.interpolatedWith (colour::text, currentLook().dark ? 0.04f : 0.015f),
+                                           card.getX(), card.getY(),
+                                           colour::panel.interpolatedWith (colour::canvas, 0.12f),
+                                           card.getX(), card.getBottom(), false);
+                g.setGradientFill (grad);
+                g.fillRoundedRectangle (card, groupRad);
+                g.setColour (colour::hairline);
+                g.drawRoundedRectangle (card.reduced (0.5f), groupRad, 1.0f);
+
+                const float titleY = card.getY() + 19.0f * s;
+                const float textW = std::min (card.getWidth() - 36.0f * s,
+                                              static_cast<float> (juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), grp.title)) + 20.0f * s);
+                const float half = textW * 0.5f;
+                const auto ruleCol = grp.col.interpolatedWith (colour::panel, 0.55f);
+                g.setColour (ruleCol);
+                if (card.getCentreX() - half > card.getX() + 18.0f * s)
+                    g.drawLine (card.getX() + 16.0f * s, titleY, card.getCentreX() - half, titleY, 1.0f);
+                if (card.getCentreX() + half < card.getRight() - 18.0f * s)
+                    g.drawLine (card.getCentreX() + half, titleY, card.getRight() - 16.0f * s, titleY, 1.0f);
+
+                g.setColour (grp.col);
+                g.drawText (grp.title,
+                            juce::Rectangle<float> (card.getX() + 12.0f * s, card.getY() + 9.0f * s, card.getWidth() - 24.0f * s, 20.0f * s),
+                            juce::Justification::centred, false);
+            }
+        }
+
+        EffectEditor& owner;
+        std::array<float, 10> values {};
+        bool bypassed = false;
+        int viewMode = 0;
+        float lockedSpanMs = 0.0f;
+        float currentUiScale = 1.0f;
+        juce::Rectangle<int> lastBounds;
+        std::optional<EffectEditor::SpaceReverbInsertTelemetry> telemetryOverride;
+
+        std::unique_ptr<ViewTabButton> tabDecay;
+        std::unique_ptr<ViewTabButton> tabReflections;
+        std::unique_ptr<GraphNodeHandle> preDelayNode;
+        std::unique_ptr<GraphNodeHandle> decayNode;
+        std::unique_ptr<DecayScrubPanel> decayPanel;
+        std::unique_ptr<TypeSelectorButton> typeBtn;
+        std::array<std::unique_ptr<SpaceDialControl>, 8> dials;
+        std::unique_ptr<HelpButton> helpBtn;
+        std::unique_ptr<InlineEditor> inlineEditor;
+    };
+
+
+    // =========================================================================
+    // Isolated Mr Delay v5.1 Presenter (instantiated ONLY for EffectType::delay)
+    // =========================================================================
+    namespace
+    {
+        constexpr int kDelayTimeIdx     = 0;
+        constexpr int kDelayFeedbackIdx = 1;
+        constexpr int kDelayToneIdx     = 2;
+        constexpr int kDelayPingPongIdx = 3;
+        constexpr int kDelayMixIdx      = 4;
+        constexpr int kDelaySyncIdx     = 5;
+        constexpr int kDelayFreeTimeIdx = 6;
+
+        struct DelayBeatDivision
+        {
+            double beats;
+            const char* label;
+        };
+
+        constexpr std::array<DelayBeatDivision, 16> kDelayDivisions { {
+            { 0.0625,   "1/64" },
+            { 0.083333, "1/32 T" },
+            { 0.09375,  "1/64 dot" },
+            { 0.125,    "1/32" },
+            { 0.166667, "1/16 T" },
+            { 0.1875,   "1/32 dot" },
+            { 0.25,     "1/16" },
+            { 0.333333, "1/8 T" },
+            { 0.375,    "1/16 dot" },
+            { 0.5,      "1/8" },
+            { 0.666667, "1/4 T" },
+            { 0.75,     "1/8 dot" },
+            { 1.0,      "1/4" },
+            { 1.333333, "1/2 T" },
+            { 1.5,      "1/4 dot" },
+            { 2.0,      "1/2" }
+        } };
+
+        juce::String delayUtf8Times()     { return juce::String::fromUTF8 ("\xC3\x97"); }
+        juce::String delayUtf8LeftRight() { return juce::String::fromUTF8 ("\xE2\x86\x94"); }
+        juce::String delayUtf8Minus()     { return juce::String::fromUTF8 ("\xE2\x88\x92"); }
+        juce::String delayUtf8Infinity()  { return juce::String::fromUTF8 ("\xE2\x88\x9E"); }
+        juce::String delayUtf8Dot()       { return juce::String::fromUTF8 ("\xC2\xB7"); }
+
+        juce::Colour delayLeftColour (bool bypassed) noexcept
+        {
+            return bypassed ? colour::textDim : colour::accent;
+        }
+
+        juce::Colour delayCyanColour (bool bypassed) noexcept
+        {
+            if (bypassed)
+                return colour::textDim;
+            return currentLook().dark
+                ? colour::band4.interpolatedWith (colour::text, 0.24f)
+                : colour::band4.darker (0.34f);
+        }
+
+        juce::Colour delayGoldColour (bool bypassed) noexcept
+        {
+            if (bypassed)
+                return colour::textDim;
+            return currentLook().dark
+                ? colour::band6.interpolatedWith (colour::text, 0.22f)
+                : colour::band6.darker (0.28f);
+        }
+
+        juce::Colour delayMixColour (bool bypassed) noexcept
+        {
+            if (bypassed)
+                return colour::textDim;
+            return colour::accent.interpolatedWith (colour::text, currentLook().dark ? 0.14f : 0.22f);
+        }
+
+        juce::Colour delayHairline() noexcept    { return colour::panel.interpolatedWith (colour::text, 0.19f); }
+        juce::Colour delayStrokeLine() noexcept  { return colour::panel.interpolatedWith (colour::text, 0.27f); }
+        juce::Colour delayPlotSurface() noexcept { return colour::canvas; }
+        juce::Colour delayGridMinor() noexcept   { return colour::canvas.interpolatedWith (colour::text, 0.08f); }
+
+        double delayParamToNorm (int idx, double val) noexcept
+        {
+            const auto& sp = dsp::paramSpecs (dsp::EffectType::delay)[static_cast<size_t> (std::clamp (idx, 0, 6))];
+            const double lo = static_cast<double> (sp.min);
+            const double hi = static_cast<double> (sp.max);
+            const double clamped = std::clamp (val, lo, hi);
+            if (sp.logarithmic && lo > 0.0 && hi > lo)
+                return std::clamp (std::log (clamped / lo) / std::log (hi / lo), 0.0, 1.0);
+            return std::clamp ((clamped - lo) / std::max (1.0e-9, hi - lo), 0.0, 1.0);
+        }
+
+        double delayNormToParam (int idx, double norm) noexcept
+        {
+            const auto& sp = dsp::paramSpecs (dsp::EffectType::delay)[static_cast<size_t> (std::clamp (idx, 0, 6))];
+            const double lo = static_cast<double> (sp.min);
+            const double hi = static_cast<double> (sp.max);
+            const double f = std::clamp (norm, 0.0, 1.0);
+            if (sp.logarithmic && lo > 0.0 && hi > lo)
+                return lo * std::pow (hi / lo, f);
+            return lo + (hi - lo) * f;
+        }
+
+        double snapDelayBeatDivision (double beats) noexcept
+        {
+            for (const auto& d : kDelayDivisions)
+                if (std::abs (std::log (std::max (1.0e-6, beats) / d.beats)) < 0.033)
+                    return d.beats;
+            return beats;
+        }
+
+        double stepDelayBeatDivision (double beats, int dir) noexcept
+        {
+            if (dir > 0)
+            {
+                for (const auto& d : kDelayDivisions)
+                    if (d.beats > beats + 1.0e-5)
+                        return d.beats;
+                return 2.0;
+            }
+            for (int i = static_cast<int> (kDelayDivisions.size()) - 1; i >= 0; --i)
+                if (kDelayDivisions[static_cast<size_t> (i)].beats < beats - 1.0e-5)
+                    return kDelayDivisions[static_cast<size_t> (i)].beats;
+            return 0.0625;
+        }
+
+        juce::String formatCleanDecimal (double v, int maxDecimals)
+        {
+            juce::String s (v, maxDecimals);
+            if (s.containsChar ('.'))
+            {
+                while (s.endsWithChar ('0'))
+                    s = s.dropLastCharacters (1);
+                if (s.endsWithChar ('.'))
+                    s = s.dropLastCharacters (1);
+            }
+            if (s == "-0")
+                s = "0";
+            return s;
+        }
+
+        bool parseDelayNumeric (const juce::String& raw, int paramIdx, double& outVal)
+        {
+            juce::String s = raw.trim().toLowerCase();
+            if (s.isEmpty())
+                return false;
+
+            if (paramIdx == kDelaySyncIdx || paramIdx == kDelayPingPongIdx)
+            {
+                if (s == "1" || s == "on" || s == "true" || s == "sync" || s == "ping-pong" || s == "pingpong" || s == "l-r")
+                {
+                    outVal = 1.0;
+                    return true;
+                }
+                if (s == "0" || s == "off" || s == "false" || s == "free" || s == "stereo")
+                {
+                    outVal = 0.0;
+                    return true;
+                }
+                return false;
+            }
+
+            if (paramIdx == kDelayTimeIdx)
+            {
+                const juce::String compact = s.removeCharacters (" ");
+                for (const auto& d : kDelayDivisions)
+                {
+                    const juce::String lbl = juce::String (d.label).toLowerCase();
+                    if (s == lbl || compact == lbl.removeCharacters (" "))
+                    {
+                        outVal = d.beats;
+                        return true;
+                    }
+                }
+                s = s.replace ("beats", "").replace ("beat", "").replace ("bt", "").trim();
+            }
+            else if (paramIdx == kDelayFreeTimeIdx)
+            {
+                bool isSec = s.endsWith ("s") && ! s.endsWith ("ms");
+                s = s.replace ("ms", "").replace ("s", "").trim();
+                const char* cstr = s.toRawUTF8();
+                char* endp = nullptr;
+                const double num = std::strtod (cstr, &endp);
+                if (endp == cstr || ! std::isfinite (num))
+                    return false;
+                outVal = isSec ? (num * 1000.0) : num;
+                return true;
+            }
+            else if (paramIdx == kDelayToneIdx)
+            {
+                const bool isKhz = s.contains ("khz") || (s.endsWith ("k") && ! s.endsWith ("hz"));
+                s = s.replace ("khz", "").replace ("hz", "").replace ("k", "").trim();
+                const char* cstr = s.toRawUTF8();
+                char* endp = nullptr;
+                const double num = std::strtod (cstr, &endp);
+                if (endp == cstr || ! std::isfinite (num))
+                    return false;
+                outVal = isKhz ? (num * 1000.0) : num;
+                return true;
+            }
+            else if (paramIdx == kDelayFeedbackIdx || paramIdx == kDelayMixIdx)
+            {
+                const bool hasPct = s.containsChar ('%');
+                s = s.removeCharacters ("%").trim();
+                const char* cstr = s.toRawUTF8();
+                char* endp = nullptr;
+                const double num = std::strtod (cstr, &endp);
+                if (endp == cstr || ! std::isfinite (num))
+                    return false;
+                outVal = (hasPct || num > 1.0) ? (num * 0.01) : num;
+                return true;
+            }
+
+            const char* cstr = s.toRawUTF8();
+            char* endp = nullptr;
+            const double num = std::strtod (cstr, &endp);
+            if (endp == cstr || ! std::isfinite (num))
+                return false;
+            outVal = num;
+            return true;
+        }
+
+        struct DelayHelpPage final : public juce::Component
+        {
+            explicit DelayHelpPage (const model::guides::Guide& g) : guide (g) { setOpaque (true); }
+
+            int layoutFor (int width)
+            {
+                layouts.clear();
+                const float w = static_cast<float> (std::max (200, width)) - 2.0f * pad;
+                float y = pad;
+                auto addBlock = [&] (const juce::String& text, const juce::Font& f, const juce::Colour& c, float gapAfter)
+                {
+                    juce::AttributedString a;
+                    a.setWordWrap (juce::AttributedString::byWord);
+                    a.append (text, f, c);
+                    juce::TextLayout l;
+                    l.createLayout (a, w);
+                    const float blockH = l.getHeight();
+                    layouts.push_back ({ std::move (l), y });
+                    y += blockH + gapAfter;
+                };
+                addBlock (juce::String::fromUTF8 (guide.title.c_str()), font (17.0f, Weight::semibold), colour::text, 6.0f);
+                addBlock (juce::String::fromUTF8 (guide.summary.c_str()), font (12.0f), colour::textDim, 14.0f);
+                int n = 1;
+                for (const auto& s : guide.steps)
+                {
+                    addBlock (juce::String (n++) + ". " + juce::String::fromUTF8 (s.title.c_str()), font (13.0f, Weight::semibold), colour::text, 3.0f);
+                    addBlock (juce::String::fromUTF8 (s.body.c_str()), font (12.0f), colour::textDim, s.hint.empty() ? 14.0f : 4.0f);
+                    if (! s.hint.empty())
+                        addBlock (juce::String::fromUTF8 (s.hint.c_str()), font (11.0f), colour::textDim, 14.0f);
+                }
+                return juce::roundToInt (y + pad);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                g.fillAll (colour::panel);
+                for (const auto& b : layouts)
+                    b.layout.draw (g, juce::Rectangle<float> (pad, b.y, static_cast<float> (getWidth()) - 2.0f * pad, b.layout.getHeight()));
+            }
+
+            struct Block { juce::TextLayout layout; float y; };
+            static constexpr float pad = 18.0f;
+            const model::guides::Guide& guide;
+            std::vector<Block> layouts;
+        };
+
+        struct DelayHelpContent final : public juce::Component
+        {
+            explicit DelayHelpContent (const model::guides::Guide& g) : page (g)
+            {
+                viewport.setViewedComponent (&page, false);
+                viewport.setScrollBarsShown (true, false);
+                viewport.setWantsKeyboardFocus (true);
+                addAndMakeVisible (viewport);
+            }
+            ~DelayHelpContent() override { viewport.setViewedComponent (nullptr, false); }
+
+            void resized() override
+            {
+                viewport.setBounds (getLocalBounds());
+                const int w = viewport.getMaximumVisibleWidth();
+                page.setSize (w, page.layoutFor (w));
+            }
+
+            void parentHierarchyChanged() override
+            {
+                if (isShowing())
+                    viewport.grabKeyboardFocus();
+            }
+
+            DelayHelpPage page;
+            juce::Viewport viewport;
+        };
+
+        juce::Component::SafePointer<juce::DialogWindow>& delayHelpWindow()
+        {
+            static juce::Component::SafePointer<juce::DialogWindow> w;
+            return w;
+        }
+    }
+
+    struct EffectEditor::DelayPresenter final
+    {
+        struct ModeSegment final : public juce::Component, public juce::SettableTooltipClient
+        {
+            ModeSegment (DelayPresenter& p, int pIdx, juce::String offLbl, juce::String onLbl, juce::String tip)
+                : presenter (p), paramIndex (pIdx), offLabel (std::move (offLbl)), onLabel (std::move (onLbl))
+            {
+                setWantsKeyboardFocus (true);
+                setTitle (paramIndex == kDelaySyncIdx ? "Sync mode" : "Ping-pong routing");
+                setDescription (tip);
+                setTooltip (tip);
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float s = std::min (r.getWidth() / 160.0f, r.getHeight() / 38.0f);
+                const float rad = std::clamp (8.0f * s, 3.5f, 12.0f);
+                const float inPad = std::max (2.0f, 3.0f * s);
+                const float inRad = std::clamp (6.0f * s, 2.5f, 9.0f);
+                const bool on = presenter.paramValue (paramIndex) >= 0.5f;
+
+                g.setColour (delayPlotSurface());
+                g.fillRoundedRectangle (r, rad);
+                const bool focused = hasKeyboardFocus (false);
+                g.setColour (focused ? colour::accent : delayStrokeLine());
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, focused ? 1.6f : 1.0f);
+
+                const auto inner = r.reduced (inPad);
+                const float halfW = inner.getWidth() * 0.5f;
+                const auto leftBox  = juce::Rectangle<float> (inner.getX(), inner.getY(), halfW, inner.getHeight());
+                const auto rightBox = juce::Rectangle<float> (inner.getX() + halfW, inner.getY(), halfW, inner.getHeight());
+
+                const auto activeCol = colour::accent;
+                g.setColour (activeCol);
+                g.fillRoundedRectangle (on ? rightBox : leftBox, inRad);
+
+                const float fSz = std::clamp ((s < 0.70f ? 14.5f : 13.0f) * s, 8.0f, 20.0f);
+                g.setFont (font (fSz, on ? Weight::medium : Weight::semibold));
+                g.setColour (on ? colour::textDim : colour::onAccent);
+                g.drawFittedText (offLabel, leftBox.toNearestInt(), juce::Justification::centred, 1, 0.75f);
+
+                g.setFont (font (fSz, on ? Weight::semibold : Weight::medium));
+                g.setColour (on ? colour::onAccent : colour::textDim);
+                g.drawFittedText (onLabel, rightBox.toNearestInt(), juce::Justification::centred, 1, 0.75f);
+            }
+
+            void mouseDown (const juce::MouseEvent& ev) override
+            {
+                if (! ev.mods.isLeftButtonDown())
+                    return;
+                grabKeyboardFocus();
+                const bool clickOn = ev.position.x >= getWidth() * 0.5f;
+                if (paramIndex == kDelaySyncIdx)
+                    presenter.setSyncMode (clickOn);
+                else
+                    presenter.setPingPongMode (clickOn);
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                const bool curOn = presenter.paramValue (paramIndex) >= 0.5f;
+                if (k == juce::KeyPress::leftKey)
+                {
+                    if (paramIndex == kDelaySyncIdx) presenter.setSyncMode (false);
+                    else presenter.setPingPongMode (false);
+                    return true;
+                }
+                if (k == juce::KeyPress::rightKey)
+                {
+                    if (paramIndex == kDelaySyncIdx) presenter.setSyncMode (true);
+                    else presenter.setPingPongMode (true);
+                    return true;
+                }
+                if (k == juce::KeyPress::spaceKey || k == juce::KeyPress::returnKey)
+                {
+                    if (paramIndex == kDelaySyncIdx) presenter.setSyncMode (! curOn);
+                    else presenter.setPingPongMode (! curOn);
+                    return true;
+                }
+                return false;
+            }
+
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost (FocusChangeType) override { repaint(); }
+
+            DelayPresenter& presenter;
+            int paramIndex;
+            juce::String offLabel, onLabel;
+        };
+
+        struct ToneCompareSegment final : public juce::Component, public juce::SettableTooltipClient
+        {
+            explicit ToneCompareSegment (DelayPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setTitle ("Tone filter pass comparison");
+                setDescription ("Switch between single-pass low-pass curve and 1 / 3 / 6 cumulative feedback-pass filter comparison without feedback loss");
+                setTooltip ("1 pass vs 1 / 3 / 6 cumulative low-pass filter passes (display only)");
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float s = std::min (r.getWidth() / 156.0f, r.getHeight() / 25.0f);
+                const float rad = std::clamp (6.0f * s, 3.0f, 10.0f);
+                const float inPad = std::max (1.5f, 2.0f * s);
+                const float inRad = std::clamp (5.0f * s, 2.0f, 8.0f);
+                const bool cmp = presenter.toneCompare136;
+
+                g.setColour (colour::raised);
+                g.fillRoundedRectangle (r, rad);
+                const bool focused = hasKeyboardFocus (false);
+                g.setColour (focused ? colour::accent : delayStrokeLine());
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, focused ? 1.5f : 1.0f);
+
+                const auto inner = r.reduced (inPad);
+                const float leftW = inner.getWidth() * (63.0f / 152.0f);
+                const auto leftBox  = juce::Rectangle<float> (inner.getX(), inner.getY(), leftW, inner.getHeight());
+                const auto rightBox = juce::Rectangle<float> (inner.getX() + leftW, inner.getY(), inner.getWidth() - leftW, inner.getHeight());
+
+                g.setColour (colour::accent);
+                g.fillRoundedRectangle (cmp ? rightBox : leftBox, inRad);
+
+                const float fSz = std::clamp ((s < 0.70f ? 13.5f : 12.0f) * s, 7.5f, 18.0f);
+                g.setFont (font (fSz, Weight::semibold));
+                g.setColour (cmp ? colour::text : colour::onAccent);
+                g.drawFittedText ("1 pass", leftBox.toNearestInt(), juce::Justification::centred, 1, 0.75f);
+                g.setColour (cmp ? colour::onAccent : colour::text);
+                g.drawFittedText ("1 / 3 / 6", rightBox.toNearestInt(), juce::Justification::centred, 1, 0.75f);
+            }
+
+            void mouseDown (const juce::MouseEvent& ev) override
+            {
+                if (! ev.mods.isLeftButtonDown())
+                    return;
+                grabKeyboardFocus();
+                const bool clickCmp = ev.position.x >= getWidth() * (65.0f / 156.0f);
+                presenter.setToneCompareMode (clickCmp);
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::leftKey) { presenter.setToneCompareMode (false); return true; }
+                if (k == juce::KeyPress::rightKey) { presenter.setToneCompareMode (true); return true; }
+                if (k == juce::KeyPress::spaceKey || k == juce::KeyPress::returnKey)
+                {
+                    presenter.setToneCompareMode (! presenter.toneCompare136);
+                    return true;
+                }
+                return false;
+            }
+
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost (FocusChangeType) override { repaint(); }
+
+            DelayPresenter& presenter;
+        };
+
+        struct RepeatsGraph final : public juce::Component, public juce::SettableTooltipClient
+        {
+            explicit RepeatsGraph (DelayPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setTitle ("Repeat timing graph");
+                setDescription ("Nominal stereo repeat impulses down to -60 dB. Left above center line, Right below center line. Drag first echo horizontally or use arrow keys to adjust delay time.");
+                setTooltip ("Drag first wet echo horizontally to change delay time (Shift fine, Escape cancel, double-click reset). Hover any stem to inspect.");
+            }
+
+            [[nodiscard]] juce::Rectangle<float> plotRect() const noexcept
+            {
+                // Component is placed at logical (22, 87, 517, 177)
+                // Plot inner area in full faceplate coords is x=65..519, y=124..232 -> local x=43..497, y=37..145
+                const float sx = static_cast<float> (getWidth()) / 517.0f;
+                const float sy = static_cast<float> (getHeight()) / 177.0f;
+                return { 43.0f * sx, 37.0f * sy, 454.0f * sx, 108.0f * sy };
+            }
+
+            void invalidateGridCache() noexcept { gridCacheValid = false; }
+
+            void ensureGridCache (const juce::Rectangle<float>& pr) const
+            {
+                if (gridCacheValid && cachedPlot == pr)
+                    return;
+                cachedPlot = pr;
+                vertGridPath.clear();
+                horizDashPath.clear();
+                for (int j = 0; j <= 4; ++j)
+                {
+                    const float xx = pr.getX() + pr.getWidth() * (static_cast<float> (j) / 4.0f);
+                    vertGridPath.startNewSubPath (xx, pr.getY());
+                    vertGridPath.lineTo (xx, pr.getBottom());
+                }
+                const float sy = static_cast<float> (getHeight()) / 177.0f;
+                const float s = std::min (static_cast<float> (getWidth()) / 517.0f, sy);
+                const float dash[2] { std::max (2.0f, 3.0f * s), std::max (2.5f, 4.0f * s) };
+                juce::Path rawH;
+                for (float ly : { 45.0f, 68.0f, 114.0f, 137.0f }) // global y = 132, 155, 201, 224
+                {
+                    const float py = ly * sy;
+                    rawH.startNewSubPath (pr.getX(), py);
+                    rawH.lineTo (pr.getRight(), py);
+                }
+                juce::PathStrokeType (std::max (0.65f, 0.75f * s)).createDashedStroke (horizDashPath, rawH, dash, 2);
+                gridCacheValid = true;
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto bounds = getLocalBounds().toFloat();
+                const float sx = bounds.getWidth() / 517.0f;
+                const float sy = bounds.getHeight() / 177.0f;
+                const float s = std::min (sx, sy);
+                const bool compact = (s < 0.70f);
+                const float rad = std::clamp (7.0f * s, 3.5f, 12.0f);
+
+                g.setColour (delayPlotSurface());
+                g.fillRoundedRectangle (bounds, rad);
+                const bool focused = hasKeyboardFocus (false);
+                g.setColour (focused ? colour::accent : delayHairline());
+                g.drawRoundedRectangle (bounds.reduced (0.5f), rad, focused ? 1.5f : 1.0f);
+
+                const bool isBypassed = presenter.bypassed;
+                const bool syncOn = presenter.isSyncMode();
+                const bool pp = presenter.isPingPongMode();
+                const double bpm = presenter.effectiveBpm();
+                const double intervalMs = presenter.currentIntervalMs();
+                const double spanMs = presenter.currentRulerSpanMs();
+                const double fb = static_cast<double> (presenter.paramValue (kDelayFeedbackIdx));
+                const double mix = static_cast<double> (presenter.paramValue (kDelayMixIdx));
+                const auto leftCol = delayLeftColour (isBypassed);
+                const auto rightCol = delayCyanColour (isBypassed);
+
+                // Header row inside card: Repeats | Stereo/Ping-pong    375 ms / 120 BPM (or probe)
+                g.setColour (colour::text);
+                g.setFont (font (std::clamp ((compact ? 16.0f : 14.0f) * s, 8.5f, 22.0f), Weight::semibold));
+                g.drawFittedText ("Repeats",
+                                  juce::Rectangle<float> (15.0f * sx, 8.0f * sy, 74.0f * sx, 22.0f * sy).toNearestInt(),
+                                  juce::Justification::centredLeft, 1, 0.8f);
+
+                g.setColour (delayHairline());
+                g.drawLine (88.0f * sx, 11.0f * sy, 88.0f * sx, 27.0f * sy, std::max (0.8f, 1.0f * s));
+
+                g.setColour (colour::textDim);
+                g.setFont (font (std::clamp ((compact ? 14.0f : 12.7f) * s, 8.0f, 19.0f), Weight::medium));
+                g.drawFittedText (pp ? "Ping-pong" : "Stereo",
+                                  juce::Rectangle<float> (101.0f * sx, 8.0f * sy, 92.0f * sx, 22.0f * sy).toNearestInt(),
+                                  juce::Justification::centredLeft, 1, 0.8f);
+
+                const auto taps = EffectEditor::computeDelayRepeats (intervalMs, fb, mix, pp, isBypassed, spanMs);
+
+                // Right-aligned status OR hover probe
+                juce::String statusStr;
+                juce::Colour statusCol = leftCol;
+                if (presenter.hoverRepeatIndex.has_value() && ! isBypassed)
+                {
+                    const int hIdx = *presenter.hoverRepeatIndex;
+                    for (const auto& tp : taps)
+                    {
+                        if (tp.index == hIdx)
+                        {
+                            const juce::String sideStr = tp.index == 0 ? "Dry"
+                                : ("#" + juce::String (tp.index) + (tp.side < 0 ? " L" : tp.side > 0 ? " R" : " LR"));
+                            const juce::String dbStr = tp.gainDb <= -119.9
+                                ? (delayUtf8Minus() + delayUtf8Infinity())
+                                : ((tp.gainDb < -0.05 ? delayUtf8Minus() : juce::String()) + juce::String (std::abs (tp.gainDb), 1));
+                            statusStr = sideStr + " " + delayUtf8Dot() + " " + EffectEditor::formatDelayMs (tp.timeMs)
+                                      + " " + delayUtf8Dot() + " " + dbStr + " dB";
+                            statusCol = colour::text;
+                            break;
+                        }
+                    }
+                }
+                if (statusStr.isEmpty())
+                {
+                    if (isBypassed)
+                    {
+                        statusStr = "Bypassed";
+                        statusCol = colour::textDim;
+                    }
+                    else if (mix <= 0.001)
+                    {
+                        statusStr = "Dry only";
+                        statusCol = leftCol;
+                    }
+                    else if (syncOn)
+                    {
+                        if (presenter.hasKnownBpm())
+                        {
+                            const juce::String bpmStr = formatCleanDecimal (bpm, 1);
+                            statusStr = EffectEditor::formatDelayMs (intervalMs) + "  /  " + bpmStr + " BPM";
+                        }
+                        else
+                        {
+                            statusStr = EffectEditor::formatDelayBeatDivision (presenter.paramValue (kDelayTimeIdx));
+                        }
+                    }
+                    else
+                    {
+                        statusStr = EffectEditor::formatDelayMs (intervalMs) + "  /  Free";
+                    }
+                }
+                g.setColour (statusCol);
+                g.setFont (monoFont (std::clamp ((compact ? 14.0f : 12.8f) * s, 8.0f, 19.0f)));
+                g.drawFittedText (statusStr,
+                                  juce::Rectangle<float> (195.0f * sx, 8.0f * sy, 306.0f * sx, 22.0f * sy).toNearestInt(),
+                                  juce::Justification::centredRight, 1, 0.72f);
+
+                // Grid & center axis
+                const auto pr = plotRect();
+                ensureGridCache (pr);
+                const float midY = 91.0f * sy; // global y = 178 -> local 91
+
+                g.setColour (delayHairline());
+                g.strokePath (vertGridPath, juce::PathStrokeType (std::max (0.7f, 0.9f * s)));
+                g.setColour (delayGridMinor());
+                g.fillPath (horizDashPath);
+                g.setColour (delayStrokeLine());
+                g.drawLine (20.0f * sx, midY, pr.getRight(), midY, std::max (0.9f, 1.1f * s));
+
+                // L / R channel labels
+                const float lrFontSz = std::clamp (14.0f * s, 8.5f, 20.0f);
+                g.setFont (font (lrFontSz, Weight::semibold));
+                g.setColour (leftCol);
+                g.drawText ("L", juce::Rectangle<float> (10.0f * sx, 51.0f * sy, 20.0f * sx, 20.0f * sy).toNearestInt(), juce::Justification::centred);
+                g.setColour (rightCol);
+                g.drawText ("R", juce::Rectangle<float> (10.0f * sx, 117.0f * sy, 20.0f * sx, 20.0f * sy).toNearestInt(), juce::Justification::centred);
+
+                // Time axis labels (0..spanMs in 4 steps)
+                g.setColour (colour::textDim);
+                g.setFont (monoFont (std::clamp ((compact ? 12.5f : 11.5f) * s, 7.5f, 17.0f)));
+                for (int j = 0; j <= 4; ++j)
+                {
+                    const float xx = pr.getX() + pr.getWidth() * (static_cast<float> (j) / 4.0f);
+                    const double z = spanMs * static_cast<double> (j) / 4.0;
+                    const juce::String lbl = spanMs >= 1000.0
+                        ? (formatCleanDecimal (z / 1000.0, 3) + " s")
+                        : (formatCleanDecimal (z, 1) + " ms");
+                    const auto just = j == 0 ? juce::Justification::centredLeft
+                                    : j == 4 ? juce::Justification::centredRight
+                                             : juce::Justification::centred;
+                    const float boxW = 74.0f * sx;
+                    const float bx = j == 0 ? xx : (j == 4 ? (xx - boxW) : (xx - boxW * 0.5f));
+                    g.drawFittedText (lbl, juce::Rectangle<float> (bx, 152.0f * sy, boxW, 18.0f * sy).toNearestInt(), just, 1, 0.78f);
+                }
+
+                // Draw repeat stems & dashed decay envelope
+                auto yForAmp = [&] (double gain, float sign) -> float
+                {
+                    const double dbVal = gain > 1.0e-6 ? 20.0 * std::log10 (gain) : -120.0;
+                    const double frac = std::clamp ((dbVal + 60.0) / 60.0, 0.0, 1.0);
+                    return midY + sign * 48.0f * sy * static_cast<float> (frac);
+                };
+
+                const float envDash[2] { std::max (2.0f, 3.0f * s), std::max (3.0f, 5.0f * s) };
+                for (int sideIdx = 0; sideIdx < 2; ++sideIdx)
+                {
+                    const float sign = sideIdx == 0 ? -1.0f : 1.0f;
+                    const auto sideCol = sideIdx == 0 ? leftCol : rightCol;
+                    juce::Path envPath;
+                    int envPts = 0;
+
+                    for (const auto& tp : taps)
+                    {
+                        if (sideIdx == 0 && tp.side > 0) continue;
+                        if (sideIdx == 1 && tp.side < 0) continue;
+                        const float xx = pr.getX() + static_cast<float> (tp.timeMs / std::max (1.0e-6, spanMs)) * pr.getWidth();
+                        if (xx > pr.getRight() + 0.5f)
+                            continue;
+                        const float yy = yForAmp (tp.gain, sign);
+                        const auto col = tp.index == 0 ? colour::text : sideCol;
+                        const bool isHovered = presenter.hoverRepeatIndex.has_value() && (*presenter.hoverRepeatIndex == tp.index);
+
+                        if (tp.index >= 1)
+                        {
+                            if (envPts == 0) envPath.startNewSubPath (xx, yy);
+                            else envPath.lineTo (xx, yy);
+                            ++envPts;
+                        }
+
+                        // Soft halo + crisp stem
+                        g.setColour (col.withAlpha (isHovered ? 0.24f : 0.10f));
+                        g.drawLine (xx, midY + sign * s, xx, yy, std::max (5.0f, 10.0f * s));
+                        g.setColour (col);
+                        const float stemW = std::max (1.5f, (tp.index == 0 ? 2.5f : 3.2f) * s);
+                        g.drawLine (xx, midY + sign * s, xx, yy, stemW);
+
+                        // Tip dot
+                        const float dotR = std::max (1.8f, (tp.index == 1 ? 4.2f : 2.45f) * s);
+                        g.setColour (col);
+                        g.fillEllipse (xx - dotR, yy - dotR, dotR * 2.0f, dotR * 2.0f);
+                        g.setColour (delayPlotSurface());
+                        g.drawEllipse (xx - dotR, yy - dotR, dotR * 2.0f, dotR * 2.0f, std::max (0.6f, 1.0f * s));
+
+                        // Interactive drag ring on first wet echo
+                        if (tp.index == 1)
+                        {
+                            const float ringR = std::max (4.5f, 7.0f * s);
+                            g.setColour (col);
+                            g.drawEllipse (xx - ringR, yy - ringR, ringR * 2.0f, ringR * 2.0f,
+                                           std::max (0.9f, (presenter.repeatDragging ? 1.8f : 1.15f) * s));
+                        }
+                    }
+
+                    if (envPts >= 2)
+                    {
+                        juce::Path dashed;
+                        juce::PathStrokeType (std::max (0.85f, 1.15f * s)).createDashedStroke (dashed, envPath, envDash, 2);
+                        g.setColour (sideCol.withAlpha (0.56f));
+                        g.fillPath (dashed);
+                    }
+                }
+            }
+
+            void mouseMove (const juce::MouseEvent& ev) override
+            {
+                if (presenter.repeatDragging)
+                    return;
+                const auto pr = plotRect();
+                const float sx = static_cast<float> (getWidth()) / 517.0f;
+                const bool activeWet = ! presenter.bypassed && presenter.paramValue (kDelayMixIdx) > 0.001f;
+
+                if (ev.position.x < pr.getX() - 8.0f * sx || ev.position.x > pr.getRight() + 8.0f * sx
+                    || ev.position.y < pr.getY() - 2.0f || ev.position.y > pr.getBottom() + 4.0f
+                    || presenter.bypassed)
+                {
+                    presenter.setHoverRepeatIndex (std::nullopt);
+                    setMouseCursor (juce::MouseCursor::NormalCursor);
+                    return;
+                }
+
+                const double intervalMs = presenter.currentIntervalMs();
+                const double spanMs = presenter.currentRulerSpanMs();
+                const double gapPx = static_cast<double> (pr.getWidth()) * intervalMs / std::max (1.0e-6, spanMs);
+                const float firstX = pr.getX() + static_cast<float> (gapPx);
+                const bool nearFirst = activeWet && std::abs (ev.position.x - firstX) <= std::max (12.0f, 16.0f * sx);
+                setMouseCursor (nearFirst ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+
+                const int j = gapPx > 0.5 ? juce::roundToInt ((ev.position.x - pr.getX()) / static_cast<float> (gapPx)) : 0;
+                const float tapX = pr.getX() + static_cast<float> (j) * static_cast<float> (gapPx);
+                if (j >= 0 && j <= 16 && tapX <= pr.getRight() + 1.0f && std::abs (tapX - ev.position.x) <= std::max (14.0f, 21.0f * sx))
+                    presenter.setHoverRepeatIndex (j);
+                else
+                    presenter.setHoverRepeatIndex (std::nullopt);
+            }
+
+            void mouseExit (const juce::MouseEvent&) override
+            {
+                if (! presenter.repeatDragging)
+                {
+                    presenter.setHoverRepeatIndex (std::nullopt);
+                    setMouseCursor (juce::MouseCursor::NormalCursor);
+                }
+            }
+
+            void mouseDown (const juce::MouseEvent& ev) override
+            {
+                if (! ev.mods.isLeftButtonDown())
+                    return;
+                grabKeyboardFocus();
+                if (presenter.bypassed || presenter.paramValue (kDelayMixIdx) <= 0.001f)
+                    return;
+                const auto pr = plotRect();
+                const float sx = static_cast<float> (getWidth()) / 517.0f;
+                const double intervalMs = presenter.currentIntervalMs();
+                const double spanMs = presenter.currentRulerSpanMs();
+                const float firstX = pr.getX() + static_cast<float> (intervalMs / std::max (1.0e-6, spanMs)) * pr.getWidth();
+                if (std::abs (ev.position.x - firstX) <= std::max (18.0f, 26.0f * sx) && pr.expanded (12.0f * sx, 8.0f).contains (ev.position))
+                {
+                    dragStartX = ev.position.x;
+                    dragMoved = false;
+                    dragFine = ev.mods.isShiftDown();
+                    presenter.beginRepeatDrag (dragFine);
+                }
+            }
+
+            void mouseDrag (const juce::MouseEvent& ev) override
+            {
+                if (! presenter.repeatDragging)
+                    return;
+                const float sx = std::max (0.1f, static_cast<float> (getWidth()) / 517.0f);
+                const float deltaLogicalPx = (ev.position.x - dragStartX) / sx;
+                if (! dragMoved && std::abs (deltaLogicalPx) < 1.5f)
+                    return;
+                dragMoved = true;
+                presenter.updateRepeatDragDeltaPx (deltaLogicalPx, ev.mods.isShiftDown());
+            }
+
+            void mouseUp (const juce::MouseEvent&) override
+            {
+                if (presenter.repeatDragging)
+                    presenter.endRepeatDrag (false);
+            }
+
+            void mouseDoubleClick (const juce::MouseEvent&) override
+            {
+                if (presenter.repeatDragging)
+                    presenter.endRepeatDrag (true);
+                presenter.resetParamToDefault (presenter.activeTimeParamIndex());
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::escapeKey && presenter.repeatDragging)
+                {
+                    presenter.endRepeatDrag (true);
+                    return true;
+                }
+                const int pIdx = presenter.activeTimeParamIndex();
+                const bool fine = k.getModifiers().isShiftDown();
+                if (k == juce::KeyPress::leftKey || k == juce::KeyPress::downKey)  { presenter.stepParamByKey (pIdx, -1, fine); return true; }
+                if (k == juce::KeyPress::rightKey || k == juce::KeyPress::upKey)   { presenter.stepParamByKey (pIdx, +1, fine); return true; }
+                if (k == juce::KeyPress::pageDownKey)                              { presenter.stepParamByKey (pIdx, -10, fine); return true; }
+                if (k == juce::KeyPress::pageUpKey)                                { presenter.stepParamByKey (pIdx, +10, fine); return true; }
+                if (k == juce::KeyPress::homeKey)                                  { presenter.setParamBoundary (pIdx, false); return true; }
+                if (k == juce::KeyPress::endKey)                                   { presenter.setParamBoundary (pIdx, true); return true; }
+                if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) { presenter.resetParamToDefault (pIdx); return true; }
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    presenter.openInlineEditorForSlot (1);
+                    return true;
+                }
+                return false;
+            }
+
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost (FocusChangeType) override { repaint(); }
+
+            DelayPresenter& presenter;
+            float dragStartX = 0.0f;
+            bool dragMoved = false;
+            bool dragFine = false;
+
+            mutable bool gridCacheValid = false;
+            mutable juce::Rectangle<float> cachedPlot {};
+            mutable juce::Path vertGridPath, horizDashPath;
+        };
+
+        struct ToneGraph final : public juce::Component, public juce::SettableTooltipClient
+        {
+            explicit ToneGraph (DelayPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setTitle ("Tone low-pass response graph");
+                setDescription ("Low-pass Tone filter frequency response from 20 Hz to 20 kHz, 0 to -24 dB, comparing 1, 3, and 6 cumulative passes without feedback loss. Drag gold cutoff handle horizontally or use arrow keys.");
+                setTooltip ("Drag gold Tone handle horizontally (Shift fine, Escape cancel, double-click reset). Hover for frequency response.");
+            }
+
+            [[nodiscard]] juce::Rectangle<float> plotRect() const noexcept
+            {
+                // Component at logical (548, 87, 390, 177)
+                // Plot inner area in faceplate coords is x=600..916 (w=316), y=132..232 (h=100) -> local x=52..368, y=45..145
+                const float sx = static_cast<float> (getWidth()) / 390.0f;
+                const float sy = static_cast<float> (getHeight()) / 177.0f;
+                return { 52.0f * sx, 45.0f * sy, 316.0f * sx, 100.0f * sy };
+            }
+
+            void invalidateGridCache() noexcept { gridCacheValid = false; }
+            void invalidateCurveCache() noexcept { curveCacheValid = false; }
+
+            void ensureGridCache (const juce::Rectangle<float>& pr) const
+            {
+                if (gridCacheValid && cachedGridPlot == pr)
+                    return;
+                cachedGridPlot = pr;
+                majorGridPath.clear();
+                minorGridPath.clear();
+
+                static constexpr int kFreqs[] = {
+                    20, 30, 40, 50, 60, 70, 80, 90, 100,
+                    200, 300, 400, 500, 600, 700, 800, 900, 1000,
+                    2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 20000
+                };
+                for (int f : kFreqs)
+                {
+                    const float xx = pr.getX() + static_cast<float> (EffectEditor::delayToneHzToNormX (static_cast<double> (f))) * pr.getWidth();
+                    const bool major = (f == 20 || f == 100 || f == 500 || f == 1000 || f == 5000 || f == 10000 || f == 20000);
+                    auto& dst = major ? majorGridPath : minorGridPath;
+                    dst.startNewSubPath (xx, pr.getY() - 2.0f);
+                    dst.lineTo (xx, pr.getBottom());
+                }
+                for (int j = 0; j <= 4; ++j)
+                {
+                    const float yy = pr.getY() + pr.getHeight() * (static_cast<float> (j) / 4.0f);
+                    majorGridPath.startNewSubPath (pr.getX(), yy);
+                    majorGridPath.lineTo (pr.getRight(), yy);
+                }
+                gridCacheValid = true;
+            }
+
+            void ensureCurveCache (const juce::Rectangle<float>& pr, double toneHz, double sr, bool cmp, float s) const
+            {
+                if (curveCacheValid && cachedCurvePlot == pr && std::abs (cachedToneHz - toneHz) < 1.0e-3
+                    && std::abs (cachedSr - sr) < 0.5 && cachedCompare == cmp && std::abs (cachedScale - s) < 1.0e-3f)
+                    return;
+
+                cachedCurvePlot = pr;
+                cachedToneHz = toneHz;
+                cachedSr = sr;
+                cachedCompare = cmp;
+                cachedScale = s;
+
+                pass1Path.clear();
+                pass1FillPath.clear();
+                pass3DashPath.clear();
+                pass6DashPath.clear();
+
+                const double nyquistLimit = sr * 0.499;
+                constexpr int steps = 158;
+                auto buildPass = [&] (int passes, juce::Path& dst, juce::Path* fillOut)
+                {
+                    bool started = false;
+                    float lastX = pr.getX();
+                    for (int j = 0; j <= steps; ++j)
+                    {
+                        const double norm = static_cast<double> (j) / static_cast<double> (steps);
+                        const double hz = 20.0 * std::pow (10.0, 3.0 * norm);
+                        if (hz >= nyquistLimit)
+                            break;
+                        const auto pt = EffectEditor::computeDelayToneResponse (hz, toneHz, sr);
+                        const double dbVal = passes == 1 ? pt.singlePassDb : (passes == 3 ? pt.threePassDb : pt.sixPassDb);
+                        const float xx = pr.getX() + static_cast<float> (norm) * pr.getWidth();
+                        const float rawY = pr.getY() - static_cast<float> (dbVal) * (pr.getHeight() / 24.0f);
+                        const float yy = std::clamp (rawY, pr.getY(), pr.getBottom());
+                        if (! started)
+                        {
+                            dst.startNewSubPath (xx, yy);
+                            started = true;
+                        }
+                        else
+                        {
+                            dst.lineTo (xx, yy);
+                        }
+                        lastX = xx;
+                        if (rawY > pr.getBottom())
+                            break;
+                    }
+                    if (fillOut != nullptr && started)
+                    {
+                        *fillOut = dst;
+                        fillOut->lineTo (lastX, pr.getBottom());
+                        fillOut->lineTo (pr.getX(), pr.getBottom());
+                        fillOut->closeSubPath();
+                    }
+                };
+
+                buildPass (1, pass1Path, &pass1FillPath);
+                if (cmp)
+                {
+                    juce::Path p3, p6;
+                    buildPass (3, p3, nullptr);
+                    buildPass (6, p6, nullptr);
+                    const float d3[2] { std::max (3.5f, 6.0f * s), std::max (2.0f, 3.0f * s) };
+                    const float d6[2] { std::max (1.5f, 2.0f * s), std::max (2.5f, 4.0f * s) };
+                    juce::PathStrokeType (std::max (1.1f, 1.55f * s)).createDashedStroke (pass3DashPath, p3, d3, 2);
+                    juce::PathStrokeType (std::max (1.1f, 1.55f * s)).createDashedStroke (pass6DashPath, p6, d6, 2);
+                }
+
+                const auto atCut = EffectEditor::computeDelayToneResponse (std::min (toneHz, sr * 0.45), toneHz, sr);
+                cachedEffCutoff = atCut.effectiveCutoffHz;
+                cachedClamped = atCut.clampedToNyquistMargin;
+                cachedNodeNormX = static_cast<float> (EffectEditor::delayToneHzToNormX (cachedEffCutoff));
+                cachedNodeY = std::clamp (pr.getY() - static_cast<float> (atCut.singlePassDb) * (pr.getHeight() / 24.0f), pr.getY(), pr.getBottom());
+                curveCacheValid = true;
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto bounds = getLocalBounds().toFloat();
+                const float sx = bounds.getWidth() / 390.0f;
+                const float sy = bounds.getHeight() / 177.0f;
+                const float s = std::min (sx, sy);
+                const bool compact = (s < 0.70f);
+                const float rad = std::clamp (7.0f * s, 3.5f, 12.0f);
+
+                g.setColour (delayPlotSurface());
+                g.fillRoundedRectangle (bounds, rad);
+                const bool focused = hasKeyboardFocus (false);
+                g.setColour (focused ? colour::accent : delayHairline());
+                g.drawRoundedRectangle (bounds.reduced (0.5f), rad, focused ? 1.5f : 1.0f);
+
+                const bool isBypassed = presenter.bypassed;
+                const double toneHz = static_cast<double> (presenter.paramValue (kDelayToneIdx));
+                const double sr = presenter.effectiveSampleRate();
+                const bool cmp = presenter.toneCompare136;
+                const auto goldCol = delayGoldColour (isBypassed);
+                const auto cyanCol = delayCyanColour (isBypassed);
+                const auto accentCol = delayLeftColour (isBypassed);
+
+                const auto pr = plotRect();
+                ensureGridCache (pr);
+                ensureCurveCache (pr, toneHz, sr, cmp, s);
+
+                // Header row: Tone  6.00 kHz  [toggle sits at right]
+                g.setColour (colour::text);
+                g.setFont (font (std::clamp ((compact ? 16.0f : 14.0f) * s, 8.5f, 22.0f), Weight::semibold));
+                g.drawFittedText ("Tone",
+                                  juce::Rectangle<float> (15.0f * sx, 8.0f * sy, 48.0f * sx, 22.0f * sy).toNearestInt(),
+                                  juce::Justification::centredLeft, 1, 0.8f);
+
+                juce::String hdrReadout = EffectEditor::formatDelayToneHz (toneHz);
+                juce::Colour hdrCol = goldCol;
+                if (presenter.hoverToneHz.has_value())
+                {
+                    const double hz = *presenter.hoverToneHz;
+                    const auto resp = EffectEditor::computeDelayToneResponse (hz, toneHz, sr);
+                    const juce::String dbStr = resp.singlePassDb < -0.05
+                        ? (delayUtf8Minus() + juce::String (std::abs (resp.singlePassDb), 1) + " dB")
+                        : "0.0 dB";
+                    hdrReadout = EffectEditor::formatDelayToneHz (hz) + " " + delayUtf8Dot() + " " + dbStr;
+                    hdrCol = colour::text;
+                }
+                else if (cachedClamped)
+                {
+                    hdrReadout += " (eff " + EffectEditor::formatDelayToneHz (cachedEffCutoff) + ")";
+                }
+                g.setColour (hdrCol);
+                g.setFont (monoFont (std::clamp ((compact ? 14.0f : 13.0f) * s, 8.0f, 19.0f)));
+                g.drawFittedText (hdrReadout,
+                                  juce::Rectangle<float> (67.0f * sx, 8.0f * sy, 148.0f * sx, 22.0f * sy).toNearestInt(),
+                                  juce::Justification::centredLeft, 1, 0.72f);
+
+                // Grid lines
+                g.setColour (delayGridMinor());
+                g.strokePath (minorGridPath, juce::PathStrokeType (std::max (0.6f, 0.8f * s)));
+                g.setColour (delayHairline());
+                g.strokePath (majorGridPath, juce::PathStrokeType (std::max (0.7f, 0.9f * s)));
+
+                // Y axis dB labels (0 dB, -6, -12, -18, -24)
+                g.setColour (colour::textDim);
+                g.setFont (monoFont (std::clamp ((compact ? 12.0f : 11.4f) * s, 7.2f, 16.5f)));
+                for (int j = 0; j <= 4; ++j)
+                {
+                    const float yy = pr.getY() + pr.getHeight() * (static_cast<float> (j) / 4.0f);
+                    const juce::String lbl = j == 0 ? "0 dB" : ("-" + juce::String (j * 6));
+                    g.drawFittedText (lbl,
+                                      juce::Rectangle<float> (4.0f * sx, yy - 8.0f * sy, 40.0f * sx, 16.0f * sy).toNearestInt(),
+                                      juce::Justification::centredRight, 1, 0.78f);
+                }
+
+                // X axis Hz labels (20, 100, 500, 1k, 5k, 20k)
+                static constexpr std::pair<int, const char*> kAxisHz[] = {
+                    { 20, "20" }, { 100, "100" }, { 500, "500" }, { 1000, "1k" }, { 5000, "5k" }, { 20000, "20k" }
+                };
+                for (const auto& [hz, lbl] : kAxisHz)
+                {
+                    const float xx = pr.getX() + static_cast<float> (EffectEditor::delayToneHzToNormX (static_cast<double> (hz))) * pr.getWidth();
+                    const float boxW = 36.0f * sx;
+                    const auto just = hz == 20000 ? juce::Justification::centredRight : juce::Justification::centred;
+                    const float bx = hz == 20000 ? (xx - boxW) : (xx - boxW * 0.5f);
+                    g.drawFittedText (lbl, juce::Rectangle<float> (bx, 152.0f * sy, boxW, 18.0f * sy).toNearestInt(), just, 1, 0.8f);
+                }
+
+                // Curves clipped strictly inside plotRect
+                {
+                    juce::Graphics::ScopedSaveState clipState (g);
+                    g.reduceClipRegion (pr.expanded (1.0f).toNearestInt());
+
+                    if (! pass1FillPath.isEmpty())
+                    {
+                        juce::ColourGradient wash (goldCol.withAlpha (0.23f), pr.getX(), pr.getY(),
+                                                   goldCol.withAlpha (0.02f), pr.getX(), pr.getBottom(), false);
+                        wash.addColour (0.5, goldCol.withAlpha (0.10f));
+                        g.setGradientFill (wash);
+                        g.fillPath (pass1FillPath);
+                    }
+
+                    if (cmp)
+                    {
+                        if (! pass6DashPath.isEmpty())
+                        {
+                            g.setColour (accentCol);
+                            g.fillPath (pass6DashPath);
+                        }
+                        if (! pass3DashPath.isEmpty())
+                        {
+                            g.setColour (cyanCol);
+                            g.fillPath (pass3DashPath);
+                        }
+                    }
+
+                    if (! pass1Path.isEmpty())
+                    {
+                        g.setColour (goldCol.withAlpha (0.12f));
+                        g.strokePath (pass1Path, juce::PathStrokeType (std::max (4.0f, 7.0f * s), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                        g.setColour (goldCol);
+                        g.strokePath (pass1Path, juce::PathStrokeType (std::max (1.6f, 2.6f * s), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                    }
+                }
+
+                // Bottom-left 1x / 3x / 6x legend when compare mode is active
+                if (cmp)
+                {
+                    const float ly = 131.0f * sy; // global y = 218 -> local 131
+                    const std::array<std::tuple<float, juce::Colour, juce::String>, 3> keys { {
+                        { 57.0f,  goldCol,   "1" + delayUtf8Times() },
+                        { 100.0f, cyanCol,   "3" + delayUtf8Times() },
+                        { 143.0f, accentCol, "6" + delayUtf8Times() }
+                    } };
+                    g.setFont (font (std::clamp (12.2f * s, 7.5f, 17.0f), Weight::semibold));
+                    for (const auto& [lx, col, lbl] : keys)
+                    {
+                        g.setColour (col);
+                        g.drawLine (lx * sx, ly, (lx + 12.0f) * sx, ly, std::max (1.5f, 2.4f * s));
+                        g.setColour (colour::text);
+                        g.drawFittedText (lbl,
+                                          juce::Rectangle<float> ((lx + 16.0f) * sx, ly - 9.0f * sy, 26.0f * sx, 18.0f * sy).toNearestInt(),
+                                          juce::Justification::centredLeft, 1, 0.8f);
+                    }
+                }
+
+                // Gold draggable cutoff node
+                const float nx = pr.getX() + cachedNodeNormX * pr.getWidth();
+                const float ny = cachedNodeY;
+                const float outerR = std::max (5.5f, 10.0f * s);
+                const float innerR = std::max (2.5f, 4.5f * s);
+                g.setColour (delayPlotSurface());
+                g.fillEllipse (nx - outerR, ny - outerR, outerR * 2.0f, outerR * 2.0f);
+                g.setColour (goldCol);
+                g.drawEllipse (nx - outerR, ny - outerR, outerR * 2.0f, outerR * 2.0f,
+                               std::max (1.2f, (presenter.toneDragging ? 2.4f : 1.8f) * s));
+                g.fillEllipse (nx - innerR, ny - innerR, innerR * 2.0f, innerR * 2.0f);
+            }
+
+            void mouseMove (const juce::MouseEvent& ev) override
+            {
+                if (presenter.toneDragging)
+                    return;
+                const auto pr = plotRect();
+                if (pr.contains (ev.position))
+                {
+                    const double nx = std::clamp (static_cast<double> (ev.position.x - pr.getX()) / std::max (1.0, static_cast<double> (pr.getWidth())), 0.0, 1.0);
+                    const double hz = 20.0 * std::pow (10.0, 3.0 * nx);
+                    presenter.setHoverToneHz (hz);
+
+                    const float nodeX = pr.getX() + cachedNodeNormX * pr.getWidth();
+                    const bool nearNode = std::abs (ev.position.x - nodeX) <= std::max (14.0f, 18.0f * (getWidth() / 390.0f));
+                    setMouseCursor (nearNode ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::CrosshairCursor);
+                }
+                else
+                {
+                    presenter.setHoverToneHz (std::nullopt);
+                    setMouseCursor (juce::MouseCursor::NormalCursor);
+                }
+            }
+
+            void mouseExit (const juce::MouseEvent&) override
+            {
+                if (! presenter.toneDragging)
+                {
+                    presenter.setHoverToneHz (std::nullopt);
+                    setMouseCursor (juce::MouseCursor::NormalCursor);
+                }
+            }
+
+            void mouseDown (const juce::MouseEvent& ev) override
+            {
+                if (! ev.mods.isLeftButtonDown())
+                    return;
+                grabKeyboardFocus();
+                const auto pr = plotRect();
+                if (! pr.expanded (10.0f).contains (ev.position))
+                    return;
+                const float nx = std::clamp ((ev.position.x - pr.getX()) / std::max (1.0f, pr.getWidth()), 0.0f, 1.0f);
+                dragStartNormX = nx;
+                presenter.beginToneDrag (ev.mods.isShiftDown());
+                presenter.updateToneDragNormX (nx, ev.mods.isShiftDown());
+            }
+
+            void mouseDrag (const juce::MouseEvent& ev) override
+            {
+                if (! presenter.toneDragging)
+                    return;
+                const auto pr = plotRect();
+                const float nx = (ev.position.x - pr.getX()) / std::max (1.0f, pr.getWidth());
+                if (ev.mods.isShiftDown())
+                {
+                    const float fineNx = dragStartNormX + (nx - dragStartNormX) * 0.125f;
+                    presenter.updateToneDragNormX (fineNx, true);
+                }
+                else
+                {
+                    presenter.updateToneDragNormX (nx, false);
+                }
+            }
+
+            void mouseUp (const juce::MouseEvent&) override
+            {
+                if (presenter.toneDragging)
+                    presenter.endToneDrag (false);
+            }
+
+            void mouseDoubleClick (const juce::MouseEvent&) override
+            {
+                if (presenter.toneDragging)
+                    presenter.endToneDrag (true);
+                presenter.resetParamToDefault (kDelayToneIdx);
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::escapeKey && presenter.toneDragging)
+                {
+                    presenter.endToneDrag (true);
+                    return true;
+                }
+                const bool fine = k.getModifiers().isShiftDown();
+                if (k == juce::KeyPress::leftKey || k == juce::KeyPress::downKey)  { presenter.stepParamByKey (kDelayToneIdx, -1, fine); return true; }
+                if (k == juce::KeyPress::rightKey || k == juce::KeyPress::upKey)   { presenter.stepParamByKey (kDelayToneIdx, +1, fine); return true; }
+                if (k == juce::KeyPress::pageDownKey)                              { presenter.stepParamByKey (kDelayToneIdx, -10, fine); return true; }
+                if (k == juce::KeyPress::pageUpKey)                                { presenter.stepParamByKey (kDelayToneIdx, +10, fine); return true; }
+                if (k == juce::KeyPress::homeKey)                                  { presenter.setParamBoundary (kDelayToneIdx, false); return true; }
+                if (k == juce::KeyPress::endKey)                                   { presenter.setParamBoundary (kDelayToneIdx, true); return true; }
+                if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) { presenter.resetParamToDefault (kDelayToneIdx); return true; }
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    presenter.openInlineEditorForSlot (2);
+                    return true;
+                }
+                return false;
+            }
+
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost (FocusChangeType) override { repaint(); }
+
+            DelayPresenter& presenter;
+            float dragStartNormX = 0.5f;
+
+            mutable bool gridCacheValid = false;
+            mutable juce::Rectangle<float> cachedGridPlot {};
+            mutable juce::Path majorGridPath, minorGridPath;
+
+            mutable bool curveCacheValid = false;
+            mutable juce::Rectangle<float> cachedCurvePlot {};
+            mutable double cachedToneHz = -1.0, cachedSr = -1.0, cachedEffCutoff = 6000.0;
+            mutable bool cachedCompare = true, cachedClamped = false;
+            mutable float cachedScale = -1.0f, cachedNodeNormX = 0.5f, cachedNodeY = 57.5f;
+            mutable juce::Path pass1Path, pass1FillPath, pass3DashPath, pass6DashPath;
+        };
+
+        struct DelayDial final : public juce::Component, public juce::SettableTooltipClient
+        {
+            DelayDial (DelayPresenter& p, int slotIdx, bool dominantDial)
+                : presenter (p), slot (slotIdx), isDominant (dominantDial)
+            {
+                setWantsKeyboardFocus (true);
+                setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+                updateAccessibility();
+            }
+
+            [[nodiscard]] int boundParamIndex() const noexcept
+            {
+                if (slot == 0) return kDelayFeedbackIdx;
+                if (slot == 1) return presenter.activeTimeParamIndex();
+                if (slot == 2) return kDelayToneIdx;
+                return kDelayMixIdx;
+            }
+
+            void updateAccessibility()
+            {
+                const int pIdx = boundParamIndex();
+                const auto& sp = dsp::paramSpecs (dsp::EffectType::delay)[static_cast<size_t> (pIdx)];
+                const double v = static_cast<double> (presenter.paramValue (pIdx));
+                setTitle (juce::String (sp.name) + " (" + EffectEditor::formatDelayParamValue (pIdx, v) + ")");
+                setTooltip (juce::String (sp.name) + " - " + EffectEditor::formatDelayParamValue (pIdx, v)
+                            + " (drag vertically, Shift fine, Escape cancel, double-click reset, Enter type"
+                            + (pIdx == kDelayTimeIdx ? ", right-click divisions)" : ")"));
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto bounds = getLocalBounds().toFloat();
+                const float side = std::min (bounds.getWidth(), bounds.getHeight());
+                const float refR = isDominant ? 61.0f : 45.0f;
+                const float refSide = isDominant ? 148.0f : 114.0f;
+                const float s = side / refSide;
+                const float arcR = refR * s;
+                const auto centre = bounds.getCentre();
+                const bool compact = (s < 0.70f);
+
+                const int pIdx = boundParamIndex();
+                const double val = static_cast<double> (presenter.paramValue (pIdx));
+                const float pos = static_cast<float> (delayParamToNorm (pIdx, val));
+
+                const float startAngle = juce::degreesToRadians (221.0f); // -139 deg from 12 o'clock
+                const float endAngle   = juce::degreesToRadians (499.0f); // +139 deg from 12 o'clock
+                const float angle      = startAngle + pos * (endAngle - startAngle);
+
+                const bool isBypassed = presenter.bypassed;
+                const auto activeCol = slot == 0 ? delayCyanColour (isBypassed)
+                                     : slot == 1 ? delayLeftColour (isBypassed)
+                                     : slot == 2 ? delayGoldColour (isBypassed)
+                                                 : delayMixColour (isBypassed);
+                const auto& lk = currentLook();
+                const auto plotCol = delayPlotSurface();
+                const auto dialBase = colour::control.interpolatedWith (colour::text, lk.dark ? 0.04f : -0.02f);
+                const auto shadeCol = colour::canvas.darker (lk.dark ? 0.50f : 0.16f);
+                const auto strokeCol = delayStrokeLine();
+
+                // 1. Cast shadow + dark outer recess
+                {
+                    const float shR = arcR + 12.0f * s;
+                    const auto shC = centre.translated (0.0f, 5.5f * s);
+                    juce::ColourGradient shGrad (shadeCol.withAlpha (lk.dark ? 0.85f : 0.25f), shC.x, shC.y,
+                                                 shadeCol.withAlpha (0.0f), shC.x + shR, shC.y, true);
+                    g.setGradientFill (shGrad);
+                    g.fillEllipse (juce::Rectangle<float> (shR * 2.0f, shR * 2.0f).withCentre (shC));
+
+                    const float recR = arcR + 2.0f * s;
+                    g.setColour (plotCol);
+                    g.fillEllipse (juce::Rectangle<float> (recR * 2.0f, recR * 2.0f).withCentre (centre));
+                    g.setColour (shadeCol);
+                    g.drawEllipse (juce::Rectangle<float> (recR * 2.0f, recR * 2.0f).withCentre (centre), std::max (0.8f, 1.3f * s));
+                }
+
+                // 2. Perimeter radial ticks (60 for Time, 30 for others; major every 5)
+                {
+                    const int ticks = isDominant ? 60 : 30;
+                    for (int k = 0; k <= ticks; ++k)
+                    {
+                        const bool major = (k % 5 == 0);
+                        if (! major && compact && (k % 2 != 0))
+                            continue;
+                        const float frac = static_cast<float> (k) / static_cast<float> (ticks);
+                        const float ta = startAngle + frac * (endAngle - startAngle);
+                        const float rIn = arcR + 5.0f * s;
+                        const float rOut = arcR + (major ? 10.0f : 6.5f) * s;
+                        g.setColour (major ? colour::textDim : strokeCol);
+                        g.drawLine ({ centre.getPointOnCircumference (rIn, ta),
+                                      centre.getPointOnCircumference (rOut, ta) },
+                                    std::max (0.7f, (major ? 1.65f : 1.1f) * s));
+                    }
+                }
+
+                // 3. 278-degree track arc + soft layered glow + crisp active arc
+                {
+                    juce::Path track;
+                    track.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f, startAngle, endAngle, true);
+                    g.setColour (strokeCol);
+                    g.strokePath (track, juce::PathStrokeType (std::max (1.8f, (isDominant ? 4.6f : 3.3f) * s),
+                                                               juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                }
+                if (std::abs (angle - startAngle) > 0.008f)
+                {
+                    juce::Path valArc;
+                    valArc.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f, startAngle, angle, true);
+                    if (! isBypassed)
+                    {
+                        g.setColour (activeCol.withAlpha (0.05f));
+                        g.strokePath (valArc, juce::PathStrokeType (std::max (5.0f, 13.0f * s), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                        g.setColour (activeCol.withAlpha (0.10f));
+                        g.strokePath (valArc, juce::PathStrokeType (std::max (3.5f, 8.5f * s), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                    }
+                    g.setColour (activeCol);
+                    g.strokePath (valArc, juce::PathStrokeType (std::max (2.0f, (isDominant ? 4.9f : 3.7f) * s),
+                                                                juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                }
+
+                // 4. Machined metallic outer ring + brushed dome + subtle concentric grooves + inner readout cap
+                {
+                    const float outerR = arcR * 0.939f;
+                    juce::ColourGradient outerGrad (dialBase.interpolatedWith (colour::text, 0.45f), centre.x, centre.y - outerR,
+                                                    dialBase.interpolatedWith (colour::text, 0.28f), centre.x, centre.y + outerR, false);
+                    outerGrad.addColour (0.35, dialBase);
+                    outerGrad.addColour (0.70, shadeCol);
+                    g.setGradientFill (outerGrad);
+                    g.fillEllipse (juce::Rectangle<float> (outerR * 2.0f, outerR * 2.0f).withCentre (centre));
+
+                    const float bodyR = arcR * 0.894f;
+                    juce::ColourGradient bodyGrad (dialBase.interpolatedWith (colour::text, lk.dark ? 0.14f : 0.25f),
+                                                   centre.x - bodyR * 0.1f, centre.y - bodyR * 0.35f,
+                                                   plotCol, centre.x + bodyR * 0.6f, centre.y + bodyR * 0.7f, true);
+                    bodyGrad.addColour (0.55, dialBase.interpolatedWith (plotCol, 0.42f));
+                    g.setGradientFill (bodyGrad);
+                    g.fillEllipse (juce::Rectangle<float> (bodyR * 2.0f, bodyR * 2.0f).withCentre (centre));
+                    g.setColour (shadeCol);
+                    g.drawEllipse (juce::Rectangle<float> (bodyR * 2.0f, bodyR * 2.0f).withCentre (centre), std::max (0.7f, 1.25f * s));
+
+                    if (side >= 66.0f)
+                    {
+                        g.setColour (plotCol.interpolatedWith (colour::text, 0.17f).withAlpha (0.45f));
+                        for (int k = 0; k < 6; ++k)
+                        {
+                            const float gr = arcR * (0.70f + 0.03f * static_cast<float> (k));
+                            g.drawEllipse (juce::Rectangle<float> (gr * 2.0f, gr * 2.0f).withCentre (centre), std::max (0.3f, 0.35f * s));
+                        }
+                    }
+
+                    const float capR = arcR * 0.68f;
+                    g.setColour (plotCol.interpolatedWith (colour::panel, 0.42f));
+                    g.fillEllipse (juce::Rectangle<float> (capR * 2.0f, capR * 2.0f).withCentre (centre));
+                    g.setColour (plotCol.interpolatedWith (activeCol, 0.25f));
+                    g.drawEllipse (juce::Rectangle<float> (capR * 2.0f, capR * 2.0f).withCentre (centre), std::max (0.7f, 1.0f * s));
+                }
+
+                // 5. Pointer tick + arc endpoint dot
+                {
+                    const auto p0 = centre.getPointOnCircumference (arcR * 0.72f, angle);
+                    const auto p1 = centre.getPointOnCircumference (arcR * 0.90f, angle);
+                    g.setColour (colour::text);
+                    g.drawLine ({ p0, p1 }, std::max (1.5f, (isDominant ? 3.8f : 2.7f) * s));
+
+                    const auto dotPt = centre.getPointOnCircumference (arcR, angle);
+                    const float dotR = std::max (1.8f, (isDominant ? 4.0f : 3.0f) * s);
+                    g.setColour (activeCol);
+                    g.fillEllipse (juce::Rectangle<float> (dotR * 2.0f, dotR * 2.0f).withCentre (dotPt));
+                    g.setColour (plotCol);
+                    g.drawEllipse (juce::Rectangle<float> (dotR * 2.0f, dotR * 2.0f).withCentre (dotPt), std::max (0.7f, 1.2f * s));
+                }
+
+                // 6. Tabular value readout inside center cap
+                const float capDiam = arcR * 1.28f;
+                const auto capBox = juce::Rectangle<float> (capDiam, capDiam).withCentre (centre);
+                if (isDominant)
+                {
+                    const bool syncOn = presenter.isSyncMode();
+                    const juce::String primary = syncOn
+                        ? EffectEditor::formatDelayBeatDivision (val).replace (" bt", "")
+                        : formatCleanDecimal (val, val < 10.0 ? 2 : 1);
+                    const juce::String secondary = syncOn
+                        ? (presenter.hasKnownBpm() ? EffectEditor::formatDelayMs (presenter.currentIntervalMs()) : "beats")
+                        : "ms";
+                    const float pFontSz = std::clamp (std::min (24.0f, 120.0f / static_cast<float> (std::max (4, primary.length()))) * s, 9.5f, 36.0f);
+                    g.setColour (activeCol);
+                    g.setFont (monoFont (pFontSz).boldened());
+                    g.drawFittedText (primary,
+                                      juce::Rectangle<float> (capBox.getX(), centre.y - 20.0f * s, capBox.getWidth(), 26.0f * s).toNearestInt(),
+                                      juce::Justification::centred, 1, 0.70f);
+                    g.setColour (colour::text);
+                    g.setFont (font (std::clamp ((compact ? 14.0f : 12.6f) * s, 7.5f, 20.0f), Weight::medium));
+                    g.drawFittedText (secondary,
+                                      juce::Rectangle<float> (capBox.getX(), centre.y + 8.0f * s, capBox.getWidth(), 18.0f * s).toNearestInt(),
+                                      juce::Justification::centred, 1, 0.78f);
+                }
+                else if (slot == 2) // Tone: "6.00" / "kHz" or "850" / "Hz"
+                {
+                    const juce::String full = EffectEditor::formatDelayToneHz (val);
+                    const int spIdx = full.indexOfChar (' ');
+                    const juce::String numPart = spIdx > 0 ? full.substring (0, spIdx) : full;
+                    const juce::String unitPart = spIdx > 0 ? full.substring (spIdx + 1) : "Hz";
+                    g.setColour (activeCol);
+                    g.setFont (monoFont (std::clamp (17.5f * s, 8.5f, 26.0f)).boldened());
+                    g.drawFittedText (numPart,
+                                      juce::Rectangle<float> (capBox.getX(), centre.y - 14.0f * s, capBox.getWidth(), 20.0f * s).toNearestInt(),
+                                      juce::Justification::centred, 1, 0.72f);
+                    g.setColour (colour::textDim);
+                    g.setFont (font (std::clamp (12.0f * s, 7.2f, 18.0f), Weight::medium));
+                    g.drawFittedText (unitPart,
+                                      juce::Rectangle<float> (capBox.getX(), centre.y + 6.0f * s, capBox.getWidth(), 15.0f * s).toNearestInt(),
+                                      juce::Justification::centred, 1, 0.80f);
+                }
+                else // Feedback or Mix: single centered "%"
+                {
+                    const juce::String str = EffectEditor::formatDelayParamValue (pIdx, val);
+                    const float pFontSz = std::clamp (std::min (19.5f, 88.0f / static_cast<float> (std::max (3, str.length()))) * s, 9.0f, 28.0f);
+                    g.setColour (activeCol);
+                    g.setFont (monoFont (pFontSz).boldened());
+                    g.drawFittedText (str, capBox.toNearestInt(), juce::Justification::centred, 1, 0.75f);
+                }
+
+                // 7. Keyboard focus ring
+                if (hasKeyboardFocus (false))
+                {
+                    const float focusR = arcR + 11.5f * s;
+                    g.setColour (colour::accent);
+                    g.drawEllipse (juce::Rectangle<float> (focusR * 2.0f, focusR * 2.0f).withCentre (centre), std::max (1.4f, 1.8f * s));
+                }
+            }
+
+            void mouseDown (const juce::MouseEvent& ev) override
+            {
+                grabKeyboardFocus();
+                if (ev.mods.isPopupMenu() && boundParamIndex() == kDelayTimeIdx)
+                {
+                    showDivisionMenu();
+                    return;
+                }
+                if (! ev.mods.isLeftButtonDown())
+                    return;
+                dragParamIdx = boundParamIndex();
+                dragStartY = ev.position.y;
+                dragOrigVal = static_cast<double> (presenter.paramValue (dragParamIdx));
+                dragOrigNorm = delayParamToNorm (dragParamIdx, dragOrigVal);
+                dragActive = true;
+                dragCommitted = false;
+            }
+
+            void mouseDrag (const juce::MouseEvent& ev) override
+            {
+                if (! dragActive)
+                    return;
+                const float dy = dragStartY - ev.position.y;
+                if (! dragCommitted && std::abs (dy) < 2.0f)
+                    return;
+                if (! dragCommitted)
+                {
+                    presenter.beginParamGesture (dragParamIdx);
+                    dragCommitted = true;
+                }
+                const float scale = std::max (0.5f, presenter.owner.currentScale());
+                const double sens = (ev.mods.isShiftDown() ? 8.0 : 1.0) * 162.0 * static_cast<double> (scale);
+                const double nextNorm = std::clamp (dragOrigNorm + static_cast<double> (dy) / sens, 0.0, 1.0);
+                double nextVal = delayNormToParam (dragParamIdx, nextNorm);
+                if (dragParamIdx == kDelayTimeIdx && ! ev.mods.isShiftDown())
+                    nextVal = snapDelayBeatDivision (nextVal);
+                presenter.writeParamDuringGesture (dragParamIdx, static_cast<float> (nextVal));
+            }
+
+            void mouseUp (const juce::MouseEvent&) override
+            {
+                finishDrag (false);
+            }
+
+            void finishDrag (bool cancel)
+            {
+                if (! dragActive)
+                    return;
+                const bool wasCommitted = dragCommitted;
+                const int pIdx = dragParamIdx;
+                const double orig = dragOrigVal;
+                dragActive = false;
+                dragCommitted = false;
+                if (wasCommitted)
+                {
+                    if (cancel)
+                        presenter.writeParamDuringGesture (pIdx, static_cast<float> (orig));
+                    presenter.endParamGesture (pIdx);
+                }
+            }
+
+            void mouseDoubleClick (const juce::MouseEvent&) override
+            {
+                finishDrag (true);
+                presenter.resetParamToDefault (boundParamIndex());
+            }
+
+            void mouseWheelMove (const juce::MouseEvent& ev, const juce::MouseWheelDetails& wheel) override
+            {
+                if (! hasKeyboardFocus (false) || std::abs (wheel.deltaY) < 1.0e-4f)
+                    return;
+                const int dir = wheel.deltaY > 0.0f ? 1 : -1;
+                presenter.stepParamByKey (boundParamIndex(), dir, ev.mods.isShiftDown());
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::escapeKey && dragActive)
+                {
+                    finishDrag (true);
+                    return true;
+                }
+                const int pIdx = boundParamIndex();
+                const bool fine = k.getModifiers().isShiftDown();
+                if (k == juce::KeyPress::upKey || k == juce::KeyPress::rightKey)   { presenter.stepParamByKey (pIdx, +1, fine); return true; }
+                if (k == juce::KeyPress::downKey || k == juce::KeyPress::leftKey)  { presenter.stepParamByKey (pIdx, -1, fine); return true; }
+                if (k == juce::KeyPress::pageUpKey)                                { presenter.stepParamByKey (pIdx, +10, fine); return true; }
+                if (k == juce::KeyPress::pageDownKey)                              { presenter.stepParamByKey (pIdx, -10, fine); return true; }
+                if (k == juce::KeyPress::homeKey)                                  { presenter.setParamBoundary (pIdx, false); return true; }
+                if (k == juce::KeyPress::endKey)                                   { presenter.setParamBoundary (pIdx, true); return true; }
+                if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey) { presenter.resetParamToDefault (pIdx); return true; }
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    presenter.openInlineEditorForSlot (slot);
+                    return true;
+                }
+                return false;
+            }
+
+            void showDivisionMenu()
+            {
+                juce::PopupMenu menu;
+                const double cur = static_cast<double> (presenter.paramValue (kDelayTimeIdx));
+                for (int i = 0; i < static_cast<int> (kDelayDivisions.size()); ++i)
+                {
+                    const auto& d = kDelayDivisions[static_cast<size_t> (i)];
+                    const bool ticked = std::abs (cur - d.beats) < 1.5e-5;
+                    menu.addItem (i + 1, juce::String (d.label) + " (" + formatCleanDecimal (d.beats, 4) + " bt)", true, ticked);
+                }
+                juce::Component::SafePointer<DelayDial> safe (this);
+                menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this),
+                                    [safe] (int chosen)
+                                    {
+                                        if (safe == nullptr || chosen <= 0 || chosen > static_cast<int> (kDelayDivisions.size()))
+                                            return;
+                                        const double beats = kDelayDivisions[static_cast<size_t> (chosen - 1)].beats;
+                                        safe->presenter.setParamSingleStep (kDelayTimeIdx, static_cast<float> (beats));
+                                    });
+            }
+
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost (FocusChangeType) override { repaint(); }
+
+            DelayPresenter& presenter;
+            int slot = 0;
+            bool isDominant = false;
+            bool dragActive = false;
+            bool dragCommitted = false;
+            int dragParamIdx = 0;
+            float dragStartY = 0.0f;
+            double dragOrigVal = 0.0;
+            double dragOrigNorm = 0.0;
+        };
+
+        struct DialLabelButton final : public juce::Component, public juce::SettableTooltipClient
+        {
+            DialLabelButton (DelayPresenter& p, int slotIdx, bool dominantLbl)
+                : presenter (p), slot (slotIdx), isDominant (dominantLbl)
+            {
+                setWantsKeyboardFocus (true);
+                setMouseCursor (juce::MouseCursor::IBeamCursor);
+                updateLabel();
+            }
+
+            [[nodiscard]] int boundParamIndex() const noexcept
+            {
+                if (slot == 0) return kDelayFeedbackIdx;
+                if (slot == 1) return presenter.activeTimeParamIndex();
+                if (slot == 2) return kDelayToneIdx;
+                return kDelayMixIdx;
+            }
+
+            void updateLabel()
+            {
+                const int pIdx = boundParamIndex();
+                const auto& sp = dsp::paramSpecs (dsp::EffectType::delay)[static_cast<size_t> (pIdx)];
+                labelText = (pIdx == kDelayTimeIdx) ? "Time" : juce::String (sp.name);
+                setTitle ("Edit " + labelText);
+                setTooltip ("Click or press Enter to enter an exact " + labelText + " value"
+                            + (pIdx == kDelayTimeIdx ? " or beat division (e.g. 1/8 dot, 1/4 T, 0.75)" : ""));
+                repaint();
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                if (inlineEditor != nullptr && inlineEditor->isVisible())
+                    return;
+                const auto r = getLocalBounds().toFloat();
+                const float s = std::min (r.getHeight() / 24.0f, r.getWidth() / 116.0f);
+                if (hovered || hasKeyboardFocus (false))
+                {
+                    g.setColour (hovered ? colour::controlHover : colour::control);
+                    g.fillRoundedRectangle (r.reduced (1.0f), std::clamp (5.0f * s, 2.5f, 8.0f));
+                    if (hasKeyboardFocus (false))
+                    {
+                        g.setColour (colour::accent);
+                        g.drawRoundedRectangle (r.reduced (1.0f), std::clamp (5.0f * s, 2.5f, 8.0f), 1.4f);
+                    }
+                }
+                g.setColour (colour::text);
+                g.setFont (font (std::clamp ((isDominant ? 16.5f : 14.8f) * s, 9.0f, 24.0f), Weight::semibold));
+                g.drawFittedText (labelText, getLocalBounds(), juce::Justification::centred, 1, 0.78f);
+            }
+
+            void activateEditor()
+            {
+                if (inlineEditor == nullptr)
+                {
+                    inlineEditor = std::make_unique<juce::TextEditor>();
+                    inlineEditor->setJustification (juce::Justification::centred);
+                    inlineEditor->setSelectAllWhenFocused (true);
+                    inlineEditor->onReturnKey = [this] { commitAndClose (true); };
+                    inlineEditor->onEscapeKey = [this] { commitAndClose (false); };
+                    inlineEditor->onFocusLost = [this] { commitAndClose (true); };
+                    addAndMakeVisible (*inlineEditor);
+                }
+                const int pIdx = boundParamIndex();
+                const double v = static_cast<double> (presenter.paramValue (pIdx));
+                inlineEditor->setColour (juce::TextEditor::backgroundColourId, delayPlotSurface());
+                inlineEditor->setColour (juce::TextEditor::textColourId, colour::text);
+                inlineEditor->setColour (juce::TextEditor::outlineColourId, colour::accent);
+                inlineEditor->setColour (juce::TextEditor::focusedOutlineColourId, colour::accent);
+                inlineEditor->setFont (monoFont (std::clamp (static_cast<float> (getHeight()) * 0.56f, 9.0f, 16.0f)));
+                inlineEditor->setBounds (getLocalBounds());
+                inlineEditor->setText (EffectEditor::formatDelayParamValue (pIdx, v), false);
+                inlineEditor->setVisible (true);
+                inlineEditor->grabKeyboardFocus();
+                inlineEditor->selectAll();
+                repaint();
+            }
+
+            void commitAndClose (bool apply)
+            {
+                if (inlineEditor == nullptr || ! inlineEditor->isVisible())
+                    return;
+                const auto text = inlineEditor->getText();
+                inlineEditor->setVisible (false);
+                if (apply)
+                    presenter.commitValueText (boundParamIndex(), text);
+                repaint();
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
+            void mouseDown  (const juce::MouseEvent& ev) override
+            {
+                if (! ev.mods.isLeftButtonDown())
+                    return;
+                grabKeyboardFocus();
+                activateEditor();
+            }
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    activateEditor();
+                    return true;
+                }
+                return false;
+            }
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost   (FocusChangeType) override { repaint(); }
+
+            DelayPresenter& presenter;
+            int slot = 0;
+            bool isDominant = false;
+            bool hovered = false;
+            juce::String labelText;
+            std::unique_ptr<juce::TextEditor> inlineEditor;
+        };
+
+        struct HelpButton final : public juce::Button
+        {
+            explicit HelpButton (DelayPresenter& p) : juce::Button ("Help"), presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+                setTitle ("Mr Delay Help");
+                setTooltip ("Open the Mr Delay control guide (Sync/Free memories, L/R repeats, 1/3/6-pass Tone)");
+                onClick = [this] { presenter.showHelp(); };
+            }
+
+            void paintButton (juce::Graphics& g, bool highlighted, bool down) override
+            {
+                const auto r = getLocalBounds().toFloat().reduced (0.5f);
+                const float s = std::min (r.getHeight() / 28.0f, r.getWidth() / 70.0f);
+                const float rad = std::clamp (6.0f * s, 3.0f, 9.0f);
+                g.setColour (down ? colour::controlDown : highlighted ? colour::controlHover : colour::control);
+                g.fillRoundedRectangle (r, rad);
+                g.setColour (hasKeyboardFocus (false) ? colour::accent : colour::line);
+                g.drawRoundedRectangle (r, rad, hasKeyboardFocus (false) ? 1.6f : 1.0f);
+
+                const bool compact = r.getWidth() < 46.0f;
+                const float iconSz = std::clamp (r.getHeight() * 0.52f, 10.0f, 17.0f);
+                const auto iconBox = compact
+                    ? r.withSizeKeepingCentre (iconSz, iconSz)
+                    : juce::Rectangle<float> (r.getX() + 8.0f * s, r.getCentreY() - iconSz * 0.5f, iconSz, iconSz);
+
+                // Clean info-circle vector glyph
+                g.setColour (colour::textDim);
+                g.drawEllipse (iconBox.reduced (1.0f), std::max (1.2f, 1.55f * s));
+                const float cx = iconBox.getCentreX();
+                g.fillEllipse (cx - 0.9f * s, iconBox.getY() + iconBox.getHeight() * 0.25f, 1.8f * s, 1.8f * s);
+                g.drawLine (cx, iconBox.getY() + iconBox.getHeight() * 0.45f,
+                            cx, iconBox.getY() + iconBox.getHeight() * 0.74f, std::max (1.2f, 1.55f * s));
+
+                if (! compact)
+                {
+                    g.setColour (colour::text);
+                    g.setFont (font (std::clamp (12.6f * s, 8.5f, 16.0f), Weight::semibold));
+                    g.drawFittedText ("Help",
+                                      juce::Rectangle<float> (iconBox.getRight() + 4.0f * s, r.getY(),
+                                                              r.getRight() - iconBox.getRight() - 8.0f * s, r.getHeight()).toNearestInt(),
+                                      juce::Justification::centredLeft, 1, 0.8f);
+                }
+            }
+
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost   (FocusChangeType) override { repaint(); }
+
+            DelayPresenter& presenter;
+        };
+
+        explicit DelayPresenter (EffectEditor& o) : owner (o)
+        {
+            repeatsGraph = std::make_unique<RepeatsGraph> (*this);
+            toneGraph = std::make_unique<ToneGraph> (*this);
+            toneCompare = std::make_unique<ToneCompareSegment> (*this);
+            syncToggle = std::make_unique<ModeSegment> (*this, kDelaySyncIdx, "Free", "Sync",
+                "Switch between Free milliseconds and tempo-synced musical beats (preserves both stored times)");
+            pingPongToggle = std::make_unique<ModeSegment> (*this, kDelayPingPongIdx, "Stereo",
+                "L " + delayUtf8LeftRight() + " R",
+                "Switch between independent Stereo repeats and alternating Left-then-Right Ping-pong routing");
+
+            dials[0] = std::make_unique<DelayDial> (*this, 0, false); // Feedback
+            dials[1] = std::make_unique<DelayDial> (*this, 1, true);  // Time / Free time (dominant)
+            dials[2] = std::make_unique<DelayDial> (*this, 2, false); // Tone
+            dials[3] = std::make_unique<DelayDial> (*this, 3, false); // Mix
+
+            labels[0] = std::make_unique<DialLabelButton> (*this, 0, false);
+            labels[1] = std::make_unique<DialLabelButton> (*this, 1, true);
+            labels[2] = std::make_unique<DialLabelButton> (*this, 2, false);
+            labels[3] = std::make_unique<DialLabelButton> (*this, 3, false);
+
+            helpBtn = std::make_unique<HelpButton> (*this);
+
+            // Add all children at z-index 0 so PluginChrome's ControlsDrawer stays cleanly on top.
+            // Add toneCompare BEFORE toneGraph at index 0? Remember index 0 puts each new child at the very back,
+            // so add toneCompare LAST among overlapping peers or put toneGraph first then toneCompare above it (index 1).
+            owner.addAndMakeVisible (*repeatsGraph, 0);
+            owner.addAndMakeVisible (*toneGraph, 0);
+            owner.addAndMakeVisible (*toneCompare, 1); // Strictly above toneGraph, still well behind ControlsDrawer!
+            owner.addAndMakeVisible (*syncToggle, 0);
+            owner.addAndMakeVisible (*pingPongToggle, 0);
+            for (int i = 0; i < 4; ++i)
+            {
+                owner.addAndMakeVisible (*dials[static_cast<size_t> (i)], 0);
+                owner.addAndMakeVisible (*labels[static_cast<size_t> (i)], 0);
+            }
+            owner.addAndMakeVisible (*helpBtn, 0);
+
+            // Predictable visual keyboard tab order:
+            // Repeats graph -> Tone compare -> Tone graph -> Sync -> Ping-pong -> Feedback -> Time -> Tone -> Mix -> Help
+            repeatsGraph->setExplicitFocusOrder (10);
+            toneCompare->setExplicitFocusOrder (11);
+            toneGraph->setExplicitFocusOrder (12);
+            syncToggle->setExplicitFocusOrder (13);
+            pingPongToggle->setExplicitFocusOrder (14);
+            dials[0]->setExplicitFocusOrder (15);
+            labels[0]->setExplicitFocusOrder (16);
+            dials[1]->setExplicitFocusOrder (17);
+            labels[1]->setExplicitFocusOrder (18);
+            dials[2]->setExplicitFocusOrder (19);
+            labels[2]->setExplicitFocusOrder (20);
+            dials[3]->setExplicitFocusOrder (21);
+            labels[3]->setExplicitFocusOrder (22);
+            helpBtn->setExplicitFocusOrder (23);
+
+            refreshFromModel();
+        }
+
+        ~DelayPresenter()
+        {
+            closeActiveGestures();
+        }
+
+        void closeActiveGestures()
+        {
+            if (repeatDragging)
+                endRepeatDrag (false);
+            if (toneDragging)
+                endToneDrag (false);
+            for (auto& d : dials)
+                if (d != nullptr)
+                    d->finishDrag (false);
+        }
+
+        [[nodiscard]] bool isSyncMode() const noexcept     { return cachedParams[kDelaySyncIdx] >= 0.5f; }
+        [[nodiscard]] bool isPingPongMode() const noexcept { return cachedParams[kDelayPingPongIdx] >= 0.5f; }
+        [[nodiscard]] int activeTimeParamIndex() const noexcept { return isSyncMode() ? kDelayTimeIdx : kDelayFreeTimeIdx; }
+
+        [[nodiscard]] float paramValue (int idx) const noexcept
+        {
+            if (idx >= 0 && idx < 7)
+                return cachedParams[static_cast<size_t> (idx)];
+            return 0.0f;
+        }
+
+        [[nodiscard]] double effectiveSampleRate() const noexcept
+        {
+            if (previewSampleRate.has_value() && std::isfinite (*previewSampleRate) && *previewSampleRate > 100.0)
+                return *previewSampleRate;
+            const double sr = owner.studio.player().sampleRateInUse();
+            return (std::isfinite (sr) && sr > 100.0) ? sr : 48000.0;
+        }
+
+        [[nodiscard]] bool hasKnownBpm() const noexcept
+        {
+            if (previewBpm.has_value())
+                return std::isfinite (*previewBpm) && *previewBpm > 0.0;
+            const double raw = owner.studio.project().tempoAt (owner.studio.player().playheadBeat());
+            return std::isfinite (raw) && raw > 0.0;
+        }
+
+        [[nodiscard]] double effectiveBpm() const noexcept
+        {
+            if (previewBpm.has_value() && std::isfinite (*previewBpm) && *previewBpm > 0.0)
+                return std::clamp (*previewBpm, 20.0, 999.0);
+            const double raw = owner.studio.project().tempoAt (owner.studio.player().playheadBeat());
+            return (std::isfinite (raw) && raw > 0.0) ? std::clamp (raw, 20.0, 999.0) : 120.0;
+        }
+
+        [[nodiscard]] double currentIntervalMs() const noexcept
+        {
+            return EffectEditor::computeDelayIntervalMs (static_cast<double> (cachedParams[kDelayTimeIdx]),
+                                                         static_cast<double> (cachedParams[kDelayFreeTimeIdx]),
+                                                         isSyncMode(),
+                                                         effectiveBpm());
+        }
+
+        [[nodiscard]] double currentRulerSpanMs() const noexcept
+        {
+            return EffectEditor::computeDelayRulerSpanMs (currentIntervalMs(), repeatDragging ? lockedRulerSpanMs : 0.0);
+        }
+
+        void openInlineEditorForSlot (int slot)
+        {
+            if (slot >= 0 && slot < 4 && labels[static_cast<size_t> (slot)] != nullptr)
+                labels[static_cast<size_t> (slot)]->activateEditor();
+        }
+
+        void setToneCompareMode (bool show136)
+        {
+            if (toneCompare136 == show136)
+                return;
+            toneCompare136 = show136;
+            if (toneCompare != nullptr) toneCompare->repaint();
+            if (toneGraph != nullptr)
+            {
+                toneGraph->invalidateCurveCache();
+                toneGraph->repaint();
+            }
+        }
+
+        void setSyncMode (bool syncOn)
+        {
+            if (isSyncMode() == syncOn)
+                return;
+            // Close any open gesture BEFORE changing central dial binding, and NEVER overwrite time or freeTime!
+            closeActiveGestures();
+            setParamSingleStep (kDelaySyncIdx, syncOn ? 1.0f : 0.0f);
+        }
+
+        void setPingPongMode (bool pingPongOn)
+        {
+            if (isPingPongMode() == pingPongOn)
+                return;
+            setParamSingleStep (kDelayPingPongIdx, pingPongOn ? 1.0f : 0.0f);
+        }
+
+        void setHoverRepeatIndex (std::optional<int> idx)
+        {
+            if (hoverRepeatIndex == idx)
+                return;
+            hoverRepeatIndex = idx;
+            if (repeatsGraph != nullptr)
+                repeatsGraph->repaint();
+        }
+
+        void setHoverToneHz (std::optional<double> hz)
+        {
+            if (hz.has_value())
+                hz = std::clamp (*hz, 20.0, 20000.0);
+            const bool same = (! hoverToneHz.has_value() && ! hz.has_value())
+                           || (hoverToneHz.has_value() && hz.has_value() && std::abs (*hoverToneHz - *hz) < 0.1);
+            if (same)
+                return;
+            hoverToneHz = hz;
+            if (toneGraph != nullptr)
+                toneGraph->repaint();
+        }
+
+        void beginParamGesture (int paramIdx)
+        {
+            const auto& sp = dsp::paramSpecs (dsp::EffectType::delay)[static_cast<size_t> (std::clamp (paramIdx, 0, 6))];
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, sp.id, true);
+        }
+
+        void writeParamDuringGesture (int paramIdx, float rawVal)
+        {
+            const auto& sp = dsp::paramSpecs (dsp::EffectType::delay)[static_cast<size_t> (std::clamp (paramIdx, 0, 6))];
+            const float clamped = std::clamp (rawVal, sp.min, sp.max);
+            cachedParams[static_cast<size_t> (paramIdx)] = clamped;
+            if (auto* e = owner.effect())
+                e->params[sp.id] = clamped;
+            owner.studio.changed();
+        }
+
+        void endParamGesture (int paramIdx)
+        {
+            const auto& sp = dsp::paramSpecs (dsp::EffectType::delay)[static_cast<size_t> (std::clamp (paramIdx, 0, 6))];
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, sp.id, false);
+        }
+
+        void setParamSingleStep (int paramIdx, float rawVal)
+        {
+            const auto& sp = dsp::paramSpecs (dsp::EffectType::delay)[static_cast<size_t> (std::clamp (paramIdx, 0, 6))];
+            const float clamped = std::clamp (rawVal, sp.min, sp.max);
+            const int ch = owner.channel();
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, true);
+            cachedParams[static_cast<size_t> (paramIdx)] = clamped;
+            if (auto* e = owner.effect())
+                e->params[sp.id] = clamped;
+            owner.studio.changed();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, false);
+        }
+
+        void resetParamToDefault (int paramIdx)
+        {
+            const auto& sp = dsp::paramSpecs (dsp::EffectType::delay)[static_cast<size_t> (std::clamp (paramIdx, 0, 6))];
+            setParamSingleStep (paramIdx, sp.defaultValue);
+        }
+
+        void setParamBoundary (int paramIdx, bool toMax)
+        {
+            const auto& sp = dsp::paramSpecs (dsp::EffectType::delay)[static_cast<size_t> (std::clamp (paramIdx, 0, 6))];
+            setParamSingleStep (paramIdx, toMax ? sp.max : sp.min);
+        }
+
+        void stepParamByKey (int paramIdx, int dir, bool fine)
+        {
+            const int idx = std::clamp (paramIdx, 0, 6);
+            if (idx == kDelaySyncIdx)
+            {
+                setSyncMode (dir > 0);
+                return;
+            }
+            if (idx == kDelayPingPongIdx)
+            {
+                setPingPongMode (dir > 0);
+                return;
+            }
+            const auto& sp = dsp::paramSpecs (dsp::EffectType::delay)[static_cast<size_t> (idx)];
+            const double cur = static_cast<double> (cachedParams[static_cast<size_t> (idx)]);
+            double next = cur;
+            if (idx == kDelayTimeIdx)
+            {
+                if (! fine && std::abs (dir) == 1)
+                    next = stepDelayBeatDivision (cur, dir);
+                else
+                    next = cur + static_cast<double> (dir) * (fine ? 0.001 : 0.01);
+            }
+            else if (idx == kDelayFreeTimeIdx)
+            {
+                next = cur + static_cast<double> (dir) * (fine ? 0.1 : 1.0);
+            }
+            else if (idx == kDelayToneIdx)
+            {
+                next = cur + static_cast<double> (dir) * (fine ? 10.0 : 100.0);
+            }
+            else
+            {
+                next = cur + static_cast<double> (dir) * (fine ? 0.001 : 0.01);
+            }
+            setParamSingleStep (idx, std::clamp (static_cast<float> (next), sp.min, sp.max));
+        }
+
+        bool commitValueText (int paramIdx, const juce::String& text)
+        {
+            if (paramIdx < 0 || paramIdx >= 7)
+                return false;
+            double parsed = 0.0;
+            if (! parseDelayNumeric (text, paramIdx, parsed))
+                return false;
+            if (paramIdx == kDelaySyncIdx)
+            {
+                setSyncMode (parsed >= 0.5);
+                return true;
+            }
+            if (paramIdx == kDelayPingPongIdx)
+            {
+                setPingPongMode (parsed >= 0.5);
+                return true;
+            }
+            const auto& sp = dsp::paramSpecs (dsp::EffectType::delay)[static_cast<size_t> (paramIdx)];
+            setParamSingleStep (paramIdx, std::clamp (static_cast<float> (parsed), sp.min, sp.max));
+            return true;
+        }
+
+        // Direct interactive drag of first repeat stem
+        void beginRepeatDrag (bool /*fine*/)
+        {
+            if (repeatDragging)
+                return;
+            repeatDragParamIdx = activeTimeParamIndex();
+            repeatDragOrigVal = static_cast<double> (cachedParams[static_cast<size_t> (repeatDragParamIdx)]);
+            lockedRulerSpanMs = EffectEditor::computeDelayRulerSpanMs (currentIntervalMs(), 0.0);
+            repeatDragging = true;
+            beginParamGesture (repeatDragParamIdx);
+            if (repeatsGraph != nullptr)
+                repeatsGraph->repaint();
+        }
+
+        void updateRepeatDragDeltaPx (float deltaLogicalPx, bool fine)
+        {
+            if (! repeatDragging)
+                return;
+            const double dx = static_cast<double> (deltaLogicalPx) / (fine ? 8.0 : 1.0);
+            const double deltaMs = dx * lockedRulerSpanMs / 454.0;
+            double nextVal = repeatDragOrigVal;
+            if (repeatDragParamIdx == kDelayTimeIdx)
+            {
+                nextVal = repeatDragOrigVal + deltaMs * (effectiveBpm() / 60000.0);
+                if (! fine)
+                    nextVal = snapDelayBeatDivision (nextVal);
+            }
+            else
+            {
+                nextVal = repeatDragOrigVal + deltaMs;
+            }
+            writeParamDuringGesture (repeatDragParamIdx, static_cast<float> (nextVal));
+        }
+
+        void endRepeatDrag (bool cancel)
+        {
+            if (! repeatDragging)
+                return;
+            const int pIdx = repeatDragParamIdx;
+            const double orig = repeatDragOrigVal;
+            repeatDragging = false;
+            lockedRulerSpanMs = 0.0;
+            if (cancel)
+                writeParamDuringGesture (pIdx, static_cast<float> (orig));
+            endParamGesture (pIdx);
+            if (repeatsGraph != nullptr)
+                repeatsGraph->repaint();
+        }
+
+        // Direct interactive drag of gold Tone cutoff handle
+        void beginToneDrag (bool /*fine*/)
+        {
+            if (toneDragging)
+                return;
+            toneDragOrigVal = static_cast<double> (cachedParams[kDelayToneIdx]);
+            toneDragging = true;
+            beginParamGesture (kDelayToneIdx);
+            if (toneGraph != nullptr)
+                toneGraph->repaint();
+        }
+
+        void updateToneDragNormX (float normX, bool /*fine*/)
+        {
+            if (! toneDragging)
+                return;
+            const double hz = EffectEditor::delayToneNormXToHz (static_cast<double> (normX));
+            writeParamDuringGesture (kDelayToneIdx, static_cast<float> (hz));
+        }
+
+        void endToneDrag (bool cancel)
+        {
+            if (! toneDragging)
+                return;
+            const double orig = toneDragOrigVal;
+            toneDragging = false;
+            if (cancel)
+                writeParamDuringGesture (kDelayToneIdx, static_cast<float> (orig));
+            endParamGesture (kDelayToneIdx);
+            if (toneGraph != nullptr)
+                toneGraph->repaint();
+        }
+
+        void showHelp()
+        {
+            if (delayHelpWindow() != nullptr)
+            {
+                delayHelpWindow()->toFront (true);
+                return;
+            }
+            const auto* guide = guides::find ("mr-delay");
+            if (guide == nullptr)
+            {
+                owner.studio.setMessage ("Mr Delay: the help guide is not available in this build.");
+                return;
+            }
+            auto content = std::make_unique<DelayHelpContent> (*guide);
+            const auto area = activeMonitorArea (&owner);
+            content->setSize (std::max (320, std::min (680, area.getWidth() - 80)),
+                              std::max (240, std::min (560, area.getHeight() - 120)));
+
+            juce::DialogWindow::LaunchOptions o;
+            o.dialogTitle = "Mr Delay - Help";
+            o.dialogBackgroundColour = colour::panel;
+            o.content.setOwned (content.release());
+            o.componentToCentreAround = &owner;
+            o.escapeKeyTriggersCloseButton = true;
+            o.useNativeTitleBar = true;
+            o.resizable = true;
+            delayHelpWindow() = o.launchAsync();
+        }
+
+        void refreshFromModel()
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::delay);
+            const auto* e = owner.studio.project().findEffect (owner.effectId);
+            const bool prevSync = isSyncMode();
+            const bool prevByp = bypassed;
+            bypassed = (e != nullptr && e->bypassed);
+
+            bool anyChanged = (prevByp != bypassed);
+            for (size_t i = 0; i < 7u && i < specs.size(); ++i)
+            {
+                float v = specs[i].defaultValue;
+                if (e != nullptr)
+                    if (const auto it = e->params.find (specs[i].id); it != e->params.end())
+                        v = it->second;
+                if (std::abs (cachedParams[i] - v) > 1.0e-6f)
+                {
+                    cachedParams[i] = v;
+                    anyChanged = true;
+                }
+            }
+
+            const double bpm = effectiveBpm();
+            const double sr = effectiveSampleRate();
+            if (std::abs (bpm - lastObservedBpm) > 1.0e-3 || std::abs (sr - lastObservedSr) > 0.5)
+            {
+                lastObservedBpm = bpm;
+                lastObservedSr = sr;
+                anyChanged = true;
+            }
+
+            if (prevSync != isSyncMode())
+            {
+                if (labels[1] != nullptr) labels[1]->updateLabel();
+                if (dials[1] != nullptr) dials[1]->updateAccessibility();
+            }
+
+            if (anyChanged || ! initialised)
+            {
+                initialised = true;
+                if (syncToggle != nullptr) syncToggle->repaint();
+                if (pingPongToggle != nullptr) pingPongToggle->repaint();
+                for (int i = 0; i < 4; ++i)
+                {
+                    if (dials[static_cast<size_t> (i)] != nullptr)
+                    {
+                        dials[static_cast<size_t> (i)]->updateAccessibility();
+                        dials[static_cast<size_t> (i)]->repaint();
+                    }
+                    if (labels[static_cast<size_t> (i)] != nullptr)
+                        labels[static_cast<size_t> (i)]->updateLabel();
+                }
+                if (repeatsGraph != nullptr) repeatsGraph->repaint();
+                if (toneGraph != nullptr)
+                {
+                    toneGraph->invalidateCurveCache();
+                    toneGraph->repaint();
+                }
+            }
+        }
+
+        void onTimerSync()
+        {
+            if (repeatDragging || toneDragging)
+                return;
+            for (const auto& d : dials)
+                if (d != nullptr && d->dragActive)
+                    return;
+
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::delay);
+            bool anyChanged = false;
+            bool activeDialChanged = false;
+            bool toneChanged = false;
+            const int activeTimeIdx = activeTimeParamIndex();
+
+            if (const auto ch = owner.channel(); ch >= 0)
+            {
+                for (size_t i = 0; i < 7u && i < specs.size(); ++i)
+                {
+                    if (const auto v = owner.studio.automatedValue (model::AutomationTarget::effectParam, ch, owner.effectId, specs[i].id))
+                    {
+                        if (std::abs (cachedParams[i] - *v) > 1.0e-6f)
+                        {
+                            cachedParams[i] = *v;
+                            anyChanged = true;
+                            if (static_cast<int> (i) == activeTimeIdx)
+                                activeDialChanged = true;
+                            if (static_cast<int> (i) == kDelayToneIdx)
+                                toneChanged = true;
+                        }
+                    }
+                }
+            }
+
+            const double bpm = effectiveBpm();
+            const double sr = effectiveSampleRate();
+            if (std::abs (bpm - lastObservedBpm) > 1.0e-3)
+            {
+                lastObservedBpm = bpm;
+                anyChanged = true;
+                activeDialChanged = true;
+            }
+            if (std::abs (sr - lastObservedSr) > 0.5)
+            {
+                lastObservedSr = sr;
+                anyChanged = true;
+                toneChanged = true;
+            }
+
+            const auto* e = owner.studio.project().findEffect (owner.effectId);
+            const bool curByp = (e != nullptr && e->bypassed);
+            if (curByp != bypassed)
+            {
+                bypassed = curByp;
+                anyChanged = true;
+                activeDialChanged = true;
+                toneChanged = true;
+            }
+
+            if (! anyChanged)
+                return;
+
+            if (syncToggle != nullptr) syncToggle->repaint();
+            if (pingPongToggle != nullptr) pingPongToggle->repaint();
+            for (int i = 0; i < 4; ++i)
+            {
+                // Keep inactive time param silent on the active dial when only inactive time moved
+                if (i == 1 && ! activeDialChanged)
+                    continue;
+                if (dials[static_cast<size_t> (i)] != nullptr)
+                {
+                    dials[static_cast<size_t> (i)]->updateAccessibility();
+                    dials[static_cast<size_t> (i)]->repaint();
+                }
+                if (labels[static_cast<size_t> (i)] != nullptr)
+                    labels[static_cast<size_t> (i)]->updateLabel();
+            }
+            if (repeatsGraph != nullptr) repeatsGraph->repaint();
+            if (toneChanged && toneGraph != nullptr)
+            {
+                toneGraph->invalidateCurveCache();
+                toneGraph->repaint();
+            }
+        }
+
+        void lookAndFeelChanged()
+        {
+            if (repeatsGraph != nullptr)
+            {
+                repeatsGraph->invalidateGridCache();
+                repeatsGraph->repaint();
+            }
+            if (toneGraph != nullptr)
+            {
+                toneGraph->invalidateGridCache();
+                toneGraph->invalidateCurveCache();
+                toneGraph->repaint();
+            }
+            if (toneCompare != nullptr) toneCompare->repaint();
+            if (syncToggle != nullptr) syncToggle->repaint();
+            if (pingPongToggle != nullptr) pingPongToggle->repaint();
+            for (int i = 0; i < 4; ++i)
+            {
+                if (dials[static_cast<size_t> (i)] != nullptr) dials[static_cast<size_t> (i)]->repaint();
+                if (labels[static_cast<size_t> (i)] != nullptr) labels[static_cast<size_t> (i)]->repaint();
+            }
+            if (helpBtn != nullptr) helpBtn->repaint();
+        }
+
+        void layout (juce::Rectangle<int> bounds, float /*scale*/)
+        {
+            const float sx = static_cast<float> (bounds.getWidth()) / 960.0f;
+            const float sy = static_cast<float> (bounds.getHeight()) / 508.0f;
+            auto rx = [&] (float x, float y, float w, float h) -> juce::Rectangle<int>
+            {
+                return { bounds.getX() + juce::roundToInt (x * sx),
+                         bounds.getY() + juce::roundToInt (y * sy),
+                         std::max (12, juce::roundToInt (w * sx)),
+                         std::max (12, juce::roundToInt (h * sy)) };
+            };
+            auto sqCentered = [&] (float cx, float cy, float logicalSide) -> juce::Rectangle<int>
+            {
+                const int px = std::max (28, juce::roundToInt (logicalSide * std::min (sx, sy)));
+                return juce::Rectangle<int> (px, px).withCentre ({ bounds.getX() + juce::roundToInt (cx * sx),
+                                                                   bounds.getY() + juce::roundToInt (cy * sy) });
+            };
+
+            if (repeatsGraph != nullptr) repeatsGraph->setBounds (rx (22.0f, 87.0f, 517.0f, 177.0f));
+            if (toneGraph != nullptr)    toneGraph->setBounds    (rx (548.0f, 87.0f, 390.0f, 177.0f));
+            if (toneCompare != nullptr)  toneCompare->setBounds  (rx (769.0f, 94.0f, 156.0f, 25.0f));
+
+            if (syncToggle != nullptr)     syncToggle->setBounds     (rx (30.0f, 312.0f, 160.0f, 38.0f));
+            if (pingPongToggle != nullptr) pingPongToggle->setBounds (rx (30.0f, 387.0f, 160.0f, 38.0f));
+
+            // Dials: Feedback (302, 361, r=45), Time (480, 359, r=61), Tone (661, 361, r=45), Mix (848, 361, r=45)
+            const std::array<std::tuple<float, float, float>, 4> dialPos { {
+                { 302.0f, 361.0f, 114.0f },
+                { 480.0f, 359.0f, 148.0f },
+                { 661.0f, 361.0f, 114.0f },
+                { 848.0f, 361.0f, 114.0f }
+            } };
+            for (int i = 0; i < 4; ++i)
+            {
+                const auto [cx, cy, side] = dialPos[static_cast<size_t> (i)];
+                if (dials[static_cast<size_t> (i)] != nullptr)
+                    dials[static_cast<size_t> (i)]->setBounds (sqCentered (cx, cy, side));
+                if (labels[static_cast<size_t> (i)] != nullptr)
+                    labels[static_cast<size_t> (i)]->setBounds (rx (cx - 58.0f, 428.0f, 116.0f, 24.0f));
+            }
+
+            // Accessible Help button in footer cleanly clear of channel label and Space/Zoom at 50%-200%
+            if (helpBtn != nullptr)
+                helpBtn->setBounds (rx (610.0f, 466.0f, 74.0f, 28.0f));
+        }
+
+        void paint (juce::Graphics& g, juce::Rectangle<int> bounds, float /*scale*/) const
+        {
+            const float sx = static_cast<float> (bounds.getWidth()) / 960.0f;
+            const float sy = static_cast<float> (bounds.getHeight()) / 508.0f;
+            const float s = std::min (sx, sy);
+            const bool compact = (s < 0.70f);
+            auto rf = [&] (float x, float y, float w, float h) -> juce::Rectangle<float>
+            {
+                return { bounds.getX() + x * sx, bounds.getY() + y * sy, w * sx, h * sy };
+            };
+
+            const float cardRad = std::clamp (11.0f * s, 5.5f, 18.0f);
+            const auto hairCol = delayHairline();
+
+            // 1. Upper visualization deck container (12, 78, 936, 195)
+            {
+                const auto upper = rf (12.0f, 78.0f, 936.0f, 195.0f);
+                g.setColour (colour::raised);
+                g.fillRoundedRectangle (upper, cardRad);
+                g.setColour (hairCol);
+                g.drawRoundedRectangle (upper.reduced (0.5f), cardRad, 1.0f);
+            }
+
+            // 2. Lower control strip container (12, 282, 936, 172)
+            {
+                const auto lower = rf (12.0f, 282.0f, 936.0f, 172.0f);
+                juce::ColourGradient metal (colour::raised.interpolatedWith (colour::text, 0.04f), lower.getX(), lower.getY(),
+                                            colour::raised.interpolatedWith (colour::canvas, 0.12f), lower.getX(), lower.getBottom(), false);
+                metal.addColour (0.5, colour::raised);
+                g.setGradientFill (metal);
+                g.fillRoundedRectangle (lower, cardRad);
+                g.setColour (hairCol);
+                g.drawRoundedRectangle (lower.reduced (0.5f), cardRad, 1.0f);
+
+                // Vertical section dividers at x=210 and x=754
+                g.setColour (hairCol);
+                g.drawLine (bounds.getX() + 210.0f * sx, bounds.getY() + 301.0f * sy,
+                            bounds.getX() + 210.0f * sx, bounds.getY() + 437.0f * sy, 1.0f);
+                g.drawLine (bounds.getX() + 754.0f * sx, bounds.getY() + 301.0f * sy,
+                            bounds.getX() + 754.0f * sx, bounds.getY() + 437.0f * sy, 1.0f);
+
+                // Mode selector headings: Sync and Ping-pong
+                g.setColour (colour::text);
+                g.setFont (font (std::clamp ((compact ? 15.5f : 13.5f) * s, 8.5f, 20.0f), Weight::semibold));
+                g.drawFittedText ("Sync",      rf (32.0f, 291.0f, 156.0f, 18.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
+                g.drawFittedText ("Ping-pong", rf (32.0f, 366.0f, 156.0f, 18.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
+            }
+
+            // 3. Optional QA-injected stereo output peak meter in footer (omitted whenever host lacks authoritative insert peaks)
+            if (previewOutputPeaks.has_value())
+            {
+                const float pkL = bypassed ? 0.0f : std::max (0.0f, previewOutputPeaks->first);
+                const float pkR = bypassed ? 0.0f : std::max (0.0f, previewOutputPeaks->second);
+                const float peaks[2] { pkL, pkR };
+
+                g.setColour (colour::textDim);
+                g.setFont (font (std::clamp (11.5f * s, 7.5f, 15.0f), Weight::semibold));
+                g.drawFittedText ("OUT", rf (448.0f, 470.0f, 34.0f, 20.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
+
+                const auto leftCol = delayLeftColour (bypassed);
+                const auto rightCol = delayCyanColour (bypassed);
+                for (int ch = 0; ch < 2; ++ch)
+                {
+                    const auto barRect = rf (486.0f, 474.0f + static_cast<float> (ch) * 8.0f, 104.0f, 5.0f);
+                    const float barRad = std::clamp (2.0f * s, 1.0f, 3.5f);
+                    g.setColour (delayPlotSurface());
+                    g.fillRoundedRectangle (barRect, barRad);
+
+                    const double dbVal = peaks[ch] > 1.0e-6f ? 20.0 * std::log10 (static_cast<double> (peaks[ch])) : -120.0;
+                    const float frac = static_cast<float> (std::clamp ((dbVal + 48.0) / 48.0, 0.0, 1.0));
+                    if (frac > 0.001f)
+                    {
+                        g.setColour (peaks[ch] > 1.0f ? colour::danger : (ch == 0 ? leftCol : rightCol));
+                        g.fillRoundedRectangle (barRect.withWidth (barRect.getWidth() * frac), barRad);
+                    }
+                    g.setColour (colour::panel);
+                    for (int k = 1; k < 26; ++k)
+                    {
+                        const float gx = barRect.getX() + barRect.getWidth() * (static_cast<float> (k) / 26.0f);
+                        g.drawLine (gx, barRect.getY(), gx, barRect.getBottom(), std::max (0.6f, 0.8f * s));
+                    }
+                }
+            }
+        }
+
+        EffectEditor& owner;
+        std::unique_ptr<RepeatsGraph> repeatsGraph;
+        std::unique_ptr<ToneGraph> toneGraph;
+        std::unique_ptr<ToneCompareSegment> toneCompare;
+        std::unique_ptr<ModeSegment> syncToggle;
+        std::unique_ptr<ModeSegment> pingPongToggle;
+        std::array<std::unique_ptr<DelayDial>, 4> dials;
+        std::array<std::unique_ptr<DialLabelButton>, 4> labels;
+        std::unique_ptr<HelpButton> helpBtn;
+
+        std::array<float, 7> cachedParams { 0.75f, 0.35f, 6000.0f, 0.0f, 0.25f, 1.0f, 250.0f };
+        bool initialised = false;
+        bool bypassed = false;
+        bool toneCompare136 = true;
+        bool repeatDragging = false;
+        int repeatDragParamIdx = kDelayTimeIdx;
+        double repeatDragOrigVal = 0.75;
+        double lockedRulerSpanMs = 0.0;
+        bool toneDragging = false;
+        double toneDragOrigVal = 6000.0;
+        std::optional<int> hoverRepeatIndex;
+        std::optional<double> hoverToneHz;
+        std::optional<double> previewSampleRate;
+        std::optional<double> previewBpm;
+        std::optional<std::pair<float, float>> previewOutputPeaks;
+        double lastObservedBpm = 120.0;
+        double lastObservedSr = 48000.0;
+    };
+
+
+    // =========================================================================
+    // Isolated Mr Chorus v5.1 Presenter (instantiated ONLY for EffectType::chorus)
+    // =========================================================================
+    namespace
+    {
+        constexpr int kChorusRateIdx  = 0;
+        constexpr int kChorusDepthIdx = 1;
+        constexpr int kChorusDelayIdx = 2;
+        constexpr int kChorusMixIdx   = 3;
+
+        [[nodiscard]] juce::String chorusUtf8Minus()     { return juce::String::fromUTF8 ("\xE2\x88\x92"); }
+        [[nodiscard]] juce::String chorusUtf8Infinity()  { return juce::String::fromUTF8 ("\xE2\x88\x9E"); }
+        [[nodiscard]] juce::String chorusUtf8Degree()    { return juce::String::fromUTF8 ("\xC2\xB0"); }
+        [[nodiscard]] juce::String chorusUtf8MiddleDot() { return juce::String::fromUTF8 ("\xC2\xB7"); }
+
+        [[nodiscard]] juce::Colour chorusPlotSurface() noexcept
+        {
+            return colour::canvas;
+        }
+
+        [[nodiscard]] juce::Colour chorusHairline() noexcept
+        {
+            return colour::raised.interpolatedWith (colour::text, 0.19f);
+        }
+
+        [[nodiscard]] juce::Colour chorusStrokeLine() noexcept
+        {
+            return colour::raised.interpolatedWith (colour::text, 0.27f);
+        }
+
+        [[nodiscard]] juce::Colour chorusLeftColour (bool bypassed) noexcept
+        {
+            return bypassed ? colour::textDim : colour::accent;
+        }
+
+        [[nodiscard]] juce::Colour chorusRightColour (bool bypassed) noexcept
+        {
+            if (bypassed)
+                return colour::textDim;
+            const auto& lk = currentLook();
+            const auto teal = colour::band4.interpolatedWith (colour::band5, 0.55f);
+            return lk.dark ? teal.interpolatedWith (colour::text, 0.22f) : teal.darker (0.22f);
+        }
+
+        [[nodiscard]] juce::Colour chorusBlendColour (bool bypassed) noexcept
+        {
+            if (bypassed)
+                return colour::textDim;
+            const auto& lk = currentLook();
+            return lk.dark ? colour::warning.interpolatedWith (colour::text, 0.14f) : colour::warning.darker (0.10f);
+        }
+
+        [[nodiscard]] juce::Colour chorusSatinTop() noexcept
+        {
+            return colour::pianoWhite.brighter (0.45f);
+        }
+
+        [[nodiscard]] juce::Colour chorusSatinMid() noexcept
+        {
+            return colour::pianoWhite.interpolatedWith (colour::pianoWhite.brighter (0.20f), 0.5f);
+        }
+
+        [[nodiscard]] juce::Colour chorusSatinLow() noexcept
+        {
+            return colour::pianoWhite.darker (0.14f);
+        }
+
+        [[nodiscard]] juce::Colour chorusSatinBot() noexcept
+        {
+            return colour::pianoWhite.darker (0.26f);
+        }
+
+        [[nodiscard]] juce::String formatChorusTrimmed (double v, int maxDecimals)
+        {
+            const double scale = std::pow (10.0, maxDecimals);
+            const double rounded = std::round (v * scale) / scale;
+            const double clean = std::abs (rounded) < (0.5 / scale) ? 0.0 : rounded;
+            auto s = juce::String (clean, maxDecimals);
+            if (s.containsChar ('.'))
+            {
+                while (s.endsWithChar ('0'))
+                    s = s.dropLastCharacters (1);
+                if (s.endsWithChar ('.'))
+                    s = s.dropLastCharacters (1);
+            }
+            return s;
+        }
+
+        [[nodiscard]] bool parseChorusNumeric (const juce::String& raw, int paramIndex, double& outVal)
+        {
+            auto s = raw.trim().toLowerCase();
+            s = s.replace (chorusUtf8Minus(), "-");
+            const bool isSeconds = (paramIndex == kChorusDepthIdx || paramIndex == kChorusDelayIdx)
+                                && s.endsWith ("s") && ! s.endsWith ("ms");
+            const bool hasPercent = s.containsChar ('%');
+            s = s.replace ("hz", "").replace ("ms", "").replace ("s", "").replace ("%", "").replace ("+", "").trim();
+            if (s.isEmpty())
+                return false;
+            char* endPtr = nullptr;
+            const std::string utf = s.toStdString();
+            const double parsed = std::strtod (utf.c_str(), &endPtr);
+            if (endPtr == utf.c_str() || ! std::isfinite (parsed))
+                return false;
+            while (*endPtr == ' ' || *endPtr == '\t')
+                ++endPtr;
+            if (*endPtr != '\0')
+                return false;
+
+            if (paramIndex == kChorusMixIdx)
+            {
+                if (hasPercent || parsed > 1.0)
+                    outVal = parsed * 0.01;
+                else
+                    outVal = parsed;
+            }
+            else if (isSeconds)
+            {
+                outVal = parsed * 1000.0;
+            }
+            else
+            {
+                outVal = parsed;
+            }
+            return std::isfinite (outVal);
+        }
+
+        struct ChorusHelpPage final : public juce::Component
+        {
+            explicit ChorusHelpPage (const model::guides::Guide& g) : guide (g) { setOpaque (true); }
+
+            int layoutFor (int width)
+            {
+                layouts.clear();
+                const float w = static_cast<float> (std::max (200, width)) - 2.0f * pad;
+                float y = pad;
+                auto addBlock = [&] (const juce::String& text, const juce::Font& f, const juce::Colour& c, float gapAfter)
+                {
+                    juce::AttributedString a;
+                    a.setWordWrap (juce::AttributedString::byWord);
+                    a.append (text, f, c);
+                    juce::TextLayout l;
+                    l.createLayout (a, w);
+                    const float blockH = l.getHeight();
+                    layouts.push_back ({ std::move (l), y });
+                    y += blockH + gapAfter;
+                };
+                addBlock (juce::String::fromUTF8 (guide.title.c_str()), font (17.0f, Weight::semibold), colour::text, 6.0f);
+                addBlock (juce::String::fromUTF8 (guide.summary.c_str()), font (12.0f), colour::textDim, 14.0f);
+                int n = 1;
+                for (const auto& s : guide.steps)
+                {
+                    addBlock (juce::String (n++) + ". " + juce::String::fromUTF8 (s.title.c_str()), font (13.0f, Weight::semibold), colour::text, 3.0f);
+                    addBlock (juce::String::fromUTF8 (s.body.c_str()), font (12.0f), colour::textDim, s.hint.empty() ? 14.0f : 4.0f);
+                    if (! s.hint.empty())
+                        addBlock (juce::String::fromUTF8 (s.hint.c_str()), font (11.0f), colour::textFaint, 14.0f);
+                }
+                return juce::roundToInt (y + pad);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                g.fillAll (colour::panel);
+                for (const auto& b : layouts)
+                    b.layout.draw (g, juce::Rectangle<float> (pad, b.y, static_cast<float> (getWidth()) - 2.0f * pad, b.layout.getHeight()));
+            }
+
+            struct Block { juce::TextLayout layout; float y; };
+            static constexpr float pad = 18.0f;
+            const model::guides::Guide& guide;
+            std::vector<Block> layouts;
+        };
+
+        struct ChorusHelpContent final : public juce::Component
+        {
+            explicit ChorusHelpContent (const model::guides::Guide& g) : page (g)
+            {
+                viewport.setViewedComponent (&page, false);
+                viewport.setScrollBarsShown (true, false);
+                viewport.setWantsKeyboardFocus (true);
+                addAndMakeVisible (viewport);
+            }
+            ~ChorusHelpContent() override { viewport.setViewedComponent (nullptr, false); }
+
+            void resized() override
+            {
+                viewport.setBounds (getLocalBounds());
+                const int w = viewport.getMaximumVisibleWidth();
+                page.setSize (w, page.layoutFor (w));
+            }
+
+            void parentHierarchyChanged() override
+            {
+                if (isShowing())
+                    viewport.grabKeyboardFocus();
+            }
+
+            ChorusHelpPage page;
+            juce::Viewport viewport;
+        };
+
+        juce::Component::SafePointer<juce::DialogWindow>& chorusHelpWindow()
+        {
+            static juce::Component::SafePointer<juce::DialogWindow> w;
+            return w;
+        }
+    }
+
+    struct EffectEditor::ChorusPresenter final
+    {
+        struct KnobLnf final : public juce::LookAndFeel_V4
+        {
+            explicit KnobLnf (ChorusPresenter& p) : presenter (p) {}
+
+            void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
+                                   float startAngle, float endAngle, juce::Slider& s) override
+            {
+                const auto bounds = juce::Rectangle<int> (x, y, w, h).toFloat();
+                const float side = std::min (bounds.getWidth(), bounds.getHeight());
+                const int paramIdx = std::clamp (static_cast<int> (s.getProperties().getWithDefault ("chorusParamIdx", 0)), 0, 3);
+                const float arcR = side * (43.0f / 116.0f);
+                const float scale = arcR / 43.0f;
+                const auto centre = bounds.getCentre();
+                const float angle = startAngle + pos * (endAngle - startAngle);
+                const auto activeCol = presenter.semanticColourForParam (paramIdx);
+                const bool compact = (presenter.owner.currentScale() < 0.70f);
+                const auto& lk = currentLook();
+
+                const juce::Colour plotCol  = chorusPlotSurface();
+                const juce::Colour panelCol = colour::raised;
+                const juce::Colour dialCol  = colour::controlHover;
+                const juce::Colour shadeCol = colour::canvas.darker (lk.dark ? 0.35f : 0.14f);
+                const juce::Colour trackCol = panelCol.interpolatedWith (colour::text, 0.27f);
+                const juce::Colour minorCol = chorusStrokeLine();
+                const juce::Colour majorCol = colour::textDim;
+
+                // 1. Cast drop shadow + recessed dark well
+                {
+                    const float shR = (43.0f + 12.0f) * scale;
+                    const auto shC = centre.translated (0.0f, 6.0f * scale);
+                    juce::ColourGradient shGrad (shadeCol.withAlpha (lk.dark ? 0.90f : 0.24f), shC.x, shC.y,
+                                                 shadeCol.withAlpha (0.0f), shC.x + shR, shC.y, true);
+                    shGrad.addColour (0.50, shadeCol.withAlpha (lk.dark ? 0.58f : 0.12f));
+                    g.setGradientFill (shGrad);
+                    g.fillEllipse (juce::Rectangle<float> (shR * 2.0f, shR * 2.0f).withCentre (shC));
+
+                    const float wellR = (43.0f + 2.0f) * scale;
+                    g.setColour (plotCol);
+                    g.fillEllipse (juce::Rectangle<float> (wellR * 2.0f, wellR * 2.0f).withCentre (centre));
+                    g.setColour (shadeCol.withAlpha (0.85f));
+                    g.drawEllipse (juce::Rectangle<float> (wellR * 2.0f, wellR * 2.0f).withCentre (centre), std::max (0.7f, 1.3f * scale));
+                }
+
+                // 2. 40 perimeter radial ticks (major every 5)
+                {
+                    constexpr int ticks = 40;
+                    const float totalRad = std::max (0.001f, endAngle - startAngle);
+                    for (int k = 0; k <= ticks; ++k)
+                    {
+                        const bool major = (k % 5 == 0);
+                        if (! major && compact && (k % 2 != 0))
+                            continue;
+                        const float ta = startAngle + (static_cast<float> (k) / static_cast<float> (ticks)) * totalRad;
+                        const float rIn  = arcR + 5.0f * scale;
+                        const float rOut = arcR + (major ? 10.0f : 6.5f) * scale;
+                        g.setColour (major ? majorCol : minorCol);
+                        g.drawLine ({ centre.getPointOnCircumference (rIn, ta),
+                                      centre.getPointOnCircumference (rOut, ta) },
+                                    std::max (0.75f, (major ? 1.7f : 1.15f) * scale));
+                    }
+                }
+
+                // 3. Soft glow + track arc + active value arc
+                {
+                    const float trackW = std::max (1.6f, 3.3f * scale);
+                    const float valW   = std::max (1.9f, 3.7f * scale);
+                    juce::Path track;
+                    track.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f, startAngle, endAngle, true);
+                    g.setColour (trackCol);
+                    g.strokePath (track, juce::PathStrokeType (trackW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+                    if (std::abs (angle - startAngle) > 0.008f)
+                    {
+                        juce::Path valArc;
+                        valArc.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f, startAngle, angle, true);
+                        g.setColour (activeCol.withAlpha (0.05f));
+                        g.strokePath (valArc, juce::PathStrokeType (14.0f * scale, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                        g.setColour (activeCol.withAlpha (0.10f));
+                        g.strokePath (valArc, juce::PathStrokeType (9.0f * scale, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                        g.setColour (activeCol.withAlpha (0.19f));
+                        g.strokePath (valArc, juce::PathStrokeType (5.0f * scale, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                        g.setColour (activeCol);
+                        g.strokePath (valArc, juce::PathStrokeType (valW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                    }
+                }
+
+                // 4. Outer metallic bezel + satin light metallic cap + subtle inner highlight + concentric lathe grooves
+                {
+                    const float outerR = (43.0f - 3.0f) * scale;
+                    juce::ColourGradient outerGrad (dialCol.interpolatedWith (colour::text, 0.62f), centre.x, centre.y - outerR,
+                                                    colour::text.interpolatedWith (dialCol, 0.66f), centre.x, centre.y + outerR, false);
+                    outerGrad.addColour (0.33, dialCol);
+                    outerGrad.addColour (0.67, shadeCol);
+                    g.setGradientFill (outerGrad);
+                    g.fillEllipse (juce::Rectangle<float> (outerR * 2.0f, outerR * 2.0f).withCentre (centre));
+                    g.setColour (shadeCol);
+                    g.drawEllipse (juce::Rectangle<float> (outerR * 2.0f, outerR * 2.0f).withCentre (centre), std::max (0.7f, 1.1f * scale));
+
+                    const float capR = (43.0f - 6.0f) * scale;
+                    juce::ColourGradient steelGrad (chorusSatinTop(), centre.x, centre.y - capR,
+                                                    chorusSatinBot(), centre.x, centre.y + capR, false);
+                    steelGrad.addColour (0.33, chorusSatinMid());
+                    steelGrad.addColour (0.67, chorusSatinLow());
+                    g.setGradientFill (steelGrad);
+                    g.fillEllipse (juce::Rectangle<float> (capR * 2.0f, capR * 2.0f).withCentre (centre));
+                    g.setColour (plotCol);
+                    g.drawEllipse (juce::Rectangle<float> (capR * 2.0f, capR * 2.0f).withCentre (centre), std::max (0.9f, 1.8f * scale));
+
+                    const float hlR = (43.0f - 8.0f) * scale;
+                    g.setColour (chorusSatinTop().withAlpha (0.47f));
+                    g.drawEllipse (juce::Rectangle<float> (hlR * 2.0f, hlR * 2.0f).withCentre (centre), std::max (0.5f, 0.85f * scale));
+
+                    if (! compact)
+                    {
+                        g.setColour (colour::pianoBlack.withAlpha (0.055f));
+                        for (int k = 0; k < 10; ++k)
+                        {
+                            const float gr = (11.0f + 2.2f * static_cast<float> (k)) * scale;
+                            g.drawEllipse (juce::Rectangle<float> (gr * 2.0f, gr * 2.0f).withCentre (centre), std::max (0.35f, 0.6f * scale));
+                        }
+                    }
+                }
+
+                // 5. Dark triangular pointer inside cap + glowing arc endpoint dot
+                {
+                    const float dAng = juce::degreesToRadians (14.0f);
+                    const auto tip = centre.getPointOnCircumference ((43.0f - 9.0f) * scale, angle);
+                    const auto pL  = centre.getPointOnCircumference ((43.0f - 20.0f) * scale, angle - dAng);
+                    const auto pR  = centre.getPointOnCircumference ((43.0f - 20.0f) * scale, angle + dAng);
+                    juce::Path tri;
+                    tri.startNewSubPath (tip);
+                    tri.lineTo (pL);
+                    tri.lineTo (pR);
+                    tri.closeSubPath();
+                    g.setColour (colour::pianoBlack);
+                    g.fillPath (tri);
+                    g.strokePath (tri, juce::PathStrokeType (std::max (0.8f, 1.25f * scale), juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+
+                    const auto dotPt = centre.getPointOnCircumference (arcR, angle);
+                    const float dotR = std::max (1.8f, 3.1f * scale);
+                    g.setColour (activeCol);
+                    g.fillEllipse (juce::Rectangle<float> (dotR * 2.0f, dotR * 2.0f).withCentre (dotPt));
+                    g.setColour (plotCol);
+                    g.drawEllipse (juce::Rectangle<float> (dotR * 2.0f, dotR * 2.0f).withCentre (dotPt), std::max (0.7f, 1.1f * scale));
+                }
+
+                // 6. Keyboard focus ring
+                if (s.hasKeyboardFocus (false))
+                {
+                    const float focusR = arcR + 12.0f * scale;
+                    g.setColour (colour::accent);
+                    g.drawEllipse (juce::Rectangle<float> (focusR * 2.0f, focusR * 2.0f).withCentre (centre), std::max (1.4f, 1.9f * scale));
+                }
+            }
+
+            ChorusPresenter& presenter;
+        };
+
+        struct KnobInputGuard final : public juce::KeyListener, public juce::MouseListener
+        {
+            KnobInputGuard (ChorusPresenter& p, int idx) : presenter (p), paramIdx (idx) {}
+
+            void mouseDown (const juce::MouseEvent& e) override
+            {
+                if (auto* s = dynamic_cast<juce::Slider*> (e.eventComponent))
+                {
+                    preDragValue = s->getValue();
+                    hasPreDrag = true;
+                }
+            }
+
+            void mouseUp (const juce::MouseEvent&) override
+            {
+                hasPreDrag = false;
+            }
+
+            bool keyPressed (const juce::KeyPress& k, juce::Component* comp) override
+            {
+                if (k == juce::KeyPress::escapeKey)
+                {
+                    if (auto* s = dynamic_cast<juce::Slider*> (comp); s != nullptr && s->isMouseButtonDown() && hasPreDrag)
+                    {
+                        s->setValue (preDragValue, juce::sendNotificationSync);
+                        hasPreDrag = false;
+                        return true;
+                    }
+                    return false;
+                }
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    presenter.openInlineEditor (paramIdx);
+                    return true;
+                }
+                if (k == juce::KeyPress::pageUpKey || k == juce::KeyPress::pageDownKey)
+                {
+                    presenter.stepParamByKey (paramIdx, k == juce::KeyPress::pageUpKey ? 10 : -10, k.getModifiers().isShiftDown());
+                    return true;
+                }
+                if (k == juce::KeyPress::upKey || k == juce::KeyPress::rightKey
+                    || k == juce::KeyPress::downKey || k == juce::KeyPress::leftKey)
+                {
+                    const int dir = (k == juce::KeyPress::upKey || k == juce::KeyPress::rightKey) ? 1 : -1;
+                    presenter.stepParamByKey (paramIdx, dir, k.getModifiers().isShiftDown());
+                    return true;
+                }
+                if (k == juce::KeyPress::homeKey || k == juce::KeyPress::endKey)
+                {
+                    presenter.setParamBoundary (paramIdx, k == juce::KeyPress::endKey);
+                    return true;
+                }
+                if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey)
+                {
+                    presenter.resetParamToDefault (paramIdx);
+                    return true;
+                }
+                return false;
+            }
+
+            void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+            {
+                if (e.eventComponent == nullptr || ! e.eventComponent->hasKeyboardFocus (false))
+                    return;
+                if (std::abs (w.deltaY) < 1.0e-4f)
+                    return;
+                presenter.stepParamByKey (paramIdx, w.deltaY > 0.0f ? 1 : -1, e.mods.isShiftDown());
+            }
+
+            ChorusPresenter& presenter;
+            int paramIdx = 0;
+            double preDragValue = 0.0;
+            bool hasPreDrag = false;
+        };
+
+        struct ValueReadout final : public juce::Component, public juce::SettableTooltipClient
+        {
+            ValueReadout (ChorusPresenter& p, int idx) : presenter (p), paramIdx (idx)
+            {
+                setWantsKeyboardFocus (true);
+                setMouseCursor (juce::MouseCursor::IBeamCursor);
+                const auto& specs = dsp::paramSpecs (dsp::EffectType::chorus);
+                if (idx >= 0 && idx < static_cast<int> (specs.size()))
+                {
+                    setTitle ("Edit " + juce::String (specs[static_cast<size_t> (idx)].name));
+                    setTooltip ("Click or press Enter to type an exact " + juce::String (specs[static_cast<size_t> (idx)].name) + " value");
+                }
+            }
+
+            void beginEditing()
+            {
+                if (editor != nullptr)
+                {
+                    editor->grabKeyboardFocus();
+                    editor->selectAll();
+                    return;
+                }
+                const float s = presenter.owner.currentScale();
+                editor = std::make_unique<juce::TextEditor> ("chorusInlineEdit");
+                editor->setFont (monoFont (std::clamp (14.5f * s, 9.0f, 22.0f)));
+                editor->setJustification (juce::Justification::centred);
+                editor->setSelectAllWhenFocused (true);
+                editor->setColour (juce::TextEditor::backgroundColourId, chorusPlotSurface());
+                editor->setColour (juce::TextEditor::textColourId, colour::text);
+                editor->setColour (juce::TextEditor::outlineColourId, colour::accent);
+                editor->setColour (juce::TextEditor::focusedOutlineColourId, colour::accent);
+
+                const double cur = presenter.paramValue (paramIdx);
+                if (paramIdx == kChorusMixIdx)
+                    editor->setText (juce::String (juce::roundToInt (cur * 100.0)), false);
+                else if (paramIdx == kChorusRateIdx)
+                    editor->setText (juce::String (cur, 2), false);
+                else
+                    editor->setText (formatChorusTrimmed (cur, 2), false);
+
+                editor->onReturnKey = [this] { commitAndClose(); };
+                editor->onEscapeKey = [this] { cancelAndClose(); };
+                editor->onFocusLost = [this] { commitAndClose(); };
+                addAndMakeVisible (*editor);
+                editor->setBounds (getLocalBounds());
+                editor->grabKeyboardFocus();
+                editor->selectAll();
+                repaint();
+            }
+
+            void commitAndClose()
+            {
+                if (editor == nullptr)
+                    return;
+                const auto text = editor->getText();
+                editor.reset();
+                (void) presenter.commitValueText (paramIdx, text);
+                repaint();
+            }
+
+            void cancelAndClose()
+            {
+                if (editor == nullptr)
+                    return;
+                editor.reset();
+                repaint();
+            }
+
+            void mouseUp (const juce::MouseEvent& e) override
+            {
+                if (e.mouseWasClicked() && getLocalBounds().contains (e.getPosition()))
+                    beginEditing();
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    beginEditing();
+                    return true;
+                }
+                return false;
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                if (editor != nullptr)
+                    return;
+                const float s = presenter.owner.currentScale();
+                const bool compact = (s < 0.70f);
+                const auto r = getLocalBounds().toFloat().reduced (0.5f);
+                const float rad = std::clamp (6.0f * s, 3.0f, 10.0f);
+                g.setColour (chorusPlotSurface());
+                g.fillRoundedRectangle (r, rad);
+                g.setColour (hasKeyboardFocus (false) ? colour::accent : chorusHairline());
+                g.drawRoundedRectangle (r, rad, hasKeyboardFocus (false) ? std::max (1.3f, 1.8f * s) : 1.0f);
+
+                const auto text = EffectEditor::formatChorusParamValue (paramIdx, presenter.paramValue (paramIdx));
+                g.setColour (presenter.semanticColourForParam (paramIdx));
+                g.setFont (monoFont (std::clamp ((compact ? 16.0f : 15.5f) * s, 8.5f, 28.0f)));
+                g.drawFittedText (text, getLocalBounds().reduced (4, 1), juce::Justification::centred, 1, 0.72f);
+            }
+
+            void resized() override
+            {
+                if (editor != nullptr)
+                    editor->setBounds (getLocalBounds());
+            }
+
+            ChorusPresenter& presenter;
+            int paramIdx = 0;
+            std::unique_ptr<juce::TextEditor> editor;
+        };
+
+        struct BlendFader final : public juce::Component, public juce::SettableTooltipClient
+        {
+            BlendFader (ChorusPresenter& p, bool effectSide)
+                : presenter (p), isEffect (effectSide)
+            {
+                setWantsKeyboardFocus (true);
+                setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+                setTitle (isEffect ? "Effect level linked to Mix" : "Dry level linked to Mix");
+                updateTooltip();
+            }
+
+            void updateTooltip()
+            {
+                const double m = presenter.paramValue (kChorusMixIdx);
+                const double c = isEffect ? EffectEditor::chorusEffectCoeff (m) : EffectEditor::chorusDryCoeff (m);
+                setTooltip ((isEffect ? juce::String ("Effect") : juce::String ("Dry"))
+                            + " " + chorusUtf8MiddleDot() + " " + EffectEditor::formatChorusLevelDb (c)
+                            + " " + chorusUtf8MiddleDot() + " Linked to Mix (Shift fine, double-click resets)");
+            }
+
+            void mouseDown (const juce::MouseEvent& e) override
+            {
+                if (! e.mods.isLeftButtonDown())
+                    return;
+                grabKeyboardFocus();
+                dragStartY = e.position.y;
+                dragStartMix = static_cast<float> (presenter.paramValue (kChorusMixIdx));
+                dragging = true;
+                gestureStarted = false;
+                cancelled = false;
+                repaint();
+            }
+
+            void mouseDrag (const juce::MouseEvent& e) override
+            {
+                if (! dragging || cancelled)
+                    return;
+                const float dy = dragStartY - e.position.y;
+                if (! gestureStarted && std::abs (dy) < 2.0f)
+                    return;
+                if (! gestureStarted)
+                {
+                    presenter.beginMixGesture();
+                    gestureStarted = true;
+                }
+                const float travelPx = std::max (20.0f, static_cast<float> (getHeight()) * (99.0f / 168.0f));
+                const float fineDiv = e.mods.isShiftDown() ? 8.0f : 1.0f;
+                const double deltaCoeff = static_cast<double> (dy) / static_cast<double> (travelPx * fineDiv);
+                double nextMix = dragStartMix;
+                if (isEffect)
+                {
+                    const double nextEff = EffectEditor::chorusEffectCoeff (dragStartMix) + deltaCoeff;
+                    nextMix = EffectEditor::chorusMixFromEffectCoeff (nextEff);
+                }
+                else
+                {
+                    const double nextDry = EffectEditor::chorusDryCoeff (dragStartMix) + deltaCoeff;
+                    nextMix = EffectEditor::chorusMixFromDryCoeff (nextDry);
+                }
+                presenter.applyMixValue (static_cast<float> (nextMix), false);
+            }
+
+            void mouseUp (const juce::MouseEvent&) override
+            {
+                if (gestureStarted)
+                {
+                    presenter.endMixGesture();
+                    gestureStarted = false;
+                }
+                dragging = false;
+                cancelled = false;
+                repaint();
+            }
+
+            void mouseDoubleClick (const juce::MouseEvent&) override
+            {
+                if (gestureStarted)
+                {
+                    presenter.endMixGesture();
+                    gestureStarted = false;
+                }
+                dragging = false;
+                cancelled = false;
+                presenter.resetParamToDefault (kChorusMixIdx);
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::escapeKey)
+                {
+                    if (dragging && ! cancelled)
+                    {
+                        cancelled = true;
+                        presenter.applyMixValue (dragStartMix, false);
+                        if (gestureStarted)
+                        {
+                            presenter.endMixGesture();
+                            gestureStarted = false;
+                        }
+                        dragging = false;
+                        repaint();
+                        return true;
+                    }
+                    return false;
+                }
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    presenter.openInlineEditor (kChorusMixIdx);
+                    return true;
+                }
+                if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey)
+                {
+                    presenter.resetParamToDefault (kChorusMixIdx);
+                    return true;
+                }
+                if (k == juce::KeyPress::homeKey || k == juce::KeyPress::endKey)
+                {
+                    const bool toTop = (k == juce::KeyPress::endKey);
+                    const float targetMix = isEffect ? (toTop ? 1.0f : 0.0f) : (toTop ? 0.0f : 1.0f);
+                    presenter.commitSingleMixEdit (targetMix);
+                    return true;
+                }
+                if (k == juce::KeyPress::upKey || k == juce::KeyPress::downKey
+                    || k == juce::KeyPress::pageUpKey || k == juce::KeyPress::pageDownKey)
+                {
+                    const bool up = (k == juce::KeyPress::upKey || k == juce::KeyPress::pageUpKey);
+                    const bool big = (k == juce::KeyPress::pageUpKey || k == juce::KeyPress::pageDownKey);
+                    const float step = (k.getModifiers().isShiftDown() ? 0.001f : 0.01f) * (big ? 10.0f : 1.0f);
+                    const float cur = static_cast<float> (presenter.paramValue (kChorusMixIdx));
+                    const float delta = isEffect ? (up ? step : -step) : (up ? -2.0f * step : 2.0f * step);
+                    presenter.commitSingleMixEdit (std::clamp (cur + delta, 0.0f, 1.0f));
+                    return true;
+                }
+                return false;
+            }
+
+            void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+            {
+                if (! hasKeyboardFocus (false) || std::abs (w.deltaY) < 1.0e-4f)
+                    return;
+                const bool up = (w.deltaY > 0.0f);
+                const float step = e.mods.isShiftDown() ? 0.001f : 0.01f;
+                const float cur = static_cast<float> (presenter.paramValue (kChorusMixIdx));
+                const float delta = isEffect ? (up ? step : -step) : (up ? -2.0f * step : 2.0f * step);
+                presenter.commitSingleMixEdit (std::clamp (cur + delta, 0.0f, 1.0f));
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto b = getLocalBounds().toFloat();
+                const float sx = b.getWidth() / 62.0f;
+                const float sy = b.getHeight() / 168.0f;
+                const float s = std::min (sx, sy);
+                const bool compact = (presenter.owner.currentScale() < 0.70f);
+                const float cx = b.getCentreX();
+
+                const double mix = presenter.paramValue (kChorusMixIdx);
+                const double coeff = isEffect ? EffectEditor::chorusEffectCoeff (mix) : EffectEditor::chorusDryCoeff (mix);
+                const juce::Colour fillCol = isEffect
+                    ? chorusBlendColour (presenter.bypassed)
+                    : (presenter.bypassed ? colour::textDim : colour::text);
+                const juce::Colour strokeCol = chorusStrokeLine();
+
+                // Title (y = 110 in global coords => 17 inside 93..261 box)
+                g.setColour (colour::text);
+                g.setFont (font (std::clamp ((compact ? 15.5f : 14.0f) * s, 8.5f, 24.0f), Weight::semibold));
+                g.drawFittedText (isEffect ? "Effect" : "Dry",
+                                  juce::Rectangle<float> (b.getX(), b.getY() + 4.0f * sy, b.getWidth(), 22.0f * sy).toNearestInt(),
+                                  juce::Justification::centred, 1, 0.80f);
+
+                // Vertical slot (global y=125..234 => local y=32..141, h=109)
+                const float slotX = cx - 5.0f * sx;
+                const float slotY = b.getY() + 32.0f * sy;
+                const float slotW = std::max (4.0f, 10.0f * sx);
+                const float slotH = 109.0f * sy;
+                const float slotRad = std::max (2.0f, 4.0f * s);
+                g.setColour (colour::panel);
+                g.fillRoundedRectangle (slotX, slotY, slotW, slotH, slotRad);
+                g.setColour (strokeCol);
+                g.drawRoundedRectangle (slotX + 0.5f, slotY + 0.5f, slotW - 1.0f, slotH - 1.0f, slotRad, 1.0f);
+
+                // Tick marks (11 ticks from global y=130..229 => local y=37..136)
+                for (int k = 0; k <= 10; ++k)
+                {
+                    const bool major = (k % 5 == 0);
+                    const float ty = b.getY() + (37.0f + 9.9f * static_cast<float> (k)) * sy;
+                    const float innerOff = (major ? 9.0f : 12.0f) * sx;
+                    const float outerOff = 16.0f * sx;
+                    g.setColour (major ? colour::textDim : strokeCol);
+                    g.drawLine (cx - outerOff, ty, cx - innerOff, ty, std::max (0.8f, 1.0f * s));
+                    g.drawLine (cx + innerOff, ty, cx + outerOff, ty, std::max (0.8f, 1.0f * s));
+                }
+
+                // Thumb center Y (global y = 229 - coeff * 99 => local y = 136 - coeff * 99)
+                const float thumbY = b.getY() + (136.0f - static_cast<float> (coeff) * 99.0f) * sy;
+                const float slotBottomFill = b.getY() + 138.0f * sy;
+                if (slotBottomFill > thumbY + 0.5f)
+                {
+                    const float barW = std::max (2.5f, 5.0f * sx);
+                    g.setColour (fillCol);
+                    g.fillRoundedRectangle (cx - barW * 0.5f, thumbY, barW, slotBottomFill - thumbY, std::max (1.0f, 2.0f * s));
+                }
+
+                // Metallic satin fader cap (26 x 19 logical px)
+                {
+                    const float capW = 26.0f * sx;
+                    const float capH = 19.0f * sy;
+                    const float capRad = std::max (2.0f, 4.0f * s);
+                    const juce::Rectangle<float> shRect (cx - capW * 0.5f, thumbY - 9.0f * sy, capW, 21.0f * sy);
+                    g.setColour (colour::canvas.withAlpha (0.85f));
+                    g.fillRoundedRectangle (shRect, capRad);
+
+                    const juce::Rectangle<float> capRect (cx - capW * 0.5f, thumbY - 10.0f * sy, capW, capH);
+                    juce::ColourGradient capGrad (chorusSatinTop(), capRect.getX(), capRect.getY(),
+                                                  chorusSatinBot(), capRect.getX(), capRect.getBottom(), false);
+                    capGrad.addColour (0.33, chorusSatinMid());
+                    capGrad.addColour (0.67, chorusSatinLow());
+                    g.setGradientFill (capGrad);
+                    g.fillRoundedRectangle (capRect, capRad);
+                    g.setColour (chorusPlotSurface());
+                    g.drawRoundedRectangle (capRect, capRad, std::max (0.7f, 0.9f * s));
+
+                    g.setColour (colour::pianoBlack);
+                    g.drawLine (cx - 11.0f * sx, thumbY, cx + 11.0f * sx, thumbY, std::max (1.2f, 2.0f * s));
+                }
+
+                // dB readout (global y=252 => local y=146..166)
+                g.setColour (fillCol);
+                g.setFont (monoFont (std::clamp ((compact ? 13.0f : 12.7f) * s, 8.0f, 22.0f)));
+                g.drawFittedText (EffectEditor::formatChorusLevelDb (coeff),
+                                  juce::Rectangle<float> (b.getX(), b.getY() + 146.0f * sy, b.getWidth(), 20.0f * sy).toNearestInt(),
+                                  juce::Justification::centred, 1, 0.72f);
+
+                if (hasKeyboardFocus (false))
+                {
+                    g.setColour (colour::accent);
+                    g.drawRoundedRectangle (b.reduced (1.0f), std::max (3.0f, 5.0f * s), std::max (1.2f, 1.6f * s));
+                }
+            }
+
+            ChorusPresenter& presenter;
+            bool isEffect = false;
+            float dragStartY = 0.0f;
+            float dragStartMix = 0.5f;
+            bool dragging = false;
+            bool gestureStarted = false;
+            bool cancelled = false;
+        };
+
+        struct ViewTabButton final : public juce::Button
+        {
+            ViewTabButton (ChorusPresenter& p, int idx, const juce::String& lbl, const juce::String& tip)
+                : juce::Button (lbl), presenter (p), tabIndex (idx), label (lbl)
+            {
+                setWantsKeyboardFocus (true);
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+                setTitle (lbl);
+                setTooltip (tip);
+                onClick = [this] { presenter.setViewMode (tabIndex); };
+            }
+
+            void paintButton (juce::Graphics& g, bool highlighted, bool) override
+            {
+                const bool active = (presenter.viewMode == tabIndex);
+                const float s = presenter.owner.currentScale();
+                const bool compact = (s < 0.70f);
+                const auto r = getLocalBounds().toFloat();
+                const float rad = std::clamp (5.0f * s, 2.5f, 8.0f);
+
+                if (active)
+                {
+                    g.setColour (colour::accent);
+                    g.fillRoundedRectangle (r, rad);
+                }
+                else if (highlighted)
+                {
+                    g.setColour (colour::controlHover);
+                    g.fillRoundedRectangle (r, rad);
+                }
+
+                if (hasKeyboardFocus (false))
+                {
+                    g.setColour (active ? colour::text : colour::accent);
+                    g.drawRoundedRectangle (r.reduced (0.8f), rad, std::max (1.2f, 1.6f * s));
+                }
+
+                g.setColour (active ? colour::onAccent : colour::text);
+                g.setFont (font (std::clamp ((compact ? 14.5f : 13.0f) * s, 8.0f, 22.0f), Weight::semibold));
+                g.drawFittedText (label, getLocalBounds().reduced (4, 1), juce::Justification::centred, 1, 0.80f);
+            }
+
+            ChorusPresenter& presenter;
+            int tabIndex = 0;
+            juce::String label;
+        };
+
+        struct HelpButton final : public juce::Button
+        {
+            explicit HelpButton (ChorusPresenter& p) : juce::Button ("Help"), presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+                setTitle ("Help");
+                setTooltip ("Open Mr Chorus control guide");
+                onClick = [this] { presenter.openHelp(); };
+            }
+
+            void paintButton (juce::Graphics& g, bool highlighted, bool down) override
+            {
+                const float s = presenter.owner.currentScale();
+                const auto r = getLocalBounds().toFloat().reduced (0.5f);
+                const float rad = std::clamp (6.0f * s, 3.0f, 9.0f);
+                if (down || highlighted || hasKeyboardFocus (false))
+                {
+                    g.setColour (down ? colour::controlDown : highlighted ? colour::controlHover : colour::control);
+                    g.fillRoundedRectangle (r, rad);
+                    g.setColour (hasKeyboardFocus (false) ? colour::accent : colour::line);
+                    g.drawRoundedRectangle (r, rad, hasKeyboardFocus (false) ? 1.5f : 1.0f);
+                }
+
+                // Crisp vector info-circle icon (16px logical)
+                const float iconSz = std::clamp (15.0f * s, 10.0f, 20.0f);
+                const float iconX = r.getX() + std::max (6.0f, 8.0f * s);
+                const float iconCy = r.getCentreY();
+                const auto icRect = juce::Rectangle<float> (iconSz, iconSz).withCentre ({ iconX + iconSz * 0.5f, iconCy });
+                g.setColour (colour::textDim);
+                g.drawEllipse (icRect.reduced (1.0f), std::max (1.1f, 1.5f * s));
+                const float dotR = std::max (0.8f, 1.05f * s);
+                g.fillEllipse (juce::Rectangle<float> (dotR * 2.0f, dotR * 2.0f).withCentre ({ icRect.getCentreX(), icRect.getY() + icRect.getHeight() * 0.32f }));
+                g.drawLine (icRect.getCentreX(), icRect.getY() + icRect.getHeight() * 0.48f,
+                            icRect.getCentreX(), icRect.getY() + icRect.getHeight() * 0.74f,
+                            std::max (1.1f, 1.5f * s));
+
+                const auto textRect = juce::Rectangle<float> (icRect.getRight() + std::max (4.0f, 5.0f * s), r.getY(),
+                                                              std::max (10.0f, r.getRight() - icRect.getRight() - 4.0f), r.getHeight());
+                g.setColour (colour::text);
+                g.setFont (font (std::clamp (13.0f * s, 9.0f, 16.0f), Weight::semibold));
+                g.drawFittedText ("Help", textRect.toNearestInt(), juce::Justification::centredLeft, 1, 0.80f);
+            }
+
+            ChorusPresenter& presenter;
+        };
+
+        struct ChorusGraph final : public juce::Component, public juce::SettableTooltipClient
+        {
+            explicit ChorusGraph (ChorusPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+                setTitle ("Inspect chorus sweep and response phase");
+                updateTooltip();
+            }
+
+            void updateTooltip()
+            {
+                const double dMs = presenter.paramValue (kChorusDelayIdx);
+                const double dep = presenter.paramValue (kChorusDepthIdx);
+                const double ph  = presenter.phaseCycles;
+                const double dl  = EffectEditor::chorusNominalDelayMs (dMs, dep, 0, ph);
+                const double dr  = EffectEditor::chorusNominalDelayMs (dMs, dep, 1, ph);
+                setTooltip ((presenter.viewMode == 1 ? juce::String ("Inspect response") : juce::String ("Inspect sweep"))
+                            + " " + chorusUtf8MiddleDot() + " L " + formatChorusTrimmed (dl, 2) + " ms "
+                            + chorusUtf8MiddleDot() + " R " + formatChorusTrimmed (dr, 2) + " ms (drag or Left/Right)");
+            }
+
+            void invalidateCache() noexcept { cacheValid = false; }
+
+            [[nodiscard]] juce::Rectangle<float> plotRect() const noexcept
+            {
+                const auto b = getLocalBounds().toFloat();
+                const float s = presenter.owner.currentScale();
+                const float leftMargin = std::max (34.0f, 54.0f * s);
+                const float rightMargin = std::max (8.0f, 14.0f * s);
+                const float topMargin = std::max (4.0f, 7.0f * s);
+                const float botMargin = std::max (18.0f, 27.0f * s);
+                return { b.getX() + leftMargin,
+                         b.getY() + topMargin,
+                         std::max (20.0f, b.getWidth() - leftMargin - rightMargin),
+                         std::max (20.0f, b.getHeight() - topMargin - botMargin) };
+            }
+
+            void scrubAtX (float px)
+            {
+                const auto pr = plotRect();
+                const double norm = std::clamp (static_cast<double> (px - pr.getX()) / static_cast<double> (std::max (1.0f, pr.getWidth())), 0.0, 1.0);
+                presenter.setPhaseCycles (norm * 2.0);
+            }
+
+            void mouseDown (const juce::MouseEvent& e) override
+            {
+                if (! e.mods.isLeftButtonDown())
+                    return;
+                grabKeyboardFocus();
+                scrubAtX (e.position.x);
+            }
+
+            void mouseDrag (const juce::MouseEvent& e) override
+            {
+                scrubAtX (e.position.x);
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                const double inc = k.getModifiers().isShiftDown() ? (1.0 / 360.0) : (1.0 / 24.0);
+                if (k == juce::KeyPress::homeKey)  { presenter.setPhaseCycles (0.0); return true; }
+                if (k == juce::KeyPress::endKey)   { presenter.setPhaseCycles (2.0); return true; }
+                if (k == juce::KeyPress::leftKey)  { presenter.setPhaseCycles (presenter.phaseCycles - inc); return true; }
+                if (k == juce::KeyPress::rightKey) { presenter.setPhaseCycles (presenter.phaseCycles + inc); return true; }
+                return false;
+            }
+
+            void rebuildPathsIfNeeded (const juce::Rectangle<float>& pr)
+            {
+                const double rate  = presenter.paramValue (kChorusRateIdx);
+                const double depth = presenter.paramValue (kChorusDepthIdx);
+                const double delay = presenter.paramValue (kChorusDelayIdx);
+                const double mix   = presenter.paramValue (kChorusMixIdx);
+                const double sr    = presenter.effectiveSampleRate();
+                const int vm       = presenter.viewMode;
+                const bool byp     = presenter.bypassed;
+                const double ph    = presenter.phaseCycles;
+                const int w        = getWidth();
+                const int h        = getHeight();
+
+                const bool same = cacheValid
+                    && cachedViewMode == vm && cachedBypassed == byp
+                    && cachedW == w && cachedH == h
+                    && std::abs (cachedRate - rate) < 1.0e-6
+                    && std::abs (cachedDepth - depth) < 1.0e-6
+                    && std::abs (cachedDelay - delay) < 1.0e-6
+                    && std::abs (cachedMix - mix) < 1.0e-6
+                    && std::abs (cachedSr - sr) < 1.0e-3
+                    && (vm == 0 || std::abs (cachedPhase - ph) < 1.0e-6);
+                if (same)
+                    return;
+
+                cachedViewMode = vm;
+                cachedBypassed = byp;
+                cachedW = w;
+                cachedH = h;
+                cachedRate = rate;
+                cachedDepth = depth;
+                cachedDelay = delay;
+                cachedMix = mix;
+                cachedSr = sr;
+                cachedPhase = ph;
+
+                pathL.clear();
+                pathR.clear();
+                fillL.clear();
+                fillR.clear();
+
+                if (vm == 0)
+                {
+                    const double span = std::max (2.0, 1.22 * depth);
+                    const double mid  = delay + 0.5 * depth;
+                    constexpr int N = 260;
+                    for (int k = 0; k <= N; ++k)
+                    {
+                        const double cyc = 2.0 * static_cast<double> (k) / static_cast<double> (N);
+                        const float px = pr.getX() + static_cast<float> (cyc * 0.5) * pr.getWidth();
+                        const double yLVal = EffectEditor::chorusNominalDelayMs (delay, depth, 0, cyc);
+                        const double yRVal = EffectEditor::chorusNominalDelayMs (delay, depth, 1, cyc);
+                        const float pyL = pr.getCentreY() - static_cast<float> ((yLVal - mid) / span) * pr.getHeight();
+                        const float pyR = pr.getCentreY() - static_cast<float> ((yRVal - mid) / span) * pr.getHeight();
+                        if (k == 0)
+                        {
+                            pathL.startNewSubPath (px, pyL);
+                            pathR.startNewSubPath (px, pyR);
+                        }
+                        else
+                        {
+                            pathL.lineTo (px, pyL);
+                            pathR.lineTo (px, pyR);
+                        }
+                    }
+                    fillL = pathL;
+                    fillL.lineTo (pr.getRight(), pr.getBottom());
+                    fillL.lineTo (pr.getX(), pr.getBottom());
+                    fillL.closeSubPath();
+
+                    fillR = pathR;
+                    fillR.lineTo (pr.getRight(), pr.getBottom());
+                    fillR.lineTo (pr.getX(), pr.getBottom());
+                    fillR.closeSubPath();
+                }
+                else
+                {
+                    constexpr int N = 420;
+                    for (int k = 0; k <= N; ++k)
+                    {
+                        const double frac = static_cast<double> (k) / static_cast<double> (N);
+                        const double freqHz = frac * 500.0;
+                        const float px = pr.getX() + static_cast<float> (frac) * pr.getWidth();
+                        const double dbL = std::clamp (EffectEditor::chorusResponseMagnitudeDb (freqHz, delay, depth, mix, 0, ph, sr, ! byp), -18.0, 6.0);
+                        const double dbR = std::clamp (EffectEditor::chorusResponseMagnitudeDb (freqHz, delay, depth, mix, 1, ph, sr, ! byp), -18.0, 6.0);
+                        const float pyL = pr.getY() + static_cast<float> ((6.0 - dbL) / 24.0) * pr.getHeight();
+                        const float pyR = pr.getY() + static_cast<float> ((6.0 - dbR) / 24.0) * pr.getHeight();
+                        if (k == 0)
+                        {
+                            pathL.startNewSubPath (px, pyL);
+                            pathR.startNewSubPath (px, pyR);
+                        }
+                        else
+                        {
+                            pathL.lineTo (px, pyL);
+                            pathR.lineTo (px, pyR);
+                        }
+                    }
+                }
+                cacheValid = true;
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const float s = presenter.owner.currentScale();
+                const bool compact = (s < 0.70f);
+                const auto pr = plotRect();
+                rebuildPathsIfNeeded (pr);
+
+                const juce::Colour plotCol   = chorusPlotSurface();
+                const juce::Colour hairCol   = chorusHairline();
+                const juce::Colour strokeCol = chorusStrokeLine();
+                const juce::Colour faintGrid = plotCol.interpolatedWith (colour::text, 0.09f);
+                const juce::Colour colL      = chorusLeftColour (presenter.bypassed);
+                const juce::Colour colR      = chorusRightColour (presenter.bypassed);
+
+                const float axisFontSz = std::clamp ((compact ? 12.2f : 11.5f) * s, 7.5f, 18.0f);
+                const auto axisF = monoFont (axisFontSz);
+                const float lblY = pr.getBottom() + std::max (2.0f, 4.0f * s);
+                const float lblH = std::max (12.0f, 18.0f * s);
+
+                if (presenter.viewMode == 0)
+                {
+                    const double rate  = std::max (0.01, presenter.paramValue (kChorusRateIdx));
+                    const double depth = presenter.paramValue (kChorusDepthIdx);
+                    const double delay = presenter.paramValue (kChorusDelayIdx);
+                    const double span  = std::max (2.0, 1.22 * depth);
+                    const double mid   = delay + 0.5 * depth;
+
+                    // Vertical grid (8 intervals = 2 full cycles)
+                    for (int j = 0; j <= 8; ++j)
+                    {
+                        const float gx = pr.getX() + (static_cast<float> (j) / 8.0f) * pr.getWidth();
+                        g.setColour ((j % 2 != 0) ? faintGrid : hairCol);
+                        g.drawLine (gx, pr.getY(), gx, pr.getBottom(), 1.0f);
+                        if (j % 2 == 0)
+                        {
+                            const double tSec = static_cast<double> (j) * 0.25 / rate;
+                            const juce::String tStr = formatChorusTrimmed (tSec, 3) + " s";
+                            g.setColour (colour::textDim);
+                            g.setFont (axisF);
+                            if (j == 0)
+                                g.drawText (tStr, juce::Rectangle<float> (gx, lblY, 72.0f * s, lblH).toNearestInt(), juce::Justification::centredLeft, false);
+                            else if (j == 8)
+                                g.drawText (tStr, juce::Rectangle<float> (gx - 72.0f * s, lblY, 72.0f * s, lblH).toNearestInt(), juce::Justification::centredRight, false);
+                            else
+                                g.drawText (tStr, juce::Rectangle<float> (gx - 38.0f * s, lblY, 76.0f * s, lblH).toNearestInt(), juce::Justification::centred, false);
+                        }
+                    }
+
+                    // Horizontal grid (3 lines: top, mid, bot)
+                    for (int j = 0; j < 3; ++j)
+                    {
+                        const double z = mid + static_cast<double> (1 - j) * span * 0.5;
+                        const float gy = pr.getY() + static_cast<float> (j) * 0.5f * pr.getHeight();
+                        g.setColour (hairCol);
+                        g.drawLine (pr.getX(), gy, pr.getRight(), gy, 1.0f);
+                        g.setColour (colour::textDim);
+                        g.setFont (axisF);
+                        g.drawText (formatChorusTrimmed (z, 2),
+                                    juce::Rectangle<float> (0.0f, gy - 8.0f * s, pr.getX() - 8.0f * s, 16.0f * s).toNearestInt(),
+                                    juce::Justification::centredRight, false);
+                    }
+                    g.setColour (colour::textDim);
+                    g.setFont (axisF);
+                    g.drawText ("ms", juce::Rectangle<float> (0.0f, lblY, pr.getX() - 8.0f * s, lblH).toNearestInt(), juce::Justification::centredRight, false);
+
+                    // Area washes + curves clipped inside plot
+                    {
+                        juce::Graphics::ScopedSaveState clipState (g);
+                        g.reduceClipRegion (pr.toNearestInt().expanded (2));
+
+                        juce::ColourGradient gradL (colL.withAlpha (0.18f), pr.getX(), pr.getY(),
+                                                    colL.withAlpha (0.012f), pr.getX(), pr.getBottom(), false);
+                        gradL.addColour (0.5, colL.withAlpha (0.075f));
+                        g.setGradientFill (gradL);
+                        g.fillPath (fillL);
+
+                        juce::ColourGradient gradR (colR.withAlpha (0.18f), pr.getX(), pr.getY(),
+                                                    colR.withAlpha (0.012f), pr.getX(), pr.getBottom(), false);
+                        gradR.addColour (0.5, colR.withAlpha (0.070f));
+                        g.setGradientFill (gradR);
+                        g.fillPath (fillR);
+
+                        const float sw = std::max (1.6f, 2.35f * s);
+                        g.setColour (colL.withAlpha (0.09f));
+                        g.strokePath (pathL, juce::PathStrokeType (std::max (3.5f, 6.0f * s), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                        g.setColour (colL);
+                        g.strokePath (pathL, juce::PathStrokeType (sw, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+                        g.setColour (colR.withAlpha (0.09f));
+                        g.strokePath (pathR, juce::PathStrokeType (std::max (3.5f, 6.0f * s), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                        const float dash[2] { std::max (4.0f, 8.0f * s), std::max (2.0f, 4.0f * s) };
+                        juce::Path dashedR;
+                        juce::PathStrokeType (sw, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createDashedStroke (dashedR, pathR, dash, 2);
+                        g.setColour (colR);
+                        g.fillPath (dashedR);
+                    }
+
+                    // Inspection phase cursor + L/R circle markers
+                    {
+                        const float cx = pr.getX() + static_cast<float> (std::clamp (presenter.phaseCycles * 0.5, 0.0, 1.0)) * pr.getWidth();
+                        g.setColour (colour::text.withAlpha (0.57f));
+                        g.drawLine (cx, pr.getY() - 1.0f, cx, pr.getBottom() + 1.0f, std::max (1.0f, 1.3f * s));
+
+                        const double yLVal = EffectEditor::chorusNominalDelayMs (delay, depth, 0, presenter.phaseCycles);
+                        const double yRVal = EffectEditor::chorusNominalDelayMs (delay, depth, 1, presenter.phaseCycles);
+                        const float pyL = pr.getCentreY() - static_cast<float> ((yLVal - mid) / span) * pr.getHeight();
+                        const float pyR = pr.getCentreY() - static_cast<float> ((yRVal - mid) / span) * pr.getHeight();
+
+                        const float rL = std::max (3.2f, 6.0f * s);
+                        g.setColour (colL);
+                        g.fillEllipse (juce::Rectangle<float> (rL * 2.0f, rL * 2.0f).withCentre ({ cx, pyL }));
+                        g.setColour (plotCol);
+                        g.drawEllipse (juce::Rectangle<float> (rL * 2.0f, rL * 2.0f).withCentre ({ cx, pyL }), std::max (1.0f, 1.6f * s));
+
+                        const float rR = std::max (2.5f, 4.5f * s);
+                        g.setColour (colR);
+                        g.fillEllipse (juce::Rectangle<float> (rR * 2.0f, rR * 2.0f).withCentre ({ cx, pyR }));
+                        g.setColour (plotCol);
+                        g.drawEllipse (juce::Rectangle<float> (rR * 2.0f, rR * 2.0f).withCentre ({ cx, pyR }), std::max (1.0f, 1.6f * s));
+                    }
+                }
+                else
+                {
+                    // Response view: 0..500 Hz, +6..-18 dB
+                    for (int j = 0; j <= 5; ++j)
+                    {
+                        const float gx = pr.getX() + (static_cast<float> (j) / 5.0f) * pr.getWidth();
+                        g.setColour (hairCol);
+                        g.drawLine (gx, pr.getY(), gx, pr.getBottom(), 1.0f);
+                        const juce::String fStr = juce::String (j * 100) + (j == 5 ? " Hz" : "");
+                        g.setColour (colour::textDim);
+                        g.setFont (axisF);
+                        if (j == 0)
+                            g.drawText (fStr, juce::Rectangle<float> (gx, lblY, 54.0f * s, lblH).toNearestInt(), juce::Justification::centredLeft, false);
+                        else if (j == 5)
+                            g.drawText (fStr, juce::Rectangle<float> (gx - 68.0f * s, lblY, 68.0f * s, lblH).toNearestInt(), juce::Justification::centredRight, false);
+                        else
+                            g.drawText (fStr, juce::Rectangle<float> (gx - 30.0f * s, lblY, 60.0f * s, lblH).toNearestInt(), juce::Justification::centred, false);
+                    }
+
+                    const std::array<juce::String, 5> dbLabels {
+                        "+6", "0", chorusUtf8Minus() + "6", chorusUtf8Minus() + "12", chorusUtf8Minus() + "18"
+                    };
+                    for (int j = 0; j <= 4; ++j)
+                    {
+                        const float gy = pr.getY() + (static_cast<float> (j) / 4.0f) * pr.getHeight();
+                        g.setColour (j == 1 ? strokeCol : hairCol);
+                        g.drawLine (pr.getX(), gy, pr.getRight(), gy, 1.0f);
+                        g.setColour (colour::textDim);
+                        g.setFont (axisF);
+                        g.drawText (dbLabels[static_cast<size_t> (j)],
+                                    juce::Rectangle<float> (0.0f, gy - 8.0f * s, pr.getX() - 8.0f * s, 16.0f * s).toNearestInt(),
+                                    juce::Justification::centredRight, false);
+                    }
+                    g.setColour (colour::textDim);
+                    g.setFont (axisF);
+                    g.drawText ("dB", juce::Rectangle<float> (0.0f, lblY, pr.getX() - 8.0f * s, lblH).toNearestInt(), juce::Justification::centredRight, false);
+
+                    {
+                        juce::Graphics::ScopedSaveState clipState (g);
+                        g.reduceClipRegion (pr.toNearestInt().expanded (1));
+
+                        const float sw = std::max (1.5f, 2.05f * s);
+                        g.setColour (colL);
+                        g.strokePath (pathL, juce::PathStrokeType (sw, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+                        const float dash[2] { std::max (3.0f, 5.0f * s), std::max (2.0f, 3.0f * s) };
+                        juce::Path dashedR;
+                        juce::PathStrokeType (sw, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createDashedStroke (dashedR, pathR, dash, 2);
+                        g.setColour (colR);
+                        g.fillPath (dashedR);
+                    }
+                }
+
+                if (hasKeyboardFocus (false))
+                {
+                    g.setColour (colour::accent);
+                    g.drawRoundedRectangle (pr.expanded (2.0f), 3.0f, std::max (1.2f, 1.6f * s));
+                }
+            }
+
+            ChorusPresenter& presenter;
+            juce::Path pathL, pathR, fillL, fillR;
+            int cachedViewMode = -1;
+            bool cachedBypassed = false;
+            int cachedW = 0, cachedH = 0;
+            double cachedRate = -1.0, cachedDepth = -1.0, cachedDelay = -1.0, cachedMix = -1.0;
+            double cachedSr = -1.0, cachedPhase = -1.0;
+            bool cacheValid = false;
+        };
+
+        explicit ChorusPresenter (EffectEditor& o)
+            : owner (o), knobLnf (*this)
+        {
+            const std::array<float, 4> dialX { 134.0f, 365.0f, 595.0f, 826.0f };
+            for (int i = 0; i < 4; ++i)
+                dialCentresX[static_cast<size_t> (i)] = dialX[static_cast<size_t> (i)];
+
+            // Configure the 4 native Cell knobs (bound to Rate, Depth, Delay, Mix in exact native order 0..3)
+            for (int ci = 0; ci < owner.cells.size() && ci < 4; ++ci)
+            {
+                auto* c = owner.cells[ci];
+                c->chorusHostMode = true;
+                c->toBack(); // Keep beneath PluginChrome ControlsDrawer
+                c->knob.setRotaryParameters (juce::degreesToRadians (221.0f), juce::degreesToRadians (499.0f), true);
+                c->knob.setMouseDragSensitivity (162);
+                c->knob.setScrollWheelEnabled (false);
+                c->knob.setWantsKeyboardFocus (true);
+                c->knob.getProperties().set ("chorusParamIdx", c->index);
+                c->knob.setLookAndFeel (&knobLnf);
+
+                knobGuards[static_cast<size_t> (ci)] = std::make_unique<KnobInputGuard> (*this, c->index);
+                c->knob.addKeyListener (knobGuards[static_cast<size_t> (ci)].get());
+                c->knob.addMouseListener (knobGuards[static_cast<size_t> (ci)].get(), false);
+
+                const auto origOnChange = c->knob.onValueChange;
+                const int paramIndex = c->index;
+                c->knob.onValueChange = [this, origOnChange, paramIndex]
+                {
+                    if (origOnChange)
+                        origOnChange();
+                    onParameterUpdated (paramIndex);
+                };
+
+                readouts[static_cast<size_t> (ci)] = std::make_unique<ValueReadout> (*this, c->index);
+                owner.addAndMakeVisible (*readouts[static_cast<size_t> (ci)], 0);
+            }
+
+            faders[0] = std::make_unique<BlendFader> (*this, false);
+            faders[1] = std::make_unique<BlendFader> (*this, true);
+            for (auto& f : faders)
+                owner.addAndMakeVisible (*f, 0);
+
+            viewTabs[0] = std::make_unique<ViewTabButton> (*this, 0, "Sweep", "Voice delay over two cycles");
+            viewTabs[1] = std::make_unique<ViewTabButton> (*this, 1, "Response", "Frozen analytical comb-filter frequency response");
+            for (auto& t : viewTabs)
+                owner.addAndMakeVisible (*t, 0);
+
+            graph = std::make_unique<ChorusGraph> (*this);
+            owner.addAndMakeVisible (*graph, 0);
+
+            helpBtn = std::make_unique<HelpButton> (*this);
+            owner.addAndMakeVisible (*helpBtn, 0);
+
+            // Accessible keyboard focus order: Dry -> Effect -> Sweep -> Response -> Graph -> Dials/Readouts -> Help
+            faders[0]->setExplicitFocusOrder (10);
+            faders[1]->setExplicitFocusOrder (11);
+            viewTabs[0]->setExplicitFocusOrder (12);
+            viewTabs[1]->setExplicitFocusOrder (13);
+            graph->setExplicitFocusOrder (14);
+            for (int i = 0; i < owner.cells.size() && i < 4; ++i)
+            {
+                owner.cells[i]->knob.setExplicitFocusOrder (15 + i * 2);
+                if (readouts[static_cast<size_t> (i)] != nullptr)
+                    readouts[static_cast<size_t> (i)]->setExplicitFocusOrder (16 + i * 2);
+            }
+            helpBtn->setExplicitFocusOrder (24);
+
+            refreshFromModel();
+        }
+
+        ~ChorusPresenter()
+        {
+            for (int ci = 0; ci < owner.cells.size() && ci < 4; ++ci)
+            {
+                if (knobGuards[static_cast<size_t> (ci)] != nullptr)
+                {
+                    owner.cells[ci]->knob.removeKeyListener (knobGuards[static_cast<size_t> (ci)].get());
+                    owner.cells[ci]->knob.removeMouseListener (knobGuards[static_cast<size_t> (ci)].get());
+                }
+                owner.cells[ci]->knob.setLookAndFeel (nullptr);
+            }
+        }
+
+        [[nodiscard]] juce::Colour semanticColourForParam (int paramIdx) const noexcept
+        {
+            if (paramIdx == kChorusRateIdx)
+                return chorusLeftColour (bypassed);
+            if (paramIdx == kChorusDepthIdx || paramIdx == kChorusDelayIdx)
+                return chorusRightColour (bypassed);
+            return chorusBlendColour (bypassed);
+        }
+
+        [[nodiscard]] double paramValue (int paramIdx) const noexcept
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::chorus);
+            if (paramIdx < 0 || paramIdx >= static_cast<int> (specs.size()))
+                return 0.0;
+            for (auto* c : owner.cells)
+                if (c->index == paramIdx)
+                    return c->knob.getValue();
+            return static_cast<double> (owner.readParam (specs[static_cast<size_t> (paramIdx)].id,
+                                                         specs[static_cast<size_t> (paramIdx)].defaultValue));
+        }
+
+        [[nodiscard]] double effectiveSampleRate() const noexcept
+        {
+            if (previewSampleRate.has_value() && *previewSampleRate > 1000.0)
+                return *previewSampleRate;
+            const double sr = owner.studio.player().sampleRateInUse();
+            return (std::isfinite (sr) && sr > 1000.0) ? sr : 48000.0;
+        }
+
+        [[nodiscard]] juce::Rectangle<int> upperCardBounds() const noexcept
+        {
+            const auto b = owner.getLocalBounds();
+            const float sx = static_cast<float> (b.getWidth()) / 960.0f;
+            const float sy = static_cast<float> (b.getHeight()) / 508.0f;
+            return { b.getX() + juce::roundToInt (12.0f * sx),
+                     b.getY() + juce::roundToInt (78.0f * sy),
+                     std::max (40, juce::roundToInt (936.0f * sx)),
+                     std::max (40, juce::roundToInt (195.0f * sy)) };
+        }
+
+        [[nodiscard]] juce::Rectangle<int> meterCardBounds() const noexcept
+        {
+            const auto b = owner.getLocalBounds();
+            const float sx = static_cast<float> (b.getWidth()) / 960.0f;
+            const float sy = static_cast<float> (b.getHeight()) / 508.0f;
+            return { b.getX() + juce::roundToInt (198.0f * sx),
+                     b.getY() + juce::roundToInt (87.0f * sy),
+                     std::max (20, juce::roundToInt (94.0f * sx)),
+                     std::max (20, juce::roundToInt (177.0f * sy)) };
+        }
+
+        [[nodiscard]] juce::Rectangle<int> footerCycleBounds() const noexcept
+        {
+            const auto b = owner.getLocalBounds();
+            const float sx = static_cast<float> (b.getWidth()) / 960.0f;
+            const float sy = static_cast<float> (b.getHeight()) / 508.0f;
+            return { b.getX() + juce::roundToInt (540.0f * sx),
+                     b.getY() + juce::roundToInt (458.0f * sy),
+                     std::max (40, juce::roundToInt (236.0f * sx)),
+                     std::max (24, juce::roundToInt (44.0f * sy)) };
+        }
+
+        void onParameterUpdated (int paramIdx)
+        {
+            if (paramIdx >= 0 && paramIdx < 4 && readouts[static_cast<size_t> (paramIdx)] != nullptr)
+                readouts[static_cast<size_t> (paramIdx)]->repaint();
+            if (paramIdx == kChorusMixIdx)
+            {
+                for (auto& f : faders)
+                    if (f != nullptr) { f->updateTooltip(); f->repaint(); }
+            }
+            if (graph != nullptr)
+            {
+                graph->invalidateCache();
+                graph->updateTooltip();
+                graph->repaint();
+            }
+            owner.repaint (upperCardBounds());
+            if (paramIdx == kChorusRateIdx)
+                owner.repaint (footerCycleBounds());
+        }
+
+        void beginMixGesture()
+        {
+            const int ch = owner.channel();
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, "mix", true);
+        }
+
+        void endMixGesture()
+        {
+            const int ch = owner.channel();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, "mix", false);
+        }
+
+        void applyMixValue (float nextMix, bool checkpoint)
+        {
+            const float clamped = std::clamp (nextMix, 0.0f, 1.0f);
+            if (checkpoint)
+                owner.studio.checkpoint();
+            if (auto* e = owner.effect())
+                e->params["mix"] = clamped;
+            owner.studio.changed();
+        }
+
+        void commitSingleMixEdit (float nextMix)
+        {
+            const float clamped = std::clamp (nextMix, 0.0f, 1.0f);
+            const int ch = owner.channel();
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, "mix", true);
+            if (auto* e = owner.effect())
+                e->params["mix"] = clamped;
+            owner.studio.changed();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, "mix", false);
+        }
+
+        void setViewMode (int next)
+        {
+            const int clamped = std::clamp (next, 0, 1);
+            if (viewMode == clamped)
+                return;
+            viewMode = clamped;
+            for (auto& t : viewTabs)
+                if (t != nullptr) t->repaint();
+            if (graph != nullptr)
+            {
+                graph->invalidateCache();
+                graph->updateTooltip();
+                graph->repaint();
+            }
+            owner.repaint (upperCardBounds());
+        }
+
+        void setPhaseCycles (double cycles)
+        {
+            const double clamped = std::clamp (std::isfinite (cycles) ? cycles : 0.5, 0.0, 2.0);
+            if (std::abs (phaseCycles - clamped) < 1.0e-6)
+                return;
+            phaseCycles = clamped;
+            if (graph != nullptr)
+            {
+                if (viewMode == 1)
+                    graph->invalidateCache();
+                graph->updateTooltip();
+                graph->repaint();
+            }
+            owner.repaint (upperCardBounds());
+        }
+
+        void setInsertTelemetry (float peakL, float peakR, bool available)
+        {
+            const bool layoutChanged = (hasInsertTelemetry != available);
+            hasInsertTelemetry = available;
+            const float cleanL = (available && std::isfinite (peakL)) ? std::max (0.0f, peakL) : 0.0f;
+            const float cleanR = (available && std::isfinite (peakR)) ? std::max (0.0f, peakR) : 0.0f;
+            if (! available || setup::reducedMotionEnabled() || layoutChanged)
+            {
+                meterPeakL = cleanL;
+                meterPeakR = cleanR;
+            }
+            else
+            {
+                meterPeakL = cleanL >= meterPeakL ? cleanL : (meterPeakL + (cleanL - meterPeakL) * 0.35f);
+                meterPeakR = cleanR >= meterPeakR ? cleanR : (meterPeakR + (cleanR - meterPeakR) * 0.35f);
+            }
+            if (layoutChanged)
+            {
+                layout (owner.getLocalBounds(), owner.currentScale());
+                if (graph != nullptr)
+                {
+                    graph->invalidateCache();
+                    graph->repaint();
+                }
+                owner.repaint (upperCardBounds());
+            }
+            else
+            {
+                owner.repaint (meterCardBounds());
+            }
+        }
+
+        void clearInsertTelemetry()
+        {
+            setInsertTelemetry (0.0f, 0.0f, false);
+        }
+
+        void openInlineEditor (int paramIdx)
+        {
+            if (paramIdx >= 0 && paramIdx < 4 && readouts[static_cast<size_t> (paramIdx)] != nullptr)
+                readouts[static_cast<size_t> (paramIdx)]->beginEditing();
+        }
+
+        bool commitValueText (int paramIdx, const juce::String& rawText)
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::chorus);
+            if (paramIdx < 0 || paramIdx >= static_cast<int> (specs.size()))
+                return false;
+            double parsed = 0.0;
+            if (! parseChorusNumeric (rawText, paramIdx, parsed))
+                return false;
+            const auto& sp = specs[static_cast<size_t> (paramIdx)];
+            const float clamped = std::clamp (static_cast<float> (parsed), sp.min, sp.max);
+            const int ch = owner.channel();
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, true);
+            if (auto* e = owner.effect())
+                e->params[sp.id] = clamped;
+            owner.studio.changed();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, false);
+            return true;
+        }
+
+        void resetParamToDefault (int paramIdx)
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::chorus);
+            if (paramIdx < 0 || paramIdx >= static_cast<int> (specs.size()))
+                return;
+            const auto& sp = specs[static_cast<size_t> (paramIdx)];
+            const int ch = owner.channel();
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, true);
+            if (auto* e = owner.effect())
+                e->params[sp.id] = sp.defaultValue;
+            owner.studio.changed();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, false);
+        }
+
+        void setParamBoundary (int paramIdx, bool toMax)
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::chorus);
+            if (paramIdx < 0 || paramIdx >= static_cast<int> (specs.size()))
+                return;
+            const auto& sp = specs[static_cast<size_t> (paramIdx)];
+            const float target = toMax ? sp.max : sp.min;
+            const int ch = owner.channel();
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, true);
+            if (auto* e = owner.effect())
+                e->params[sp.id] = target;
+            owner.studio.changed();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, false);
+        }
+
+        void stepParamByKey (int paramIdx, int dir, bool fine)
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::chorus);
+            if (paramIdx < 0 || paramIdx >= static_cast<int> (specs.size()))
+                return;
+            const auto& sp = specs[static_cast<size_t> (paramIdx)];
+            const std::array<float, 4> coarseSteps { 0.05f, 0.1f, 0.5f, 0.01f };
+            const std::array<float, 4> fineSteps   { 0.01f, 0.01f, 0.05f, 0.001f };
+            const float step = fine ? fineSteps[static_cast<size_t> (paramIdx)] : coarseSteps[static_cast<size_t> (paramIdx)];
+            const float cur = static_cast<float> (paramValue (paramIdx));
+            const float next = std::clamp (cur + static_cast<float> (dir) * step, sp.min, sp.max);
+            const int ch = owner.channel();
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, true);
+            if (auto* e = owner.effect())
+                e->params[sp.id] = next;
+            owner.studio.changed();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, false);
+        }
+
+        void openHelp()
+        {
+            if (chorusHelpWindow() != nullptr)
+            {
+                chorusHelpWindow()->toFront (true);
+                return;
+            }
+            const auto* guide = guides::find ("mr-chorus");
+            if (guide == nullptr)
+            {
+                owner.studio.setMessage ("Mr Chorus: the help guide is not available in this build.");
+                return;
+            }
+            auto content = std::make_unique<ChorusHelpContent> (*guide);
+            const auto area = activeMonitorArea (&owner);
+            content->setSize (std::max (320, std::min (640, area.getWidth() - 80)),
+                              std::max (240, std::min (560, area.getHeight() - 120)));
+
+            juce::DialogWindow::LaunchOptions o;
+            o.dialogTitle = "Mr Chorus - Control Guide";
+            o.dialogBackgroundColour = colour::panel;
+            o.content.setOwned (content.release());
+            o.escapeKeyTriggersCloseButton = true;
+            o.useNativeTitleBar = true;
+            o.resizable = true;
+            chorusHelpWindow() = launchDialogOnActiveMonitor (o, &owner);
+        }
+
+        [[nodiscard]] std::unique_ptr<juce::Component> createHelpContent (int width, int height) const
+        {
+            const auto* guide = guides::find ("mr-chorus");
+            if (guide == nullptr)
+                return nullptr;
+            auto content = std::make_unique<ChorusHelpContent> (*guide);
+            content->setSize (width, height);
+            return content;
+        }
+
+        void refreshFromModel()
+        {
+            const auto* e = owner.studio.project().findEffect (owner.effectId);
+            bypassed = (e != nullptr && e->bypassed);
+            for (auto& f : faders)
+                if (f != nullptr) { f->updateTooltip(); f->repaint(); }
+            for (auto& r : readouts)
+                if (r != nullptr) r->repaint();
+            for (auto& t : viewTabs)
+                if (t != nullptr) t->repaint();
+            if (graph != nullptr)
+            {
+                graph->invalidateCache();
+                graph->updateTooltip();
+                graph->repaint();
+            }
+        }
+
+        void lookAndFeelChanged()
+        {
+            for (int ci = 0; ci < owner.cells.size() && ci < 4; ++ci)
+                owner.cells[ci]->knob.setLookAndFeel (&knobLnf);
+            for (auto& f : faders)
+                if (f != nullptr) f->repaint();
+            for (auto& r : readouts)
+                if (r != nullptr) r->repaint();
+            for (auto& t : viewTabs)
+                if (t != nullptr) t->repaint();
+            if (graph != nullptr)
+            {
+                graph->invalidateCache();
+                graph->repaint();
+            }
+            if (helpBtn != nullptr)
+                helpBtn->repaint();
+        }
+
+        void onTimerSync()
+        {
+            bool anyChanged = false;
+            bool rateChanged = false;
+            bool mixChanged = false;
+            if (const auto ch = owner.channel(); ch >= 0)
+            {
+                for (auto* c : owner.cells)
+                {
+                    if (c->knob.isMouseButtonDown())
+                        continue;
+                    if (const auto v = owner.studio.automatedValue (model::AutomationTarget::effectParam, ch, owner.effectId, c->spec.id))
+                    {
+                        if (std::abs (static_cast<float> (c->knob.getValue()) - *v) > 1.0e-5f)
+                        {
+                            c->setValue (*v);
+                            if (c->index >= 0 && c->index < 4 && readouts[static_cast<size_t> (c->index)] != nullptr)
+                                readouts[static_cast<size_t> (c->index)]->repaint();
+                            if (c->index == kChorusRateIdx) rateChanged = true;
+                            if (c->index == kChorusMixIdx)  mixChanged = true;
+                            anyChanged = true;
+                        }
+                    }
+                }
+            }
+            const auto* e = owner.studio.project().findEffect (owner.effectId);
+            const bool curByp = (e != nullptr && e->bypassed);
+            if (curByp != bypassed)
+            {
+                bypassed = curByp;
+                anyChanged = true;
+                mixChanged = true;
+            }
+            if (anyChanged)
+            {
+                if (mixChanged)
+                    for (auto& f : faders)
+                        if (f != nullptr) { f->updateTooltip(); f->repaint(); }
+                if (graph != nullptr)
+                {
+                    graph->invalidateCache();
+                    graph->updateTooltip();
+                    graph->repaint();
+                }
+                owner.repaint (upperCardBounds());
+                if (rateChanged)
+                    owner.repaint (footerCycleBounds());
+            }
+        }
+
+        void layout (juce::Rectangle<int> bounds, float /*scale*/)
+        {
+            const float sx = static_cast<float> (bounds.getWidth()) / 960.0f;
+            const float sy = static_cast<float> (bounds.getHeight()) / 508.0f;
+            const float s = std::min (sx, sy);
+            const bool compact = (s < 0.70f);
+
+            auto rx = [&] (float x, float y, float w, float h) -> juce::Rectangle<int>
+            {
+                return { bounds.getX() + juce::roundToInt (x * sx),
+                         bounds.getY() + juce::roundToInt (y * sy),
+                         std::max (14, juce::roundToInt (w * sx)),
+                         std::max (14, juce::roundToInt (h * sy)) };
+            };
+            auto sqCentered = [&] (float cx, float cy, float sz) -> juce::Rectangle<int>
+            {
+                const int d = std::max (28, juce::roundToInt (sz * s));
+                return juce::Rectangle<int> (d, d).withCentre ({ bounds.getX() + juce::roundToInt (cx * sx),
+                                                                 bounds.getY() + juce::roundToInt (cy * sy) });
+            };
+
+            // Linked Dry & Effect faders inside Blend card (21, 87, 169, 177)
+            faders[0]->setBounds (rx ( 30.0f, 93.0f, 62.0f, 168.0f));
+            faders[1]->setBounds (rx (119.0f, 93.0f, 62.0f, 168.0f));
+
+            // Plot sub-card bounds expand cleanly to x=198 when authoritative telemetry is unavailable
+            const float plotCardX = hasInsertTelemetry ? 300.0f : 198.0f;
+            const float plotCardW = hasInsertTelemetry ? 639.0f : 741.0f;
+            viewTabs[0]->setBounds (rx (plotCardX +  12.0f, 97.0f,  93.0f, 25.0f));
+            viewTabs[1]->setBounds (rx (plotCardX + 105.0f, 97.0f, 116.0f, 25.0f));
+            graph->setBounds (rx (plotCardX + 6.0f, 126.0f, plotCardW - 12.0f, 134.0f));
+
+            // Four dials: Rate (134), Depth (365), Delay (595), Mix (826), centered on y=365, r=43
+            for (int i = 0; i < owner.cells.size() && i < 4; ++i)
+            {
+                const float cx = dialCentresX[static_cast<size_t> (i)];
+                owner.cells[i]->setBounds (sqCentered (cx, 365.0f, 116.0f));
+                if (readouts[static_cast<size_t> (i)] != nullptr)
+                    readouts[static_cast<size_t> (i)]->setBounds (rx (cx - 58.0f, 420.0f, 116.0f, 28.0f));
+            }
+
+            // Accessible Help button in open footer center-right (never overlaps PluginChrome left metadata or right Modulation)
+            const int footH = std::max (28, juce::roundToInt (static_cast<float> (PluginChrome::footerHeight) * sy));
+            const int footY = bounds.getBottom() - footH - std::max (2, juce::roundToInt (6.0f * sy));
+            const int btnH  = std::clamp (juce::roundToInt (28.0f * sy), 20, 32);
+            const int btnY  = footY + (footH - btnH) / 2;
+            const float helpX = compact ? 596.0f : 466.0f;
+            const float helpW = compact ? 84.0f : 72.0f;
+            helpBtn->setBounds (bounds.getX() + juce::roundToInt (helpX * sx),
+                                btnY,
+                                std::max (46, juce::roundToInt (helpW * sx)),
+                                btnH);
+        }
+
+        void paint (juce::Graphics& g, juce::Rectangle<int> bounds, float /*scale*/) const
+        {
+            const float sx = static_cast<float> (bounds.getWidth()) / 960.0f;
+            const float sy = static_cast<float> (bounds.getHeight()) / 508.0f;
+            const float s = std::min (sx, sy);
+            const bool compact = (s < 0.70f);
+            auto rf = [&] (float x, float y, float w, float h) -> juce::Rectangle<float>
+            {
+                return { bounds.getX() + x * sx, bounds.getY() + y * sy, w * sx, h * sy };
+            };
+
+            const juce::Colour panelCol  = colour::raised;
+            const juce::Colour plotCol   = chorusPlotSurface();
+            const juce::Colour hairCol   = chorusHairline();
+            const juce::Colour strokeCol = chorusStrokeLine();
+            const juce::Colour colL      = chorusLeftColour (bypassed);
+            const juce::Colour colR      = chorusRightColour (bypassed);
+            const juce::Colour colGold   = chorusBlendColour (bypassed);
+            const float cardRad          = std::clamp (11.0f * s, 5.5f, 18.0f);
+            const float subRad           = std::clamp (7.0f * s, 3.5f, 12.0f);
+
+            // ---------------- 1. UPPER DISPLAY CARD (12, 78, 936, 195) ----------------
+            {
+                const auto card = rf (12.0f, 78.0f, 936.0f, 195.0f);
+                g.setColour (panelCol);
+                g.fillRoundedRectangle (card, cardRad);
+                g.setColour (hairCol);
+                g.drawRoundedRectangle (card.reduced (0.5f), cardRad, 1.0f);
+            }
+
+            // 1a. Blend sub-card (21, 87, 169, 177) + permanent link emblem at (105, 180)
+            {
+                const auto blendRect = rf (21.0f, 87.0f, 169.0f, 177.0f);
+                g.setColour (plotCol);
+                g.fillRoundedRectangle (blendRect, subRad);
+                g.setColour (hairCol);
+                g.drawRoundedRectangle (blendRect.reduced (0.5f), subRad, 1.0f);
+
+                // Link emblem (visual indicator of permanent Mix link, no unlock toggle)
+                const float lx = bounds.getX() + 105.0f * sx;
+                const float ly = bounds.getY() + 180.0f * sy;
+                const float lr = 13.0f * s;
+                g.setColour (colour::control);
+                g.fillEllipse (juce::Rectangle<float> (lr * 2.0f, lr * 2.0f).withCentre ({ lx, ly }));
+                g.setColour (strokeCol);
+                g.drawEllipse (juce::Rectangle<float> (lr * 2.0f, lr * 2.0f).withCentre ({ lx, ly }), 1.0f);
+
+                // Two interlocked chain links + diagonal bar (scaled cleanly from 24x24 geometry)
+                const float ls = s;
+                juce::Path linkPath;
+                linkPath.startNewSubPath (lx - 1.0f * ls, ly - 4.0f * ls);
+                linkPath.lineTo (lx + 1.0f * ls, ly - 6.0f * ls);
+                linkPath.cubicTo (lx + 3.5f * ls, ly - 8.5f * ls, lx + 8.5f * ls, ly - 3.5f * ls, lx + 6.0f * ls, ly - 1.0f * ls);
+                linkPath.lineTo (lx + 3.0f * ls, ly + 2.0f * ls);
+
+                linkPath.startNewSubPath (lx + 1.0f * ls, ly + 4.0f * ls);
+                linkPath.lineTo (lx - 1.0f * ls, ly + 6.0f * ls);
+                linkPath.cubicTo (lx - 3.5f * ls, ly + 8.5f * ls, lx - 8.5f * ls, ly + 3.5f * ls, lx - 6.0f * ls, ly + 1.0f * ls);
+                linkPath.lineTo (lx - 3.0f * ls, ly - 2.0f * ls);
+
+                linkPath.startNewSubPath (lx - 3.0f * ls, ly + 3.0f * ls);
+                linkPath.lineTo (lx + 3.0f * ls, ly - 3.0f * ls);
+
+                g.setColour (colGold);
+                g.strokePath (linkPath, juce::PathStrokeType (std::max (1.2f, 1.7f * s), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+
+            // 1b. Output stereo peak meter sub-card (198, 87, 94, 177) ONLY when authoritative telemetry is present
+            if (hasInsertTelemetry)
+            {
+                const auto meterRect = rf (198.0f, 87.0f, 94.0f, 177.0f);
+                g.setColour (plotCol);
+                g.fillRoundedRectangle (meterRect, subRad);
+                g.setColour (hairCol);
+                g.drawRoundedRectangle (meterRect.reduced (0.5f), subRad, 1.0f);
+
+                g.setColour (colour::text);
+                g.setFont (font (std::clamp ((compact ? 15.0f : 14.0f) * s, 8.5f, 22.0f), Weight::semibold));
+                g.drawFittedText ("Output", rf (200.0f, 97.0f, 90.0f, 22.0f).toNearestInt(), juce::Justification::centred, 1, 0.80f);
+
+                const std::array<float, 2> peaks { meterPeakL, meterPeakR };
+                const float barTop = bounds.getY() + 122.0f * sy;
+                const float barBot = bounds.getY() + 230.0f * sy;
+                const float barHMax = barBot - barTop;
+
+                juce::ColourGradient levelGrad (colour::danger, 0.0f, barTop,
+                                                chorusRightColour (false), 0.0f, barBot, false);
+                levelGrad.addColour (0.12, chorusBlendColour (false));
+                levelGrad.addColour (0.29, colour::accent);
+
+                for (int j = 0; j < 2; ++j)
+                {
+                    const float bx = bounds.getX() + (210.0f + static_cast<float> (j) * 16.0f) * sx;
+                    const float bw = 12.0f * sx;
+                    g.setColour (colour::panel);
+                    g.fillRoundedRectangle (bx, barTop, bw, barHMax, std::max (1.0f, 2.0f * s));
+                    g.setColour (hairCol);
+                    g.drawRoundedRectangle (bx + 0.5f, barTop + 0.5f, bw - 1.0f, barHMax - 1.0f, std::max (1.0f, 2.0f * s), 1.0f);
+
+                    const float pk = peaks[static_cast<size_t> (j)];
+                    const double dbVal = pk > 1.0e-6f ? 20.0 * std::log10 (static_cast<double> (pk)) : -120.0;
+                    const float fillFrac = static_cast<float> (std::clamp ((dbVal + 48.0) / 54.0, 0.0, 1.0));
+                    const float fh = barHMax * fillFrac;
+                    if (fh > 0.5f)
+                    {
+                        g.setGradientFill (levelGrad);
+                        g.fillRoundedRectangle (bx, barBot - fh, bw, fh, 1.0f);
+                    }
+
+                    // 27 segment dividers
+                    g.setColour (plotCol);
+                    for (int k = 1; k < 27; ++k)
+                    {
+                        const float ly = barTop + (static_cast<float> (k) * 4.0f) * sy;
+                        g.drawLine (bx, ly, bx + bw, ly, std::max (0.75f, 0.95f * s));
+                    }
+
+                    g.setColour (colour::textDim);
+                    g.setFont (font (std::clamp (11.5f * s, 7.5f, 16.0f), Weight::semibold));
+                    g.drawText (j == 0 ? "L" : "R",
+                                juce::Rectangle<float> (bx - 2.0f, barBot + 5.0f * sy, bw + 4.0f, 16.0f * sy).toNearestInt(),
+                                juce::Justification::centred, false);
+                }
+
+                // Scale ticks: 0, -12, -24, -36, -48 + dBFS
+                const auto axisF = monoFont (std::clamp ((compact ? 12.0f : 11.5f) * s, 7.0f, 16.0f));
+                for (const int z : { 0, -12, -24, -36, -48 })
+                {
+                    const float ty = bounds.getY() + (134.0f - static_cast<float> (z) * 2.0f) * sy;
+                    const bool over = (z == 0 && (meterPeakL >= 1.0f || meterPeakR >= 1.0f));
+                    g.setColour (z == 0 ? colour::danger : strokeCol);
+                    g.drawLine (bounds.getX() + 242.0f * sx, ty, bounds.getX() + 248.0f * sx, ty, over ? std::max (1.5f, 2.0f * s) : 1.0f);
+                    g.setColour (over ? colour::danger : colour::textDim);
+                    g.setFont (axisF);
+                    g.drawText (juce::String (z),
+                                rf (248.0f, (134.0f - static_cast<float> (z) * 2.0f) - 7.0f, 34.0f, 14.0f).toNearestInt(),
+                                juce::Justification::centredRight, false);
+                }
+                g.setColour (colour::textDim);
+                g.setFont (axisF);
+                g.drawText ("dBFS", rf (244.0f, 243.0f, 38.0f, 16.0f).toNearestInt(), juce::Justification::centredRight, false);
+            }
+
+            // 1c. Plot sub-card (300, 87, 639, 177 with meter; 198, 87, 741, 177 collapsed)
+            {
+                const float plotCardX = hasInsertTelemetry ? 300.0f : 198.0f;
+                const float plotCardW = hasInsertTelemetry ? 639.0f : 741.0f;
+                const auto plotCard = rf (plotCardX, 87.0f, plotCardW, 177.0f);
+                g.setColour (plotCol);
+                g.fillRoundedRectangle (plotCard, subRad);
+                g.setColour (hairCol);
+                g.drawRoundedRectangle (plotCard.reduced (0.5f), subRad, 1.0f);
+
+                // Segmented [Sweep | Response] outer shell
+                const auto segRect = rf (plotCardX + 10.0f, 95.0f, 213.0f, 29.0f);
+                const float segRad = std::clamp (6.0f * s, 3.0f, 10.0f);
+                g.setColour (colour::control);
+                g.fillRoundedRectangle (segRect, segRad);
+                g.setColour (strokeCol);
+                g.drawRoundedRectangle (segRect.reduced (0.5f), segRad, 1.0f);
+
+                // Legend: solid L, dashed R
+                for (int j = 0; j < 2; ++j)
+                {
+                    const float lx = bounds.getX() + (plotCardX + 249.0f + static_cast<float> (j) * 57.0f) * sx;
+                    const float ly = bounds.getY() + 109.0f * sy;
+                    const float lw = 19.0f * sx;
+                    const float sw = std::max (1.6f, 2.5f * s);
+                    const juce::Colour lc = (j == 0) ? colL : colR;
+                    if (j == 1)
+                    {
+                        const float dash[2] { std::max (2.5f, 4.0f * s), std::max (2.0f, 3.0f * s) };
+                        juce::Path p, dp;
+                        p.startNewSubPath (lx, ly);
+                        p.lineTo (lx + lw, ly);
+                        juce::PathStrokeType (sw, juce::PathStrokeType::curved, juce::PathStrokeType::rounded).createDashedStroke (dp, p, dash, 2);
+                        g.setColour (lc);
+                        g.fillPath (dp);
+                    }
+                    else
+                    {
+                        g.setColour (lc);
+                        g.drawLine (lx, ly, lx + lw, ly, sw);
+                    }
+                    g.setColour (lc);
+                    g.setFont (font (std::clamp (14.0f * s, 8.5f, 22.0f), Weight::semibold));
+                    g.drawText (j == 0 ? "L" : "R",
+                                juce::Rectangle<float> (lx + lw + 6.0f * sx, bounds.getY() + 97.0f * sy, 22.0f * sx, 24.0f * sy).toNearestInt(),
+                                juce::Justification::centredLeft, false);
+                }
+
+                // Top-right status readout
+                juce::String statusStr;
+                if (bypassed)
+                {
+                    statusStr = "Bypassed";
+                }
+                else if (viewMode == 1)
+                {
+                    const int deg = juce::roundToInt (std::fmod (phaseCycles, 1.0) * 360.0) % 360;
+                    statusStr = "Phase " + juce::String (deg) + chorusUtf8Degree() + "  " + chorusUtf8MiddleDot() + "  dB";
+                }
+                else
+                {
+                    statusStr = EffectEditor::formatChorusParamValue (kChorusRateIdx, paramValue (kChorusRateIdx))
+                              + "  " + chorusUtf8MiddleDot() + "  90" + chorusUtf8Degree();
+                }
+                g.setColour (colour::textDim);
+                g.setFont (monoFont (std::clamp ((compact ? 13.5f : 13.0f) * s, 8.0f, 20.0f)));
+                g.drawFittedText (statusStr,
+                                  rf (plotCardX + plotCardW - 220.0f, 97.0f, 202.0f, 24.0f).toNearestInt(),
+                                  juce::Justification::centredRight, 1, 0.78f);
+            }
+
+            // ---------------- 2. LOWER DIAL DECK (12, 282, 936, 174) ----------------
+            {
+                const auto deck = rf (12.0f, 282.0f, 936.0f, 174.0f);
+                juce::ColourGradient deckGrad (panelCol.interpolatedWith (colour::text, 0.05f), deck.getX(), deck.getY(),
+                                               panelCol.interpolatedWith (colour::canvas, 0.12f), deck.getX(), deck.getBottom(), false);
+                deckGrad.addColour (0.50, panelCol);
+                g.setGradientFill (deckGrad);
+                g.fillRoundedRectangle (deck, cardRad);
+                g.setColour (hairCol);
+                g.drawRoundedRectangle (deck.reduced (0.5f), cardRad, 1.0f);
+
+                // 3 subtle vertical dividers at x = 250, 480, 710 (y = 308..433)
+                g.setColour (hairCol);
+                for (const float dx : { 250.0f, 480.0f, 710.0f })
+                    g.drawLine (bounds.getX() + dx * sx, bounds.getY() + 308.0f * sy,
+                                bounds.getX() + dx * sx, bounds.getY() + 433.0f * sy, 1.0f);
+
+                // Dial labels at y = 305 (Rate, Depth, Delay, Mix)
+                const auto& specs = dsp::paramSpecs (dsp::EffectType::chorus);
+                g.setColour (colour::text);
+                g.setFont (font (std::clamp ((compact ? 16.5f : 15.0f) * s, 9.0f, 24.0f), Weight::semibold));
+                for (int i = 0; i < 4 && i < static_cast<int> (specs.size()); ++i)
+                {
+                    const float cx = dialCentresX[static_cast<size_t> (i)];
+                    g.drawFittedText (specs[static_cast<size_t> (i)].name,
+                                      rf (cx - 64.0f, 290.0f, 128.0f, 22.0f).toNearestInt(),
+                                      juce::Justification::centred, 1, 0.80f);
+                }
+            }
+
+            // ---------------- 3. FOOTER CYCLE DURATION (hidden at compact < 70%) ----------------
+            if (! compact)
+            {
+                const double rate = std::max (0.01, paramValue (kChorusRateIdx));
+                const juce::String cycleStr = "Cycle  " + juce::String (1.0 / rate, 2) + " s";
+                const int footH = std::max (28, juce::roundToInt (static_cast<float> (PluginChrome::footerHeight) * sy));
+                const int footY = bounds.getBottom() - footH - std::max (2, juce::roundToInt (6.0f * sy));
+                g.setColour (colour::textDim);
+                g.setFont (monoFont (std::clamp (12.5f * s, 8.5f, 18.0f)));
+                g.drawFittedText (cycleStr,
+                                  juce::Rectangle<int> (bounds.getX() + juce::roundToInt (548.0f * sx),
+                                                        footY,
+                                                        std::max (40, juce::roundToInt (214.0f * sx)),
+                                                        footH),
+                                  juce::Justification::centredRight, 1, 0.80f);
+            }
+        }
+
+        EffectEditor& owner;
+        KnobLnf knobLnf;
+        std::array<float, 4> dialCentresX { 134.0f, 365.0f, 595.0f, 826.0f };
+        std::array<std::unique_ptr<KnobInputGuard>, 4> knobGuards;
+        std::array<std::unique_ptr<ValueReadout>, 4> readouts;
+        std::array<std::unique_ptr<BlendFader>, 2> faders;
+        std::array<std::unique_ptr<ViewTabButton>, 2> viewTabs;
+        std::unique_ptr<ChorusGraph> graph;
+        std::unique_ptr<HelpButton> helpBtn;
+
+        int viewMode = 0; // 0 = Sweep, 1 = Response
+        double phaseCycles = 0.5; // Default 0.5 cycles = 180 deg (0.625 s at 0.80 Hz)
+        bool bypassed = false;
+        bool hasInsertTelemetry = false;
+        float meterPeakL = 0.0f;
+        float meterPeakR = 0.0f;
+        std::optional<double> previewSampleRate;
+    };
+
+
+    // =========================================================================
+    // Isolated Mr Phaser v5.1 Presenter (instantiated ONLY for EffectType::phaser)
+    // =========================================================================
+    namespace
+    {
+        constexpr int kPhaserRateIdx     = 0;
+        constexpr int kPhaserDepthIdx    = 1;
+        constexpr int kPhaserCentreIdx   = 2;
+        constexpr int kPhaserFeedbackIdx = 3;
+        constexpr int kPhaserMixIdx      = 4;
+
+        [[nodiscard]] juce::String phaserDegreeSymbol()    { return juce::String::charToString (0x00B0); }
+        [[nodiscard]] juce::String phaserMinusSymbol()     { return juce::String::charToString (0x2212); }
+        [[nodiscard]] juce::String phaserInfinitySymbol()  { return juce::String::charToString (0x221E); }
+        [[nodiscard]] juce::String phaserMiddleDotSymbol() { return juce::String::charToString (0x00B7); }
+
+        [[nodiscard]] juce::Colour phaserHairline() noexcept
+        {
+            return colour::panel.interpolatedWith (colour::text, 0.19f);
+        }
+
+        [[nodiscard]] juce::Colour phaserStrokeLine() noexcept
+        {
+            return colour::panel.interpolatedWith (colour::text, 0.27f);
+        }
+
+        [[nodiscard]] juce::Colour phaserPlotSurface() noexcept
+        {
+            const auto& lk = currentLook();
+            return lk.dark ? colour::canvas : colour::canvas.interpolatedWith (colour::panel, 0.15f);
+        }
+
+        [[nodiscard]] juce::Colour phaserCyanColour (bool bypassed) noexcept
+        {
+            if (bypassed)
+                return colour::textDim;
+            const auto& lk = currentLook();
+            return lk.dark ? colour::band4.interpolatedWith (colour::band5, 0.35f)
+                           : colour::band4.interpolatedWith (colour::text, 0.40f);
+        }
+
+        [[nodiscard]] juce::Colour phaserGoldColour (bool bypassed) noexcept
+        {
+            if (bypassed)
+                return colour::textDim;
+            const auto& lk = currentLook();
+            return lk.dark ? colour::band6.interpolatedWith (colour::warning, 0.35f)
+                           : colour::band6.interpolatedWith (colour::text, 0.42f);
+        }
+
+        [[nodiscard]] juce::Colour phaserAccentColour (bool bypassed) noexcept
+        {
+            return bypassed ? colour::textDim : colour::accent;
+        }
+
+        [[nodiscard]] juce::Colour phaserReadableInk (juce::Colour base) noexcept
+        {
+            const auto& lk = currentLook();
+            return base.interpolatedWith (colour::text, lk.dark ? 0.20f : 0.48f);
+        }
+
+        [[nodiscard]] juce::String formatPhaserPeakDbText (float linearPeak)
+        {
+            if (! std::isfinite (linearPeak) || linearPeak <= 1.0e-6f)
+                return phaserMinusSymbol() + phaserInfinitySymbol();
+            const double db = 20.0 * std::log10 (static_cast<double> (linearPeak));
+            if (! std::isfinite (db) || db <= -119.99)
+                return phaserMinusSymbol() + phaserInfinitySymbol();
+            const double rounded = std::round (db * 10.0) / 10.0;
+            if (std::abs (rounded) < 0.05)
+                return "0.0";
+            if (rounded > 0.0)
+                return "+" + juce::String (rounded, 1);
+            return "-" + juce::String (-rounded, 1);
+        }
+
+        [[nodiscard]] bool parsePhaserNumeric (const juce::String& raw, int paramIdx, double& outVal)
+        {
+            auto s = raw.trim().toLowerCase();
+            s = s.replace (phaserMinusSymbol(), "-");
+            if (s.isEmpty())
+                return false;
+
+            bool isKhz = false;
+            bool hadPct = false;
+            if (paramIdx == kPhaserCentreIdx)
+            {
+                if (s.endsWith ("khz"))
+                {
+                    isKhz = true;
+                    s = s.dropLastCharacters (3).trim();
+                }
+                else if (s.endsWith ("hz"))
+                {
+                    s = s.dropLastCharacters (2).trim();
+                }
+                else if (s.endsWith ("k"))
+                {
+                    isKhz = true;
+                    s = s.dropLastCharacters (1).trim();
+                }
+            }
+            else if (paramIdx == kPhaserRateIdx)
+            {
+                if (s.endsWith ("hz"))
+                    s = s.dropLastCharacters (2).trim();
+            }
+            else if (paramIdx == kPhaserDepthIdx || paramIdx == kPhaserFeedbackIdx || paramIdx == kPhaserMixIdx)
+            {
+                if (s.endsWith ("%"))
+                {
+                    hadPct = true;
+                    s = s.dropLastCharacters (1).trim();
+                }
+            }
+
+            s = s.replace ("+", "").trim();
+            if (s.isEmpty())
+                return false;
+
+            char* endPtr = nullptr;
+            const std::string utf = s.toStdString();
+            const double val = std::strtod (utf.c_str(), &endPtr);
+            if (endPtr == utf.c_str() || ! std::isfinite (val))
+                return false;
+            while (*endPtr == ' ' || *endPtr == '\t')
+                ++endPtr;
+            if (*endPtr != '\0')
+                return false;
+
+            if (paramIdx == kPhaserCentreIdx)
+            {
+                outVal = isKhz ? (val * 1000.0) : val;
+            }
+            else if (paramIdx == kPhaserDepthIdx || paramIdx == kPhaserFeedbackIdx || paramIdx == kPhaserMixIdx)
+            {
+                if (hadPct || val > 1.0 || (val > 0.0 && s.indexOfChar ('.') < 0 && val >= 1.0))
+                    outVal = val / 100.0;
+                else
+                    outVal = val;
+            }
+            else
+            {
+                outVal = val;
+            }
+            return true;
+        }
+
+        [[nodiscard]] juce::String formatPhaserEditableValue (int paramIdx, double val)
+        {
+            if (paramIdx == kPhaserRateIdx)
+                return juce::String (val, 2);
+            if (paramIdx == kPhaserCentreIdx)
+                return juce::String (juce::roundToInt (val));
+            return juce::String (juce::roundToInt (val * 100.0));
+        }
+
+        class PhaserHelpContent final : public juce::Component
+        {
+        public:
+            explicit PhaserHelpContent (const model::guides::Guide& guide)
+                : titleText (juce::String::fromUTF8 (guide.title.c_str())),
+                  summaryText (juce::String::fromUTF8 (guide.summary.c_str()))
+            {
+                for (const auto& step : guide.steps)
+                {
+                    StepItem item;
+                    item.title = juce::String::fromUTF8 (step.title.c_str());
+                    item.body  = juce::String::fromUTF8 (step.body.c_str());
+                    item.hint  = juce::String::fromUTF8 (step.hint.c_str());
+                    items.push_back (std::move (item));
+                }
+
+                bodyView = std::make_unique<StepList> (titleText, summaryText, items);
+                viewport.setViewedComponent (bodyView.get(), false);
+                viewport.setScrollBarsShown (true, false);
+                addAndMakeVisible (viewport);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                g.fillAll (colour::panel);
+            }
+
+            void resized() override
+            {
+                viewport.setBounds (getLocalBounds());
+                if (bodyView != nullptr)
+                    bodyView->layoutForWidth (std::max (260, viewport.getWidth() - viewport.getScrollBarThickness() - 2));
+            }
+
+        private:
+            struct StepItem
+            {
+                juce::String title;
+                juce::String body;
+                juce::String hint;
+            };
+
+            class StepList final : public juce::Component
+            {
+            public:
+                StepList (juce::String t, juce::String s, const std::vector<StepItem>& st)
+                    : heading (std::move (t)), summary (std::move (s)), steps (st) {}
+
+                void layoutForWidth (int w)
+                {
+                    const int pad = 18;
+                    const int innerW = std::max (200, w - pad * 2);
+                    int y = pad;
+
+                    y += 30;
+                    y += measureWrappedHeight (summary, font (13.0f, Weight::regular), innerW) + 16;
+                    for (const auto& st : steps)
+                    {
+                        y += 28;
+                        y += measureWrappedHeight (st.body, font (13.0f, Weight::regular), innerW - 24) + 10;
+                        if (st.hint.isNotEmpty())
+                            y += measureWrappedHeight ("Tip: " + st.hint, font (12.0f, Weight::medium), innerW - 24) + 10;
+                        y += 14;
+                    }
+                    setSize (w, std::max (200, y + pad));
+                }
+
+                void paint (juce::Graphics& g) override
+                {
+                    g.fillAll (colour::panel);
+                    const int pad = 18;
+                    const int innerW = std::max (200, getWidth() - pad * 2);
+                    int y = pad;
+
+                    g.setColour (colour::text);
+                    g.setFont (font (18.0f, Weight::semibold));
+                    g.drawText (heading, pad, y, innerW, 26, juce::Justification::centredLeft, true);
+                    y += 30;
+
+                    const int sumH = drawWrapped (g, summary, font (13.0f, Weight::regular), colour::textDim, pad, y, innerW);
+                    y += sumH + 16;
+
+                    for (size_t i = 0; i < steps.size(); ++i)
+                    {
+                        const auto& st = steps[i];
+                        const int bodyH = measureWrappedHeight (st.body, font (13.0f, Weight::regular), innerW - 24);
+                        const int hintH = st.hint.isNotEmpty()
+                            ? measureWrappedHeight ("Tip: " + st.hint, font (12.0f, Weight::medium), innerW - 24) + 8
+                            : 0;
+                        const int cardH = 32 + bodyH + hintH + 12;
+
+                        const auto card = juce::Rectangle<float> (static_cast<float> (pad), static_cast<float> (y),
+                                                                  static_cast<float> (innerW), static_cast<float> (cardH));
+                        g.setColour (colour::raised);
+                        g.fillRoundedRectangle (card, 8.0f);
+                        g.setColour (colour::hairline);
+                        g.drawRoundedRectangle (card.reduced (0.5f), 8.0f, 1.0f);
+
+                        g.setColour (colour::accent);
+                        g.setFont (font (13.5f, Weight::semibold));
+                        g.drawText (juce::String (static_cast<int> (i + 1)) + ". " + st.title,
+                                    pad + 12, y + 8, innerW - 24, 20, juce::Justification::centredLeft, true);
+
+                        (void) drawWrapped (g, st.body, font (13.0f, Weight::regular), colour::text, pad + 12, y + 30, innerW - 24);
+
+                        if (st.hint.isNotEmpty())
+                        {
+                            (void) drawWrapped (g, "Tip: " + st.hint, font (12.0f, Weight::medium), colour::textDim,
+                                                pad + 12, y + 30 + bodyH + 6, innerW - 24);
+                        }
+                        y += cardH + 10;
+                    }
+                }
+
+            private:
+                static int measureWrappedHeight (const juce::String& text, const juce::Font& f, int maxW)
+                {
+                    juce::AttributedString as;
+                    as.append (text, f, colour::text);
+                    as.setWordWrap (juce::AttributedString::byWord);
+                    juce::TextLayout tl;
+                    tl.createLayout (as, static_cast<float> (std::max (80, maxW)));
+                    return juce::roundToInt (std::ceil (tl.getHeight())) + 2;
+                }
+
+                static int drawWrapped (juce::Graphics& g, const juce::String& text, const juce::Font& f, juce::Colour col, int x, int y, int maxW)
+                {
+                    juce::AttributedString as;
+                    as.append (text, f, col);
+                    as.setWordWrap (juce::AttributedString::byWord);
+                    juce::TextLayout tl;
+                    tl.createLayout (as, static_cast<float> (std::max (80, maxW)));
+                    const int h = juce::roundToInt (std::ceil (tl.getHeight())) + 2;
+                    tl.draw (g, juce::Rectangle<float> (static_cast<float> (x), static_cast<float> (y),
+                                                        static_cast<float> (maxW), static_cast<float> (h)));
+                    return h;
+                }
+
+                juce::String heading, summary;
+                std::vector<StepItem> steps;
+            };
+
+            juce::String titleText, summaryText;
+            std::vector<StepItem> items;
+            std::unique_ptr<StepList> bodyView;
+            juce::Viewport viewport;
+        };
+    }
+
+    struct EffectEditor::PhaserPresenter final
+    {
+        struct KnobLnf final : public juce::LookAndFeel_V4
+        {
+            explicit KnobLnf (PhaserPresenter& p) : presenter (p) {}
+
+            void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
+                                   float startAngle, float endAngle, juce::Slider& s) override
+            {
+                const auto bounds = juce::Rectangle<int> (x, y, w, h).toFloat();
+                const float side = std::min (bounds.getWidth(), bounds.getHeight());
+                const bool isLarge = static_cast<bool> (s.getProperties().getWithDefault ("phaserLargeDial", false));
+                const int paramIdx = static_cast<int> (s.getProperties().getWithDefault ("phaserParamIndex", 0));
+                const float arcRatio = static_cast<float> (s.getProperties().getWithDefault ("phaserArcRatio", isLarge ? (54.0 / 132.0) : (43.0 / 108.0)));
+                const float arcR = side * arcRatio;
+                const float scale = arcR / (isLarge ? 54.0f : 43.0f);
+                const auto centre = bounds.getCentre();
+                const float angle = startAngle + pos * (endAngle - startAngle);
+                const auto activeCol = presenter.semanticColourForParam (paramIdx);
+
+                const auto& lk = currentLook();
+                const juce::Colour dialBase = colour::control.interpolatedWith (colour::text, lk.dark ? 0.03f : -0.02f);
+                const juce::Colour shade    = colour::canvas.darker (lk.dark ? 0.65f : 0.22f);
+                const juce::Colour plotCol  = phaserPlotSurface();
+                const juce::Colour hairCol  = phaserHairline();
+                const juce::Colour ringBg   = colour::panel.interpolatedWith (colour::text, 0.27f);
+                const bool compact = (side < 66.0f);
+
+                // 1. Cast shadow
+                {
+                    const float shR = arcR + 10.0f * scale;
+                    const auto shC = centre.translated (0.0f, 5.0f * scale);
+                    juce::ColourGradient shGrad (shade.withAlpha (lk.dark ? 0.78f : 0.20f), shC.x, shC.y,
+                                                 shade.withAlpha (0.0f), shC.x + shR, shC.y, true);
+                    g.setGradientFill (shGrad);
+                    g.fillEllipse (juce::Rectangle<float> (shR * 2.0f, shR * 2.0f).withCentre (shC));
+                }
+
+                // 2. Inset well behind track
+                {
+                    const float wellR = arcR + 2.0f * scale;
+                    g.setColour (plotCol);
+                    g.fillEllipse (juce::Rectangle<float> (wellR * 2.0f, wellR * 2.0f).withCentre (centre));
+                    g.setColour (shade);
+                    g.drawEllipse (juce::Rectangle<float> (wellR * 2.0f, wellR * 2.0f).withCentre (centre), std::max (0.8f, 1.3f * scale));
+                }
+
+                // 3. Perimeter radial ticks (50 on Centre, 40 on Rate/Depth/Feedback; major every 5)
+                {
+                    const int ticks = isLarge ? 50 : 40;
+                    for (int k = 0; k <= ticks; ++k)
+                    {
+                        const bool major = (k % 5 == 0);
+                        if (! major && compact && (k % 2 != 0))
+                            continue;
+                        const float frac = static_cast<float> (k) / static_cast<float> (ticks);
+                        const float ta = startAngle + frac * (endAngle - startAngle);
+                        const float rIn  = arcR + 5.0f * scale;
+                        const float rOut = arcR + (major ? 10.0f : 6.5f) * scale;
+                        g.setColour (major ? colour::textDim : phaserStrokeLine());
+                        g.drawLine ({ centre.getPointOnCircumference (rIn, ta),
+                                      centre.getPointOnCircumference (rOut, ta) },
+                                    std::max (0.65f, (major ? 1.7f : 1.15f) * scale));
+                    }
+                }
+
+                // 4. 278-degree track arc + soft glow + active value arc
+                const float trackW  = std::max (1.8f, (isLarge ? 4.6f : 3.3f) * scale);
+                const float activeW = std::max (2.0f, (isLarge ? 4.9f : 3.7f) * scale);
+                if (std::abs (angle - startAngle) > 0.01f && ! presenter.bypassed)
+                {
+                    const float glowWidths[3] { 13.0f * scale, 8.5f * scale, 5.0f * scale };
+                    const float glowAlphas[3] { 0.05f, 0.10f, 0.18f };
+                    for (int gw = 0; gw < 3; ++gw)
+                    {
+                        juce::Path gp;
+                        gp.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f, startAngle, angle, true);
+                        g.setColour (activeCol.withAlpha (glowAlphas[gw]));
+                        g.strokePath (gp, juce::PathStrokeType (glowWidths[gw], juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                    }
+                }
+                {
+                    juce::Path track;
+                    track.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f, startAngle, endAngle, true);
+                    g.setColour (ringBg);
+                    g.strokePath (track, juce::PathStrokeType (trackW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                }
+                if (std::abs (angle - startAngle) > 0.01f)
+                {
+                    juce::Path valArc;
+                    valArc.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f, startAngle, angle, true);
+                    g.setColour (activeCol);
+                    g.strokePath (valArc, juce::PathStrokeType (activeW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                }
+
+                // 5. Metallic outer bezel + batten groove ring + dome face
+                {
+                    const float outerR = std::max (4.0f, arcR - 3.0f * scale);
+                    juce::ColourGradient outerGrad (dialBase.interpolatedWith (colour::text, 0.50f), centre.x, centre.y - outerR,
+                                                    dialBase.interpolatedWith (colour::text, 0.40f), centre.x, centre.y + outerR, false);
+                    outerGrad.addColour (0.33, dialBase);
+                    outerGrad.addColour (0.67, shade);
+                    g.setGradientFill (outerGrad);
+                    g.fillEllipse (juce::Rectangle<float> (outerR * 2.0f, outerR * 2.0f).withCentre (centre));
+                    g.setColour (shade);
+                    g.drawEllipse (juce::Rectangle<float> (outerR * 2.0f, outerR * 2.0f).withCentre (centre), std::max (0.6f, 1.2f * scale));
+
+                    const float battenR = std::max (3.0f, arcR - 5.0f * scale);
+                    juce::ColourGradient battenGrad (dialBase.interpolatedWith (colour::text, 0.16f), centre.x, centre.y - battenR * 0.4f,
+                                                     plotCol, centre.x + battenR * 0.7f, centre.y + battenR * 0.7f, true);
+                    battenGrad.addColour (0.50, dialBase.interpolatedWith (plotCol, 0.42f));
+                    g.setGradientFill (battenGrad);
+                    g.fillEllipse (juce::Rectangle<float> (battenR * 2.0f, battenR * 2.0f).withCentre (centre));
+                    g.setColour (plotCol);
+                    g.drawEllipse (juce::Rectangle<float> (battenR * 2.0f, battenR * 2.0f).withCentre (centre), std::max (0.6f, 1.1f * scale));
+
+                    if (! compact)
+                    {
+                        g.setColour (plotCol.interpolatedWith (colour::text, 0.15f));
+                        for (int j = 0; j < 4; ++j)
+                        {
+                            const float gr = arcR - (7.0f + static_cast<float> (j) * 1.45f) * scale;
+                            if (gr > 4.0f)
+                                g.drawEllipse (juce::Rectangle<float> (gr * 2.0f, gr * 2.0f).withCentre (centre), std::max (0.35f, 0.45f * scale));
+                        }
+                    }
+
+                    const float faceR = std::max (2.5f, arcR - 13.0f * scale);
+                    juce::ColourGradient faceGrad (dialBase.brighter (lk.dark ? 0.15f : 0.30f),
+                                                   centre.x - faceR * 0.08f, centre.y - faceR * 0.44f,
+                                                   dialBase.interpolatedWith (shade, lk.dark ? 0.45f : 0.18f),
+                                                   centre.x + faceR * 0.65f, centre.y + faceR * 0.72f, true);
+                    faceGrad.addColour (0.50, dialBase);
+                    g.setGradientFill (faceGrad);
+                    g.fillEllipse (juce::Rectangle<float> (faceR * 2.0f, faceR * 2.0f).withCentre (centre));
+                    g.setColour (hairCol);
+                    g.drawEllipse (juce::Rectangle<float> (faceR * 2.0f, faceR * 2.0f).withCentre (centre), std::max (0.5f, 0.9f * scale));
+                }
+
+                // 6. Pointer radial tick on bezel + arc endpoint dot
+                {
+                    const auto p0 = centre.getPointOnCircumference (std::max (2.0f, arcR - 12.0f * scale), angle);
+                    const auto p1 = centre.getPointOnCircumference (std::max (3.0f, arcR - 4.0f * scale), angle);
+                    g.setColour (colour::text);
+                    g.drawLine ({ p0, p1 }, std::max (1.5f, 3.1f * scale));
+
+                    const auto dotPt = centre.getPointOnCircumference (arcR, angle);
+                    const float dotR = std::max (1.8f, 3.3f * scale);
+                    g.setColour (activeCol);
+                    g.fillEllipse (juce::Rectangle<float> (dotR * 2.0f, dotR * 2.0f).withCentre (dotPt));
+                    g.setColour (plotCol);
+                    g.drawEllipse (juce::Rectangle<float> (dotR * 2.0f, dotR * 2.0f).withCentre (dotPt), std::max (0.6f, 1.1f * scale));
+                }
+
+                // 7. Value + unit readout centered inside dial face (exact SVG style)
+                {
+                    const juce::String formatted = EffectEditor::formatPhaserParamValue (paramIdx, s.getValue());
+                    const int spaceIdx = formatted.indexOfChar (' ');
+                    const juce::String numStr  = spaceIdx >= 0 ? formatted.substring (0, spaceIdx) : formatted;
+                    const juce::String unitStr = spaceIdx >= 0 ? formatted.substring (spaceIdx + 1) : juce::String();
+
+                    const float maxNumSize = (isLarge ? 22.0f : 18.5f) * scale;
+                    const float fitNumSize = ((isLarge ? 108.0f : 86.0f) * scale) / static_cast<float> (std::max (1, numStr.length()));
+                    const float numFontSize = std::clamp (std::min (maxNumSize, fitNumSize), 8.0f, 38.0f);
+                    const auto textCol = presenter.bypassed ? colour::textDim : phaserReadableInk (activeCol);
+
+                    const float faceW = std::max (16.0f, (arcR - 13.5f * scale) * 1.92f);
+                    g.setColour (textCol);
+                    g.setFont (monoFont (numFontSize));
+                    if (unitStr.isNotEmpty())
+                    {
+                        const auto numRect = juce::Rectangle<float> (centre.x - faceW * 0.5f, centre.y - numFontSize * 0.78f,
+                                                                     faceW, numFontSize * 1.25f);
+                        g.drawFittedText (numStr, numRect.toNearestInt(), juce::Justification::centred, 1, 0.75f);
+
+                        const float unitFontSize = std::clamp ((compact ? 12.5f : 12.0f) * scale, 7.0f, 22.0f);
+                        g.setColour (colour::textDim);
+                        g.setFont (font (unitFontSize, Weight::semibold));
+                        const auto unitRect = juce::Rectangle<float> (centre.x - faceW * 0.5f, centre.y + 4.0f * scale,
+                                                                      faceW, unitFontSize * 1.35f);
+                        g.drawFittedText (unitStr, unitRect.toNearestInt(), juce::Justification::centred, 1, 0.80f);
+                    }
+                    else
+                    {
+                        const auto numRect = juce::Rectangle<float> (centre.x - faceW * 0.5f, centre.y - numFontSize * 0.65f,
+                                                                     faceW, numFontSize * 1.30f);
+                        g.drawFittedText (numStr, numRect.toNearestInt(), juce::Justification::centred, 1, 0.75f);
+                    }
+                }
+
+                // 8. Keyboard focus ring
+                if (s.hasKeyboardFocus (false))
+                {
+                    const float focusR = arcR + 11.0f * scale;
+                    g.setColour (colour::accent);
+                    g.drawEllipse (juce::Rectangle<float> (focusR * 2.0f, focusR * 2.0f).withCentre (centre), std::max (1.4f, 1.8f * scale));
+                }
+            }
+
+            PhaserPresenter& presenter;
+        };
+
+        struct KnobKeyGuard final : public juce::KeyListener
+        {
+            KnobKeyGuard (PhaserPresenter& p, int idx) : presenter (p), paramIndex (idx) {}
+
+            bool keyPressed (const juce::KeyPress& k, juce::Component*) override
+            {
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    presenter.openInlineEditor (paramIndex);
+                    return true;
+                }
+                if (k == juce::KeyPress::homeKey)
+                {
+                    presenter.setParamBoundary (paramIndex, false);
+                    return true;
+                }
+                if (k == juce::KeyPress::endKey)
+                {
+                    presenter.setParamBoundary (paramIndex, true);
+                    return true;
+                }
+                if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey)
+                {
+                    presenter.resetParamToDefault (paramIndex);
+                    return true;
+                }
+                const bool fine = k.getModifiers().isShiftDown();
+                if (k == juce::KeyPress::upKey || k == juce::KeyPress::rightKey)
+                {
+                    presenter.stepParamByKey (paramIndex, +1, fine, false);
+                    return true;
+                }
+                if (k == juce::KeyPress::downKey || k == juce::KeyPress::leftKey)
+                {
+                    presenter.stepParamByKey (paramIndex, -1, fine, false);
+                    return true;
+                }
+                if (k == juce::KeyPress::pageUpKey)
+                {
+                    presenter.stepParamByKey (paramIndex, +1, fine, true);
+                    return true;
+                }
+                if (k == juce::KeyPress::pageDownKey)
+                {
+                    presenter.stepParamByKey (paramIndex, -1, fine, true);
+                    return true;
+                }
+                return false;
+            }
+
+            PhaserPresenter& presenter;
+            int paramIndex = 0;
+        };
+
+        struct LabelEditButton final : public juce::Component, public juce::SettableTooltipClient
+        {
+            LabelEditButton (PhaserPresenter& p, int idx, juce::String lbl)
+                : presenter (p), paramIndex (idx), label (std::move (lbl))
+            {
+                setWantsKeyboardFocus (true);
+                setTitle ("Edit " + label);
+                setTooltip ("Click or press Enter to type " + label + " value (Escape cancels, Delete resets)");
+                setMouseCursor (juce::MouseCursor::IBeamCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                if (inlineEditor != nullptr && inlineEditor->isVisible())
+                    return;
+                const auto r = getLocalBounds().toFloat();
+                const float s = std::min (r.getHeight() / 24.0f, r.getWidth() / 108.0f);
+                const float rad = std::clamp (5.0f * s, 2.5f, 8.0f);
+                if (hovered || hasKeyboardFocus (false))
+                {
+                    g.setColour (colour::controlHover.withAlpha (0.55f));
+                    g.fillRoundedRectangle (r.reduced (1.0f), rad);
+                    if (hasKeyboardFocus (false))
+                    {
+                        g.setColour (colour::accent);
+                        g.drawRoundedRectangle (r.reduced (0.8f), rad, 1.3f);
+                    }
+                }
+                g.setColour (colour::text);
+                g.setFont (font (std::clamp (15.0f * s, 9.0f, 24.0f), Weight::semibold));
+                g.drawFittedText (label, getLocalBounds(), juce::Justification::centred, 1, 0.78f);
+            }
+
+            void resized() override
+            {
+                if (inlineEditor != nullptr)
+                    inlineEditor->setBounds (getLocalBounds().reduced (2, 1));
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost   (FocusChangeType) override { repaint(); }
+
+            void mouseDown (const juce::MouseEvent&) override
+            {
+                beginEditing();
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    beginEditing();
+                    return true;
+                }
+                if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey)
+                {
+                    presenter.resetParamToDefault (paramIndex);
+                    return true;
+                }
+                return false;
+            }
+
+            void beginEditing()
+            {
+                if (inlineEditor == nullptr)
+                {
+                    inlineEditor = std::make_unique<juce::TextEditor>();
+                    inlineEditor->setJustification (juce::Justification::centred);
+                    inlineEditor->setSelectAllWhenFocused (true);
+                    inlineEditor->onReturnKey = [this]
+                    {
+                        const auto txt = inlineEditor->getText();
+                        finishEditing (true, txt);
+                    };
+                    inlineEditor->onEscapeKey = [this] { finishEditing (false, {}); };
+                    inlineEditor->onFocusLost = [this]
+                    {
+                        if (inlineEditor != nullptr && inlineEditor->isVisible())
+                            finishEditing (true, inlineEditor->getText());
+                    };
+                    addChildComponent (*inlineEditor);
+                }
+                const float s = std::min (static_cast<float> (getHeight()) / 24.0f, static_cast<float> (getWidth()) / 108.0f);
+                inlineEditor->setFont (monoFont (std::clamp (13.0f * s, 9.0f, 20.0f)));
+                inlineEditor->setColour (juce::TextEditor::backgroundColourId, phaserPlotSurface());
+                inlineEditor->setColour (juce::TextEditor::textColourId, colour::text);
+                inlineEditor->setColour (juce::TextEditor::outlineColourId, colour::accent);
+                inlineEditor->setColour (juce::TextEditor::focusedOutlineColourId, colour::accent);
+                inlineEditor->setBounds (getLocalBounds().reduced (2, 1));
+                inlineEditor->setText (formatPhaserEditableValue (paramIndex, presenter.paramValue (paramIndex)), false);
+                inlineEditor->setVisible (true);
+                inlineEditor->grabKeyboardFocus();
+                inlineEditor->selectAll();
+                repaint();
+            }
+
+            void finishEditing (bool commit, const juce::String& txt)
+            {
+                if (inlineEditor == nullptr || ! inlineEditor->isVisible())
+                    return;
+                inlineEditor->setVisible (false);
+                if (commit)
+                    (void) presenter.commitValueText (paramIndex, txt);
+                repaint();
+            }
+
+            PhaserPresenter& presenter;
+            int paramIndex = 0;
+            juce::String label;
+            bool hovered = false;
+            std::unique_ptr<juce::TextEditor> inlineEditor;
+        };
+
+        struct MixReadout final : public juce::Component, public juce::SettableTooltipClient
+        {
+            explicit MixReadout (PhaserPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setTitle ("Mix value (%)");
+                setTooltip ("Click or press Enter to type Mix percentage (0 to 100%)");
+                setMouseCursor (juce::MouseCursor::IBeamCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float s = std::min (r.getWidth() / 69.0f, r.getHeight() / 24.0f);
+                const float rad = std::clamp (6.0f * s, 3.0f, 10.0f);
+
+                g.setColour (phaserPlotSurface());
+                g.fillRoundedRectangle (r, rad);
+                const bool focused = hasKeyboardFocus (true) || (inlineEditor != nullptr && inlineEditor->isVisible());
+                g.setColour (focused ? colour::accent : (hovered ? phaserStrokeLine() : phaserHairline()));
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, focused ? 1.4f : 1.0f);
+
+                if (inlineEditor != nullptr && inlineEditor->isVisible())
+                    return;
+
+                const auto ink = presenter.bypassed ? colour::textDim : phaserReadableInk (colour::accent);
+                g.setColour (ink);
+                g.setFont (monoFont (std::clamp (14.0f * s, 8.5f, 22.0f)));
+                g.drawFittedText (EffectEditor::formatPhaserParamValue (kPhaserMixIdx, presenter.paramValue (kPhaserMixIdx)),
+                                  getLocalBounds().reduced (2, 0), juce::Justification::centred, 1, 0.78f);
+            }
+
+            void resized() override
+            {
+                if (inlineEditor != nullptr)
+                    inlineEditor->setBounds (getLocalBounds().reduced (1));
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost   (FocusChangeType) override { repaint(); }
+            void mouseDown (const juce::MouseEvent&) override { beginEditing(); }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    beginEditing();
+                    return true;
+                }
+                if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey)
+                {
+                    presenter.resetParamToDefault (kPhaserMixIdx);
+                    return true;
+                }
+                return false;
+            }
+
+            void beginEditing()
+            {
+                if (inlineEditor == nullptr)
+                {
+                    inlineEditor = std::make_unique<juce::TextEditor>();
+                    inlineEditor->setJustification (juce::Justification::centred);
+                    inlineEditor->setSelectAllWhenFocused (true);
+                    inlineEditor->onReturnKey = [this] { finishEditing (true, inlineEditor->getText()); };
+                    inlineEditor->onEscapeKey = [this] { finishEditing (false, {}); };
+                    inlineEditor->onFocusLost = [this]
+                    {
+                        if (inlineEditor != nullptr && inlineEditor->isVisible())
+                            finishEditing (true, inlineEditor->getText());
+                    };
+                    addChildComponent (*inlineEditor);
+                }
+                const float s = std::min (static_cast<float> (getWidth()) / 69.0f, static_cast<float> (getHeight()) / 24.0f);
+                inlineEditor->setFont (monoFont (std::clamp (13.0f * s, 8.5f, 20.0f)));
+                inlineEditor->setColour (juce::TextEditor::backgroundColourId, phaserPlotSurface());
+                inlineEditor->setColour (juce::TextEditor::textColourId, colour::text);
+                inlineEditor->setColour (juce::TextEditor::outlineColourId, colour::accent);
+                inlineEditor->setColour (juce::TextEditor::focusedOutlineColourId, colour::accent);
+                inlineEditor->setBounds (getLocalBounds().reduced (1));
+                inlineEditor->setText (formatPhaserEditableValue (kPhaserMixIdx, presenter.paramValue (kPhaserMixIdx)), false);
+                inlineEditor->setVisible (true);
+                inlineEditor->grabKeyboardFocus();
+                inlineEditor->selectAll();
+                repaint();
+            }
+
+            void finishEditing (bool commit, const juce::String& txt)
+            {
+                if (inlineEditor == nullptr || ! inlineEditor->isVisible())
+                    return;
+                inlineEditor->setVisible (false);
+                if (commit)
+                    (void) presenter.commitValueText (kPhaserMixIdx, txt);
+                repaint();
+            }
+
+            PhaserPresenter& presenter;
+            bool hovered = false;
+            std::unique_ptr<juce::TextEditor> inlineEditor;
+        };
+
+        struct MixSlider final : public juce::Component, public juce::SettableTooltipClient
+        {
+            explicit MixSlider (PhaserPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setTitle ("Mix");
+                setDescription ("Dry to Max phaser blend (0% to 100%, maximum 50% wet coefficient)");
+                setTooltip ("Mix - drag horizontally (Shift fine, Escape cancels, double-click resets to 50%)");
+                setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+            }
+
+            [[nodiscard]] juce::Rectangle<float> trackBounds() const noexcept
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sx = r.getWidth() / 320.0f;
+                const float sy = r.getHeight() / 30.0f;
+                return { r.getX() + 7.0f * sx, r.getY() + 10.0f * sy, std::max (20.0f, 305.0f * sx), std::max (4.0f, 7.0f * sy) };
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sx = r.getWidth() / 320.0f;
+                const float sy = r.getHeight() / 30.0f;
+                const float s  = std::min (sx, sy);
+                const auto tr  = trackBounds();
+                const float mixVal = std::clamp (presenter.paramValue (kPhaserMixIdx), 0.0f, 1.0f);
+                const float mx = tr.getX() + tr.getWidth() * mixVal;
+                const float trRad = tr.getHeight() * 0.5f;
+                const auto accentCol = phaserAccentColour (presenter.bypassed);
+
+                // Background track
+                g.setColour (phaserPlotSurface());
+                g.fillRoundedRectangle (tr, trRad);
+                g.setColour (phaserHairline());
+                g.drawRoundedRectangle (tr.reduced (0.4f), trRad, 1.0f);
+
+                // Active fill
+                if (mx > tr.getX() + 1.0f)
+                {
+                    const auto fillRect = juce::Rectangle<float> (tr.getX(), tr.getY(), mx - tr.getX(), tr.getHeight());
+                    g.setColour (accentCol);
+                    g.fillRoundedRectangle (fillRect, trRad);
+                }
+
+                // 11 subtle tick marks beneath track
+                const float tickTop = tr.getBottom() + std::max (2.0f, 3.5f * sy);
+                for (int j = 0; j <= 10; ++j)
+                {
+                    const bool major = (j % 5 == 0);
+                    const float tx = tr.getX() + tr.getWidth() * (static_cast<float> (j) / 10.0f);
+                    const float tickH = major ? std::max (3.5f, 6.0f * sy) : std::max (2.0f, 3.0f * sy);
+                    g.setColour (major ? colour::textDim : phaserStrokeLine());
+                    g.drawLine (tx, tickTop, tx, tickTop + tickH, std::max (0.8f, 1.0f * s));
+                }
+
+                // Steel-shaded pill thumb (14 x 21 logical, centered at mx)
+                const float thumbW = std::max (8.0f, 14.0f * s);
+                const float thumbH = std::max (13.0f, 21.0f * s);
+                const auto thumb = juce::Rectangle<float> (mx - thumbW * 0.5f, tr.getCentreY() - thumbH * 0.5f, thumbW, thumbH);
+                const float thumbRad = std::clamp (4.0f * s, 2.0f, 7.0f);
+                const auto& lk = currentLook();
+                const auto steelTop = lk.dark ? colour::text.brighter (0.15f) : colour::panel.brighter (0.12f);
+                const auto steelBot = lk.dark ? colour::textDim : colour::controlDown;
+                juce::ColourGradient thumbGrad (steelTop, thumb.getX(), thumb.getY(),
+                                                steelBot, thumb.getX(), thumb.getBottom(), false);
+                g.setGradientFill (thumbGrad);
+                g.fillRoundedRectangle (thumb, thumbRad);
+                g.setColour (hasKeyboardFocus (false) ? colour::accent : colour::canvas.darker (0.4f));
+                g.drawRoundedRectangle (thumb.reduced (0.4f), thumbRad, hasKeyboardFocus (false) ? 1.5f : 1.0f);
+
+                // Center notch line on thumb
+                g.setColour (colour::canvas.interpolatedWith (colour::text, 0.25f));
+                g.drawLine (mx, thumb.getY() + thumbH * 0.20f, mx, thumb.getBottom() - thumbH * 0.20f, std::max (1.0f, 1.4f * s));
+            }
+
+            void mouseDown (const juce::MouseEvent& e) override
+            {
+                if (! e.mods.isLeftButtonDown())
+                    return;
+                grabKeyboardFocus();
+                dragging = true;
+                dragStartMix = presenter.paramValue (kPhaserMixIdx);
+                dragStartX = static_cast<float> (e.x);
+                const auto tr = trackBounds();
+                const float thumbX = tr.getX() + tr.getWidth() * dragStartMix;
+                dragStartedOnThumb = std::abs (dragStartX - thumbX) <= std::max (10.0f, 12.0f * (tr.getWidth() / 305.0f));
+                presenter.owner.studio.checkpoint();
+                presenter.owner.studio.automationGesture (model::AutomationTarget::effectParam, presenter.owner.channel(),
+                                                          presenter.owner.effectId, "mix", true);
+                if (! dragStartedOnThumb && ! e.mods.isShiftDown())
+                    applyMixFromX (static_cast<float> (e.x), false);
+            }
+
+            void mouseDrag (const juce::MouseEvent& e) override
+            {
+                if (! dragging)
+                    return;
+                applyMixFromX (static_cast<float> (e.x), e.mods.isShiftDown());
+            }
+
+            void mouseUp (const juce::MouseEvent&) override
+            {
+                if (! dragging)
+                    return;
+                dragging = false;
+                presenter.owner.studio.automationGesture (model::AutomationTarget::effectParam, presenter.owner.channel(),
+                                                          presenter.owner.effectId, "mix", false);
+            }
+
+            void mouseDoubleClick (const juce::MouseEvent&) override
+            {
+                if (dragging)
+                {
+                    dragging = false;
+                    presenter.owner.studio.automationGesture (model::AutomationTarget::effectParam, presenter.owner.channel(),
+                                                              presenter.owner.effectId, "mix", false);
+                }
+                presenter.resetParamToDefault (kPhaserMixIdx);
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (dragging && k == juce::KeyPress::escapeKey)
+                {
+                    dragging = false;
+                    presenter.owner.edit ([v = dragStartMix] (model::Effect& e) { e.params["mix"] = v; }, false);
+                    presenter.owner.studio.automationGesture (model::AutomationTarget::effectParam, presenter.owner.channel(),
+                                                              presenter.owner.effectId, "mix", false);
+                    return true;
+                }
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    presenter.openInlineEditor (kPhaserMixIdx);
+                    return true;
+                }
+                if (k == juce::KeyPress::homeKey) { presenter.setParamBoundary (kPhaserMixIdx, false); return true; }
+                if (k == juce::KeyPress::endKey)  { presenter.setParamBoundary (kPhaserMixIdx, true); return true; }
+                if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey)
+                {
+                    presenter.resetParamToDefault (kPhaserMixIdx);
+                    return true;
+                }
+                const bool fine = k.getModifiers().isShiftDown();
+                if (k == juce::KeyPress::rightKey || k == juce::KeyPress::upKey)   { presenter.stepParamByKey (kPhaserMixIdx, +1, fine, false); return true; }
+                if (k == juce::KeyPress::leftKey  || k == juce::KeyPress::downKey) { presenter.stepParamByKey (kPhaserMixIdx, -1, fine, false); return true; }
+                if (k == juce::KeyPress::pageUpKey)   { presenter.stepParamByKey (kPhaserMixIdx, +1, fine, true); return true; }
+                if (k == juce::KeyPress::pageDownKey) { presenter.stepParamByKey (kPhaserMixIdx, -1, fine, true); return true; }
+                return false;
+            }
+
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost   (FocusChangeType) override { repaint(); }
+
+            [[nodiscard]] bool isDragging() const noexcept { return dragging; }
+
+        private:
+            void applyMixFromX (float x, bool fine)
+            {
+                const auto tr = trackBounds();
+                const float w = std::max (1.0f, tr.getWidth());
+                float nextMix = 0.5f;
+                if (fine || dragStartedOnThumb)
+                {
+                    const float scale = fine ? 0.125f : 1.0f;
+                    nextMix = dragStartMix + ((x - dragStartX) / w) * scale;
+                }
+                else
+                {
+                    nextMix = (x - tr.getX()) / w;
+                }
+                nextMix = std::clamp (std::round (nextMix * 100.0f) / 100.0f, 0.0f, 1.0f);
+                presenter.owner.edit ([nextMix] (model::Effect& e) { e.params["mix"] = nextMix; }, false);
+            }
+
+            PhaserPresenter& presenter;
+            bool dragging = false;
+            bool dragStartedOnThumb = false;
+            float dragStartMix = 0.5f;
+            float dragStartX = 0.0f;
+        };
+
+        struct ViewTabButton final : public juce::Component, public juce::SettableTooltipClient
+        {
+            ViewTabButton (PhaserPresenter& p, int idx, juce::String lbl, juce::String tip)
+                : presenter (p), modeIndex (idx), label (std::move (lbl))
+            {
+                setWantsKeyboardFocus (true);
+                setTitle ("Graph view " + label);
+                setTooltip (tip);
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float s = std::min (r.getHeight() / 22.0f, r.getWidth() / 90.0f);
+                const float rad = std::clamp (5.0f * s, 2.5f, 9.0f);
+                const bool active = (presenter.viewMode == modeIndex);
+
+                if (active)
+                {
+                    g.setColour (colour::raised);
+                    g.fillRoundedRectangle (r, rad);
+                    g.setColour (hasKeyboardFocus (false) ? colour::accent : colour::lineStrong);
+                    g.drawRoundedRectangle (r.reduced (0.5f), rad, hasKeyboardFocus (false) ? 1.4f : 1.0f);
+                }
+                else if (hovered || hasKeyboardFocus (false))
+                {
+                    g.setColour (colour::controlHover.withAlpha (0.45f));
+                    g.fillRoundedRectangle (r, rad);
+                    if (hasKeyboardFocus (false))
+                    {
+                        g.setColour (colour::accent);
+                        g.drawRoundedRectangle (r.reduced (0.5f), rad, 1.3f);
+                    }
+                }
+
+                const auto accentCol = phaserAccentColour (presenter.bypassed);
+                g.setColour (active ? accentCol : colour::textDim);
+                g.setFont (font (std::clamp (13.0f * s, 8.5f, 20.0f), Weight::semibold));
+                g.drawFittedText (label, getLocalBounds().reduced (2, 0), juce::Justification::centred, 1, 0.78f);
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost   (FocusChangeType) override { repaint(); }
+
+            void mouseDown (const juce::MouseEvent&) override
+            {
+                grabKeyboardFocus();
+                presenter.setViewMode (modeIndex);
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    presenter.setViewMode (modeIndex);
+                    return true;
+                }
+                if (k == juce::KeyPress::leftKey || k == juce::KeyPress::rightKey)
+                {
+                    presenter.setViewMode (1 - modeIndex);
+                    return true;
+                }
+                return false;
+            }
+
+            PhaserPresenter& presenter;
+            int modeIndex = 0;
+            juce::String label;
+            bool hovered = false;
+        };
+
+        struct HelpButton final : public juce::Component, public juce::SettableTooltipClient
+        {
+            explicit HelpButton (PhaserPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setTitle ("Mr Phaser Help");
+                setDescription ("Open the Mr Phaser control guide and walkthroughs");
+                setTooltip ("Mr Phaser Help guide");
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float s = std::min (r.getHeight() / 28.0f, r.getWidth() / 72.0f);
+                const float rad = std::clamp (6.0f * s, 3.0f, 10.0f);
+                const bool compact = (r.getWidth() < 46.0f);
+
+                // Opaque pill matching footer background so it stays crisp across every Look and channel label
+                g.setColour (hovered ? colour::controlHover : colour::panel);
+                g.fillRoundedRectangle (r, rad);
+                if (hovered || hasKeyboardFocus (false))
+                {
+                    g.setColour (hasKeyboardFocus (false) ? colour::accent : phaserStrokeLine());
+                    g.drawRoundedRectangle (r.reduced (0.5f), rad, hasKeyboardFocus (false) ? 1.4f : 1.0f);
+                }
+
+                const float iconSz = std::clamp (15.5f * s, 10.0f, 22.0f);
+                const float iconCx = compact ? r.getCentreX() : (r.getX() + 14.0f * s);
+                const float iconCy = r.getCentreY();
+                const float ir = iconSz * 0.44f;
+                const float sw = std::max (1.1f, 1.55f * s);
+                g.setColour (colour::textDim);
+                g.drawEllipse (iconCx - ir, iconCy - ir, ir * 2.0f, ir * 2.0f, sw);
+                const float dotR = std::max (0.8f, 1.05f * s);
+                g.fillEllipse (iconCx - dotR, iconCy - ir * 0.48f - dotR, dotR * 2.0f, dotR * 2.0f);
+                g.drawLine (iconCx, iconCy - ir * 0.05f, iconCx, iconCy + ir * 0.50f, sw);
+
+                if (! compact)
+                {
+                    g.setColour (colour::text);
+                    g.setFont (font (std::clamp (13.0f * s, 9.0f, 19.0f), Weight::semibold));
+                    g.drawFittedText ("Help",
+                                      juce::Rectangle<float> (iconCx + ir + 5.0f * s, r.getY(),
+                                                              std::max (12.0f, r.getRight() - (iconCx + ir + 7.0f * s)),
+                                                              r.getHeight()).toNearestInt(),
+                                      juce::Justification::centredLeft, 1, 0.78f);
+                }
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost   (FocusChangeType) override { repaint(); }
+            void mouseDown (const juce::MouseEvent&) override { grabKeyboardFocus(); (void) presenter.openHelpDialog(); }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    (void) presenter.openHelpDialog();
+                    return true;
+                }
+                return false;
+            }
+
+            PhaserPresenter& presenter;
+            bool hovered = false;
+        };
+
+        struct LfoScrubDisplay final : public juce::Component, public juce::SettableTooltipClient
+        {
+            explicit LfoScrubDisplay (PhaserPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setTitle ("Stereo LFO phase inspection");
+                setDescription ("Scrub across one stereo LFO cycle to inspect phase (display only)");
+                setTooltip ("Drag or use Left/Right arrows to inspect one LFO cycle (display only, never writes automation)");
+                setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sx = r.getWidth() / 176.0f;
+                const float sy = r.getHeight() / 66.0f;
+                const float s = std::min (sx, sy);
+                const float rad = std::clamp (7.0f * s, 3.5f, 12.0f);
+                const auto plotCol = phaserPlotSurface();
+
+                g.setColour (plotCol);
+                g.fillRoundedRectangle (r, rad);
+                g.setColour (hasKeyboardFocus (false) ? colour::accent : phaserHairline());
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, hasKeyboardFocus (false) ? 1.4f : 1.0f);
+
+                const float left   = r.getX() + 5.0f * sx;
+                const float right  = r.getRight() - 5.0f * sx;
+                const float width  = std::max (8.0f, right - left);
+                const float top    = r.getY() + 4.0f * sy;
+                const float bottom = r.getBottom() - 4.0f * sy;
+                const float midY   = r.getCentreY();
+                const float ampY   = (r.getHeight() * 0.439f);
+
+                const float depth  = std::clamp (presenter.paramValue (kPhaserDepthIdx), 0.0f, 1.0f);
+                const double phase = presenter.activePhaseCycles();
+                const auto colL    = phaserAccentColour (presenter.bypassed);
+                const auto colR    = phaserCyanColour (presenter.bypassed);
+                const auto colGold = phaserGoldColour (presenter.bypassed);
+
+                // Subtle 4-quarter vertical grid + horizontal zero line
+                g.setColour (plotCol.interpolatedWith (colour::text, 0.11f));
+                for (int j = 0; j <= 4; ++j)
+                {
+                    const float gx = left + width * (static_cast<float> (j) * 0.25f);
+                    g.drawLine (gx, top, gx, bottom, 1.0f);
+                }
+                g.setColour (phaserStrokeLine());
+                g.drawLine (left, midY, right, midY, 1.0f);
+
+                // Build L (solid) and R (+90 deg dashed) sine paths
+                auto drawSine = [&] (int ch, juce::Colour col, bool dashed)
+                {
+                    juce::Path line, fill;
+                    constexpr int kSteps = 96;
+                    for (int i = 0; i <= kSteps; ++i)
+                    {
+                        const double p = static_cast<double> (i) / static_cast<double> (kSteps);
+                        const double u = std::sin (2.0 * std::numbers::pi * (p + 0.25 * static_cast<double> (ch)));
+                        const float px = left + static_cast<float> (p) * width;
+                        const float py = midY - ampY * depth * static_cast<float> (u);
+                        if (i == 0)
+                        {
+                            line.startNewSubPath (px, py);
+                            fill.startNewSubPath (px, py);
+                        }
+                        else
+                        {
+                            line.lineTo (px, py);
+                            fill.lineTo (px, py);
+                        }
+                    }
+                    fill.lineTo (right, bottom);
+                    fill.lineTo (left, bottom);
+                    fill.closeSubPath();
+
+                    juce::ColourGradient grad (col.withAlpha (presenter.bypassed ? 0.07f : 0.17f), left, top,
+                                               col.withAlpha (0.01f), left, bottom, false);
+                    g.setGradientFill (grad);
+                    g.fillPath (fill);
+
+                    const float sw = std::max (1.2f, 1.85f * s);
+                    if (dashed)
+                    {
+                        const float dash[2] { std::max (2.5f, 5.0f * s), std::max (1.5f, 3.0f * s) };
+                        juce::Path dp;
+                        juce::PathStrokeType (sw, juce::PathStrokeType::curved, juce::PathStrokeType::rounded)
+                            .createDashedStroke (dp, line, dash, 2);
+                        g.setColour (col);
+                        g.fillPath (dp);
+                    }
+                    else
+                    {
+                        g.setColour (col);
+                        g.strokePath (line, juce::PathStrokeType (sw, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                    }
+                };
+
+                drawSine (1, colR, true);
+                drawSine (0, colL, false);
+
+                // Playhead cursor + L/R dots when active
+                if (! presenter.bypassed)
+                {
+                    const float px = left + static_cast<float> (phase) * width;
+                    g.setColour (colGold);
+                    g.drawLine (px, top - 1.0f, px, bottom + 1.0f, std::max (1.0f, 1.2f * s));
+
+                    const float dotR = std::max (2.2f, 3.5f * s);
+                    for (int ch = 1; ch >= 0; --ch)
+                    {
+                        const double u = std::sin (2.0 * std::numbers::pi * (phase + 0.25 * static_cast<double> (ch)));
+                        const float py = midY - ampY * depth * static_cast<float> (u);
+                        g.setColour (ch == 1 ? colR : colL);
+                        g.fillEllipse (px - dotR, py - dotR, dotR * 2.0f, dotR * 2.0f);
+                        g.setColour (plotCol);
+                        g.drawEllipse (px - dotR, py - dotR, dotR * 2.0f, dotR * 2.0f, std::max (0.8f, 1.2f * s));
+                    }
+                }
+            }
+
+            void mouseDown (const juce::MouseEvent& e) override
+            {
+                if (! e.mods.isLeftButtonDown())
+                    return;
+                grabKeyboardFocus();
+                presenter.lfoScrubbing = true;
+                scrubAtX (static_cast<float> (e.x));
+            }
+
+            void mouseDrag (const juce::MouseEvent& e) override
+            {
+                if (presenter.lfoScrubbing)
+                    scrubAtX (static_cast<float> (e.x));
+            }
+
+            void mouseUp (const juce::MouseEvent&) override
+            {
+                presenter.lfoScrubbing = false;
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                const double step = (k.getModifiers().isShiftDown() ? 1.0 : 15.0) / 360.0;
+                const double cur = presenter.activePhaseCycles();
+                if (k == juce::KeyPress::homeKey)  { presenter.setInspectPhase (0.0); return true; }
+                if (k == juce::KeyPress::endKey)   { presenter.setInspectPhase (1.0); return true; }
+                if (k == juce::KeyPress::leftKey)  { presenter.setInspectPhase (std::clamp (cur - step, 0.0, 1.0)); return true; }
+                if (k == juce::KeyPress::rightKey) { presenter.setInspectPhase (std::clamp (cur + step, 0.0, 1.0)); return true; }
+                return false;
+            }
+
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost   (FocusChangeType) override { repaint(); }
+
+        private:
+            void scrubAtX (float x)
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sx = r.getWidth() / 176.0f;
+                const float left = r.getX() + 5.0f * sx;
+                const float w = std::max (1.0f, (r.getRight() - 5.0f * sx) - left);
+                presenter.setInspectPhase (std::clamp (static_cast<double> ((x - left) / w), 0.0, 1.0));
+            }
+
+            PhaserPresenter& presenter;
+        };
+
+        struct PhaserGraph final : public juce::Component, public juce::SettableTooltipClient
+        {
+            explicit PhaserGraph (PhaserPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setTitle ("Phaser frequency response and phase display");
+                setDescription ("Drag horizontally to tune Centre frequency (100 Hz to 4 kHz). Hover to inspect.");
+                setTooltip ("Drag horizontally to tune Centre (Shift fine, Escape cancels, double-click resets to 700 Hz)");
+                setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+            }
+
+            [[nodiscard]] juce::Rectangle<float> plotBounds() const noexcept
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sx = r.getWidth() / 697.0f;
+                const float sy = r.getHeight() / 163.0f;
+                // Exact SVG inner plot coordinates: x = 292..917 inside 237..934 (offset 55, w 625); y = 126..258 inside 119..282 (offset 7, h 132)
+                return { r.getX() + 55.0f * sx, r.getY() + 7.0f * sy,
+                         std::max (20.0f, 625.0f * sx), std::max (20.0f, 132.0f * sy) };
+            }
+
+            void invalidateCurveCache() noexcept { curvesDirty = true; }
+            void invalidateAllCaches() noexcept  { gridDirty = true; curvesDirty = true; }
+
+            void resized() override { invalidateAllCaches(); }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sx = r.getWidth() / 697.0f;
+                const float sy = r.getHeight() / 163.0f;
+                const float s = std::min (sx, sy);
+                const bool compact = (s < 0.70f);
+                const float rad = std::clamp (7.0f * s, 3.5f, 12.0f);
+                const auto plot = plotBounds();
+                const auto plotCol = phaserPlotSurface();
+
+                g.setColour (plotCol);
+                g.fillRoundedRectangle (r, rad);
+                g.setColour (hasKeyboardFocus (false) ? colour::accent : phaserHairline());
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, hasKeyboardFocus (false) ? 1.4f : 1.0f);
+
+                const bool phaseMode = (presenter.viewMode == 1);
+                const double centre  = static_cast<double> (presenter.paramValue (kPhaserCentreIdx));
+                const double depth   = static_cast<double> (presenter.paramValue (kPhaserDepthIdx));
+                const double fb      = static_cast<double> (presenter.paramValue (kPhaserFeedbackIdx));
+                const double mix     = static_cast<double> (presenter.paramValue (kPhaserMixIdx));
+                const double phase   = presenter.activePhaseCycles();
+                const double sr      = presenter.effectiveSampleRate();
+                const double dbScale = EffectEditor::phaserScaleDb (fb, mix);
+
+                ensureGridCache (plot, sr);
+                ensureCurveCache (plot, centre, depth, fb, mix, phase, sr, phaseMode, dbScale, s);
+
+                // Horizontal grid lines & Y-axis labels
+                const float yFontSz = std::clamp ((compact ? 12.5f : 11.4f) * s, 7.5f, 18.0f);
+                g.setFont (monoFont (yFontSz));
+                for (int j = 0; j <= 4; ++j)
+                {
+                    const float gy = plot.getY() + plot.getHeight() * (static_cast<float> (j) * 0.25f);
+                    const bool isZeroLine = (! phaseMode && j == 2);
+                    g.setColour (plotCol.interpolatedWith (colour::text, isZeroLine ? 0.22f : 0.095f));
+                    g.drawLine (plot.getX(), gy, plot.getRight(), gy, isZeroLine ? std::max (1.0f, 1.25f * s) : 1.0f);
+
+                    if (compact && (j % 2 != 0))
+                        continue;
+
+                    juce::String yLbl;
+                    if (phaseMode)
+                        yLbl = (j == 0 ? "0" : (phaserMinusSymbol() + juce::String (j * 270))) + phaserDegreeSymbol();
+                    else
+                    {
+                        const int dbInt = juce::roundToInt ((2 - j) * dbScale * 0.5);
+                        yLbl = (dbInt > 0 ? "+" : "") + juce::String (dbInt);
+                    }
+                    g.setColour (colour::textDim);
+                    g.drawFittedText (yLbl,
+                                      juce::Rectangle<float> (r.getX() + 3.0f * sx, gy - 7.5f * sy, 44.0f * sx, 15.0f * sy).toNearestInt(),
+                                      juce::Justification::centredRight, 1, 0.72f);
+                }
+
+                // Unit caption at bottom-left ("dB" or "deg")
+                g.setColour (colour::textDim);
+                g.setFont (font (std::clamp (11.2f * s, 7.5f, 17.0f), Weight::semibold));
+                g.drawFittedText (phaseMode ? "deg" : "dB",
+                                  juce::Rectangle<float> (r.getX() + 3.0f * sx, plot.getBottom() + 4.0f * sy, 44.0f * sx, 16.0f * sy).toNearestInt(),
+                                  juce::Justification::centredRight, 1, 0.75f);
+
+                // Vertical log frequency grid lines & major labels
+                static constexpr int kAllFreqs[] = {
+                    20, 30, 40, 50, 60, 70, 80, 90, 100, 150, 200, 300, 400, 500, 600, 700, 800, 900,
+                    1000, 1500, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 15000, 20000
+                };
+                static constexpr int kMajorFreqs[] = { 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000 };
+                auto isMajorFreq = [] (int f)
+                {
+                    for (int m : kMajorFreqs)
+                        if (m == f) return true;
+                    return false;
+                };
+
+                const float xFontSz = std::clamp ((compact ? 12.6f : 11.4f) * s, 7.5f, 18.0f);
+                g.setFont (monoFont (xFontSz));
+                for (int f : kAllFreqs)
+                {
+                    const bool major = isMajorFreq (f);
+                    const float gx = plot.getX() + static_cast<float> (EffectEditor::phaserHzToNormX (static_cast<double> (f))) * plot.getWidth();
+                    g.setColour (plotCol.interpolatedWith (colour::text, major ? 0.145f : 0.048f));
+                    g.drawLine (gx, plot.getY(), gx, plot.getBottom(), 1.0f);
+
+                    if (major)
+                    {
+                        const juce::String lbl = f >= 1000 ? (juce::String (f / 1000) + "k") : juce::String (f);
+                        const auto just = (f == 20) ? juce::Justification::centredLeft
+                                        : (f == 20000) ? juce::Justification::centredRight
+                                                       : juce::Justification::centred;
+                        const float lw = 36.0f * sx;
+                        const float lx = (f == 20) ? gx : ((f == 20000) ? (gx - lw) : (gx - lw * 0.5f));
+                        g.setColour (colour::textDim);
+                        g.drawFittedText (lbl,
+                                          juce::Rectangle<float> (lx, plot.getBottom() + 4.0f * sy, lw, 16.0f * sy).toNearestInt(),
+                                          just, 1, 0.72f);
+                    }
+                }
+
+                // Curves + translucent fills clipped cleanly to plot bounds
+                const auto colL    = phaserAccentColour (presenter.bypassed);
+                const auto colR    = phaserCyanColour (presenter.bypassed);
+                const auto colGold = phaserGoldColour (presenter.bypassed);
+                const float fillMul = phaseMode ? 0.46f : 1.0f;
+                const float bypMul  = presenter.bypassed ? 0.45f : 1.0f;
+
+                {
+                    juce::Graphics::ScopedSaveState clipState (g);
+                    g.reduceClipRegion (plot.expanded (0.5f).toNearestInt());
+
+                    // Right channel (dashed cyan + fill)
+                    {
+                        juce::ColourGradient gradR (colR.withAlpha (0.18f * fillMul * bypMul), plot.getX(), plot.getY(),
+                                                    colR.withAlpha (0.012f * fillMul * bypMul), plot.getX(), plot.getBottom(), false);
+                        g.setGradientFill (gradR);
+                        g.fillPath (fillPathR);
+
+                        g.setColour (colR);
+                        g.fillPath (dashedPathR);
+                    }
+
+                    // Left channel (solid accent + fill)
+                    {
+                        juce::ColourGradient gradL (colL.withAlpha (0.18f * fillMul * bypMul), plot.getX(), plot.getY(),
+                                                    colL.withAlpha (0.012f * fillMul * bypMul), plot.getX(), plot.getBottom(), false);
+                        g.setGradientFill (gradL);
+                        g.fillPath (fillPathL);
+
+                        g.setColour (colL);
+                        g.strokePath (linePathL, juce::PathStrokeType (std::max (1.4f, 2.15f * s),
+                                                                       juce::PathStrokeType::curved,
+                                                                       juce::PathStrokeType::rounded));
+                    }
+
+                    // Optional display-only hover inspection cursor
+                    if (presenter.hoverFreqHz.has_value() && ! presenter.graphDragging)
+                    {
+                        const float hx = plot.getX() + static_cast<float> (EffectEditor::phaserHzToNormX (*presenter.hoverFreqHz)) * plot.getWidth();
+                        g.setColour (colour::textDim.withAlpha (0.45f));
+                        g.drawLine (hx, plot.getY(), hx, plot.getBottom(), 1.0f);
+                    }
+
+                    // Draggable gold Centre marker (dashed vertical guide + circular ring/dot handle near top)
+                    {
+                        const float cx = plot.getX() + static_cast<float> (EffectEditor::phaserHzToNormX (centre)) * plot.getWidth();
+                        const float cy = plot.getY() + 10.0f * sy;
+                        const float dash[2] { std::max (1.8f, 2.5f * s), std::max (2.5f, 4.0f * s) };
+                        juce::Path guide, dashedGuide;
+                        guide.startNewSubPath (cx, plot.getY());
+                        guide.lineTo (cx, plot.getBottom());
+                        juce::PathStrokeType (std::max (1.0f, 1.4f * s)).createDashedStroke (dashedGuide, guide, dash, 2);
+                        g.setColour (colGold);
+                        g.fillPath (dashedGuide);
+
+                        const float outerR = std::max (4.5f, 8.0f * s);
+                        const float innerR = std::max (2.2f, 4.0f * s);
+                        g.setColour (plotCol);
+                        g.fillEllipse (cx - outerR, cy - outerR, outerR * 2.0f, outerR * 2.0f);
+                        g.setColour (colGold);
+                        g.drawEllipse (cx - outerR, cy - outerR, outerR * 2.0f, outerR * 2.0f, std::max (1.1f, 1.45f * s));
+                        g.fillEllipse (cx - innerR, cy - innerR, innerR * 2.0f, innerR * 2.0f);
+                    }
+                }
+            }
+
+            void mouseMove (const juce::MouseEvent& e) override
+            {
+                if (presenter.graphDragging)
+                    return;
+                const auto plot = plotBounds();
+                if (plot.contains (e.position))
+                {
+                    const double nx = std::clamp (static_cast<double> ((e.position.x - plot.getX()) / std::max (1.0f, plot.getWidth())), 0.0, 1.0);
+                    presenter.setHoverFreqHz (EffectEditor::phaserNormXToHz (nx));
+                }
+                else
+                {
+                    presenter.setHoverFreqHz (std::nullopt);
+                }
+            }
+
+            void mouseExit (const juce::MouseEvent&) override
+            {
+                presenter.setHoverFreqHz (std::nullopt);
+            }
+
+            void mouseDown (const juce::MouseEvent& e) override
+            {
+                if (! e.mods.isLeftButtonDown())
+                    return;
+                grabKeyboardFocus();
+                const auto plot = plotBounds();
+                const float nx = std::clamp ((e.position.x - plot.getX()) / std::max (1.0f, plot.getWidth()), 0.0f, 1.0f);
+                presenter.beginGraphDrag (nx, e.mods.isShiftDown());
+            }
+
+            void mouseDrag (const juce::MouseEvent& e) override
+            {
+                if (! presenter.graphDragging)
+                    return;
+                const auto plot = plotBounds();
+                const float nx = std::clamp ((e.position.x - plot.getX()) / std::max (1.0f, plot.getWidth()), 0.0f, 1.0f);
+                presenter.updateGraphDrag (nx);
+            }
+
+            void mouseUp (const juce::MouseEvent&) override
+            {
+                if (presenter.graphDragging)
+                    presenter.endGraphDrag (false);
+            }
+
+            void mouseDoubleClick (const juce::MouseEvent&) override
+            {
+                if (presenter.graphDragging)
+                    presenter.endGraphDrag (true);
+                presenter.resetParamToDefault (kPhaserCentreIdx);
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (presenter.graphDragging && k == juce::KeyPress::escapeKey)
+                {
+                    presenter.endGraphDrag (true);
+                    return true;
+                }
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    presenter.openInlineEditor (kPhaserCentreIdx);
+                    return true;
+                }
+                if (k == juce::KeyPress::homeKey) { presenter.setParamBoundary (kPhaserCentreIdx, false); return true; }
+                if (k == juce::KeyPress::endKey)  { presenter.setParamBoundary (kPhaserCentreIdx, true); return true; }
+                if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey)
+                {
+                    presenter.resetParamToDefault (kPhaserCentreIdx);
+                    return true;
+                }
+                const bool fine = k.getModifiers().isShiftDown();
+                if (k == juce::KeyPress::rightKey || k == juce::KeyPress::upKey)   { presenter.stepParamByKey (kPhaserCentreIdx, +1, fine, false); return true; }
+                if (k == juce::KeyPress::leftKey  || k == juce::KeyPress::downKey) { presenter.stepParamByKey (kPhaserCentreIdx, -1, fine, false); return true; }
+                if (k == juce::KeyPress::pageUpKey)   { presenter.stepParamByKey (kPhaserCentreIdx, +1, fine, true); return true; }
+                if (k == juce::KeyPress::pageDownKey) { presenter.stepParamByKey (kPhaserCentreIdx, -1, fine, true); return true; }
+                return false;
+            }
+
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost   (FocusChangeType) override { repaint(); }
+
+        private:
+            struct GridSample
+            {
+                float x = 0.0f;
+                double w = 0.0;
+                double tanHalfW = 0.0;
+                bool valid = true;
+            };
+
+            void ensureGridCache (juce::Rectangle<float> plot, double sr) const
+            {
+                if (! gridDirty && std::abs (cachedSr - sr) < 0.5 && cachedPlot == plot)
+                    return;
+                cachedSr = sr;
+                cachedPlot = plot;
+                constexpr int kSamples = 400;
+                gridSamples.resize (kSamples + 1);
+                const double fMax = std::min (20000.0, 0.45 * sr);
+                const double maxNorm = EffectEditor::phaserHzToNormX (fMax);
+                for (int i = 0; i <= kSamples; ++i)
+                {
+                    const double u = (static_cast<double> (i) / static_cast<double> (kSamples)) * maxNorm;
+                    const double f = EffectEditor::phaserNormXToHz (u);
+                    const double w = 2.0 * std::numbers::pi * f / sr;
+                    GridSample gs;
+                    gs.x = plot.getX() + static_cast<float> (u) * plot.getWidth();
+                    gs.w = w;
+                    gs.tanHalfW = std::tan (w * 0.5);
+                    gs.valid = (f <= fMax + 1.0e-3);
+                    gridSamples[static_cast<size_t> (i)] = gs;
+                }
+                gridDirty = false;
+                curvesDirty = true;
+            }
+
+            void ensureCurveCache (juce::Rectangle<float> plot, double centre, double depth, double fb, double mix,
+                                   double phase, double sr, bool phaseMode, double dbScale, float s) const
+            {
+                if (! curvesDirty
+                    && std::abs (cCentre - centre) < 1.0e-4
+                    && std::abs (cDepth - depth) < 1.0e-5
+                    && std::abs (cFb - fb) < 1.0e-5
+                    && std::abs (cMix - mix) < 1.0e-5
+                    && std::abs (cPhase - phase) < 1.0e-5
+                    && std::abs (cSr - sr) < 0.5
+                    && cPhaseMode == phaseMode
+                    && std::abs (cDbScale - dbScale) < 1.0e-4
+                    && std::abs (cScale - s) < 1.0e-3f)
+                    return;
+
+                cCentre = centre;
+                cDepth = depth;
+                cFb = fb;
+                cMix = mix;
+                cPhase = phase;
+                cSr = sr;
+                cPhaseMode = phaseMode;
+                cDbScale = dbScale;
+                cScale = s;
+
+                auto buildChannel = [&] (int ch, juce::Path& lineOut, juce::Path& fillOut)
+                {
+                    lineOut.clear();
+                    fillOut.clear();
+                    const double fc = EffectEditor::phaserSweepHz (centre, depth, phase, ch, sr);
+                    const double t  = std::tan (std::numbers::pi * fc / sr);
+                    const double m  = mix * 0.5;
+                    const float midY = plot.getCentreY();
+                    const float halfH = plot.getHeight() * 0.5f;
+                    const float topY = plot.getY();
+                    const float fullH = plot.getHeight();
+
+                    float firstX = plot.getX();
+                    float lastX = plot.getRight();
+                    bool started = false;
+                    for (const auto& gs : gridSamples)
+                    {
+                        if (! gs.valid)
+                            continue;
+                        const double ph = -12.0 * std::atan (gs.tanHalfW / t);
+                        float py = midY;
+                        if (phaseMode)
+                        {
+                            // ph is in [-6*pi, 0] -> topY (0 deg) to topY + fullH (-1080 deg)
+                            const double norm = std::clamp (-ph / (6.0 * std::numbers::pi), 0.0, 1.0);
+                            py = topY + static_cast<float> (norm) * fullH;
+                        }
+                        else
+                        {
+                            // Exact algebraic equivalent of Y = (1 - m) + m * H / (1 - fb * q * H)
+                            // where H = exp(i * ph), q = exp(-i * w)
+                            const double cr = std::cos (ph);
+                            const double ci = std::sin (ph);
+                            const double rr = 1.0 - fb * std::cos (ph - gs.w);
+                            const double ri = -fb * std::sin (ph - gs.w);
+                            const double denom = std::max (1.0e-12, rr * rr + ri * ri);
+                            const double b = m / denom;
+                            const double yr = (1.0 - m) + b * (cr * rr + ci * ri);
+                            const double yi = b * (ci * rr - cr * ri);
+                            const double mag = std::max (std::hypot (yr, yi), 1.0e-6);
+                            const double dbVal = 20.0 * std::log10 (mag);
+                            const double norm = std::clamp (dbVal / dbScale, -1.0, 1.0);
+                            py = midY - static_cast<float> (norm) * halfH;
+                        }
+                        if (! started)
+                        {
+                            firstX = gs.x;
+                            lineOut.startNewSubPath (gs.x, py);
+                            fillOut.startNewSubPath (gs.x, py);
+                            started = true;
+                        }
+                        else
+                        {
+                            lineOut.lineTo (gs.x, py);
+                            fillOut.lineTo (gs.x, py);
+                        }
+                        lastX = gs.x;
+                    }
+                    if (started)
+                    {
+                        fillOut.lineTo (lastX, plot.getBottom());
+                        fillOut.lineTo (firstX, plot.getBottom());
+                        fillOut.closeSubPath();
+                    }
+                };
+
+                buildChannel (0, linePathL, fillPathL);
+                buildChannel (1, linePathR, fillPathR);
+
+                dashedPathR.clear();
+                const float dash[2] { std::max (3.0f, 6.0f * s), std::max (1.8f, 3.0f * s) };
+                juce::PathStrokeType (std::max (1.4f, 2.15f * s),
+                                      juce::PathStrokeType::curved,
+                                      juce::PathStrokeType::rounded)
+                    .createDashedStroke (dashedPathR, linePathR, dash, 2);
+
+                curvesDirty = false;
+            }
+
+            PhaserPresenter& presenter;
+            mutable bool gridDirty = true;
+            mutable bool curvesDirty = true;
+            mutable double cachedSr = 48000.0;
+            mutable juce::Rectangle<float> cachedPlot;
+            mutable std::vector<GridSample> gridSamples;
+            mutable double cCentre = -1.0, cDepth = -1.0, cFb = -1.0, cMix = -1.0, cPhase = -1.0, cSr = -1.0, cDbScale = -1.0;
+            mutable bool cPhaseMode = false;
+            mutable float cScale = -1.0f;
+            mutable juce::Path linePathL, fillPathL, linePathR, fillPathR, dashedPathR;
+        };
+
+        explicit PhaserPresenter (EffectEditor& o)
+            : owner (o), knobLnf (*this)
+        {
+            const float startRad = juce::degreesToRadians (-139.0f) + juce::MathConstants<float>::twoPi;
+            const float endRad   = juce::degreesToRadians ( 139.0f) + juce::MathConstants<float>::twoPi;
+
+            for (int i = 0; i < owner.cells.size(); ++i)
+            {
+                auto* c = owner.cells[i];
+                c->phaserHostMode = true;
+                if (i == kPhaserMixIdx)
+                {
+                    c->setVisible (false);
+                    continue;
+                }
+                c->knob.setRotaryParameters (startRad, endRad, true);
+                c->knob.getProperties().set ("phaserParamIndex", i);
+                c->knob.getProperties().set ("phaserLargeDial", i == kPhaserCentreIdx);
+                c->knob.getProperties().set ("phaserArcRatio", i == kPhaserCentreIdx ? (54.0 / 132.0) : (i == kPhaserFeedbackIdx ? (46.0 / 114.0) : (43.0 / 108.0)));
+                c->knob.setLookAndFeel (&knobLnf);
+                c->knob.setWantsKeyboardFocus (true);
+                knobGuards[static_cast<size_t> (i)] = std::make_unique<KnobKeyGuard> (*this, i);
+                c->knob.addKeyListener (knobGuards[static_cast<size_t> (i)].get());
+                c->toBack();
+            }
+
+            lfoDisplay = std::make_unique<LfoScrubDisplay> (*this);
+            owner.addAndMakeVisible (*lfoDisplay, 0);
+
+            viewTabs[0] = std::make_unique<ViewTabButton> (*this, 0, "Response", "Instantaneous stereo six-stage all-pass response with 1-sample feedback (display only)");
+            viewTabs[1] = std::make_unique<ViewTabButton> (*this, 1, "Phase",    "Unwrapped phase of the six all-pass stages alone before feedback and mix (display only)");
+            for (auto& tab : viewTabs)
+                owner.addAndMakeVisible (*tab, 0);
+
+            graph = std::make_unique<PhaserGraph> (*this);
+            owner.addAndMakeVisible (*graph, 0);
+
+            static constexpr const char* kDialLabels[4] { "Rate", "Depth", "Centre", "Feedback" };
+            for (int i = 0; i < 4; ++i)
+            {
+                labelBtns[static_cast<size_t> (i)] = std::make_unique<LabelEditButton> (*this, i, kDialLabels[i]);
+                owner.addAndMakeVisible (*labelBtns[static_cast<size_t> (i)], 0);
+            }
+
+            mixReadout = std::make_unique<MixReadout> (*this);
+            owner.addAndMakeVisible (*mixReadout, 0);
+
+            mixSlider = std::make_unique<MixSlider> (*this);
+            owner.addAndMakeVisible (*mixSlider, 0);
+
+            helpBtn = std::make_unique<HelpButton> (*this);
+            owner.addAndMakeVisible (*helpBtn, 0);
+
+            // Accessible keyboard tab order across all controls
+            lfoDisplay->setExplicitFocusOrder (10);
+            if (owner.cells.size() >= 4)
+            {
+                owner.cells[kPhaserRateIdx]->knob.setExplicitFocusOrder (11);
+                labelBtns[kPhaserRateIdx]->setExplicitFocusOrder (12);
+                owner.cells[kPhaserDepthIdx]->knob.setExplicitFocusOrder (13);
+                labelBtns[kPhaserDepthIdx]->setExplicitFocusOrder (14);
+            }
+            viewTabs[0]->setExplicitFocusOrder (15);
+            viewTabs[1]->setExplicitFocusOrder (16);
+            graph->setExplicitFocusOrder (17);
+            if (owner.cells.size() >= 4)
+            {
+                owner.cells[kPhaserCentreIdx]->knob.setExplicitFocusOrder (18);
+                labelBtns[kPhaserCentreIdx]->setExplicitFocusOrder (19);
+            }
+            mixSlider->setExplicitFocusOrder (20);
+            mixReadout->setExplicitFocusOrder (21);
+            if (owner.cells.size() >= 4)
+            {
+                owner.cells[kPhaserFeedbackIdx]->knob.setExplicitFocusOrder (22);
+                labelBtns[kPhaserFeedbackIdx]->setExplicitFocusOrder (23);
+            }
+            helpBtn->setExplicitFocusOrder (24);
+
+            lastTickMs = juce::Time::getMillisecondCounterHiRes();
+        }
+
+        ~PhaserPresenter()
+        {
+            closeHelpDialog();
+            for (int i = 0; i < owner.cells.size(); ++i)
+            {
+                auto* c = owner.cells[i];
+                if (i < 4 && knobGuards[static_cast<size_t> (i)] != nullptr)
+                    c->knob.removeKeyListener (knobGuards[static_cast<size_t> (i)].get());
+                c->knob.setLookAndFeel (nullptr);
+            }
+        }
+
+        [[nodiscard]] double effectiveSampleRate() const noexcept
+        {
+            if (previewSampleRateOverride.has_value() && std::isfinite (*previewSampleRateOverride) && *previewSampleRateOverride > 100.0)
+                return *previewSampleRateOverride;
+            const double sr = owner.studio.player().sampleRateInUse();
+            return (std::isfinite (sr) && sr > 100.0) ? sr : 48000.0;
+        }
+
+        [[nodiscard]] double activePhaseCycles() const noexcept
+        {
+            if (livePhaseTelemetry.has_value() && std::isfinite (*livePhaseTelemetry))
+            {
+                double p = std::fmod (*livePhaseTelemetry, 1.0);
+                return p < 0.0 ? p + 1.0 : p;
+            }
+            return std::clamp (inspectPhase, 0.0, 1.0);
+        }
+
+        [[nodiscard]] juce::Colour semanticColourForParam (int paramIdx) const noexcept
+        {
+            if (bypassed)
+                return colour::textDim;
+            if (paramIdx == kPhaserDepthIdx)
+                return phaserCyanColour (false);
+            if (paramIdx == kPhaserFeedbackIdx)
+                return phaserGoldColour (false);
+            return phaserAccentColour (false);
+        }
+
+        [[nodiscard]] float paramValue (int paramIdx) const noexcept
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::phaser);
+            if (paramIdx < 0 || paramIdx >= static_cast<int> (specs.size()))
+                return 0.0f;
+            if (paramIdx != kPhaserMixIdx && paramIdx < owner.cells.size())
+                return static_cast<float> (owner.cells[paramIdx]->knob.getValue());
+            return owner.readParam (specs[static_cast<size_t> (paramIdx)].id, specs[static_cast<size_t> (paramIdx)].defaultValue);
+        }
+
+        [[nodiscard]] juce::Rectangle<int> mainGraphCardBounds() const noexcept
+        {
+            const auto b = owner.getLocalBounds();
+            const float sx = static_cast<float> (b.getWidth()) / 960.0f;
+            const float sy = static_cast<float> (b.getHeight()) / 508.0f;
+            return { b.getX() + juce::roundToInt (224.0f * sx),
+                     b.getY() + juce::roundToInt (78.0f * sy),
+                     std::max (40, juce::roundToInt (724.0f * sx)),
+                     std::max (40, juce::roundToInt (213.0f * sy)) };
+        }
+
+        [[nodiscard]] juce::Rectangle<int> lfoCardBounds() const noexcept
+        {
+            const auto b = owner.getLocalBounds();
+            const float sx = static_cast<float> (b.getWidth()) / 960.0f;
+            const float sy = static_cast<float> (b.getHeight()) / 508.0f;
+            return { b.getX() + juce::roundToInt (12.0f * sx),
+                     b.getY() + juce::roundToInt (78.0f * sy),
+                     std::max (40, juce::roundToInt (204.0f * sx)),
+                     std::max (40, juce::roundToInt (112.0f * sy)) };
+        }
+
+        void setViewMode (int next)
+        {
+            const int clamped = std::clamp (next, 0, 1);
+            if (viewMode == clamped)
+                return;
+            viewMode = clamped;
+            for (auto& tab : viewTabs)
+                if (tab != nullptr) tab->repaint();
+            if (graph != nullptr)
+            {
+                graph->invalidateCurveCache();
+                graph->repaint();
+            }
+            owner.repaint (mainGraphCardBounds());
+        }
+
+        void setInspectPhase (double nextPhase)
+        {
+            if (! std::isfinite (nextPhase))
+                return;
+            double wrapped = nextPhase;
+            if (wrapped < 0.0 || wrapped > 1.0)
+            {
+                wrapped = std::fmod (wrapped, 1.0);
+                if (wrapped < 0.0) wrapped += 1.0;
+            }
+            if (std::abs (inspectPhase - wrapped) < 1.0e-6)
+                return;
+            inspectPhase = wrapped;
+            if (lfoDisplay != nullptr)
+                lfoDisplay->repaint();
+            if (graph != nullptr)
+            {
+                graph->invalidateCurveCache();
+                graph->repaint();
+            }
+            owner.repaint (mainGraphCardBounds());
+        }
+
+        void setLivePhaseTelemetry (std::optional<double> livePhase)
+        {
+            livePhaseTelemetry = livePhase;
+            if (lfoDisplay != nullptr) lfoDisplay->repaint();
+            if (graph != nullptr)
+            {
+                graph->invalidateCurveCache();
+                graph->repaint();
+            }
+            owner.repaint (lfoCardBounds());
+            owner.repaint (mainGraphCardBounds());
+        }
+
+        void setInsertTelemetry (std::optional<float> peakL, std::optional<float> peakR,
+                                 std::optional<float> holdL, std::optional<float> holdR)
+        {
+            if (! peakL.has_value() || ! peakR.has_value())
+            {
+                clearInsertTelemetry();
+                return;
+            }
+            hasInsertPeaks = true;
+            insertPeakL = (std::isfinite (*peakL) && *peakL > 0.0f) ? *peakL : 0.0f;
+            insertPeakR = (std::isfinite (*peakR) && *peakR > 0.0f) ? *peakR : 0.0f;
+            insertHoldL = (holdL.has_value() && std::isfinite (*holdL) && *holdL > 0.0f) ? *holdL : insertPeakL;
+            insertHoldR = (holdR.has_value() && std::isfinite (*holdR) && *holdR > 0.0f) ? *holdR : insertPeakR;
+            owner.repaint();
+        }
+
+        void clearInsertTelemetry()
+        {
+            hasInsertPeaks = false;
+            insertPeakL = insertPeakR = insertHoldL = insertHoldR = 0.0f;
+            owner.repaint();
+        }
+
+        void setHoverFreqHz (std::optional<double> freqHz)
+        {
+            if (freqHz.has_value())
+                freqHz = std::clamp (*freqHz, 20.0, 20000.0);
+            const bool same = (! hoverFreqHz.has_value() && ! freqHz.has_value())
+                           || (hoverFreqHz.has_value() && freqHz.has_value() && std::abs (*hoverFreqHz - *freqHz) < 0.05);
+            if (same)
+                return;
+            hoverFreqHz = freqHz;
+            if (graph != nullptr)
+                graph->repaint();
+            owner.repaint (mainGraphCardBounds());
+        }
+
+        void openInlineEditor (int paramIdx)
+        {
+            if (paramIdx == kPhaserMixIdx)
+            {
+                if (mixReadout != nullptr)
+                    mixReadout->beginEditing();
+                return;
+            }
+            if (paramIdx >= 0 && paramIdx < 4 && labelBtns[static_cast<size_t> (paramIdx)] != nullptr)
+                labelBtns[static_cast<size_t> (paramIdx)]->beginEditing();
+        }
+
+        bool commitValueText (int paramIdx, const juce::String& rawText)
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::phaser);
+            if (paramIdx < 0 || paramIdx >= static_cast<int> (specs.size()))
+                return false;
+            double parsed = 0.0;
+            if (! parsePhaserNumeric (rawText, paramIdx, parsed))
+                return false;
+            const auto& sp = specs[static_cast<size_t> (paramIdx)];
+            const float clamped = std::clamp (static_cast<float> (parsed), sp.min, sp.max);
+            const int ch = owner.channel();
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, true);
+            if (auto* e = owner.effect())
+                e->params[sp.id] = clamped;
+            owner.studio.changed();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, false);
+            return true;
+        }
+
+        void resetParamToDefault (int paramIdx)
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::phaser);
+            if (paramIdx < 0 || paramIdx >= static_cast<int> (specs.size()))
+                return;
+            const auto& sp = specs[static_cast<size_t> (paramIdx)];
+            const int ch = owner.channel();
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, true);
+            if (auto* e = owner.effect())
+                e->params[sp.id] = sp.defaultValue;
+            owner.studio.changed();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, false);
+        }
+
+        void setParamBoundary (int paramIdx, bool toMax)
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::phaser);
+            if (paramIdx < 0 || paramIdx >= static_cast<int> (specs.size()))
+                return;
+            const auto& sp = specs[static_cast<size_t> (paramIdx)];
+            const float target = toMax ? sp.max : sp.min;
+            const int ch = owner.channel();
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, true);
+            if (auto* e = owner.effect())
+                e->params[sp.id] = target;
+            owner.studio.changed();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, false);
+        }
+
+        void stepParamByKey (int paramIdx, int dir, bool fine, bool page)
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::phaser);
+            if (paramIdx < 0 || paramIdx >= static_cast<int> (specs.size()))
+                return;
+            const auto& sp = specs[static_cast<size_t> (paramIdx)];
+            const float cur = paramValue (paramIdx);
+            float inc = 0.01f;
+            if (paramIdx == kPhaserRateIdx)
+                inc = fine ? 0.01f : 0.10f;
+            else if (paramIdx == kPhaserCentreIdx)
+                inc = fine ? 1.0f : 10.0f;
+            else
+                inc = fine ? 0.001f : 0.01f;
+            if (page)
+                inc *= 10.0f;
+
+            const float next = std::clamp (cur + static_cast<float> (dir) * inc, sp.min, sp.max);
+            const int ch = owner.channel();
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, true);
+            if (auto* e = owner.effect())
+                e->params[sp.id] = next;
+            owner.studio.changed();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, ch, owner.effectId, sp.id, false);
+        }
+
+        void beginGraphDrag (float normX, bool fine)
+        {
+            if (graphDragging)
+                return;
+            hoverFreqHz = std::nullopt;
+            dragStartCentre = paramValue (kPhaserCentreIdx);
+            dragStartNormX = std::clamp (normX, 0.0f, 1.0f);
+            dragAnchorNormX = static_cast<float> (EffectEditor::phaserHzToNormX (static_cast<double> (dragStartCentre)));
+            dragFine = fine;
+            graphDragging = true;
+
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, "centre", true);
+
+            if (! fine)
+                applyCentreFromNormX (dragStartNormX);
+        }
+
+        void updateGraphDrag (float normX)
+        {
+            if (! graphDragging)
+                return;
+            const float clamped = std::clamp (normX, 0.0f, 1.0f);
+            if (dragFine)
+            {
+                const float fineNorm = std::clamp (dragAnchorNormX + (clamped - dragStartNormX) * 0.125f, 0.0f, 1.0f);
+                applyCentreFromNormX (fineNorm);
+            }
+            else
+            {
+                applyCentreFromNormX (clamped);
+            }
+        }
+
+        void endGraphDrag (bool cancel)
+        {
+            if (! graphDragging)
+                return;
+            graphDragging = false;
+            if (cancel)
+                owner.edit ([v = dragStartCentre] (model::Effect& e) { e.params["centre"] = v; }, false);
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, "centre", false);
+        }
+
+        void applyCentreFromNormX (float normX)
+        {
+            const double hz = EffectEditor::phaserNormXToHz (static_cast<double> (std::clamp (normX, 0.0f, 1.0f)));
+            const float nextCentre = std::clamp (static_cast<float> (std::round (hz)), 100.0f, 4000.0f);
+            owner.edit ([nextCentre] (model::Effect& e) { e.params["centre"] = nextCentre; }, false);
+        }
+
+        bool openHelpDialog()
+        {
+            if (helpWindow != nullptr)
+            {
+                helpWindow->toFront (true);
+                return true;
+            }
+            const auto* guide = guides::find ("mr-phaser");
+            if (guide == nullptr)
+            {
+                owner.studio.setMessage ("Mr Phaser: the help guide is not available in this build.");
+                return false;
+            }
+            auto content = std::make_unique<PhaserHelpContent> (*guide);
+            const auto area = activeMonitorArea (&owner);
+            content->setSize (std::max (340, std::min (680, area.getWidth() - 80)),
+                              std::max (260, std::min (580, area.getHeight() - 120)));
+
+            juce::DialogWindow::LaunchOptions o;
+            o.dialogTitle = "Mr Phaser - Control Guide";
+            o.dialogBackgroundColour = colour::panel;
+            o.content.setOwned (content.release());
+            o.escapeKeyTriggersCloseButton = true;
+            o.useNativeTitleBar = true;
+            o.resizable = true;
+            helpWindow = launchDialogOnActiveMonitor (o, &owner);
+            return helpWindow != nullptr;
+        }
+
+        void closeHelpDialog()
+        {
+            if (helpWindow != nullptr)
+            {
+                helpWindow->exitModalState (0);
+                helpWindow->setVisible (false);
+                delete helpWindow.getComponent();
+                helpWindow = nullptr;
+            }
+        }
+
+        [[nodiscard]] bool isHelpDialogOpen() const noexcept
+        {
+            return helpWindow != nullptr && helpWindow->isVisible();
+        }
+
+        void refreshFromModel()
+        {
+            const auto* e = owner.studio.project().findEffect (owner.effectId);
+            bypassed = (e != nullptr && e->bypassed);
+            for (int i = 0; i < 4 && i < owner.cells.size(); ++i)
+                owner.cells[i]->knob.repaint();
+            if (mixReadout != nullptr) mixReadout->repaint();
+            if (mixSlider != nullptr)  mixSlider->repaint();
+            if (lfoDisplay != nullptr) lfoDisplay->repaint();
+            if (graph != nullptr)
+            {
+                graph->invalidateCurveCache();
+                graph->repaint();
+            }
+            owner.repaint();
+        }
+
+        void lookAndFeelChanged()
+        {
+            for (int i = 0; i < 4 && i < owner.cells.size(); ++i)
+            {
+                owner.cells[i]->knob.setLookAndFeel (&knobLnf);
+                owner.cells[i]->knob.repaint();
+            }
+            for (auto& tab : viewTabs)
+                if (tab != nullptr) tab->repaint();
+            for (auto& lb : labelBtns)
+                if (lb != nullptr) lb->repaint();
+            if (lfoDisplay != nullptr) lfoDisplay->repaint();
+            if (mixReadout != nullptr) mixReadout->repaint();
+            if (mixSlider != nullptr)  mixSlider->repaint();
+            if (helpBtn != nullptr)    helpBtn->repaint();
+            if (graph != nullptr)
+            {
+                graph->invalidateAllCaches();
+                graph->repaint();
+            }
+        }
+
+        void onTimerTick()
+        {
+            const double nowMs = juce::Time::getMillisecondCounterHiRes();
+            const double dtSec = std::clamp ((nowMs - lastTickMs) * 0.001, 0.0, 0.2);
+            lastTickMs = nowMs;
+
+            bool anyParamChanged = false;
+            if (! graphDragging)
+            {
+                if (const auto ch = owner.channel(); ch >= 0)
+                {
+                    for (auto* c : owner.cells)
+                    {
+                        if (c->index != kPhaserMixIdx && c->knob.isMouseButtonDown())
+                            continue;
+                        if (c->index == kPhaserMixIdx && mixSlider != nullptr && mixSlider->isDragging())
+                            continue;
+                        if (const auto v = owner.studio.automatedValue (model::AutomationTarget::effectParam, ch, owner.effectId, c->spec.id))
+                        {
+                            const float cur = paramValue (c->index);
+                            if (std::abs (cur - *v) > 1.0e-5f)
+                            {
+                                c->setValue (*v);
+                                anyParamChanged = true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            const double sr = effectiveSampleRate();
+            if (std::abs (sr - lastObservedSr) > 0.5)
+            {
+                lastObservedSr = sr;
+                anyParamChanged = true;
+            }
+            const auto* e = owner.studio.project().findEffect (owner.effectId);
+            const bool curByp = (e != nullptr && e->bypassed);
+            if (curByp != bypassed)
+            {
+                bypassed = curByp;
+                anyParamChanged = true;
+            }
+
+            bool phaseAdvanced = false;
+            if (! bypassed && ! animationFrozen && ! setup::reducedMotionEnabled()
+                && ! lfoScrubbing && ! livePhaseTelemetry.has_value() && dtSec > 0.0)
+            {
+                const double rateHz = std::clamp (static_cast<double> (paramValue (kPhaserRateIdx)), 0.02, 8.0);
+                double nextP = std::fmod (inspectPhase + dtSec * rateHz, 1.0);
+                if (nextP < 0.0) nextP += 1.0;
+                inspectPhase = nextP;
+                phaseAdvanced = true;
+            }
+
+            if (anyParamChanged)
+            {
+                if (mixReadout != nullptr) mixReadout->repaint();
+                if (mixSlider != nullptr)  mixSlider->repaint();
+                if (lfoDisplay != nullptr) lfoDisplay->repaint();
+                if (graph != nullptr)
+                {
+                    graph->invalidateCurveCache();
+                    graph->repaint();
+                }
+                owner.repaint();
+            }
+            else if (phaseAdvanced)
+            {
+                if (lfoDisplay != nullptr) lfoDisplay->repaint();
+                if (graph != nullptr)
+                {
+                    graph->invalidateCurveCache();
+                    graph->repaint();
+                }
+                owner.repaint (mainGraphCardBounds());
+            }
+        }
+
+        void layout (juce::Rectangle<int> bounds, float /*scale*/)
+        {
+            const float sx = static_cast<float> (bounds.getWidth()) / 960.0f;
+            const float sy = static_cast<float> (bounds.getHeight()) / 508.0f;
+            const float s  = std::min (sx, sy);
+
+            auto rx = [&] (float x, float y, float w, float h) -> juce::Rectangle<int>
+            {
+                return { bounds.getX() + juce::roundToInt (x * sx),
+                         bounds.getY() + juce::roundToInt (y * sy),
+                         std::max (8, juce::roundToInt (w * sx)),
+                         std::max (8, juce::roundToInt (h * sy)) };
+            };
+            auto sqCentered = [&] (float cx, float cy, float size) -> juce::Rectangle<int>
+            {
+                const int d = std::max (24, juce::roundToInt (size * s));
+                return juce::Rectangle<int> (d, d).withCentre ({ bounds.getX() + juce::roundToInt (cx * sx),
+                                                                 bounds.getY() + juce::roundToInt (cy * sy) });
+            };
+
+            if (lfoDisplay != nullptr)
+                lfoDisplay->setBounds (rx (26.0f, 115.0f, 176.0f, 66.0f));
+
+            if (owner.cells.size() >= 4)
+            {
+                owner.cells[kPhaserRateIdx]->setBounds     (sqCentered (114.0f, 242.0f, 108.0f));
+                owner.cells[kPhaserDepthIdx]->setBounds    (sqCentered (114.0f, 373.0f, 108.0f));
+                owner.cells[kPhaserCentreIdx]->setBounds   (sqCentered (316.0f, 367.0f, 132.0f));
+                owner.cells[kPhaserFeedbackIdx]->setBounds (sqCentered (858.0f, 367.0f, 114.0f));
+            }
+
+            if (labelBtns[kPhaserRateIdx] != nullptr)     labelBtns[kPhaserRateIdx]->setBounds     (rx ( 60.0f, 296.0f, 108.0f, 24.0f));
+            if (labelBtns[kPhaserDepthIdx] != nullptr)    labelBtns[kPhaserDepthIdx]->setBounds    (rx ( 60.0f, 427.0f, 108.0f, 24.0f));
+            if (labelBtns[kPhaserCentreIdx] != nullptr)   labelBtns[kPhaserCentreIdx]->setBounds   (rx (262.0f, 429.0f, 108.0f, 24.0f));
+            if (labelBtns[kPhaserFeedbackIdx] != nullptr) labelBtns[kPhaserFeedbackIdx]->setBounds (rx (804.0f, 429.0f, 108.0f, 24.0f));
+
+            if (viewTabs[0] != nullptr) viewTabs[0]->setBounds (rx (240.0f, 89.0f, 101.0f, 22.0f));
+            if (viewTabs[1] != nullptr) viewTabs[1]->setBounds (rx (341.0f, 89.0f,  90.0f, 22.0f));
+            if (graph != nullptr)       graph->setBounds       (rx (237.0f, 119.0f, 697.0f, 163.0f));
+
+            if (mixReadout != nullptr)  mixReadout->setBounds  (rx (668.0f, 380.0f, 69.0f, 24.0f));
+            if (mixSlider != nullptr)   mixSlider->setBounds   (rx (418.0f, 403.0f, 320.0f, 30.0f));
+
+            // Footer Help button positioned cleanly in open footer span (right of subtitle|channel, left of Cycle/Modulation)
+            if (helpBtn != nullptr)
+            {
+                const int footH = std::max (28, juce::roundToInt (static_cast<float> (PluginChrome::footerHeight) * sy));
+                const int footY = bounds.getBottom() - footH - std::max (2, juce::roundToInt (6.0f * sy));
+                const int btnH  = std::clamp (juce::roundToInt (28.0f * sy), 20, 34);
+                const int btnY  = footY + (footH - btnH) / 2;
+                const int btnW  = (s < 0.70f) ? std::max (28, juce::roundToInt (34.0f * sx)) : std::max (52, juce::roundToInt (72.0f * sx));
+                helpBtn->setBounds (bounds.getX() + juce::roundToInt (466.0f * sx), btnY, btnW, btnH);
+            }
+        }
+
+        void paint (juce::Graphics& g, juce::Rectangle<int> bounds, float /*scale*/) const
+        {
+            const float sx = static_cast<float> (bounds.getWidth()) / 960.0f;
+            const float sy = static_cast<float> (bounds.getHeight()) / 508.0f;
+            const float s  = std::min (sx, sy);
+            const bool compact = (s < 0.70f);
+            auto rf = [&] (float x, float y, float w, float h) -> juce::Rectangle<float>
+            {
+                return { bounds.getX() + x * sx, bounds.getY() + y * sy, w * sx, h * sy };
+            };
+
+            const auto panelCol  = colour::raised;
+            const auto hairCol   = phaserHairline();
+            const auto strokeCol = phaserStrokeLine();
+            const auto plotCol   = phaserPlotSurface();
+            const auto colL      = phaserAccentColour (bypassed);
+            const auto colR      = phaserCyanColour (bypassed);
+            const auto colGold   = phaserGoldColour (bypassed);
+            const float cardRad  = std::clamp (11.0f * s, 5.5f, 18.0f);
+
+            auto paintCard = [&] (float x, float y, float w, float h)
+            {
+                const auto card = rf (x, y, w, h);
+                juce::ColourGradient cg (panelCol.interpolatedWith (colour::text, 0.045f), card.getX(), card.getY(),
+                                         panelCol.interpolatedWith (colour::canvas, 0.14f), card.getX(), card.getBottom(), false);
+                cg.addColour (0.50, panelCol);
+                g.setGradientFill (cg);
+                g.fillRoundedRectangle (card, cardRad);
+                g.setColour (hairCol);
+                g.drawRoundedRectangle (card.reduced (0.5f), cardRad, 1.0f);
+            };
+
+            // 1. Four faceplate cards matching exact 960x508 SVG geometry
+            paintCard ( 12.0f,  78.0f, 204.0f, 378.0f); // Modulation
+            paintCard (224.0f,  78.0f, 724.0f, 213.0f); // Main graph
+            paintCard (224.0f, 299.0f, 535.0f, 157.0f); // Lower panel (Centre + Output/Mix)
+            paintCard (767.0f, 299.0f, 181.0f, 157.0f); // Feedback
+
+            // 2. Modulation card header & divider
+            {
+                g.setColour (colour::textDim);
+                g.setFont (font (std::clamp ((compact ? 13.5f : 11.8f) * s, 8.0f, 18.0f), Weight::semibold));
+                g.drawFittedText ("MODULATION", rf (26.0f, 88.0f, 94.0f, 22.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.78f);
+
+                // Explicitly label modeled sweep as Preview whenever live oscillator phase telemetry is unavailable
+                if (! livePhaseTelemetry.has_value() && ! compact)
+                {
+                    const auto pill = rf (116.0f, 90.0f, 48.0f, 18.0f);
+                    g.setColour (colour::control);
+                    g.fillRoundedRectangle (pill, std::clamp (4.5f * s, 2.5f, 7.0f));
+                    g.setColour (hairCol);
+                    g.drawRoundedRectangle (pill.reduced (0.5f), std::clamp (4.5f * s, 2.5f, 7.0f), 1.0f);
+                    g.setColour (colour::textDim);
+                    g.setFont (font (std::clamp (9.8f * s, 7.0f, 14.0f), Weight::semibold));
+                    g.drawFittedText ("Preview", pill.toNearestInt(), juce::Justification::centred, 1, 0.78f);
+                }
+
+                g.setColour (colR);
+                g.setFont (monoFont (std::clamp (12.8f * s, 8.5f, 19.0f)));
+                g.drawFittedText ("90" + phaserDegreeSymbol(), rf (166.0f, 88.0f, 36.0f, 22.0f).toNearestInt(),
+                                  juce::Justification::centredRight, 1, 0.78f);
+
+                g.setColour (hairCol);
+                g.drawLine (bounds.getX() + 28.0f * sx, bounds.getY() + 321.0f * sy,
+                            bounds.getX() + 200.0f * sx, bounds.getY() + 321.0f * sy, 1.0f);
+            }
+
+            // 3. Main graph card top bar (segmented track, L/R sweep freqs or hover readout, 6 STAGES)
+            {
+                const auto segTrack = rf (237.0f, 86.0f, 197.0f, 28.0f);
+                const float segRad = std::clamp (7.0f * s, 3.5f, 12.0f);
+                g.setColour (plotCol);
+                g.fillRoundedRectangle (segTrack, segRad);
+                g.setColour (strokeCol);
+                g.drawRoundedRectangle (segTrack.reduced (0.5f), segRad, 1.0f);
+
+                const double centre = static_cast<double> (paramValue (kPhaserCentreIdx));
+                const double depth  = static_cast<double> (paramValue (kPhaserDepthIdx));
+                const double fb     = static_cast<double> (paramValue (kPhaserFeedbackIdx));
+                const double mix    = static_cast<double> (paramValue (kPhaserMixIdx));
+                const double phase  = activePhaseCycles();
+                const double sr     = effectiveSampleRate();
+
+                if (hoverFreqHz.has_value() && ! graphDragging)
+                {
+                    const auto ptL = EffectEditor::computePhaserPoint (*hoverFreqHz, centre, depth, fb, mix, phase, 0, sr);
+                    const auto ptR = EffectEditor::computePhaserPoint (*hoverFreqHz, centre, depth, fb, mix, phase, 1, sr);
+                    juce::String probe = EffectEditor::formatPhaserFrequency (*hoverFreqHz) + "   ";
+                    if (viewMode == 1)
+                    {
+                        probe += "L " + juce::String (juce::roundToInt (ptL.unwrappedPhaseDeg)) + phaserDegreeSymbol()
+                               + "   R " + juce::String (juce::roundToInt (ptR.unwrappedPhaseDeg)) + phaserDegreeSymbol();
+                    }
+                    else
+                    {
+                        auto fmtDb = [] (double d) -> juce::String
+                        {
+                            const double r = std::round (d * 10.0) / 10.0;
+                            if (r > 0.05) return "+" + juce::String (r, 1);
+                            if (r < -0.05) return "-" + juce::String (-r, 1);
+                            return "0.0";
+                        };
+                        probe += "L " + fmtDb (ptL.responseDb) + " dB   R " + fmtDb (ptR.responseDb) + " dB";
+                    }
+                    g.setColour (colour::text);
+                    g.setFont (monoFont (std::clamp ((compact ? 13.5f : 12.8f) * s, 8.0f, 19.0f)));
+                    g.drawFittedText (probe, rf (454.0f, 88.0f, 336.0f, 24.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.75f);
+                }
+                else
+                {
+                    for (int ch = 0; ch < 2; ++ch)
+                    {
+                        const float lx = bounds.getX() + (461.0f + static_cast<float> (ch) * 151.0f) * sx;
+                        const float ly = bounds.getY() + 100.0f * sy;
+                        const auto col = (ch == 1) ? colR : colL;
+                        const float lineW = 21.0f * sx;
+                        const float sw = std::max (1.5f, 2.3f * s);
+                        if (ch == 1)
+                        {
+                            const float dash[2] { std::max (2.5f, 5.0f * s), std::max (1.5f, 3.0f * s) };
+                            juce::Path p, dp;
+                            p.startNewSubPath (lx, ly);
+                            p.lineTo (lx + lineW, ly);
+                            juce::PathStrokeType (sw).createDashedStroke (dp, p, dash, 2);
+                            g.setColour (col);
+                            g.fillPath (dp);
+                        }
+                        else
+                        {
+                            g.setColour (col);
+                            g.drawLine (lx, ly, lx + lineW, ly, sw);
+                        }
+
+                        g.setColour (col);
+                        g.setFont (font (std::clamp (13.8f * s, 8.5f, 20.0f), Weight::semibold));
+                        g.drawText (ch == 0 ? "L" : "R",
+                                    juce::Rectangle<float> (lx + 26.0f * sx, bounds.getY() + 88.0f * sy, 16.0f * sx, 24.0f * sy).toNearestInt(),
+                                    juce::Justification::centredLeft);
+
+                        const double swHz = EffectEditor::phaserSweepHz (centre, depth, phase, ch, sr);
+                        g.setColour (colour::text);
+                        g.setFont (monoFont (std::clamp ((compact ? 14.5f : 13.2f) * s, 8.0f, 20.0f)));
+                        g.drawFittedText (EffectEditor::formatPhaserFrequency (swHz),
+                                          juce::Rectangle<float> (lx + 44.0f * sx, bounds.getY() + 88.0f * sy, 98.0f * sx, 24.0f * sy).toNearestInt(),
+                                          juce::Justification::centredLeft, 1, 0.75f);
+                    }
+                }
+
+                g.setColour (hairCol);
+                g.drawLine (bounds.getX() + 797.0f * sx, bounds.getY() + 91.0f * sy,
+                            bounds.getX() + 797.0f * sx, bounds.getY() + 109.0f * sy, 1.0f);
+                g.setColour (colour::textDim);
+                g.setFont (font (std::clamp ((compact ? 13.5f : 12.0f) * s, 8.0f, 18.0f), Weight::semibold));
+                g.drawFittedText ("6 STAGES", rf (810.0f, 88.0f, 120.0f, 24.0f).toNearestInt(),
+                                  juce::Justification::centredRight, 1, 0.78f);
+            }
+
+            // 4. Lower panel divider + upper Output/Cycle section + Mix labels
+            {
+                g.setColour (hairCol);
+                g.drawLine (bounds.getX() + 398.0f * sx, bounds.getY() + 314.0f * sy,
+                            bounds.getX() + 398.0f * sx, bounds.getY() + 442.0f * sy, 1.0f);
+                g.drawLine (bounds.getX() + 418.0f * sx, bounds.getY() + 374.0f * sy,
+                            bounds.getX() + 738.0f * sx, bounds.getY() + 374.0f * sy, 1.0f);
+
+                if (hasInsertPeaks)
+                {
+                    // Authoritative post-insert stereo output peak meters
+                    g.setColour (colour::textDim);
+                    g.setFont (font (std::clamp ((compact ? 13.2f : 11.8f) * s, 8.0f, 18.0f), Weight::semibold));
+                    g.drawFittedText ("OUTPUT", rf (418.0f, 310.0f, 96.0f, 18.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.78f);
+                    g.setFont (font (std::clamp (11.6f * s, 7.5f, 17.0f), Weight::medium));
+                    g.drawFittedText ("Peak " + phaserMiddleDotSymbol() + " dBFS", rf (620.0f, 310.0f, 118.0f, 18.0f).toNearestInt(),
+                                      juce::Justification::centredRight, 1, 0.78f);
+
+                    const float peaks[2] { bypassed ? 0.0f : insertPeakL, bypassed ? 0.0f : insertPeakR };
+                    const float holds[2] { bypassed ? 0.0f : insertHoldL, bypassed ? 0.0f : insertHoldR };
+                    for (int ch = 0; ch < 2; ++ch)
+                    {
+                        const float rowCy = bounds.getY() + (340.0f + static_cast<float> (ch) * 17.0f) * sy;
+                        g.setColour (ch == 1 ? colR : colL);
+                        g.setFont (font (std::clamp (12.4f * s, 8.0f, 18.0f), Weight::semibold));
+                        g.drawText (ch == 0 ? "L" : "R",
+                                    juce::Rectangle<float> (bounds.getX() + 418.0f * sx, rowCy - 8.0f * sy, 16.0f * sx, 16.0f * sy).toNearestInt(),
+                                    juce::Justification::centredLeft);
+
+                        const auto bar = juce::Rectangle<float> (bounds.getX() + 437.0f * sx, rowCy - 4.0f * sy,
+                                                                 235.0f * sx, std::max (5.0f, 8.0f * sy));
+                        const float barRad = std::clamp (2.0f * s, 1.0f, 4.0f);
+                        g.setColour (plotCol);
+                        g.fillRoundedRectangle (bar, barRad);
+                        g.setColour (hairCol);
+                        g.drawRoundedRectangle (bar.reduced (0.3f), barRad, 0.9f);
+
+                        auto toNorm = [] (float lin) -> float
+                        {
+                            if (! std::isfinite (lin) || lin <= 1.0e-6f)
+                                return 0.0f;
+                            const float db = 20.0f * std::log10 (lin);
+                            return std::clamp ((db + 48.0f) / 60.0f, 0.0f, 1.0f);
+                        };
+
+                        const float levelW = bar.getWidth() * toNorm (peaks[ch]);
+                        if (levelW > 0.5f)
+                        {
+                            juce::ColourGradient mg (colR, bar.getX(), bar.getY(),
+                                                     colour::danger, bar.getRight(), bar.getY(), false);
+                            mg.addColour (0.71, colL);
+                            mg.addColour (0.88, colGold);
+                            g.setGradientFill (mg);
+                            g.fillRoundedRectangle (bar.withWidth (levelW), barRad);
+                        }
+
+                        // Distinct peak-hold tick marker when hold exceeds moving level
+                        const float holdNorm = toNorm (holds[ch]);
+                        if (holdNorm > 0.005f)
+                        {
+                            const float holdX = bar.getX() + bar.getWidth() * holdNorm;
+                            g.setColour (holds[ch] > 1.0f ? colour::danger : colour::text);
+                            g.drawLine (holdX, bar.getY(), holdX, bar.getBottom(), std::max (1.3f, 2.0f * s));
+                        }
+
+                        // 48 LED segment dividers
+                        g.setColour (plotCol);
+                        for (int k = 1; k < 48; ++k)
+                        {
+                            const float segX = bar.getX() + bar.getWidth() * (static_cast<float> (k) / 48.0f);
+                            g.drawLine (segX, bar.getY(), segX, bar.getBottom(), std::max (0.6f, 0.9f * s));
+                        }
+
+                        // 0 dBFS reference tick (48 / 60 = 0.8 -> x = 625)
+                        const float zeroX = bar.getX() + bar.getWidth() * 0.8f;
+                        g.setColour (colour::danger);
+                        g.drawLine (zeroX, bar.getY() - 2.0f * sy, zeroX, bar.getBottom() + 2.0f * sy, std::max (1.0f, 1.3f * s));
+
+                        g.setColour (peaks[ch] > 1.0f ? colour::danger : colour::text);
+                        g.setFont (monoFont (std::clamp (12.8f * s, 8.0f, 19.0f)));
+                        g.drawFittedText (formatPhaserPeakDbText (holds[ch] > peaks[ch] ? holds[ch] : peaks[ch]),
+                                          juce::Rectangle<float> (bounds.getX() + 678.0f * sx, rowCy - 8.5f * sy, 59.0f * sx, 17.0f * sy).toNearestInt(),
+                                          juce::Justification::centredRight, 1, 0.72f);
+                    }
+                }
+                else
+                {
+                    // No authoritative post-insert peak feed: omit meters cleanly and show Cycle duration + Sweep range
+                    const double rateHz = static_cast<double> (paramValue (kPhaserRateIdx));
+                    const double centre = static_cast<double> (paramValue (kPhaserCentreIdx));
+                    const double depth  = static_cast<double> (paramValue (kPhaserDepthIdx));
+                    const double sr     = effectiveSampleRate();
+                    const double loHz   = EffectEditor::phaserSweepHz (centre, depth, 0.75, 0, sr);
+                    const double hiHz   = EffectEditor::phaserSweepHz (centre, depth, 0.25, 0, sr);
+
+                    const auto tile1 = rf (418.0f, 312.0f, 146.0f, 52.0f);
+                    const auto tile2 = rf (572.0f, 312.0f, 166.0f, 52.0f);
+                    const float tRad = std::clamp (6.0f * s, 3.0f, 10.0f);
+                    for (const auto& tile : { tile1, tile2 })
+                    {
+                        g.setColour (plotCol);
+                        g.fillRoundedRectangle (tile, tRad);
+                        g.setColour (hairCol);
+                        g.drawRoundedRectangle (tile.reduced (0.5f), tRad, 1.0f);
+                    }
+
+                    g.setColour (colour::textDim);
+                    g.setFont (font (std::clamp (10.5f * s, 7.5f, 16.0f), Weight::semibold));
+                    g.drawFittedText ("CYCLE PERIOD", tile1.reduced (9.0f * sx, 5.0f * sy).removeFromTop (15.0f * sy).toNearestInt(),
+                                      juce::Justification::centredLeft, 1, 0.78f);
+                    g.drawFittedText ("SWEEP RANGE",  tile2.reduced (9.0f * sx, 5.0f * sy).removeFromTop (15.0f * sy).toNearestInt(),
+                                      juce::Justification::centredLeft, 1, 0.78f);
+
+                    g.setColour (bypassed ? colour::textDim : colour::text);
+                    g.setFont (monoFont (std::clamp (13.4f * s, 8.5f, 20.0f)));
+                    const juce::String cycVal = bypassed ? "Bypassed" : (juce::String (1.0 / std::clamp (rateHz, 0.02, 8.0), 3) + " s");
+                    const juce::String rngVal = depth <= 0.001
+                        ? (EffectEditor::formatPhaserFrequency (centre) + " static")
+                        : (EffectEditor::formatPhaserFrequency (loHz) + " - " + EffectEditor::formatPhaserFrequency (hiHz));
+
+                    g.drawFittedText (cycVal, tile1.reduced (9.0f * sx, 5.0f * sy).removeFromBottom (24.0f * sy).toNearestInt(),
+                                      juce::Justification::centredLeft, 1, 0.75f);
+                    g.drawFittedText (rngVal, tile2.reduced (9.0f * sx, 5.0f * sy).removeFromBottom (24.0f * sy).toNearestInt(),
+                                      juce::Justification::centredLeft, 1, 0.72f);
+                }
+
+                // Mix header & Dry / Breakdown / Max labels
+                g.setColour (colour::text);
+                g.setFont (font (std::clamp (14.8f * s, 9.0f, 22.0f), Weight::semibold));
+                g.drawFittedText ("Mix", rf (418.0f, 381.0f, 70.0f, 22.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.80f);
+
+                g.setColour (colour::textDim);
+                g.setFont (font (std::clamp (12.2f * s, 8.0f, 18.0f), Weight::semibold));
+                g.drawFittedText ("Dry", rf (418.0f, 432.0f, 42.0f, 18.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.80f);
+                g.drawFittedText ("Max", rf (695.0f, 432.0f, 42.0f, 18.0f).toNearestInt(), juce::Justification::centredRight, 1, 0.80f);
+
+                if (! compact)
+                {
+                    g.setColour (colour::textDim);
+                    g.setFont (font (std::clamp (11.8f * s, 8.0f, 17.0f), Weight::medium));
+                    g.drawFittedText (EffectEditor::formatPhaserMixBreakdown (static_cast<double> (paramValue (kPhaserMixIdx))),
+                                      rf (468.0f, 432.0f, 220.0f, 18.0f).toNearestInt(),
+                                      juce::Justification::centred, 1, 0.78f);
+                }
+            }
+
+            // 5. Footer Cycle duration / Bypassed readout (right of Help button, left of Modulation family label)
+            if (! compact)
+            {
+                const int footH = std::max (28, juce::roundToInt (static_cast<float> (PluginChrome::footerHeight) * sy));
+                const int footY = bounds.getBottom() - footH - std::max (2, juce::roundToInt (6.0f * sy));
+                const juce::Rectangle<int> cycBox (bounds.getX() + juce::roundToInt (550.0f * sx),
+                                                   footY,
+                                                   std::max (40, juce::roundToInt (216.0f * sx)),
+                                                   footH);
+                g.setColour (colour::textDim);
+                g.setFont (monoFont (std::clamp (12.2f * s, 8.5f, 17.0f)));
+                g.drawFittedText (EffectEditor::formatPhaserCycleDuration (static_cast<double> (paramValue (kPhaserRateIdx)), bypassed),
+                                  cycBox, juce::Justification::centredRight, 1, 0.78f);
+            }
+        }
+
+        EffectEditor& owner;
+        KnobLnf knobLnf;
+        std::array<std::unique_ptr<KnobKeyGuard>, 4> knobGuards;
+        std::array<std::unique_ptr<LabelEditButton>, 4> labelBtns;
+        std::array<std::unique_ptr<ViewTabButton>, 2> viewTabs;
+        std::unique_ptr<LfoScrubDisplay> lfoDisplay;
+        std::unique_ptr<PhaserGraph> graph;
+        std::unique_ptr<MixReadout> mixReadout;
+        std::unique_ptr<MixSlider> mixSlider;
+        std::unique_ptr<HelpButton> helpBtn;
+        juce::Component::SafePointer<juce::DialogWindow> helpWindow;
+
+        int viewMode = 0; // 0 = Response, 1 = Phase (display-only)
+        bool bypassed = false;
+        bool animationFrozen = false;
+        bool lfoScrubbing = false;
+        double inspectPhase = 0.0;
+        std::optional<double> livePhaseTelemetry;
+        std::optional<double> previewSampleRateOverride;
+        std::optional<double> hoverFreqHz;
+        double lastObservedSr = 48000.0;
+        double lastTickMs = 0.0;
+
+        bool hasInsertPeaks = false;
+        float insertPeakL = 0.0f, insertPeakR = 0.0f;
+        float insertHoldL = 0.0f, insertHoldR = 0.0f;
+
+        bool graphDragging = false;
+        bool dragFine = false;
+        float dragStartCentre = 700.0f;
+        float dragStartNormX = 0.5f;
+        float dragAnchorNormX = 0.5f;
+    };
+
+
+    // =========================================================================
+    // Isolated Mr Saturator v5.1 Presenter (instantiated ONLY for EffectType::saturator)
+    // =========================================================================
+    namespace
+    {
+        constexpr int kSatDriveIdx      = 0;
+        constexpr int kSatToneIdx       = 1;
+        constexpr int kSatOutputIdx     = 2;
+        constexpr int kSatMixIdx        = 3;
+        constexpr int kSatOversampleIdx = 4;
+        constexpr int kSatFftSize       = 8192;
+        constexpr int kSatSpecBins      = 281;
+
+        [[nodiscard]] juce::String satUtf8Minus()    { return juce::String::fromUTF8 ("\xE2\x88\x92"); }
+        [[nodiscard]] juce::String satUtf8Infinity() { return juce::String::fromUTF8 ("\xE2\x88\x9E"); }
+        [[nodiscard]] juce::String satUtf8Times()    { return juce::String::fromUTF8 ("\xC3\x97"); }
+        [[nodiscard]] juce::String satUtf8Middot()   { return juce::String::fromUTF8 ("\xC2\xB7"); }
+
+        [[nodiscard]] juce::Colour satHairline() noexcept
+        {
+            return colour::panel.interpolatedWith (colour::text, 0.19f);
+        }
+
+        [[nodiscard]] juce::Colour satStroke() noexcept
+        {
+            return colour::panel.interpolatedWith (colour::text, 0.27f);
+        }
+
+        [[nodiscard]] juce::Colour satCopper (bool active) noexcept
+        {
+            if (! active)
+                return colour::textDim;
+            const auto& lk = currentLook();
+            if (lk.id == "high-contrast")
+                return colour::warning.interpolatedWith (colour::danger, 0.42f);
+            if (lk.dark)
+                return colour::danger.interpolatedWith (colour::warning, 0.54f).interpolatedWith (colour::text, 0.06f);
+            return colour::danger.interpolatedWith (colour::warning, 0.36f).darker (0.14f);
+        }
+
+        [[nodiscard]] juce::Colour satGold (bool active) noexcept
+        {
+            if (! active)
+                return colour::textDim;
+            const auto& lk = currentLook();
+            if (lk.dark)
+                return colour::warning.interpolatedWith (colour::text, 0.16f);
+            return colour::warning.darker (0.12f);
+        }
+
+        [[nodiscard]] juce::Colour satCyan (bool active) noexcept
+        {
+            if (! active)
+                return colour::textDim;
+            const auto& lk = currentLook();
+            if (lk.dark)
+                return colour::band4.interpolatedWith (colour::success, 0.45f).interpolatedWith (colour::text, 0.14f);
+            return colour::band4.interpolatedWith (colour::success, 0.38f).darker (0.12f);
+        }
+
+        [[nodiscard]] juce::Colour satOutputAccent (bool active) noexcept
+        {
+            return active ? colour::accent : colour::textDim;
+        }
+
+        [[nodiscard]] juce::Colour satReadable (juce::Colour c) noexcept
+        {
+            return c.interpolatedWith (colour::text, currentLook().dark ? 0.20f : 0.48f);
+        }
+
+        [[nodiscard]] bool satParseNumeric (const juce::String& raw, int paramIdx, double& outVal)
+        {
+            auto s = raw.trim().toLowerCase();
+            s = s.replace (satUtf8Minus(), "-");
+            s = s.replace (satUtf8Times(), "x");
+            if (paramIdx == kSatOversampleIdx)
+            {
+                if (s == "4x" || s == "4" || s == "on" || s == "true" || s == "1" || s.contains ("over"))
+                {
+                    outVal = 1.0;
+                    return true;
+                }
+                if (s == "1x" || s == "0" || s == "off" || s == "false" || s.contains ("direct"))
+                {
+                    outVal = 0.0;
+                    return true;
+                }
+                return false;
+            }
+            const bool isKHz = (paramIdx == kSatToneIdx) && (s.endsWith ("khz") || s.endsWith ("k"));
+            s = s.replace ("khz", "").replace ("hz", "").replace ("db", "").replace ("%", "").replace ("+", "").trim();
+            if (isKHz && s.endsWith ("k"))
+                s = s.dropLastCharacters (1).trim();
+            if (s.isEmpty())
+                return false;
+            char* endPtr = nullptr;
+            const std::string utf = s.toStdString();
+            const double val = std::strtod (utf.c_str(), &endPtr);
+            if (endPtr == utf.c_str() || ! std::isfinite (val))
+                return false;
+            while (*endPtr == ' ' || *endPtr == '\t')
+                ++endPtr;
+            if (*endPtr != '\0')
+                return false;
+            if (paramIdx == kSatToneIdx)
+                outVal = isKHz ? (val * 1000.0) : (val <= 20.0 ? val * 1000.0 : val);
+            else if (paramIdx == kSatMixIdx)
+                outVal = (val > 1.0 || raw.contains ("%")) ? (val / 100.0) : val;
+            else
+                outVal = val;
+            return true;
+        }
+
+        struct SatFftTables
+        {
+            std::array<float, kSatFftSize> hann {};
+            std::array<float, kSatFftSize> cosTbl {};
+            std::array<float, kSatFftSize> sinTbl {};
+            std::array<std::uint16_t, kSatFftSize> bitRev {};
+
+            SatFftTables()
+            {
+                constexpr double tau = 2.0 * std::numbers::pi;
+                for (int i = 0; i < kSatFftSize; ++i)
+                {
+                    const double ang = tau * static_cast<double> (i) / static_cast<double> (kSatFftSize);
+                    hann[static_cast<size_t> (i)] = static_cast<float> (0.5 - 0.5 * std::cos (ang));
+                    cosTbl[static_cast<size_t> (i)] = static_cast<float> (std::cos (ang));
+                    sinTbl[static_cast<size_t> (i)] = static_cast<float> (-std::sin (ang));
+                    int rev = 0, x = i;
+                    for (int q = 1; q < kSatFftSize; q <<= 1)
+                    {
+                        rev = (rev << 1) | (x & 1);
+                        x >>= 1;
+                    }
+                    bitRev[static_cast<size_t> (i)] = static_cast<std::uint16_t> (rev);
+                }
+            }
+        };
+
+        [[nodiscard]] const SatFftTables& satFftTables()
+        {
+            static const SatFftTables tables;
+            return tables;
+        }
+
+        void satComputeWindowPower (const float* chL, const float* chR, int numSamples, int startIdx,
+                                    std::array<double, kSatFftSize / 2>& outPower)
+        {
+            const auto& tbl = satFftTables();
+            outPower.fill (0.0);
+            std::array<float, kSatFftSize> re {};
+            std::array<float, kSatFftSize> im {};
+            const float* chans[2] { chL, chR != nullptr ? chR : chL };
+
+            for (int c = 0; c < 2; ++c)
+            {
+                const float* src = chans[c];
+                if (src == nullptr)
+                    continue;
+                im.fill (0.0f);
+                for (int i = 0; i < kSatFftSize; ++i)
+                {
+                    const int idx = startIdx + i;
+                    const float s = (idx >= 0 && idx < numSamples && std::isfinite (src[idx])) ? src[idx] : 0.0f;
+                    re[tbl.bitRev[static_cast<size_t> (i)]] = tbl.hann[static_cast<size_t> (i)] * s;
+                }
+                for (int h = 1; h < kSatFftSize; h <<= 1)
+                {
+                    const int stride = kSatFftSize / (2 * h);
+                    for (int n = 0; n < kSatFftSize; n += 2 * h)
+                    {
+                        for (int i = n, k = 0; i < n + h; ++i, k += stride)
+                        {
+                            const int j = i + h;
+                            const float wr = tbl.cosTbl[static_cast<size_t> (k)];
+                            const float wi = tbl.sinTbl[static_cast<size_t> (k)];
+                            const float tr = re[static_cast<size_t> (j)] * wr - im[static_cast<size_t> (j)] * wi;
+                            const float ti = im[static_cast<size_t> (j)] * wr + re[static_cast<size_t> (j)] * wi;
+                            re[static_cast<size_t> (j)] = re[static_cast<size_t> (i)] - tr;
+                            im[static_cast<size_t> (j)] = im[static_cast<size_t> (i)] - ti;
+                            re[static_cast<size_t> (i)] += tr;
+                            im[static_cast<size_t> (i)] += ti;
+                        }
+                    }
+                }
+                constexpr double scale = 8.0 / (static_cast<double> (kSatFftSize) * static_cast<double> (kSatFftSize));
+                for (int i = 0; i < kSatFftSize / 2; ++i)
+                {
+                    const double rr = static_cast<double> (re[static_cast<size_t> (i)]);
+                    const double ii = static_cast<double> (im[static_cast<size_t> (i)]);
+                    outPower[static_cast<size_t> (i)] += (rr * rr + ii * ii) * scale;
+                }
+            }
+        }
+
+        [[nodiscard]] std::vector<float> satAnalyzeChannelPair (const float* chL, const float* chR,
+                                                                int numSamples, double sampleRate, int offsetSamples)
+        {
+            std::vector<float> result (static_cast<size_t> (kSatSpecBins), -90.0f);
+            if (chL == nullptr || numSamples <= 0 || ! std::isfinite (sampleRate) || sampleRate <= 100.0)
+                return result;
+
+            const double fMax = std::min (20000.0, sampleRate * 0.5);
+            const double ratio = std::max (1.001, fMax / 20.0);
+            const int avail = std::max (0, numSamples - offsetSamples);
+            const int maxStart = std::max (0, numSamples - kSatFftSize);
+            const int windowCount = (avail >= kSatFftSize * 4) ? 12 : (avail >= kSatFftSize * 2 ? 4 : 1);
+
+            std::array<double, kSatFftSize / 2> pwr {};
+            std::array<double, kSatSpecBins> avgLin {};
+            avgLin.fill (0.0);
+            std::array<double, kSatSpecBins> bandDb {};
+
+            for (int w = 0; w < windowCount; ++w)
+            {
+                int start = offsetSamples;
+                if (windowCount > 1 && avail > kSatFftSize)
+                {
+                    const double frac = (static_cast<double> (w) + 0.16) / static_cast<double> (windowCount);
+                    start = std::clamp (offsetSamples + static_cast<int> (std::llround (frac * static_cast<double> (avail - kSatFftSize))),
+                                        0, maxStart);
+                }
+                else
+                {
+                    start = std::clamp (offsetSamples, 0, maxStart);
+                }
+                satComputeWindowPower (chL, chR, numSamples, start, pwr);
+                for (int b = 0; b < kSatSpecBins; ++b)
+                {
+                    const double u = static_cast<double> (b) / static_cast<double> (kSatSpecBins - 1);
+                    const double bin = 20.0 * std::pow (ratio, u) * static_cast<double> (kSatFftSize) / sampleRate;
+                    const int lo = std::clamp (static_cast<int> (std::llround (bin * 0.9875)), 1, kSatFftSize / 2 - 1);
+                    const int hi = std::clamp (static_cast<int> (std::llround (bin * 1.0125)), lo, kSatFftSize / 2 - 1);
+                    double peakP = 0.0;
+                    for (int k = lo; k <= hi; ++k)
+                        peakP = std::max (peakP, pwr[static_cast<size_t> (k)]);
+                    bandDb[static_cast<size_t> (b)] = std::max (-90.0, 10.0 * std::log10 (peakP + 1.0e-12));
+                }
+                for (int b = 0; b < kSatSpecBins; ++b)
+                {
+                    const double cur  = bandDb[static_cast<size_t> (b)];
+                    const double prev = b > 0 ? bandDb[static_cast<size_t> (b - 1)] : cur;
+                    const double next = b + 1 < kSatSpecBins ? bandDb[static_cast<size_t> (b + 1)] : cur;
+                    const bool sharpPeak = (cur > std::min (prev, next) + 12.0);
+                    const double sm = sharpPeak ? cur : ((2.0 * cur + prev + next) * 0.25);
+                    avgLin[static_cast<size_t> (b)] += std::pow (10.0, sm / 10.0) / static_cast<double> (windowCount);
+                }
+            }
+
+            for (int b = 0; b < kSatSpecBins; ++b)
+                result[static_cast<size_t> (b)] = static_cast<float> (std::clamp (10.0 * std::log10 (avgLin[static_cast<size_t> (b)] + 1.0e-12), -90.0, 6.0));
+            return result;
+        }
+    }
+
+    struct EffectEditor::SaturatorPresenter final
+    {
+        struct DialSpec
+        {
+            int paramIndex = 0;
+            float cx = 0.0f;
+            float cy = 363.0f;
+            float arcRadius = 43.0f;
+            float labelY = 440.0f;
+            bool dominant = false;
+            bool bipolar = false;
+            const char* minLbl = "";
+            const char* maxLbl = "";
+        };
+
+        static constexpr std::array<DialSpec, 4> kDialSpecs {{
+            { kSatMixIdx,    98.0f, 363.0f, 38.0f, 440.0f, false, false, "Dry", "Wet" },
+            { kSatToneIdx,  265.0f, 363.0f, 43.0f, 440.0f, false, false, "1k",  "20k" },
+            { kSatDriveIdx, 468.0f, 363.0f, 61.0f, 448.0f, true,  false, "0",   "+36" },
+            { kSatOutputIdx,668.0f, 363.0f, 43.0f, 440.0f, false, true,  "-24", "+6"  }
+        }};
+
+        struct KnobLnf final : public juce::LookAndFeel_V4
+        {
+            explicit KnobLnf (SaturatorPresenter& p) : presenter (p) {}
+
+            struct StaticDialCache
+            {
+                int w = 0, h = 0;
+                std::uint64_t lookGen = 0;
+                bool smallMode = false;
+                juce::Image img;
+            };
+
+            void invalidateCaches()
+            {
+                for (auto& c : caches)
+                    c.img = {};
+            }
+
+            void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
+                                   float startAngle, float endAngle, juce::Slider& s) override
+            {
+                const int slot = static_cast<int> (s.getProperties().getWithDefault ("satDialSlot", 0));
+                const auto& ds = kDialSpecs[static_cast<size_t> (std::clamp (slot, 0, 3))];
+                const auto bounds = juce::Rectangle<int> (x, y, w, h).toFloat();
+                const float side = std::min (bounds.getWidth(), bounds.getHeight());
+                const float arcRatio = static_cast<float> (s.getProperties().getWithDefault ("satArcRatio", 0.40));
+                const float arcR = side * arcRatio;
+                const float sc = arcR / std::max (1.0f, ds.arcRadius);
+                const auto centre = bounds.getCentre();
+                const bool small = (presenter.lastScale < 0.70f);
+                const bool active = ! presenter.bypassed;
+
+                const juce::Colour accentCol = presenter.dialColour (ds.paramIndex, active);
+                const auto& lk = currentLook();
+                const juce::Colour plotCol = colour::canvas;
+                const juce::Colour shadeCol = colour::canvas.darker (lk.dark ? 0.50f : 0.16f);
+                const juce::Colour dialCol = colour::control;
+                const juce::Colour hairCol = satHairline();
+                const juce::Colour strokeCol = satStroke();
+
+                // Cached static dial shadow, recessed ring, ticks, and track arc
+                auto& cache = caches[static_cast<size_t> (std::clamp (slot, 0, 3))];
+                if (w > 4 && h > 4 && (cache.img.isNull() || cache.w != w || cache.h != h
+                                       || cache.lookGen != presenter.lookGeneration || cache.smallMode != small))
+                {
+                    cache.w = w;
+                    cache.h = h;
+                    cache.lookGen = presenter.lookGeneration;
+                    cache.smallMode = small;
+                    cache.img = juce::Image (juce::Image::ARGB, w, h, true);
+                    juce::Graphics cg (cache.img);
+                    const auto cc = juce::Point<float> (w * 0.5f, h * 0.5f);
+
+                    // Drop shadow
+                    {
+                        const float shR = arcR + 12.0f * sc;
+                        const auto shC = cc.translated (0.0f, 6.0f * sc);
+                        juce::ColourGradient shGrad (shadeCol.withAlpha (lk.dark ? 0.88f : 0.24f), shC.x, shC.y,
+                                                     shadeCol.withAlpha (0.0f), shC.x + shR, shC.y, true);
+                        shGrad.addColour (0.52, shadeCol.withAlpha (lk.dark ? 0.58f : 0.12f));
+                        cg.setGradientFill (shGrad);
+                        cg.fillEllipse (juce::Rectangle<float> (shR * 2.0f, shR * 2.0f).withCentre (shC));
+                    }
+
+                    // Recessed bezel well
+                    {
+                        const float wellR = arcR + 2.0f * sc;
+                        cg.setColour (plotCol);
+                        cg.fillEllipse (juce::Rectangle<float> (wellR * 2.0f, wellR * 2.0f).withCentre (cc));
+                        cg.setColour (shadeCol);
+                        cg.drawEllipse (juce::Rectangle<float> (wellR * 2.0f, wellR * 2.0f).withCentre (cc), std::max (0.9f, 1.3f * sc));
+                    }
+
+                    // Perimeter graduated ticks (60 for Drive, 40 for others)
+                    const int ticks = ds.dominant ? 60 : 40;
+                    for (int j = 0; j <= ticks; ++j)
+                    {
+                        const bool major = (j % 5 == 0);
+                        if (! major && small && (j % 2 != 0))
+                            continue;
+                        const float frac = static_cast<float> (j) / static_cast<float> (ticks);
+                        const float ta = startAngle + frac * (endAngle - startAngle);
+                        const float r0 = arcR + 5.0f * sc;
+                        const float r1 = arcR + (major ? 10.0f : 6.5f) * sc;
+                        cg.setColour (major ? colour::textDim : strokeCol);
+                        cg.drawLine ({ cc.getPointOnCircumference (r0, ta),
+                                       cc.getPointOnCircumference (r1, ta) },
+                                     std::max (0.75f, (major ? 1.7f : 1.15f) * sc));
+                    }
+
+                    // Background arc track
+                    {
+                        juce::Path track;
+                        track.addCentredArc (cc.x, cc.y, arcR, arcR, 0.0f, startAngle, endAngle, true);
+                        cg.setColour (colour::panel.interpolatedWith (colour::text, 0.27f));
+                        cg.strokePath (track, juce::PathStrokeType (std::max (2.0f, (ds.dominant ? 4.6f : 3.3f) * sc),
+                                                                    juce::PathStrokeType::curved,
+                                                                    juce::PathStrokeType::rounded));
+                    }
+                }
+                if (cache.img.isValid())
+                    g.drawImageAt (cache.img, x, y);
+
+                // Active value arc + subtle glow
+                const float angle = startAngle + pos * (endAngle - startAngle);
+                const float zeroAngle = ds.bipolar ? (startAngle + 0.80f * (endAngle - startAngle)) : startAngle;
+                if (std::abs (angle - zeroAngle) > 0.01f)
+                {
+                    const float a0 = std::min (zeroAngle, angle);
+                    const float a1 = std::max (zeroAngle, angle);
+                    juce::Path valArc;
+                    valArc.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f, a0, a1, true);
+                    if (active)
+                    {
+                        const std::array<std::pair<float, float>, 3> glows {{
+                            { 14.0f, 0.05f }, { 9.0f, 0.10f }, { 5.0f, 0.19f }
+                        }};
+                        for (const auto& [gw, ga] : glows)
+                        {
+                            g.setColour (accentCol.withAlpha (ga));
+                            g.strokePath (valArc, juce::PathStrokeType (std::max (2.0f, gw * sc),
+                                                                         juce::PathStrokeType::curved,
+                                                                         juce::PathStrokeType::rounded));
+                        }
+                    }
+                    g.setColour (accentCol);
+                    g.strokePath (valArc, juce::PathStrokeType (std::max (2.2f, (ds.dominant ? 4.9f : 3.7f) * sc),
+                                                                 juce::PathStrokeType::curved,
+                                                                 juce::PathStrokeType::rounded));
+                }
+
+                // Machined metallic outer bevel + batten + concentric rings + radial dome
+                {
+                    const juce::Colour highlightTint = lk.dark ? colour::text : colour::panel;
+                    const float outerR = std::max (4.0f, arcR - 3.0f * sc);
+                    juce::ColourGradient outerGrad (dialCol.interpolatedWith (highlightTint, lk.dark ? 0.56f : 0.72f),
+                                                    centre.x, centre.y - outerR,
+                                                    dialCol.interpolatedWith (highlightTint, lk.dark ? 0.30f : 0.40f),
+                                                    centre.x, centre.y + outerR, false);
+                    outerGrad.addColour (0.33, dialCol);
+                    outerGrad.addColour (0.67, lk.dark ? shadeCol : dialCol.darker (0.14f));
+                    g.setGradientFill (outerGrad);
+                    g.fillEllipse (juce::Rectangle<float> (outerR * 2.0f, outerR * 2.0f).withCentre (centre));
+                    g.setColour (lk.dark ? shadeCol : colour::lineStrong);
+                    g.drawEllipse (juce::Rectangle<float> (outerR * 2.0f, outerR * 2.0f).withCentre (centre), std::max (0.7f, 1.15f * sc));
+
+                    const float battenR = std::max (3.5f, arcR - 5.0f * sc);
+                    juce::ColourGradient battenGrad (dialCol.interpolatedWith (highlightTint, lk.dark ? 0.16f : 0.45f),
+                                                     centre.x - battenR * 0.04f, centre.y - battenR * 0.44f,
+                                                     lk.dark ? plotCol : dialCol.darker (0.08f),
+                                                     centre.x + battenR * 0.74f, centre.y + battenR * 0.74f, true);
+                    battenGrad.addColour (0.50, lk.dark ? dialCol.interpolatedWith (plotCol, 0.42f) : dialCol);
+                    g.setGradientFill (battenGrad);
+                    g.fillEllipse (juce::Rectangle<float> (battenR * 2.0f, battenR * 2.0f).withCentre (centre));
+                    g.setColour (lk.dark ? plotCol : colour::line);
+                    g.drawEllipse (juce::Rectangle<float> (battenR * 2.0f, battenR * 2.0f).withCentre (centre), std::max (0.7f, 1.2f * sc));
+
+                    if (side >= 66.0f)
+                    {
+                        const int ringCount = ds.dominant ? 6 : 4;
+                        g.setColour (plotCol.interpolatedWith (colour::text, lk.dark ? 0.14f : 0.10f));
+                        for (int j = 0; j < ringCount; ++j)
+                        {
+                            const float rr = arcR - (6.0f + static_cast<float> (j) * 1.25f) * sc;
+                            if (rr > 4.0f)
+                                g.drawEllipse (juce::Rectangle<float> (rr * 2.0f, rr * 2.0f).withCentre (centre), std::max (0.4f, 0.5f * sc));
+                        }
+                    }
+
+                    const float faceR = std::max (3.0f, arcR - (ds.dominant ? 15.0f : 12.0f) * sc);
+                    juce::ColourGradient faceGrad (dialCol.interpolatedWith (highlightTint, lk.dark ? 0.16f : 0.62f),
+                                                   centre.x - faceR * 0.06f, centre.y - faceR * 0.44f,
+                                                   lk.dark ? dialCol.interpolatedWith (shadeCol, 0.45f) : dialCol.darker (0.08f),
+                                                   centre.x + faceR * 0.74f, centre.y + faceR * 0.74f, true);
+                    faceGrad.addColour (0.50, dialCol);
+                    g.setGradientFill (faceGrad);
+                    g.fillEllipse (juce::Rectangle<float> (faceR * 2.0f, faceR * 2.0f).withCentre (centre));
+                    g.setColour (hairCol);
+                    g.drawEllipse (juce::Rectangle<float> (faceR * 2.0f, faceR * 2.0f).withCentre (centre), std::max (0.6f, 0.9f * sc));
+
+                    // Pointer tick on outer collar + colored arc dot
+                    const auto p0 = centre.getPointOnCircumference (faceR, angle);
+                    const auto p1 = centre.getPointOnCircumference (std::max (faceR + 1.0f, arcR - 4.0f * sc), angle);
+                    g.setColour (colour::text);
+                    g.drawLine ({ p0, p1 }, std::max (1.6f, (ds.dominant ? 3.5f : 2.8f) * sc));
+
+                    const auto dotPt = centre.getPointOnCircumference (arcR, angle);
+                    const float dotR = std::max (2.0f, (ds.dominant ? 3.8f : 3.2f) * sc);
+                    g.setColour (accentCol);
+                    g.fillEllipse (juce::Rectangle<float> (dotR * 2.0f, dotR * 2.0f).withCentre (dotPt));
+                    g.setColour (plotCol);
+                    g.drawEllipse (juce::Rectangle<float> (dotR * 2.0f, dotR * 2.0f).withCentre (dotPt), std::max (0.7f, 1.1f * sc));
+
+                    // Centered numeric value (+ unit below for Drive, Tone, Output)
+                    const juce::String formatted = EffectEditor::formatSaturatorParamValue (ds.paramIndex, s.getValue());
+                    const int spIdx = formatted.indexOfChar (' ');
+                    const juce::String numStr = spIdx > 0 ? formatted.substring (0, spIdx) : formatted;
+                    const juce::String unitStr = spIdx > 0 ? formatted.substring (spIdx + 1) : juce::String();
+                    const float maxNumPx = (ds.dominant ? 24.0f : 18.8f) * sc;
+                    const float fitLimit = ((ds.dominant ? 130.0f : (ds.paramIndex == kSatMixIdx ? 78.0f : 94.0f)) / std::max (1.0f, static_cast<float> (numStr.length()))) * sc;
+                    const float numFontSz = std::clamp (std::min (maxNumPx, fitLimit), 9.0f, 44.0f);
+
+                    g.setColour (satReadable (accentCol));
+                    g.setFont (monoFont (numFontSz).boldened());
+                    const float textW = faceR * 1.88f;
+                    if (unitStr.isNotEmpty())
+                    {
+                        const float numH = numFontSz * 1.15f;
+                        const float numY = centre.y - numH * 0.62f;
+                        g.drawFittedText (numStr,
+                                          juce::Rectangle<float> (centre.x - textW * 0.5f, numY, textW, numH).toNearestInt(),
+                                          juce::Justification::centred, 1, 0.72f);
+                        const float unitSz = std::clamp ((small ? 13.5f : 12.2f) * sc, 7.5f, 24.0f);
+                        g.setColour (colour::textDim);
+                        g.setFont (font (unitSz, Weight::semibold));
+                        const float unitY = centre.y + (ds.dominant ? 10.0f : 8.0f) * sc;
+                        g.drawText (unitStr,
+                                    juce::Rectangle<float> (centre.x - textW * 0.5f, unitY, textW, unitSz * 1.35f),
+                                    juce::Justification::centred, false);
+                    }
+                    else
+                    {
+                        const float numH = numFontSz * 1.25f;
+                        g.drawFittedText (numStr,
+                                          juce::Rectangle<float> (centre.x - textW * 0.5f, centre.y - numH * 0.5f, textW, numH).toNearestInt(),
+                                          juce::Justification::centred, 1, 0.72f);
+                    }
+                }
+
+                // Keyboard focus ring
+                if (s.hasKeyboardFocus (false))
+                {
+                    const float focusR = arcR + 11.0f * sc;
+                    g.setColour (colour::accent);
+                    g.drawEllipse (juce::Rectangle<float> (focusR * 2.0f, focusR * 2.0f).withCentre (centre), std::max (1.4f, 1.8f * sc));
+                }
+            }
+
+            SaturatorPresenter& presenter;
+            std::array<StaticDialCache, 4> caches;
+        };
+
+        struct KnobInputGuard final : public juce::KeyListener, public juce::MouseListener
+        {
+            KnobInputGuard (SaturatorPresenter& p, int slotIdx) : presenter (p), slot (slotIdx) {}
+
+            bool keyPressed (const juce::KeyPress& k, juce::Component*) override
+            {
+                const int paramIdx = kDialSpecs[static_cast<size_t> (slot)].paramIndex;
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    presenter.beginInlineEditForSlot (slot);
+                    return true;
+                }
+                const bool fine = k.getModifiers().isShiftDown();
+                if (k == juce::KeyPress::upKey || k == juce::KeyPress::rightKey)
+                {
+                    presenter.stepParamByKey (paramIdx, +1, fine);
+                    return true;
+                }
+                if (k == juce::KeyPress::downKey || k == juce::KeyPress::leftKey)
+                {
+                    presenter.stepParamByKey (paramIdx, -1, fine);
+                    return true;
+                }
+                if (k == juce::KeyPress::pageUpKey)
+                {
+                    presenter.stepParamByKey (paramIdx, +10, fine);
+                    return true;
+                }
+                if (k == juce::KeyPress::pageDownKey)
+                {
+                    presenter.stepParamByKey (paramIdx, -10, fine);
+                    return true;
+                }
+                if (k == juce::KeyPress::homeKey)
+                {
+                    presenter.setParamToBound (paramIdx, false);
+                    return true;
+                }
+                if (k == juce::KeyPress::endKey)
+                {
+                    presenter.setParamToBound (paramIdx, true);
+                    return true;
+                }
+                return false;
+            }
+
+            SaturatorPresenter& presenter;
+            int slot = 0;
+        };
+
+        struct LabelEditButton final : public juce::Component, public juce::SettableTooltipClient
+        {
+            LabelEditButton (SaturatorPresenter& p, int slotIdx, juce::String titleText)
+                : presenter (p), slot (slotIdx), title (std::move (titleText))
+            {
+                setWantsKeyboardFocus (true);
+                setTitle ("Edit " + title);
+                setTooltip ("Click or press Enter to type an exact " + title + " value");
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                if (inlineEditor != nullptr && inlineEditor->isVisible())
+                    return;
+                const auto r = getLocalBounds().toFloat();
+                const float sc = presenter.lastScale;
+                const auto& ds = kDialSpecs[static_cast<size_t> (slot)];
+                const bool small = sc < 0.70f;
+                const float fSz = std::clamp ((small ? 16.5f : (ds.dominant ? 16.5f : 14.5f)) * sc, 9.5f, 30.0f);
+
+                if (hovered || hasKeyboardFocus (false))
+                {
+                    g.setColour (colour::controlHover.withAlpha (0.55f));
+                    g.fillRoundedRectangle (r.reduced (1.0f), std::clamp (5.0f * sc, 3.0f, 8.0f));
+                }
+                if (hasKeyboardFocus (false))
+                {
+                    g.setColour (colour::accent);
+                    g.drawRoundedRectangle (r.reduced (0.75f), std::clamp (5.0f * sc, 3.0f, 8.0f), 1.4f);
+                }
+
+                g.setColour (colour::text);
+                g.setFont (font (fSz, Weight::semibold));
+                g.drawText (title, r, juce::Justification::centred, true);
+            }
+
+            void resized() override
+            {
+                if (inlineEditor != nullptr)
+                    inlineEditor->setBounds (getLocalBounds().reduced (2, 1));
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost   (FocusChangeType) override { repaint(); }
+            void mouseDown (const juce::MouseEvent&) override { beginEdit(); }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    beginEdit();
+                    return true;
+                }
+                return false;
+            }
+
+            void beginEdit()
+            {
+                if (inlineEditor == nullptr)
+                {
+                    inlineEditor = std::make_unique<juce::TextEditor>();
+                    inlineEditor->setJustification (juce::Justification::centred);
+                    inlineEditor->setSelectAllWhenFocused (true);
+                    inlineEditor->onReturnKey = [this] { finishEdit (true); };
+                    inlineEditor->onEscapeKey = [this] { finishEdit (false); };
+                    inlineEditor->onFocusLost = [this] { finishEdit (true); };
+                    addAndMakeVisible (*inlineEditor);
+                }
+                const int paramIdx = kDialSpecs[static_cast<size_t> (slot)].paramIndex;
+                inlineEditor->setColour (juce::TextEditor::backgroundColourId, colour::canvas);
+                inlineEditor->setColour (juce::TextEditor::textColourId, colour::text);
+                inlineEditor->setColour (juce::TextEditor::outlineColourId, colour::accent);
+                inlineEditor->setColour (juce::TextEditor::focusedOutlineColourId, colour::accent);
+                inlineEditor->setFont (monoFont (std::clamp (12.5f * presenter.lastScale, 9.5f, 20.0f)));
+                inlineEditor->setText (EffectEditor::formatSaturatorParamValue (paramIdx, presenter.paramValue (paramIdx)), false);
+                inlineEditor->setBounds (getLocalBounds().reduced (2, 1));
+                inlineEditor->setVisible (true);
+                inlineEditor->grabKeyboardFocus();
+                inlineEditor->selectAll();
+                repaint();
+            }
+
+            void finishEdit (bool commit)
+            {
+                if (inlineEditor == nullptr || ! inlineEditor->isVisible())
+                    return;
+                const auto txt = inlineEditor->getText();
+                inlineEditor->setVisible (false);
+                if (commit)
+                    presenter.commitValueText (kDialSpecs[static_cast<size_t> (slot)].paramIndex, txt);
+                repaint();
+            }
+
+            SaturatorPresenter& presenter;
+            int slot = 0;
+            juce::String title;
+            bool hovered = false;
+            std::unique_ptr<juce::TextEditor> inlineEditor;
+        };
+
+        struct TabButton final : public juce::Component, public juce::SettableTooltipClient
+        {
+            TabButton (SaturatorPresenter& p, int modeIdx, juce::String lbl, juce::String tip)
+                : presenter (p), mode (modeIdx), label (std::move (lbl))
+            {
+                setWantsKeyboardFocus (true);
+                setTitle (label + " view");
+                setTooltip (std::move (tip));
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sc = presenter.lastScale;
+                const bool active = (presenter.viewMode == mode);
+                const float rad = std::clamp (4.0f * sc, 2.5f, 8.0f);
+                if (active)
+                {
+                    g.setColour (colour::raised);
+                    g.fillRoundedRectangle (r, rad);
+                    g.setColour (colour::lineStrong);
+                    g.drawRoundedRectangle (r.reduced (0.5f), rad, 1.0f);
+                }
+                else if (hovered)
+                {
+                    g.setColour (colour::controlHover.withAlpha (0.45f));
+                    g.fillRoundedRectangle (r, rad);
+                }
+                if (hasKeyboardFocus (false))
+                {
+                    g.setColour (colour::accent);
+                    g.drawRoundedRectangle (r.reduced (0.75f), rad, 1.5f);
+                }
+                const juce::Colour accent = satOutputAccent (! presenter.bypassed);
+                g.setColour (active ? satReadable (accent) : colour::textDim);
+                const float fSz = std::clamp ((sc < 0.70f ? 14.5f : 13.4f) * sc, 9.0f, 24.0f);
+                g.setFont (font (fSz, Weight::semibold));
+                g.drawText (label, r, juce::Justification::centred, true);
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost   (FocusChangeType) override { repaint(); }
+            void mouseDown (const juce::MouseEvent&) override { presenter.setViewMode (mode); }
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    presenter.setViewMode (mode);
+                    return true;
+                }
+                return false;
+            }
+
+            SaturatorPresenter& presenter;
+            int mode = 0;
+            juce::String label;
+            bool hovered = false;
+        };
+
+        struct FreezeButton final : public juce::Component, public juce::SettableTooltipClient
+        {
+            explicit FreezeButton (SaturatorPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setTitle ("Freeze spectrum");
+                setTooltip ("Hold the current analyzer traces without affecting audio, meters, or controls");
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sc = presenter.lastScale;
+                const float rad = std::clamp (6.0f * sc, 3.0f, 10.0f);
+                const bool held = presenter.frozen;
+                g.setColour (held ? colour::accent : (hovered ? colour::controlHover : colour::raised));
+                g.fillRoundedRectangle (r, rad);
+                g.setColour (hasKeyboardFocus (false) ? colour::accent : satStroke());
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, hasKeyboardFocus (false) ? 1.6f : 1.0f);
+
+                g.setColour (held ? colour::onAccent : colour::text);
+                const float fSz = std::clamp ((sc < 0.70f ? 14.5f : 13.0f) * sc, 9.0f, 22.0f);
+                g.setFont (font (fSz, Weight::semibold));
+                g.drawText (held ? "Resume" : "Freeze", r, juce::Justification::centred, true);
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost   (FocusChangeType) override { repaint(); }
+            void mouseDown (const juce::MouseEvent&) override { presenter.setFrozen (! presenter.frozen); }
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    presenter.setFrozen (! presenter.frozen);
+                    return true;
+                }
+                return false;
+            }
+
+            SaturatorPresenter& presenter;
+            bool hovered = false;
+        };
+
+        struct OversamplingSwitch final : public juce::Component, public juce::SettableTooltipClient
+        {
+            explicit OversamplingSwitch (SaturatorPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setTitle ("Oversampling");
+                setTooltip ("1x direct (0 samples latency) or 4x oversampling (16 samples latency)");
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sc = presenter.lastScale;
+                const float rad = std::clamp (7.0f * sc, 3.5f, 12.0f);
+                const bool os4 = presenter.isOversampling4x();
+
+                g.setColour (colour::canvas);
+                g.fillRoundedRectangle (r, rad);
+                g.setColour (hasKeyboardFocus (false) ? colour::accent : satStroke());
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, hasKeyboardFocus (false) ? 1.6f : 1.0f);
+
+                const float inset = std::max (2.0f, 3.0f * sc);
+                const float segW = (r.getWidth() - inset * 2.0f) * 0.5f;
+                const auto leftR = juce::Rectangle<float> (r.getX() + inset, r.getY() + inset, segW, r.getHeight() - inset * 2.0f);
+                const auto rightR = juce::Rectangle<float> (r.getX() + inset + segW, r.getY() + inset, segW, r.getHeight() - inset * 2.0f);
+
+                const float segRad = std::clamp (5.0f * sc, 2.5f, 9.0f);
+                g.setColour (colour::accent);
+                g.fillRoundedRectangle (os4 ? rightR : leftR, segRad);
+
+                const float fSz = std::clamp (16.0f * sc, 10.0f, 28.0f);
+                g.setFont (font (fSz, Weight::semibold));
+                g.setColour (os4 ? colour::textDim : colour::onAccent);
+                g.drawText ("1" + satUtf8Times(), leftR, juce::Justification::centred, false);
+                g.setColour (os4 ? colour::onAccent : colour::textDim);
+                g.drawText ("4" + satUtf8Times(), rightR, juce::Justification::centred, false);
+            }
+
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost   (FocusChangeType) override { repaint(); }
+
+            void mouseDown (const juce::MouseEvent& ev) override
+            {
+                grabKeyboardFocus();
+                const bool want4x = (ev.position.x >= getWidth() * 0.5f);
+                presenter.setOversample (want4x);
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::leftKey)
+                {
+                    presenter.setOversample (false);
+                    return true;
+                }
+                if (k == juce::KeyPress::rightKey)
+                {
+                    presenter.setOversample (true);
+                    return true;
+                }
+                if (k == juce::KeyPress::spaceKey || k == juce::KeyPress::returnKey)
+                {
+                    presenter.setOversample (! presenter.isOversampling4x());
+                    return true;
+                }
+                return false;
+            }
+
+            SaturatorPresenter& presenter;
+        };
+
+        struct HelpButton final : public juce::Component, public juce::SettableTooltipClient
+        {
+            explicit HelpButton (SaturatorPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setTitle ("Help");
+                setTooltip ("Open Mr Saturator control guide");
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sc = presenter.lastScale;
+                const float rad = std::clamp (6.0f * sc, 3.0f, 10.0f);
+                const bool open = presenter.isHelpOpen();
+                g.setColour (open ? colour::accent : (hovered ? colour::controlHover : colour::control));
+                g.fillRoundedRectangle (r, rad);
+                g.setColour (hasKeyboardFocus (false) ? colour::accent : (open ? colour::accent : colour::line));
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, hasKeyboardFocus (false) ? 1.6f : 1.0f);
+
+                const juce::Colour ink = open ? colour::onAccent : colour::text;
+                const float fSz = std::clamp (12.5f * sc, 8.5f, 20.0f);
+                auto inner = r.reduced (std::max (4.0f, 6.0f * sc), 1.0f);
+                const float iconSz = std::clamp (14.0f * sc, 9.0f, 18.0f);
+                if (inner.getWidth() > iconSz + 18.0f)
+                {
+                    auto ic = inner.removeFromLeft (iconSz).withSizeKeepingCentre (iconSz, iconSz);
+                    g.setColour (open ? colour::onAccent : colour::textDim);
+                    g.drawEllipse (ic.reduced (0.8f), std::max (1.0f, 1.35f * sc));
+                    g.setFont (font (std::clamp (9.5f * sc, 7.0f, 14.0f), Weight::semibold));
+                    g.drawText ("i", ic, juce::Justification::centred, false);
+                    inner.removeFromLeft (std::max (3.0f, 4.0f * sc));
+                }
+                g.setColour (ink);
+                g.setFont (font (fSz, Weight::semibold));
+                g.drawText ("Help", inner, juce::Justification::centred, true);
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost   (FocusChangeType) override { repaint(); }
+            void mouseDown (const juce::MouseEvent&) override { presenter.setHelpOpen (! presenter.isHelpOpen()); }
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    presenter.setHelpOpen (! presenter.isHelpOpen());
+                    return true;
+                }
+                return false;
+            }
+
+            SaturatorPresenter& presenter;
+            bool hovered = false;
+        };
+
+        struct HelpOverlay final : public juce::Component
+        {
+            explicit HelpOverlay (SaturatorPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setTitle ("Mr Saturator Help");
+
+                closeBtn.setButtonText ("Close");
+                closeBtn.setTooltip ("Close help (Esc)");
+                closeBtn.onClick = [this] { presenter.setHelpOpen (false); };
+                addAndMakeVisible (closeBtn);
+
+                body.setMultiLine (true);
+                body.setReadOnly (true);
+                body.setScrollbarsShown (true);
+                body.setCaretVisible (false);
+                body.setPopupMenuEnabled (false);
+                populateFromGuide();
+                addAndMakeVisible (body);
+            }
+
+            void populateFromGuide()
+            {
+                juce::String text;
+                if (const auto* g = guides::find ("mr-saturator"))
+                {
+                    text << juce::String::fromUTF8 (g->summary.c_str()) << "\n\n";
+                    for (size_t i = 0; i < g->steps.size(); ++i)
+                    {
+                        const auto& st = g->steps[i];
+                        text << juce::String (static_cast<int> (i + 1)) << ". "
+                             << juce::String::fromUTF8 (st.title.c_str()) << "\n"
+                             << juce::String::fromUTF8 (st.body.c_str()) << "\n";
+                        if (! st.hint.empty())
+                            text << "Tip: " << juce::String::fromUTF8 (st.hint.c_str()) << "\n";
+                        text << "\n";
+                    }
+                }
+                else
+                {
+                    text = "Mr Saturator applies single-band tanh tape-style saturation followed by a Tone low-pass filter and wet-only Output trim, blended with the latency-aligned dry path via Mix.\n\n"
+                           "Spectrum compares stereo input (dashed cyan) and output (solid copper) with a draggable gold Tone marker and Freeze button.\n"
+                           "Transfer plots the pre-filter tanh curve with a draggable gold Drive handle.\n"
+                           "4x oversampling adds 16 samples of delay (applied equally to the dry path and reported to the mixer); 1x direct adds 0 samples.";
+                }
+                body.setText (text.trimEnd(), false);
+            }
+
+            void applyTheme()
+            {
+                body.setColour (juce::TextEditor::backgroundColourId, colour::canvas);
+                body.setColour (juce::TextEditor::textColourId, colour::text);
+                body.setColour (juce::TextEditor::outlineColourId, satHairline());
+                body.setFont (font (std::clamp (13.0f * presenter.lastScale, 10.0f, 18.0f), Weight::regular));
+                repaint();
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sc = presenter.lastScale;
+                const float rad = std::clamp (12.0f * sc, 6.0f, 18.0f);
+                g.setColour (colour::panel);
+                g.fillRoundedRectangle (r, rad);
+                g.setColour (colour::lineStrong);
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, 1.5f);
+
+                const int padX = std::max (10, juce::roundToInt (14.0f * sc));
+                const int padY = std::max (6, juce::roundToInt (10.0f * sc));
+                const int hdrH = std::max (20, juce::roundToInt (28.0f * sc));
+                auto hdr = juce::Rectangle<int> (padX, padY, getWidth() - padX * 2, hdrH);
+                g.setColour (colour::text);
+                g.setFont (font (std::clamp (15.0f * sc, 11.0f, 22.0f), Weight::semibold));
+                g.drawText ("Mr Saturator " + satUtf8Middot() + " Control Guide",
+                            hdr.withTrimmedRight (std::max (56, juce::roundToInt (76.0f * sc))),
+                            juce::Justification::centredLeft, true);
+
+                g.setColour (satHairline());
+                g.fillRect (padX, padY + hdrH + std::max (4, juce::roundToInt (6.0f * sc)), getWidth() - padX * 2, 1);
+            }
+
+            void resized() override
+            {
+                const float sc = presenter.lastScale;
+                const int padX = std::max (10, juce::roundToInt (14.0f * sc));
+                const int padY = std::max (6, juce::roundToInt (10.0f * sc));
+                const int hdrH = std::max (20, juce::roundToInt (28.0f * sc));
+                const int btnW = std::max (52, juce::roundToInt (68.0f * sc));
+                closeBtn.setBounds (getWidth() - padX - btnW, padY, btnW, hdrH);
+                const int topBody = padY + hdrH + std::max (10, juce::roundToInt (12.0f * sc));
+                body.setBounds (padX, topBody, std::max (40, getWidth() - padX * 2), std::max (40, getHeight() - topBody - padY));
+                applyTheme();
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::escapeKey)
+                {
+                    presenter.setHelpOpen (false);
+                    return true;
+                }
+                return false;
+            }
+
+            SaturatorPresenter& presenter;
+            juce::TextButton closeBtn;
+            juce::TextEditor body;
+        };
+
+        struct PlotCanvas final : public juce::Component, public juce::SettableTooltipClient
+        {
+            explicit PlotCanvas (SaturatorPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+                updateAccessibleText();
+            }
+
+            void updateAccessibleText()
+            {
+                if (presenter.viewMode == 0)
+                {
+                    setTitle ("Spectrum plot - Tone cutoff handle");
+                    setTooltip ("Drag horizontally to move Tone low-pass cutoff (Shift for precision, double-click to reset)");
+                }
+                else
+                {
+                    setTitle ("Transfer plot - Drive handle");
+                    setTooltip ("Drag horizontally toward center to increase Drive (Shift for precision, double-click to reset)");
+                }
+            }
+
+            void invalidateGridCache() { gridCacheImg = {}; }
+
+            [[nodiscard]] juce::Rectangle<float> plotRect() const noexcept
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sx = presenter.lastSx;
+                const float sy = presenter.lastSy;
+                return { r.getX() + 42.0f * sx,
+                         r.getY() + 7.0f * sy,
+                         std::max (20.0f, r.getWidth() - 55.0f * sx),
+                         std::max (20.0f, r.getHeight() - 30.0f * sy) };
+            }
+
+            void ensureGridCache (const juce::Rectangle<float>& plot) const
+            {
+                const int w = getWidth();
+                const int h = getHeight();
+                const double sr = presenter.effectiveSampleRate();
+                if (w <= 4 || h <= 4)
+                    return;
+                if (gridCacheImg.isValid() && gridW == w && gridH == h
+                    && gridViewMode == presenter.viewMode
+                    && gridLookGen == presenter.lookGeneration
+                    && std::abs (gridSr - sr) < 1.0)
+                    return;
+
+                gridW = w;
+                gridH = h;
+                gridViewMode = presenter.viewMode;
+                gridLookGen = presenter.lookGeneration;
+                gridSr = sr;
+                gridCacheImg = juce::Image (juce::Image::ARGB, w, h, true);
+                juce::Graphics g (gridCacheImg);
+
+                const auto r = getLocalBounds().toFloat();
+                const float sc = presenter.lastScale;
+                const float sx = presenter.lastSx;
+                const float sy = presenter.lastSy;
+                const auto& lk = currentLook();
+                const juce::Colour plotCol = colour::canvas;
+                const juce::Colour copperCol = satCopper (true);
+                const juce::Colour hairCol = satHairline();
+                const juce::Colour strokeCol = satStroke();
+
+                // Recessed warm deck card
+                const float rad = std::clamp (7.0f * sc, 3.5f, 12.0f);
+                juce::ColourGradient deckGrad (plotCol.interpolatedWith (copperCol, lk.dark ? 0.06f : 0.04f),
+                                               r.getX(), r.getY(),
+                                               plotCol.interpolatedWith (copperCol, lk.dark ? 0.045f : 0.02f),
+                                               r.getX(), r.getBottom(), false);
+                deckGrad.addColour (0.50, plotCol);
+                g.setGradientFill (deckGrad);
+                g.fillRoundedRectangle (r, rad);
+                g.setColour (hairCol);
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, 1.0f);
+
+                const float fSz = std::clamp ((sc < 0.70f ? 12.5f : 11.5f) * sc, 8.0f, 19.0f);
+                g.setFont (monoFont (fSz));
+
+                if (gridViewMode == 0)
+                {
+                    // Spectrum log frequency grid
+                    static constexpr double allFreqs[] {
+                        20, 30, 40, 50, 60, 70, 80, 90, 100, 150, 200, 300, 400, 500,
+                        600, 700, 800, 900, 1000, 1500, 2000, 3000, 4000, 5000,
+                        6000, 7000, 8000, 9000, 10000, 15000, 20000
+                    };
+                    const double fMax = std::min (20000.0, sr * 0.5);
+                    for (double f : allFreqs)
+                    {
+                        if (f > fMax + 1.0)
+                            continue;
+                        const bool major = (f == 20 || f == 50 || f == 100 || f == 200 || f == 500
+                                            || f == 1000 || f == 2000 || f == 5000 || f == 10000 || f == 20000);
+                        const float x = plot.getX() + static_cast<float> (EffectEditor::saturatorFreqHzToNormX (f, sr)) * plot.getWidth();
+                        g.setColour (plotCol.interpolatedWith (colour::text, major ? 0.145f : 0.052f));
+                        g.drawLine (x, plot.getY(), x, plot.getBottom(), 1.0f);
+                        if (major)
+                        {
+                            if (sc < 0.65f && (f == 50 || f == 200 || f == 2000))
+                                continue;
+                            const juce::String lbl = f >= 1000.0 ? (juce::String (static_cast<int> (std::llround (f / 1000.0))) + "k")
+                                                                 : juce::String (static_cast<int> (std::llround (f)));
+                            const auto just = (f == 20.0) ? juce::Justification::centredLeft
+                                            : (f >= fMax - 1.0 ? juce::Justification::centredRight : juce::Justification::centred);
+                            const float lx = (f == 20.0) ? x : (f >= fMax - 1.0 ? x - 34.0f * sx : x - 18.0f * sx);
+                            g.setColour (colour::textDim);
+                            g.drawText (lbl, juce::Rectangle<float> (lx, plot.getBottom() + 4.0f * sy, 36.0f * sx, 15.0f * sy), just, false);
+                        }
+                    }
+
+                    // Horizontal dB grid: +6 top -> 0, -18, -36, -54, -72, -90
+                    for (int j = 0; j <= 5; ++j)
+                    {
+                        const float dbVal = -18.0f * static_cast<float> (j);
+                        const float frac = (dbVal + 90.0f) / 96.0f;
+                        const float y = plot.getBottom() - frac * plot.getHeight();
+                        g.setColour (plotCol.interpolatedWith (colour::text, 0.12f));
+                        g.drawLine (plot.getX(), y, plot.getRight(), y, 1.0f);
+                        g.setColour (colour::textDim);
+                        const juce::String lbl = j == 0 ? "0" : (satUtf8Minus() + juce::String (j * 18));
+                        g.drawText (lbl, juce::Rectangle<float> (2.0f * sx, y - 7.0f * sy, plot.getX() - 9.0f * sx, 14.0f * sy),
+                                    juce::Justification::centredRight, false);
+                    }
+                    g.setColour (colour::textDim);
+                    g.drawText ("dB", juce::Rectangle<float> (2.0f * sx, plot.getBottom() + 4.0f * sy, plot.getX() - 9.0f * sx, 15.0f * sy),
+                                juce::Justification::centredRight, false);
+                }
+                else
+                {
+                    // Transfer grid (-1..+1 horizontal & vertical)
+                    const juce::String xLbls[5] { satUtf8Minus() + "1", satUtf8Minus() + "0.5", "0", "+0.5", "+1" };
+                    for (int j = 0; j <= 8; ++j)
+                    {
+                        const float x = plot.getX() + (static_cast<float> (j) / 8.0f) * plot.getWidth();
+                        g.setColour (j == 4 ? strokeCol : hairCol);
+                        g.drawLine (x, plot.getY(), x, plot.getBottom(), 1.0f);
+                        if (j % 2 == 0)
+                        {
+                            const auto just = j == 0 ? juce::Justification::centredLeft
+                                            : j == 8 ? juce::Justification::centredRight
+                                                     : juce::Justification::centred;
+                            const float lx = j == 0 ? x : (j == 8 ? x - 34.0f * sx : x - 18.0f * sx);
+                            g.setColour (colour::textDim);
+                            g.drawText (xLbls[j / 2], juce::Rectangle<float> (lx, plot.getBottom() + 4.0f * sy, 36.0f * sx, 15.0f * sy), just, false);
+                        }
+                    }
+                    const juce::String yLbls[5] { "+1", "+0.5", "0", satUtf8Minus() + "0.5", satUtf8Minus() + "1" };
+                    for (int j = 0; j < 5; ++j)
+                    {
+                        const float y = plot.getY() + (static_cast<float> (j) / 4.0f) * plot.getHeight();
+                        g.setColour (j == 2 ? strokeCol : hairCol);
+                        g.drawLine (plot.getX(), y, plot.getRight(), y, 1.0f);
+                        g.setColour (colour::textDim);
+                        g.drawText (yLbls[j], juce::Rectangle<float> (2.0f * sx, y - 7.0f * sy, plot.getX() - 9.0f * sx, 14.0f * sy),
+                                    juce::Justification::centredRight, false);
+                    }
+                }
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto plot = plotRect();
+                ensureGridCache (plot);
+                if (gridCacheImg.isValid())
+                    g.drawImageAt (gridCacheImg, 0, 0);
+
+                const float sc = presenter.lastScale;
+                const bool active = ! presenter.bypassed;
+                const juce::Colour copperCol = satCopper (active);
+                const juce::Colour cyanCol   = satCyan (active);
+                const juce::Colour goldCol   = satGold (active);
+                const juce::Colour plotCol   = colour::canvas;
+                const auto& lk = currentLook();
+
+                if (presenter.viewMode == 0)
+                {
+                    // ---------------- SPECTRUM VIEW ----------------
+                    const double sr = presenter.effectiveSampleRate();
+                    const float toneHz = presenter.paramValue (kSatToneIdx);
+                    const float toneX = plot.getX() + static_cast<float> (EffectEditor::saturatorFreqHzToNormX (toneHz, sr)) * plot.getWidth();
+
+                    {
+                        juce::Graphics::ScopedSaveState clipState (g);
+                        g.reduceClipRegion (plot.toNearestInt());
+
+                        // Shaded filtered zone right of Tone cutoff
+                        if (toneX < plot.getRight())
+                        {
+                            const juce::Colour shadeZone = plotCol.darker (lk.dark ? 0.45f : 0.14f).withAlpha (0.50f);
+                            g.setColour (shadeZone);
+                            g.fillRect (juce::Rectangle<float> (toneX, plot.getY(), plot.getRight() - toneX, plot.getHeight()));
+                        }
+
+                        if (presenter.hasTelemetry)
+                        {
+                            const auto& preSpec  = presenter.frozen ? presenter.frozenPreSpec  : presenter.livePreSpec;
+                            const auto& postSpec = presenter.frozen ? presenter.frozenPostSpec : presenter.livePostSpec;
+
+                            auto buildSpecPath = [&] (const std::vector<float>& spec, juce::Path& line, juce::Path* fill)
+                            {
+                                const int n = static_cast<int> (spec.size());
+                                if (n < 2)
+                                    return;
+                                for (int i = 0; i < n; ++i)
+                                {
+                                    const float px = plot.getX() + (static_cast<float> (i) / static_cast<float> (n - 1)) * plot.getWidth();
+                                    const float normY = std::clamp ((spec[static_cast<size_t> (i)] + 90.0f) / 96.0f, 0.0f, 1.0f);
+                                    const float py = plot.getBottom() - normY * plot.getHeight();
+                                    if (i == 0)
+                                    {
+                                        line.startNewSubPath (px, py);
+                                        if (fill != nullptr)
+                                            fill->startNewSubPath (px, py);
+                                    }
+                                    else
+                                    {
+                                        line.lineTo (px, py);
+                                        if (fill != nullptr)
+                                            fill->lineTo (px, py);
+                                    }
+                                }
+                                if (fill != nullptr)
+                                {
+                                    fill->lineTo (plot.getRight(), plot.getBottom());
+                                    fill->lineTo (plot.getX(), plot.getBottom());
+                                    fill->closeSubPath();
+                                }
+                            };
+
+                            juce::Path outLine, outFill, inLine;
+                            buildSpecPath (postSpec, outLine, &outFill);
+                            buildSpecPath (preSpec, inLine, nullptr);
+
+                            if (! outFill.isEmpty())
+                            {
+                                juce::ColourGradient specGrad (copperCol.withAlpha (active ? 0.64f : 0.22f), plot.getX(), plot.getY(),
+                                                               copperCol.withAlpha (active ? 0.06f : 0.02f), plot.getX(), plot.getBottom(), false);
+                                specGrad.addColour (0.50, copperCol.interpolatedWith (colour::danger, active ? 0.35f : 0.0f).withAlpha (active ? 0.34f : 0.10f));
+                                g.setGradientFill (specGrad);
+                                g.fillPath (outFill);
+                            }
+
+                            if (! inLine.isEmpty())
+                            {
+                                const float dash[2] { std::max (3.0f, 5.0f * sc), std::max (2.0f, 3.0f * sc) };
+                                juce::Path dashed;
+                                juce::PathStrokeType (std::max (1.2f, 1.7f * sc), juce::PathStrokeType::curved, juce::PathStrokeType::rounded)
+                                    .createDashedStroke (dashed, inLine, dash, 2);
+                                g.setColour (cyanCol);
+                                g.fillPath (dashed);
+                            }
+
+                            if (! outLine.isEmpty())
+                            {
+                                g.setColour (copperCol);
+                                g.strokePath (outLine, juce::PathStrokeType (std::max (1.4f, 2.0f * sc),
+                                                                              juce::PathStrokeType::curved,
+                                                                              juce::PathStrokeType::rounded));
+                            }
+                        }
+                        else
+                        {
+                            // Honest notice when authoritative per-insert telemetry is unavailable (never canned spectra)
+                            g.setColour (colour::textDim);
+                            g.setFont (font (std::clamp (12.5f * sc, 9.0f, 18.0f), Weight::medium));
+                            g.drawText ("Insert spectrum telemetry unavailable (drag gold marker for Tone)",
+                                        plot.reduced (12.0f * sc, 8.0f * sc), juce::Justification::centred, true);
+                        }
+
+                        // Gold dashed vertical Tone cutoff line
+                        {
+                            const float dash[2] { std::max (2.5f, 3.0f * sc), std::max (2.5f, 3.0f * sc) };
+                            juce::Path guide, stroked;
+                            guide.startNewSubPath (toneX, plot.getY());
+                            guide.lineTo (toneX, plot.getBottom());
+                            juce::PathStrokeType (std::max (1.0f, 1.35f * sc)).createDashedStroke (stroked, guide, dash, 2);
+                            g.setColour (goldCol);
+                            g.fillPath (stroked);
+                        }
+
+                        // Metallic steel draggable Tone handle pill near top
+                        {
+                            const float hw = 22.0f * sc;
+                            const float hh = 12.0f * sc;
+                            const float hx = std::clamp (toneX - hw * 0.5f, plot.getX() + 1.0f, plot.getRight() - hw - 1.0f);
+                            const float hy = plot.getY() + 4.0f * sc;
+                            const auto pill = juce::Rectangle<float> (hx, hy, hw, hh);
+                            const juce::Colour steelHi = lk.dark ? colour::text : colour::panel;
+                            const juce::Colour steelLo = lk.dark ? colour::textDim : colour::lineStrong;
+                            juce::ColourGradient steelGrad (steelHi, pill.getX(), pill.getY(),
+                                                            steelLo, pill.getX(), pill.getBottom(), false);
+                            g.setGradientFill (steelGrad);
+                            g.fillRoundedRectangle (pill, std::clamp (3.0f * sc, 2.0f, 6.0f));
+                            g.setColour (plotCol.darker (0.35f));
+                            g.drawRoundedRectangle (pill, std::clamp (3.0f * sc, 2.0f, 6.0f), std::max (0.9f, 1.4f * sc));
+                            g.setColour (plotCol.interpolatedWith (colour::text, 0.22f));
+                            g.drawLine (pill.getCentreX() - 6.0f * sc, pill.getCentreY(),
+                                        pill.getCentreX() + 6.0f * sc, pill.getCentreY(),
+                                        std::max (1.2f, 1.8f * sc));
+                        }
+
+                        // Explicit Frozen badge when held
+                        if (presenter.frozen)
+                        {
+                            const float bw = std::max (50.0f, 62.0f * sc);
+                            const float bh = std::max (15.0f, 18.0f * sc);
+                            const auto badge = juce::Rectangle<float> (plot.getX() + 8.0f * sc, plot.getY() + 6.0f * sc, bw, bh);
+                            g.setColour (colour::accent);
+                            g.fillRoundedRectangle (badge, std::clamp (4.0f * sc, 2.0f, 7.0f));
+                            g.setColour (colour::onAccent);
+                            g.setFont (monoFont (std::clamp (10.0f * sc, 7.5f, 15.0f)).boldened());
+                            g.drawText ("FROZEN", badge, juce::Justification::centred, false);
+                        }
+                    }
+                }
+                else
+                {
+                    // ---------------- TRANSFER VIEW ----------------
+                    const float driveDb = presenter.paramValue (kSatDriveIdx);
+                    const float midY = plot.getCentreY();
+                    const float halfH = plot.getHeight() * 0.5f;
+
+                    {
+                        juce::Graphics::ScopedSaveState clipState (g);
+                        g.reduceClipRegion (plot.toNearestInt());
+
+                        // Dashed cyan linear identity diagonal y = x
+                        {
+                            const float dash[2] { std::max (3.0f, 5.0f * sc), std::max (2.5f, 4.0f * sc) };
+                            juce::Path diag, stroked;
+                            diag.startNewSubPath (plot.getX(), plot.getBottom());
+                            diag.lineTo (plot.getRight(), plot.getY());
+                            juce::PathStrokeType (std::max (1.2f, 1.75f * sc)).createDashedStroke (stroked, diag, dash, 2);
+                            g.setColour (cyanCol);
+                            g.fillPath (stroked);
+                        }
+
+                        // Exact pre-filter y = tanh(x * 10^(driveDb/20)) curve + fill to y = 0
+                        juce::Path curve, fill;
+                        constexpr int steps = 256;
+                        for (int i = 0; i <= steps; ++i)
+                        {
+                            const float frac = static_cast<float> (i) / static_cast<float> (steps);
+                            const float xIn = -1.0f + 2.0f * frac;
+                            const float yOut = EffectEditor::saturatorTransferOutput (xIn, driveDb);
+                            const float px = plot.getX() + frac * plot.getWidth();
+                            const float py = midY - yOut * halfH;
+                            if (i == 0)
+                            {
+                                curve.startNewSubPath (px, py);
+                                fill.startNewSubPath (px, py);
+                            }
+                            else
+                            {
+                                curve.lineTo (px, py);
+                                fill.lineTo (px, py);
+                            }
+                        }
+                        fill.lineTo (plot.getRight(), midY);
+                        fill.lineTo (plot.getX(), midY);
+                        fill.closeSubPath();
+
+                        juce::ColourGradient fillGrad (copperCol.withAlpha (active ? 0.58f : 0.18f), plot.getX(), plot.getY(),
+                                                       copperCol.withAlpha (active ? 0.08f : 0.03f), plot.getX(), plot.getBottom(), false);
+                        fillGrad.addColour (0.50, copperCol.interpolatedWith (colour::danger, active ? 0.35f : 0.0f).withAlpha (active ? 0.30f : 0.09f));
+                        g.setGradientFill (fillGrad);
+                        g.fillPath (fill);
+
+                        g.setColour (copperCol);
+                        g.strokePath (curve, juce::PathStrokeType (std::max (1.8f, 2.65f * sc),
+                                                                    juce::PathStrokeType::curved,
+                                                                    juce::PathStrokeType::rounded));
+
+                        // Positive gold Drive handle at x = 10^(-driveDb/20), y = tanh(1)
+                        const float xNorm = EffectEditor::saturatorDriveHandleXNorm (driveDb);
+                        const float hx = plot.getCentreX() + xNorm * (plot.getWidth() * 0.5f);
+                        const float hy = midY - std::tanh (1.0f) * halfH;
+
+                        const float dash[2] { std::max (2.5f, 3.0f * sc), std::max (2.5f, 3.0f * sc) };
+                        juce::Path drop, strokedDrop;
+                        drop.startNewSubPath (hx, hy);
+                        drop.lineTo (hx, midY);
+                        juce::PathStrokeType (std::max (1.0f, 1.25f * sc)).createDashedStroke (strokedDrop, drop, dash, 2);
+                        g.setColour (goldCol);
+                        g.fillPath (strokedDrop);
+
+                        const float outerR = std::max (4.0f, 6.0f * sc);
+                        const float innerR = std::max (1.8f, 2.8f * sc);
+                        g.setColour (plotCol);
+                        g.fillEllipse (hx - outerR, hy - outerR, outerR * 2.0f, outerR * 2.0f);
+                        g.setColour (goldCol);
+                        g.drawEllipse (hx - outerR, hy - outerR, outerR * 2.0f, outerR * 2.0f, std::max (1.2f, 1.7f * sc));
+                        g.fillEllipse (hx - innerR, hy - innerR, innerR * 2.0f, innerR * 2.0f);
+                    }
+                }
+
+                if (hasKeyboardFocus (false))
+                {
+                    g.setColour (colour::accent);
+                    g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.75f), std::clamp (7.0f * sc, 3.5f, 12.0f), 1.6f);
+                }
+            }
+
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost   (FocusChangeType) override { repaint(); }
+
+            void mouseDown (const juce::MouseEvent& ev) override
+            {
+                grabKeyboardFocus();
+                const auto p = plotRect();
+                const float nx = std::clamp ((ev.position.x - p.getX()) / std::max (1.0f, p.getWidth()), 0.0f, 1.0f);
+                presenter.beginGraphDrag (nx, ev.mods.isShiftDown());
+                presenter.updateGraphDrag (nx);
+            }
+
+            void mouseDrag (const juce::MouseEvent& ev) override
+            {
+                if (! presenter.graphDragging)
+                    return;
+                const auto p = plotRect();
+                const float nx = std::clamp ((ev.position.x - p.getX()) / std::max (1.0f, p.getWidth()), 0.0f, 1.0f);
+                presenter.graphFine = ev.mods.isShiftDown();
+                presenter.updateGraphDrag (nx);
+            }
+
+            void mouseUp (const juce::MouseEvent&) override
+            {
+                if (presenter.graphDragging)
+                    presenter.endGraphDrag (false);
+            }
+
+            void mouseDoubleClick (const juce::MouseEvent&) override
+            {
+                const int paramIdx = presenter.viewMode == 0 ? kSatToneIdx : kSatDriveIdx;
+                presenter.resetParamToDefault (paramIdx);
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::escapeKey && presenter.graphDragging)
+                {
+                    presenter.endGraphDrag (true);
+                    return true;
+                }
+                const int paramIdx = presenter.viewMode == 0 ? kSatToneIdx : kSatDriveIdx;
+                const bool fine = k.getModifiers().isShiftDown();
+                if (k == juce::KeyPress::rightKey || k == juce::KeyPress::upKey)
+                {
+                    presenter.stepParamByKey (paramIdx, +1, fine);
+                    return true;
+                }
+                if (k == juce::KeyPress::leftKey || k == juce::KeyPress::downKey)
+                {
+                    presenter.stepParamByKey (paramIdx, -1, fine);
+                    return true;
+                }
+                if (k == juce::KeyPress::pageUpKey)
+                {
+                    presenter.stepParamByKey (paramIdx, +10, fine);
+                    return true;
+                }
+                if (k == juce::KeyPress::pageDownKey)
+                {
+                    presenter.stepParamByKey (paramIdx, -10, fine);
+                    return true;
+                }
+                if (k == juce::KeyPress::homeKey)
+                {
+                    presenter.setParamToBound (paramIdx, false);
+                    return true;
+                }
+                if (k == juce::KeyPress::endKey)
+                {
+                    presenter.setParamToBound (paramIdx, true);
+                    return true;
+                }
+                return false;
+            }
+
+            SaturatorPresenter& presenter;
+            mutable juce::Image gridCacheImg;
+            mutable int gridW = 0, gridH = 0, gridViewMode = -1;
+            mutable std::uint64_t gridLookGen = 0;
+            mutable double gridSr = 0.0;
+        };
+
+        explicit SaturatorPresenter (EffectEditor& o) : owner (o), knobLnf (*this)
+        {
+            const float startRad = juce::degreesToRadians (221.0f);
+            const float endRad   = juce::degreesToRadians (499.0f);
+
+            // Configure native cells in saturator host mode and keep them behind PluginChrome's ControlsDrawer
+            for (auto* c : owner.cells)
+            {
+                c->saturatorHostMode = true;
+                c->toBack();
+            }
+
+            for (int slot = 0; slot < 4; ++slot)
+            {
+                const auto& ds = kDialSpecs[static_cast<size_t> (slot)];
+                if (ds.paramIndex < owner.cells.size())
+                {
+                    auto* c = owner.cells[ds.paramIndex];
+                    c->knob.setRotaryParameters (startRad, endRad, true);
+                    c->knob.setMouseDragSensitivity (162);
+                    c->knob.setScrollWheelEnabled (false);
+                    c->knob.setWantsKeyboardFocus (true);
+                    c->knob.getProperties().set ("satDialSlot", slot);
+                    const float boxW = ds.dominant ? 156.0f : (ds.arcRadius * 2.0f + 26.0f);
+                    c->knob.getProperties().set ("satArcRatio", static_cast<double> (ds.arcRadius) / static_cast<double> (boxW));
+                    c->knob.setLookAndFeel (&knobLnf);
+
+                    knobGuards[static_cast<size_t> (slot)] = std::make_unique<KnobInputGuard> (*this, slot);
+                    c->knob.addKeyListener (knobGuards[static_cast<size_t> (slot)].get());
+
+                    const auto origOnChange = c->knob.onValueChange;
+                    c->knob.onValueChange = [this, origOnChange, slot]
+                    {
+                        if (origOnChange)
+                            origOnChange();
+                        syncAccessibleValue (slot);
+                        if (plotCanvas != nullptr)
+                            plotCanvas->repaint();
+                        owner.repaint (analyzerBounds());
+                    };
+
+                    labelBtns[static_cast<size_t> (slot)] = std::make_unique<LabelEditButton> (*this, slot, juce::String (c->spec.name));
+                    owner.addAndMakeVisible (*labelBtns[static_cast<size_t> (slot)], 0);
+                }
+            }
+
+            if (kSatOversampleIdx < owner.cells.size())
+                owner.cells[kSatOversampleIdx]->setVisible (false);
+
+            tabs[0] = std::make_unique<TabButton> (*this, 0, "Spectrum", "Compare stereo input and output spectrum");
+            tabs[1] = std::make_unique<TabButton> (*this, 1, "Transfer", "Inspect pre-filter tanh transfer curve");
+            for (auto& tb : tabs)
+                owner.addAndMakeVisible (*tb, 0);
+
+            freezeBtn = std::make_unique<FreezeButton> (*this);
+            owner.addAndMakeVisible (*freezeBtn, 0);
+
+            plotCanvas = std::make_unique<PlotCanvas> (*this);
+            owner.addAndMakeVisible (*plotCanvas, 0);
+
+            osSwitch = std::make_unique<OversamplingSwitch> (*this);
+            owner.addAndMakeVisible (*osSwitch, 0);
+
+            helpBtn = std::make_unique<HelpButton> (*this);
+            owner.addAndMakeVisible (*helpBtn, 0);
+
+            helpOverlay = std::make_unique<HelpOverlay> (*this);
+            helpOverlay->setVisible (false);
+            owner.addChildComponent (*helpOverlay, 0);
+
+            // Default to Transfer view when authoritative per-insert telemetry is unavailable
+            viewMode = 1;
+            hasTelemetry = false;
+            livePreSpec.assign (static_cast<size_t> (kSatSpecBins), -90.0f);
+            livePostSpec.assign (static_cast<size_t> (kSatSpecBins), -90.0f);
+            frozenPreSpec = livePreSpec;
+            frozenPostSpec = livePostSpec;
+
+            // Logical keyboard focus order: Spectrum -> Transfer -> Freeze -> Plot -> Mix -> Tone -> Drive -> Output -> 1x/4x -> Help
+            tabs[0]->setExplicitFocusOrder (10);
+            tabs[1]->setExplicitFocusOrder (11);
+            freezeBtn->setExplicitFocusOrder (12);
+            plotCanvas->setExplicitFocusOrder (13);
+            for (int slot = 0; slot < 4; ++slot)
+            {
+                const int pIdx = kDialSpecs[static_cast<size_t> (slot)].paramIndex;
+                if (pIdx < owner.cells.size())
+                    owner.cells[pIdx]->knob.setExplicitFocusOrder (14 + slot * 2);
+                if (labelBtns[static_cast<size_t> (slot)] != nullptr)
+                    labelBtns[static_cast<size_t> (slot)]->setExplicitFocusOrder (15 + slot * 2);
+            }
+            osSwitch->setExplicitFocusOrder (22);
+            helpBtn->setExplicitFocusOrder (23);
+
+            updateVisibilityForMode();
+        }
+
+        ~SaturatorPresenter()
+        {
+            for (int slot = 0; slot < 4; ++slot)
+            {
+                const int pIdx = kDialSpecs[static_cast<size_t> (slot)].paramIndex;
+                if (pIdx < owner.cells.size())
+                {
+                    if (knobGuards[static_cast<size_t> (slot)] != nullptr)
+                        owner.cells[pIdx]->knob.removeKeyListener (knobGuards[static_cast<size_t> (slot)].get());
+                    owner.cells[pIdx]->knob.setLookAndFeel (nullptr);
+                }
+            }
+        }
+
+        [[nodiscard]] juce::Colour dialColour (int paramIndex, bool active) const noexcept
+        {
+            if (paramIndex == kSatDriveIdx)  return satCopper (active);
+            if (paramIndex == kSatToneIdx)   return satGold (active);
+            if (paramIndex == kSatMixIdx)    return satCyan (active);
+            return satOutputAccent (active);
+        }
+
+        [[nodiscard]] double effectiveSampleRate() const noexcept
+        {
+            if (hasTelemetry && std::isfinite (telemetrySampleRate) && telemetrySampleRate > 100.0)
+                return telemetrySampleRate;
+            const double playerSr = owner.studio.player().sampleRateInUse();
+            return (std::isfinite (playerSr) && playerSr > 100.0) ? playerSr : 48000.0;
+        }
+
+        [[nodiscard]] float paramValue (int paramIndex) const noexcept
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::saturator);
+            if (paramIndex < 0 || static_cast<size_t> (paramIndex) >= specs.size())
+                return 0.0f;
+            return owner.readParam (specs[static_cast<size_t> (paramIndex)].id,
+                                    specs[static_cast<size_t> (paramIndex)].defaultValue);
+        }
+
+        [[nodiscard]] bool isOversampling4x() const noexcept
+        {
+            return paramValue (kSatOversampleIdx) >= 0.5f;
+        }
+
+        [[nodiscard]] bool metersVisible() const noexcept
+        {
+            return hasTelemetry;
+        }
+
+        [[nodiscard]] juce::Rectangle<int> analyzerBounds() const noexcept
+        {
+            return { owner.getLocalBounds().getX() + juce::roundToInt (12.0f * lastSx),
+                     owner.getLocalBounds().getY() + juce::roundToInt (78.0f * lastSy),
+                     std::max (40, juce::roundToInt (936.0f * lastSx)),
+                     std::max (40, juce::roundToInt (205.0f * lastSy)) };
+        }
+
+        [[nodiscard]] juce::Rectangle<int> controlsBounds() const noexcept
+        {
+            return { owner.getLocalBounds().getX() + juce::roundToInt (12.0f * lastSx),
+                     owner.getLocalBounds().getY() + juce::roundToInt (291.0f * lastSy),
+                     std::max (40, juce::roundToInt (936.0f * lastSx)),
+                     std::max (40, juce::roundToInt (165.0f * lastSy)) };
+        }
+
+        void syncAccessibleValue (int slot)
+        {
+            const auto& ds = kDialSpecs[static_cast<size_t> (slot)];
+            if (ds.paramIndex < owner.cells.size())
+            {
+                auto* c = owner.cells[ds.paramIndex];
+                const auto valTxt = EffectEditor::formatSaturatorParamValue (ds.paramIndex, paramValue (ds.paramIndex));
+                c->knob.setTitle (juce::String (c->spec.name) + ": " + valTxt);
+                c->knob.setTooltip (juce::String (c->spec.name) + " (" + valTxt + ") - Drag vertically, Shift for precision, double-click to reset");
+            }
+        }
+
+        void updateVisibilityForMode()
+        {
+            if (freezeBtn != nullptr)
+                freezeBtn->setVisible (viewMode == 0);
+            if (plotCanvas != nullptr)
+                plotCanvas->updateAccessibleText();
+        }
+
+        void setViewMode (int mode)
+        {
+            const int clamped = (mode == 0) ? 0 : 1;
+            if (viewMode == clamped)
+                return;
+            viewMode = clamped;
+            updateVisibilityForMode();
+            if (plotCanvas != nullptr)
+            {
+                plotCanvas->invalidateGridCache();
+                plotCanvas->repaint();
+            }
+            for (auto& tb : tabs)
+                if (tb != nullptr) tb->repaint();
+            owner.repaint (analyzerBounds());
+        }
+
+        void setFrozen (bool shouldFreeze)
+        {
+            if (frozen == shouldFreeze)
+                return;
+            frozen = shouldFreeze;
+            if (frozen)
+            {
+                frozenPreSpec = livePreSpec;
+                frozenPostSpec = livePostSpec;
+            }
+            if (freezeBtn != nullptr)
+                freezeBtn->repaint();
+            if (plotCanvas != nullptr)
+                plotCanvas->repaint();
+        }
+
+        void setOversample (bool os4x)
+        {
+            const float target = os4x ? 1.0f : 0.0f;
+            if (std::abs (paramValue (kSatOversampleIdx) - target) < 0.25f)
+                return;
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, "oversample", true);
+            owner.edit ([target] (model::Effect& e) { e.params["oversample"] = target; }, false);
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, "oversample", false);
+            if (osSwitch != nullptr)
+                osSwitch->repaint();
+            owner.repaint();
+        }
+
+        void setHelpOpen (bool open)
+        {
+            if (helpOverlay == nullptr)
+                return;
+            if (open && owner.isControlsDrawerOpen())
+                owner.setControlsDrawerOpen (false);
+            helpOverlay->setVisible (open);
+            if (open)
+            {
+                helpOverlay->toFront (true);
+                helpOverlay->grabKeyboardFocus();
+            }
+            if (helpBtn != nullptr)
+                helpBtn->repaint();
+            owner.repaint();
+        }
+
+        [[nodiscard]] bool isHelpOpen() const noexcept
+        {
+            return helpOverlay != nullptr && helpOverlay->isVisible();
+        }
+
+        void beginInlineEditForSlot (int slot)
+        {
+            if (slot >= 0 && slot < 4 && labelBtns[static_cast<size_t> (slot)] != nullptr)
+                labelBtns[static_cast<size_t> (slot)]->beginEdit();
+        }
+
+        bool commitValueText (int paramIdx, const juce::String& text)
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::saturator);
+            if (paramIdx < 0 || static_cast<size_t> (paramIdx) >= specs.size())
+                return false;
+            double parsed = 0.0;
+            if (! satParseNumeric (text, paramIdx, parsed))
+                return false;
+            const auto& sp = specs[static_cast<size_t> (paramIdx)];
+            const float clamped = std::clamp (static_cast<float> (parsed), sp.min, sp.max);
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, sp.id, true);
+            owner.edit ([&sp, clamped] (model::Effect& e) { e.params[sp.id] = clamped; }, false);
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, sp.id, false);
+            return true;
+        }
+
+        void stepParamByKey (int paramIdx, int steps, bool fine)
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::saturator);
+            if (paramIdx < 0 || static_cast<size_t> (paramIdx) >= specs.size())
+                return;
+            const auto& sp = specs[static_cast<size_t> (paramIdx)];
+            const float baseStep = paramIdx == kSatDriveIdx ? 0.5f
+                                 : paramIdx == kSatToneIdx  ? 200.0f
+                                 : paramIdx == kSatOutputIdx ? 0.5f
+                                 : paramIdx == kSatMixIdx ? 0.02f : 1.0f;
+            const float delta = (fine ? (baseStep * 0.2f) : baseStep) * static_cast<float> (steps);
+            const float next = std::clamp (paramValue (paramIdx) + delta, sp.min, sp.max);
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, sp.id, true);
+            owner.edit ([&sp, next] (model::Effect& e) { e.params[sp.id] = next; }, false);
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, sp.id, false);
+        }
+
+        void setParamToBound (int paramIdx, bool toMax)
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::saturator);
+            if (paramIdx < 0 || static_cast<size_t> (paramIdx) >= specs.size())
+                return;
+            const auto& sp = specs[static_cast<size_t> (paramIdx)];
+            const float next = toMax ? sp.max : sp.min;
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, sp.id, true);
+            owner.edit ([&sp, next] (model::Effect& e) { e.params[sp.id] = next; }, false);
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, sp.id, false);
+        }
+
+        void resetParamToDefault (int paramIdx)
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::saturator);
+            if (paramIdx < 0 || static_cast<size_t> (paramIdx) >= specs.size())
+                return;
+            const auto& sp = specs[static_cast<size_t> (paramIdx)];
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, sp.id, true);
+            owner.edit ([&sp] (model::Effect& e) { e.params[sp.id] = sp.defaultValue; }, false);
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, sp.id, false);
+        }
+
+        void beginGraphDrag (float normX, bool fine)
+        {
+            graphDragging = true;
+            graphDragParam = (viewMode == 0) ? kSatToneIdx : kSatDriveIdx;
+            graphDragOrigValue = paramValue (graphDragParam);
+            graphDragStartNormX = std::clamp (normX, 0.0f, 1.0f);
+            graphDragAnchorNormX = (graphDragParam == kSatToneIdx)
+                ? static_cast<float> (EffectEditor::saturatorFreqHzToNormX (graphDragOrigValue, effectiveSampleRate()))
+                : (0.5f + 0.5f * EffectEditor::saturatorDriveHandleXNorm (graphDragOrigValue));
+            graphFine = fine;
+            const auto& sp = dsp::paramSpecs (dsp::EffectType::saturator)[static_cast<size_t> (graphDragParam)];
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, sp.id, true);
+        }
+
+        void updateGraphDrag (float normX)
+        {
+            if (! graphDragging)
+                return;
+            const float clampedX = std::clamp (normX, 0.0f, 1.0f);
+            const float effX = graphFine
+                ? std::clamp (graphDragAnchorNormX + (clampedX - graphDragStartNormX) * 0.125f, 0.0f, 1.0f)
+                : clampedX;
+            const auto& sp = dsp::paramSpecs (dsp::EffectType::saturator)[static_cast<size_t> (graphDragParam)];
+            float next = graphDragOrigValue;
+            if (graphDragParam == kSatToneIdx)
+            {
+                const double hz = EffectEditor::saturatorNormXToFreqHz (effX, effectiveSampleRate());
+                next = std::clamp (static_cast<float> (std::round (hz)), sp.min, sp.max);
+            }
+            else
+            {
+                const float signedX = effX * 2.0f - 1.0f;
+                const float db = EffectEditor::saturatorXNormToDriveDb (std::abs (signedX));
+                next = std::clamp (std::round (db * 10.0f) / 10.0f, sp.min, sp.max);
+            }
+            owner.edit ([&sp, next] (model::Effect& e) { e.params[sp.id] = next; }, false);
+        }
+
+        void endGraphDrag (bool cancel)
+        {
+            if (! graphDragging)
+                return;
+            const auto& sp = dsp::paramSpecs (dsp::EffectType::saturator)[static_cast<size_t> (graphDragParam)];
+            if (cancel)
+                owner.edit ([&sp, v = graphDragOrigValue] (model::Effect& e) { e.params[sp.id] = v; }, false);
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, sp.id, false);
+            graphDragging = false;
+        }
+
+        void setInsertTelemetry (const SaturatorInsertTelemetry& t)
+        {
+            const bool wasMetersVisible = metersVisible();
+            hasTelemetry = t.valid;
+            if (! t.valid)
+            {
+                inPeakLinear = { 0.0f, 0.0f };
+                outPeakLinear = { 0.0f, 0.0f };
+                livePreSpec.assign (static_cast<size_t> (kSatSpecBins), -90.0f);
+                livePostSpec.assign (static_cast<size_t> (kSatSpecBins), -90.0f);
+                frozen = false;
+            }
+            else
+            {
+                telemetrySampleRate = (std::isfinite (t.sampleRate) && t.sampleRate > 100.0) ? t.sampleRate : 48000.0;
+                inPeakLinear = { std::isfinite (t.inPeakLinear[0]) ? std::max (0.0f, t.inPeakLinear[0]) : 0.0f,
+                                 std::isfinite (t.inPeakLinear[1]) ? std::max (0.0f, t.inPeakLinear[1]) : 0.0f };
+                outPeakLinear = { std::isfinite (t.outPeakLinear[0]) ? std::max (0.0f, t.outPeakLinear[0]) : 0.0f,
+                                  std::isfinite (t.outPeakLinear[1]) ? std::max (0.0f, t.outPeakLinear[1]) : 0.0f };
+                if (! t.preSpectrumDb.empty())
+                    livePreSpec = t.preSpectrumDb;
+                if (! t.postSpectrumDb.empty())
+                    livePostSpec = t.postSpectrumDb;
+                // Note: if frozen, livePreSpec/livePostSpec update in the background while frozenPreSpec/frozenPostSpec stay held!
+            }
+            if (wasMetersVisible != metersVisible())
+                layout (owner.getLocalBounds(), owner.currentScale());
+            if (plotCanvas != nullptr)
+                plotCanvas->repaint();
+            owner.repaint (analyzerBounds());
+        }
+
+        void clearInsertTelemetry()
+        {
+            SaturatorInsertTelemetry empty;
+            empty.valid = false;
+            setInsertTelemetry (empty);
+        }
+
+        void refreshFromModel()
+        {
+            const auto* e = owner.effect();
+            bypassed = (e != nullptr && e->bypassed);
+            for (int slot = 0; slot < 4; ++slot)
+                syncAccessibleValue (slot);
+            if (osSwitch != nullptr)
+                osSwitch->repaint();
+            if (plotCanvas != nullptr)
+                plotCanvas->repaint();
+            for (auto& tb : tabs)
+                if (tb != nullptr) tb->repaint();
+            if (freezeBtn != nullptr)
+                freezeBtn->repaint();
+        }
+
+        void onTimerSync()
+        {
+            bool changed = false;
+            if (const auto ch = owner.channel(); ch >= 0)
+            {
+                for (auto* c : owner.cells)
+                {
+                    if (const auto v = owner.studio.automatedValue (model::AutomationTarget::effectParam, ch, owner.effectId, c->spec.id))
+                    {
+                        c->setValue (*v);
+                        changed = true;
+                    }
+                }
+            }
+            if (changed)
+            {
+                for (int slot = 0; slot < 4; ++slot)
+                    syncAccessibleValue (slot);
+                if (osSwitch != nullptr)
+                    osSwitch->repaint();
+                if (plotCanvas != nullptr)
+                    plotCanvas->repaint();
+                owner.repaint (analyzerBounds());
+            }
+        }
+
+        void lookAndFeelChanged()
+        {
+            ++lookGeneration;
+            knobLnf.invalidateCaches();
+            for (int slot = 0; slot < 4; ++slot)
+            {
+                const int pIdx = kDialSpecs[static_cast<size_t> (slot)].paramIndex;
+                if (pIdx < owner.cells.size())
+                    owner.cells[pIdx]->knob.setLookAndFeel (&knobLnf);
+                if (labelBtns[static_cast<size_t> (slot)] != nullptr)
+                    labelBtns[static_cast<size_t> (slot)]->repaint();
+            }
+            if (plotCanvas != nullptr)
+            {
+                plotCanvas->invalidateGridCache();
+                plotCanvas->repaint();
+            }
+            for (auto& tb : tabs)
+                if (tb != nullptr) tb->repaint();
+            if (freezeBtn != nullptr) freezeBtn->repaint();
+            if (osSwitch != nullptr) osSwitch->repaint();
+            if (helpBtn != nullptr) helpBtn->repaint();
+            if (helpOverlay != nullptr) helpOverlay->applyTheme();
+        }
+
+        void layout (juce::Rectangle<int> bounds, float scale)
+        {
+            lastScale = scale;
+            lastSx = static_cast<float> (bounds.getWidth()) / static_cast<float> (PluginChrome::standardWidth);
+            lastSy = static_cast<float> (bounds.getHeight()) / static_cast<float> (PluginChrome::standardHeight);
+            auto rx = [&] (float x, float y, float w, float h) -> juce::Rectangle<int>
+            {
+                return { bounds.getX() + juce::roundToInt (x * lastSx),
+                         bounds.getY() + juce::roundToInt (y * lastSy),
+                         std::max (12, juce::roundToInt (w * lastSx)),
+                         std::max (12, juce::roundToInt (h * lastSy)) };
+            };
+
+            const bool showMeters = metersVisible();
+            const float tabX = showMeters ? 75.0f : 24.0f;
+            const float plotCardX = showMeters ? 75.0f : 24.0f;
+            const float plotCardW = showMeters ? 805.0f : 912.0f;
+            const float freezeX = showMeters ? 781.0f : 837.0f;
+
+            if (tabs[0] != nullptr)
+                tabs[0]->setBounds (rx (tabX + 3.0f, 88.0f, 102.0f, 23.0f));
+            if (tabs[1] != nullptr)
+                tabs[1]->setBounds (rx (tabX + 109.0f, 88.0f, 102.0f, 23.0f));
+            if (freezeBtn != nullptr)
+                freezeBtn->setBounds (rx (freezeX, 86.0f, 99.0f, 27.0f));
+            if (plotCanvas != nullptr)
+            {
+                plotCanvas->setBounds (rx (plotCardX, 119.0f, plotCardW, 158.0f));
+                plotCanvas->invalidateGridCache();
+            }
+
+            // 4 rotary dials in lower control deck
+            for (int slot = 0; slot < 4; ++slot)
+            {
+                const auto& ds = kDialSpecs[static_cast<size_t> (slot)];
+                const float boxW = ds.dominant ? 156.0f : (ds.arcRadius * 2.0f + 26.0f);
+                if (ds.paramIndex < owner.cells.size())
+                    owner.cells[ds.paramIndex]->setBounds (rx (ds.cx - boxW * 0.5f, ds.cy - boxW * 0.5f, boxW, boxW));
+                if (labelBtns[static_cast<size_t> (slot)] != nullptr)
+                    labelBtns[static_cast<size_t> (slot)]->setBounds (rx (ds.cx - 50.0f, ds.labelY - 14.0f, 100.0f, 22.0f));
+            }
+
+            // Right column: 1x / 4x oversampling selector
+            if (osSwitch != nullptr)
+                osSwitch->setBounds (rx (785.0f, 335.0f, 142.0f, 36.0f));
+
+            // Footer Help button positioned cleanly before PluginChrome's Color label (zero overlap at 50%..200%)
+            if (helpBtn != nullptr)
+            {
+                const int footH = std::max (28, juce::roundToInt (static_cast<float> (PluginChrome::footerHeight) * lastSy));
+                const int footY = bounds.getBottom() - footH - std::max (2, juce::roundToInt (6.0f * lastSy));
+                const int btnH = std::clamp (juce::roundToInt (28.0f * lastSy), 19, 32);
+                const int btnY = footY + (footH - btnH) / 2;
+                const int gripSz = std::clamp (juce::roundToInt (20.0f * lastSy), 14, 24);
+                const int zoomW = std::clamp (juce::roundToInt (56.0f * lastSx), 42, 72);
+                const int famW = std::clamp (juce::roundToInt (78.0f * lastSx), 52, 104);
+                const int footRight = bounds.getRight() - std::max (8, juce::roundToInt (12.0f * lastSx));
+                const int zoomX = footRight - gripSz - zoomW - 8;
+                const int famX = zoomX - famW - 6;
+                const int helpW = std::clamp (juce::roundToInt (68.0f * lastSx), 44, 96);
+                helpBtn->setBounds (famX - helpW - 6, btnY, helpW, btnH);
+            }
+
+            if (helpOverlay != nullptr)
+            {
+                auto area = owner.chrome != nullptr
+                    ? owner.chrome->contentArea (bounds, scale).reduced (std::max (8, juce::roundToInt (18.0f * lastSx)),
+                                                                         std::max (6, juce::roundToInt (10.0f * lastSy)))
+                    : bounds.reduced (24, 60);
+                helpOverlay->setBounds (area);
+            }
+        }
+
+        void paintStereoMeterWell (juce::Graphics& g, float centerX, const char* title,
+                                   const std::array<float, 2>& peaks, bool active,
+                                   juce::Rectangle<int> bounds) const
+        {
+            const float sx = lastSx, sy = lastSy, sc = lastScale;
+            const juce::Colour plotCol = colour::canvas;
+            const juce::Colour hairCol = satHairline();
+            const juce::Colour goldCol = satGold (true);
+            const juce::Colour cyanCol = satCyan (true);
+
+            // Top label ("IN" or "OUT")
+            g.setColour (colour::textDim);
+            g.setFont (font (std::clamp (12.2f * sc, 8.5f, 20.0f), Weight::semibold));
+            g.drawText (title,
+                        juce::Rectangle<float> (bounds.getX() + (centerX - 24.0f) * sx,
+                                                bounds.getY() + 92.0f * sy, 48.0f * sx, 18.0f * sy),
+                        juce::Justification::centred, false);
+
+            // Stereo L & R segmented vertical bars
+            const float barTop = bounds.getY() + 126.0f * sy;
+            const float barH   = 128.0f * sy;
+            const float barW   = std::max (4.0f, 9.0f * sx);
+            const float zeroY  = bounds.getY() + 138.8f * sy; // 0 dBFS on -54..+6 scale
+
+            juce::ColourGradient levelGrad (colour::danger, 0.0f, barTop, cyanCol, 0.0f, barTop + barH, false);
+            levelGrad.addColour (0.12, goldCol);
+            levelGrad.addColour (0.29, colour::accent);
+
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                const float bx = bounds.getX() + (centerX + 13.0f * static_cast<float> (ch) - 11.0f) * sx;
+                const auto barR = juce::Rectangle<float> (bx, barTop, barW, barH);
+                g.setColour (plotCol);
+                g.fillRoundedRectangle (barR, std::max (1.0f, 2.0f * sc));
+                g.setColour (hairCol);
+                g.drawRoundedRectangle (barR, std::max (1.0f, 2.0f * sc), 1.0f);
+
+                const float pk = peaks[static_cast<size_t> (ch)];
+                const float dbVal = (pk > 1.0e-6f) ? (20.0f * std::log10 (pk)) : -120.0f;
+                const float fillFrac = std::clamp ((dbVal + 54.0f) / 60.0f, 0.0f, 1.0f);
+                const float fillH = barH * fillFrac;
+                if (fillH > 0.5f)
+                {
+                    if (active)
+                        g.setGradientFill (levelGrad);
+                    else
+                        g.setColour (colour::textDim.withAlpha (0.55f));
+                    g.fillRoundedRectangle (juce::Rectangle<float> (bx, barTop + barH - fillH, barW, fillH),
+                                            std::max (0.5f, 1.0f * sc));
+                }
+
+                // 32 horizontal segment dividers
+                g.setColour (plotCol);
+                for (int m = 1; m < 32; ++m)
+                {
+                    const float ly = barTop + (static_cast<float> (m) / 32.0f) * barH;
+                    g.drawLine (bx, ly, bx + barW, ly, std::max (0.5f, 0.84f * sy));
+                }
+
+                // Red 0 dBFS reference tick
+                g.setColour (colour::danger);
+                g.drawLine (bx - 1.0f * sx, zeroY, bx + barW + 1.0f * sx, zeroY, std::max (1.0f, 1.25f * sc));
+            }
+
+            // Combined stereo peak readout below bars
+            const float pairPeak = std::max (peaks[0], peaks[1]);
+            g.setColour (pairPeak > 1.0f ? colour::danger : colour::text);
+            g.setFont (monoFont (std::clamp (12.4f * sc, 8.5f, 20.0f)).boldened());
+            g.drawText (EffectEditor::formatSaturatorPeakDb (pairPeak),
+                        juce::Rectangle<float> (bounds.getX() + (centerX - 28.0f) * sx,
+                                                bounds.getY() + 261.0f * sy, 56.0f * sx, 18.0f * sy),
+                        juce::Justification::centred, false);
+        }
+
+        void paint (juce::Graphics& g, juce::Rectangle<int> bounds, float scale) const
+        {
+            const float sx = static_cast<float> (bounds.getWidth()) / static_cast<float> (PluginChrome::standardWidth);
+            const float sy = static_cast<float> (bounds.getHeight()) / static_cast<float> (PluginChrome::standardHeight);
+            const float sc = scale;
+            const bool active = ! bypassed;
+            const bool small = (sc < 0.70f);
+            const bool showMeters = metersVisible();
+            const juce::Colour hairCol   = satHairline();
+            const juce::Colour strokeCol = satStroke();
+            const juce::Colour copperCol = satCopper (active);
+            const juce::Colour goldCol   = satGold (active);
+            const juce::Colour cyanCol   = satCyan (active);
+            const juce::Colour accentCol = satOutputAccent (active);
+
+            auto fillPanelMetal = [&] (juce::Rectangle<float> rect, float radius)
+            {
+                juce::ColourGradient grad (colour::panel.interpolatedWith (colour::text, 0.05f), rect.getX(), rect.getY(),
+                                           colour::panel.interpolatedWith (colour::canvas, 0.12f), rect.getX(), rect.getBottom(), false);
+                grad.addColour (0.50, colour::panel);
+                g.setGradientFill (grad);
+                g.fillRoundedRectangle (rect, radius);
+                g.setColour (hairCol);
+                g.drawRoundedRectangle (rect.reduced (0.5f), radius, 1.0f);
+            };
+
+            // 1. Upper Analyzer Deck (x=12, y=78, w=936, h=205)
+            const auto upperR = juce::Rectangle<float> (bounds.getX() + 12.0f * sx, bounds.getY() + 78.0f * sy, 936.0f * sx, 205.0f * sy);
+            fillPanelMetal (upperR, std::clamp (11.0f * sc, 6.0f, 18.0f));
+
+            // Tab container track
+            const float tabX = showMeters ? 75.0f : 24.0f;
+            const auto tabTrack = juce::Rectangle<float> (bounds.getX() + tabX * sx, bounds.getY() + 85.0f * sy, 214.0f * sx, 29.0f * sy);
+            g.setColour (colour::canvas);
+            g.fillRoundedRectangle (tabTrack, std::clamp (6.0f * sc, 3.0f, 10.0f));
+            g.setColour (strokeCol);
+            g.drawRoundedRectangle (tabTrack.reduced (0.5f), std::clamp (6.0f * sc, 3.0f, 10.0f), 1.0f);
+
+            // Legend (dashed cyan Input/Linear + solid copper Output/Shaped)
+            const float legBaseX = showMeters ? 330.0f : 278.0f;
+            const float legY = bounds.getY() + 100.0f * sy;
+            const float legFontSz = std::clamp ((small ? 14.5f : 13.2f) * sc, 9.0f, 22.0f);
+            g.setFont (font (legFontSz, Weight::semibold));
+            for (int j = 0; j < 2; ++j)
+            {
+                const float lx = bounds.getX() + (legBaseX + static_cast<float> (j) * 132.0f) * sx;
+                const float lw = 24.0f * sx;
+                if (j == 0)
+                {
+                    const float dash[2] { std::max (3.0f, 5.0f * sc), std::max (2.0f, 4.0f * sc) };
+                    juce::Path p, dp;
+                    p.startNewSubPath (lx, legY);
+                    p.lineTo (lx + lw, legY);
+                    juce::PathStrokeType (std::max (1.5f, 2.3f * sc)).createDashedStroke (dp, p, dash, 2);
+                    g.setColour (cyanCol);
+                    g.fillPath (dp);
+                }
+                else
+                {
+                    g.setColour (copperCol);
+                    g.drawLine (lx, legY, lx + lw, legY, std::max (1.5f, 2.3f * sc));
+                }
+                g.setColour (colour::text);
+                g.drawText (viewMode == 0 ? (j == 0 ? "Input" : "Output") : (j == 0 ? "Linear" : "Shaped"),
+                            juce::Rectangle<float> (lx + 32.0f * sx, bounds.getY() + 88.0f * sy, 92.0f * sx, 24.0f * sy),
+                            juce::Justification::centredLeft, true);
+            }
+
+            // Top-right header status (Tone readout in Spectrum mode; Pre-tone Drive in Transfer mode)
+            const float rightEdgeX = showMeters ? 872.0f : 932.0f;
+            if (viewMode == 1)
+            {
+                const juce::String txt = "Pre-tone  " + satUtf8Middot() + "  "
+                    + EffectEditor::formatSaturatorParamValue (kSatDriveIdx, paramValue (kSatDriveIdx));
+                g.setColour (satReadable (copperCol));
+                g.setFont (monoFont (std::clamp (13.6f * sc, 9.0f, 22.0f)).boldened());
+                g.drawText (txt,
+                            juce::Rectangle<float> (bounds.getX() + (rightEdgeX - 230.0f) * sx,
+                                                    bounds.getY() + 88.0f * sy, 230.0f * sx, 24.0f * sy),
+                            juce::Justification::centredRight, true);
+            }
+            else
+            {
+                const float toneValRight = showMeters ? 750.0f : 806.0f;
+                if (! small)
+                {
+                    g.setColour (colour::textDim);
+                    g.setFont (font (std::clamp (13.0f * sc, 9.0f, 20.0f), Weight::semibold));
+                    g.drawText ("Tone",
+                                juce::Rectangle<float> (bounds.getX() + (toneValRight - 135.0f) * sx,
+                                                        bounds.getY() + 88.0f * sy, 48.0f * sx, 24.0f * sy),
+                                juce::Justification::centredRight, false);
+                }
+                g.setColour (satReadable (goldCol));
+                g.setFont (monoFont (std::clamp (14.0f * sc, 9.5f, 22.0f)).boldened());
+                g.drawText (EffectEditor::formatSaturatorParamValue (kSatToneIdx, paramValue (kSatToneIdx)),
+                            juce::Rectangle<float> (bounds.getX() + (toneValRight - 90.0f) * sx,
+                                                    bounds.getY() + 88.0f * sy, 90.0f * sx, 24.0f * sy),
+                            juce::Justification::centredRight, false);
+            }
+
+            // Optional stereo IN and OUT peak meters (omitted cleanly when telemetry unavailable)
+            if (showMeters)
+            {
+                paintStereoMeterWell (g, 45.0f,  "IN",  inPeakLinear,  active, bounds);
+                paintStereoMeterWell (g, 915.0f, "OUT", outPeakLinear, active, bounds);
+            }
+
+            // 2. Lower Control Deck (x=12, y=291, w=936, h=165)
+            const auto lowerR = juce::Rectangle<float> (bounds.getX() + 12.0f * sx, bounds.getY() + 291.0f * sy, 936.0f * sx, 165.0f * sy);
+            fillPanelMetal (lowerR, std::clamp (12.0f * sc, 6.0f, 18.0f));
+
+            // Warm subtle heat glow behind central Drive dial
+            if (active)
+            {
+                const auto heatR = juce::Rectangle<float> (bounds.getX() + 348.0f * sx, bounds.getY() + 292.0f * sy, 240.0f * sx, 163.0f * sy);
+                juce::ColourGradient heatGrad (copperCol.withAlpha (0.12f), heatR.getX() + heatR.getWidth() * 0.48f, heatR.getY() + heatR.getHeight() * 0.28f,
+                                               copperCol.withAlpha (0.0f), heatR.getRight(), heatR.getBottom(), true);
+                heatGrad.addColour (0.50, copperCol.withAlpha (0.05f));
+                g.setGradientFill (heatGrad);
+                g.fillRoundedRectangle (heatR, std::clamp (11.0f * sc, 5.0f, 16.0f));
+            }
+
+            // Secondary endpoint labels around the 4 dials (omitted at compact scale < 70%)
+            if (! small)
+            {
+                g.setColour (colour::textDim);
+                g.setFont (font (std::clamp (11.7f * sc, 8.0f, 19.0f), Weight::semibold));
+                for (const auto& ds : kDialSpecs)
+                {
+                    const juce::String loStr = (ds.paramIndex == kSatOutputIdx) ? (satUtf8Minus() + "24") : juce::String (ds.minLbl);
+                    const juce::String hiStr = ds.maxLbl;
+                    const float yPos = bounds.getY() + (ds.cy + ds.arcRadius * 0.81f - 9.0f) * sy;
+                    const float lx = bounds.getX() + (ds.cx - (ds.arcRadius + 20.0f)) * sx;
+                    const float rx = bounds.getX() + (ds.cx + (ds.arcRadius + 20.0f)) * sx;
+                    g.drawText (loStr, juce::Rectangle<float> (lx - 24.0f * sx, yPos, 48.0f * sx, 18.0f * sy), juce::Justification::centred, false);
+                    g.drawText (hiStr, juce::Rectangle<float> (rx - 24.0f * sx, yPos, 48.0f * sx, 18.0f * sy), juce::Justification::centred, false);
+                }
+            }
+
+            // Vertical divider + right Oversampling column
+            g.setColour (hairCol);
+            g.drawLine (bounds.getX() + 765.0f * sx, bounds.getY() + 306.0f * sy,
+                        bounds.getX() + 765.0f * sx, bounds.getY() + 441.0f * sy, 1.0f);
+
+            g.setColour (colour::text);
+            g.setFont (font (std::clamp ((small ? 15.2f : 14.2f) * sc, 9.5f, 24.0f), Weight::semibold));
+            g.drawText ("Oversampling",
+                        juce::Rectangle<float> (bounds.getX() + 776.0f * sx, bounds.getY() + 304.0f * sy, 160.0f * sx, 24.0f * sy),
+                        juce::Justification::centred, true);
+
+            g.setColour (hairCol);
+            g.drawLine (bounds.getX() + 795.0f * sx, bounds.getY() + 387.0f * sy,
+                        bounds.getX() + 917.0f * sx, bounds.getY() + 387.0f * sy, 1.0f);
+
+            g.setColour (colour::textDim);
+            g.setFont (font (std::clamp (13.0f * sc, 9.0f, 21.0f), Weight::medium));
+            g.drawText ("Latency",
+                        juce::Rectangle<float> (bounds.getX() + 776.0f * sx, bounds.getY() + 394.0f * sy, 160.0f * sx, 22.0f * sy),
+                        juce::Justification::centred, false);
+
+            const bool os4 = isOversampling4x();
+            g.setColour (satReadable (accentCol));
+            g.setFont (monoFont (std::clamp ((small ? 14.5f : 14.0f) * sc, 9.5f, 22.0f)).boldened());
+            g.drawText (os4 ? "16 samples" : "0 samples",
+                        juce::Rectangle<float> (bounds.getX() + 776.0f * sx, bounds.getY() + 418.0f * sy, 160.0f * sx, 24.0f * sy),
+                        juce::Justification::centred, false);
+
+            // Footer sampling mode status (omitted when compact, placed cleanly left of Help button)
+            if (! small && helpBtn != nullptr)
+            {
+                const int footH = std::max (28, juce::roundToInt (static_cast<float> (PluginChrome::footerHeight) * sy));
+                const int footY = bounds.getBottom() - footH - std::max (2, juce::roundToInt (6.0f * sy));
+                const int statW = juce::roundToInt (136.0f * sx);
+                const int statX = helpBtn->getX() - statW - std::max (8, juce::roundToInt (12.0f * sx));
+                const juce::String statusTxt = ! active ? "Bypassed"
+                                             : (os4 ? ("4" + satUtf8Times() + " oversampling")
+                                                    : ("1" + satUtf8Times() + " direct"));
+                g.setColour (colour::textDim);
+                g.setFont (monoFont (std::clamp (12.0f * sc, 9.0f, 18.0f)));
+                g.drawText (statusTxt, juce::Rectangle<int> (statX, footY, statW, footH), juce::Justification::centredRight, true);
+            }
+        }
+
+        EffectEditor& owner;
+        KnobLnf knobLnf;
+        std::array<std::unique_ptr<KnobInputGuard>, 4> knobGuards;
+        std::array<std::unique_ptr<LabelEditButton>, 4> labelBtns;
+        std::array<std::unique_ptr<TabButton>, 2> tabs;
+        std::unique_ptr<FreezeButton> freezeBtn;
+        std::unique_ptr<PlotCanvas> plotCanvas;
+        std::unique_ptr<OversamplingSwitch> osSwitch;
+        std::unique_ptr<HelpButton> helpBtn;
+        std::unique_ptr<HelpOverlay> helpOverlay;
+
+        int viewMode = 1; // 0 = Spectrum, 1 = Transfer (default when telemetry unavailable)
+        bool frozen = false;
+        bool bypassed = false;
+        bool hasTelemetry = false;
+        double telemetrySampleRate = 48000.0;
+        std::array<float, 2> inPeakLinear  { 0.0f, 0.0f };
+        std::array<float, 2> outPeakLinear { 0.0f, 0.0f };
+        std::vector<float> livePreSpec;
+        std::vector<float> livePostSpec;
+        std::vector<float> frozenPreSpec;
+        std::vector<float> frozenPostSpec;
+
+        bool graphDragging = false;
+        bool graphFine = false;
+        int graphDragParam = kSatToneIdx;
+        float graphDragOrigValue = 12000.0f;
+        float graphDragStartNormX = 0.5f;
+        float graphDragAnchorNormX = 0.5f;
+
+        float lastScale = 1.0f;
+        float lastSx = 1.0f;
+        float lastSy = 1.0f;
+        std::uint64_t lookGeneration = 1;
+    };
+
     // ---------------------------------------------------------------------------------
     EffectEditor::EffectEditor (Studio& s, model::Id id) : studio (s), effectId (id), fxType (dsp::EffectType::eq)
     {
@@ -8864,7 +20344,7 @@ namespace ms::app
             for (size_t idx = 0; idx < specs.size(); ++idx)
                 addAndMakeVisible (cells.add (new Cell (*this, static_cast<int> (idx), specs[idx])));
         }
-        else if (fxType != dsp::EffectType::optoLeveler)
+        else if (fxType != dsp::EffectType::optoLeveler && fxType != dsp::EffectType::spaceReverb && fxType != dsp::EffectType::delay)
         {
             const auto primaryIdx = PluginChrome::primaryParamIndices (fxType);
             for (size_t idx : primaryIdx)
@@ -8882,6 +20362,16 @@ namespace ms::app
             optoPresenter = std::make_unique<OptoPresenter> (*this);
         else if (fxType == dsp::EffectType::transientShaper)
             transientPresenter = std::make_unique<TransientShaperPresenter> (*this);
+        else if (fxType == dsp::EffectType::spaceReverb)
+            spaceReverbPresenter = std::make_unique<SpaceReverbPresenter> (*this);
+        else if (fxType == dsp::EffectType::delay)
+            delayPresenter = std::make_unique<DelayPresenter> (*this);
+        else if (fxType == dsp::EffectType::chorus)
+            chorusPresenter = std::make_unique<ChorusPresenter> (*this);
+        else if (fxType == dsp::EffectType::phaser)
+            phaserPresenter = std::make_unique<PhaserPresenter> (*this);
+        else if (fxType == dsp::EffectType::saturator)
+            saturatorPresenter = std::make_unique<SaturatorPresenter> (*this);
 
         hasReduction = fxType == dsp::EffectType::compressor || fxType == dsp::EffectType::gate || fxType == dsp::EffectType::limiter
                     || fxType == dsp::EffectType::deEsser || fxType == dsp::EffectType::softClipper
@@ -8894,8 +20384,12 @@ namespace ms::app
 
         studio.addListener (this);
         refresh();
-        if (hasReduction || filterPresenter != nullptr || transientPresenter != nullptr)
+        if (hasReduction || filterPresenter != nullptr || transientPresenter != nullptr
+            || delayPresenter != nullptr || phaserPresenter != nullptr
+            || (chorusPresenter != nullptr && isVisible()))
             startTimerHz (30);
+        else if (saturatorPresenter != nullptr && isVisible())
+            startTimerHz (25);
     }
 
     EffectEditor::~EffectEditor()
@@ -8907,6 +20401,11 @@ namespace ms::app
         fetPresenter.reset();
         optoPresenter.reset();
         transientPresenter.reset();
+        spaceReverbPresenter.reset();
+        delayPresenter.reset();
+        chorusPresenter.reset();
+        phaserPresenter.reset();
+        saturatorPresenter.reset();
     }
 
     namespace
@@ -9263,7 +20762,13 @@ namespace ms::app
     void EffectEditor::copyActiveBankToOther() { if (chrome != nullptr) chrome->copyActiveBankToOther(); }
     void EffectEditor::restoreActiveBankToPreset() { if (chrome != nullptr) chrome->restoreActiveBankToPreset(); }
     int EffectEditor::activeBankIndex() const noexcept { return chrome != nullptr ? chrome->activeBankIndex() : 0; }
-    void EffectEditor::setControlsDrawerOpen (bool open) { if (chrome != nullptr) chrome->setControlsDrawerOpen (open); }
+    void EffectEditor::setControlsDrawerOpen (bool open)
+    {
+        if (open && saturatorPresenter != nullptr && saturatorPresenter->isHelpOpen())
+            saturatorPresenter->setHelpOpen (false);
+        if (chrome != nullptr)
+            chrome->setControlsDrawerOpen (open);
+    }
     bool EffectEditor::isControlsDrawerOpen() const noexcept { return chrome != nullptr && chrome->isControlsDrawerOpen(); }
     int EffectEditor::controlsDrawerParamCount() const noexcept { return chrome != nullptr ? chrome->controlsDrawerParamCount() : 0; }
     juce::String EffectEditor::currentPresetLabel() const { return chrome != nullptr ? chrome->currentPresetLabel() : juce::String ("Default"); }
@@ -9280,7 +20785,46 @@ namespace ms::app
             optoPresenter->lookAndFeelChanged();
         if (transientPresenter != nullptr)
             transientPresenter->lookAndFeelChanged();
+        if (spaceReverbPresenter != nullptr)
+            spaceReverbPresenter->lookAndFeelChanged();
+        if (delayPresenter != nullptr)
+            delayPresenter->lookAndFeelChanged();
+        if (chorusPresenter != nullptr)
+            chorusPresenter->lookAndFeelChanged();
+        if (phaserPresenter != nullptr)
+            phaserPresenter->lookAndFeelChanged();
+        if (saturatorPresenter != nullptr)
+            saturatorPresenter->lookAndFeelChanged();
         repaint();
+    }
+
+    void EffectEditor::visibilityChanged()
+    {
+        if (spaceReverbPresenter != nullptr || delayPresenter != nullptr
+            || chorusPresenter != nullptr || phaserPresenter != nullptr)
+        {
+            if (isVisible())
+            {
+                if (! isTimerRunning())
+                    startTimerHz (30);
+            }
+            else
+            {
+                stopTimer();
+            }
+        }
+        else if (saturatorPresenter != nullptr)
+        {
+            if (isVisible())
+            {
+                if (! isTimerRunning())
+                    startTimerHz (25);
+            }
+            else
+            {
+                stopTimer();
+            }
+        }
     }
 
     // ---------------------------------------------------------------------- Mr Gate v5.1 public helpers
@@ -10078,6 +21622,1150 @@ namespace ms::app
         return "0.0 dBFS";
     }
 
+
+    // ---------------------------------------------------------------------- Mr Space Reverb v5.1 public helpers
+    void EffectEditor::setSpaceReverbViewMode (int modeIndex)
+    {
+        if (spaceReverbPresenter != nullptr)
+            spaceReverbPresenter->setViewMode (modeIndex);
+    }
+
+    int EffectEditor::spaceReverbViewMode() const noexcept
+    {
+        return spaceReverbPresenter != nullptr ? spaceReverbPresenter->viewMode : 0;
+    }
+
+    void EffectEditor::setSpaceReverbInsertTelemetry (std::optional<SpaceReverbInsertTelemetry> telemetry)
+    {
+        if (spaceReverbPresenter != nullptr)
+            spaceReverbPresenter->setInsertTelemetry (telemetry);
+    }
+
+    bool EffectEditor::spaceReverbMetersVisible() const noexcept
+    {
+        return spaceReverbPresenter != nullptr && spaceReverbPresenter->hasMeters();
+    }
+
+    juce::Rectangle<float> EffectEditor::spaceReverbGraphBoundsLogical() const noexcept
+    {
+        return spaceReverbPresenter != nullptr ? spaceReverbPresenter->graphCardLogical() : juce::Rectangle<float>();
+    }
+
+    bool EffectEditor::commitSpaceReverbValueText (const char* paramId, const juce::String& text)
+    {
+        if (spaceReverbPresenter == nullptr || paramId == nullptr)
+            return false;
+        const int idx = dsp::paramIndex (dsp::EffectType::spaceReverb, paramId);
+        if (idx < 0)
+            return false;
+        if (idx == dsp::space::typeIndex)
+        {
+            const auto trimmed = text.trim().toLowerCase();
+            for (int i = 0; i < 6; ++i)
+            {
+                if (trimmed == juce::String (kSpaceKinds[static_cast<size_t> (i)].name).toLowerCase())
+                {
+                    spaceReverbPresenter->setParamValue (idx, static_cast<float> (i), true);
+                    return true;
+                }
+            }
+        }
+        const auto parsed = parseSpaceReverbParamText (paramId, text);
+        if (! parsed.has_value())
+            return false;
+        spaceReverbPresenter->setParamValue (idx, *parsed, true);
+        return true;
+    }
+
+    void EffectEditor::showSpaceReverbHelp()
+    {
+        if (spaceReverbPresenter != nullptr)
+            spaceReverbPresenter->showHelp();
+    }
+
+    float EffectEditor::spaceReverbTimeSpanMs (float preDelayMs, float decaySec) noexcept
+    {
+        const float pre = std::clamp (preDelayMs, 0.0f, 250.0f);
+        const float dec = std::clamp (decaySec, 0.1f, 12.0f);
+        const float target = (pre + dec * 1000.0f) * 1.02f;
+        for (const float step : kSpaceSpanStepsMs)
+            if (step >= target)
+                return step;
+        return std::max (kSpaceSpanStepsMs.back(), target);
+    }
+
+    std::vector<EffectEditor::SpaceReverbTapInfo> EffectEditor::spaceReverbEarlyTaps (int typeIndex)
+    {
+        const int idx = std::clamp (typeIndex, 0, 5);
+        const auto& kind = kSpaceKinds[static_cast<size_t> (idx)];
+        std::vector<SpaceReverbTapInfo> out;
+        if (kind.earlyLevel <= 0.0f)
+            return out;
+        out.reserve (kSpaceEarlyMs.size());
+        for (size_t i = 0; i < kSpaceEarlyMs.size(); ++i)
+        {
+            const float gain = kSpaceEarlyGain[i] * kind.earlyLevel;
+            const float db = 20.0f * std::log10 (std::max (gain, 1.0e-6f));
+            out.push_back ({ kSpaceEarlyMs[i] * kind.earlySpread, gain, db, (i % 2) != 0 });
+        }
+        return out;
+    }
+
+    juce::String EffectEditor::formatSpaceReverbParamValue (const char* paramId, double value)
+    {
+        if (paramId == nullptr)
+            return {};
+        const std::string id (paramId);
+        if (id == "type")
+        {
+            const int idx = std::clamp (static_cast<int> (std::lround (value)), 0, 5);
+            return kSpaceKinds[static_cast<size_t> (idx)].name;
+        }
+        if (id == "preDelay")
+            return juce::String (juce::roundToInt (std::clamp (value, 0.0, 250.0))) + " ms";
+        if (id == "decay")
+            return juce::String (std::clamp (value, 0.1, 12.0), 2) + " s";
+        if (id == "damping" || id == "lowCut" || id == "highCut")
+        {
+            const double hz = std::max (1.0, value);
+            if (hz >= 1000.0)
+                return juce::String (hz * 0.001, 2) + " kHz";
+            return juce::String (juce::roundToInt (hz)) + " Hz";
+        }
+        if (id == "modulation" || id == "width" || id == "mix")
+            return juce::String (juce::roundToInt (std::clamp (value, 0.0, 1.0) * 100.0)) + "%";
+        if (id == "duck")
+        {
+            const double clamped = std::clamp (value, -24.0, 0.0);
+            const double clean = std::abs (clamped) < 0.05 ? 0.0 : clamped;
+            return juce::String (clean, 1) + " dB";
+        }
+        return juce::String (value, 2);
+    }
+
+    std::optional<float> EffectEditor::parseSpaceReverbParamText (const char* paramId, const juce::String& text)
+    {
+        if (paramId == nullptr)
+            return std::nullopt;
+        const int idx = dsp::paramIndex (dsp::EffectType::spaceReverb, paramId);
+        if (idx < 0)
+            return std::nullopt;
+        const auto& spec = dsp::space::specs()[static_cast<size_t> (idx)];
+        auto s = text.trim().toLowerCase();
+        if (s.isEmpty())
+            return std::nullopt;
+
+        const std::string id (paramId);
+        if (id == "type")
+        {
+            for (int i = 0; i < 6; ++i)
+                if (s == juce::String (kSpaceKinds[static_cast<size_t> (i)].name).toLowerCase())
+                    return static_cast<float> (i);
+        }
+
+        const bool hasKhz = s.contains ("khz") || (s.endsWithChar ('k') && (id == "damping" || id == "lowCut" || id == "highCut"));
+        const bool hasMs = s.contains ("ms");
+        const bool hasPct = s.contains ("%");
+
+        juce::String num;
+        for (int i = 0; i < s.length(); ++i)
+        {
+            const auto ch = s[i];
+            if ((ch >= '0' && ch <= '9') || ch == '.' || ch == '-' || ch == '+')
+                num += ch;
+            else if (num.isNotEmpty() && ch != ' ')
+                break;
+        }
+        if (num.isEmpty() || num == "-" || num == "+" || num == ".")
+            return std::nullopt;
+
+        double val = num.getDoubleValue();
+        if (! std::isfinite (val))
+            return std::nullopt;
+
+        if (id == "damping" || id == "lowCut" || id == "highCut")
+        {
+            if (hasKhz)
+                val *= 1000.0;
+        }
+        else if (id == "decay")
+        {
+            if (hasMs)
+                val *= 0.001;
+        }
+        else if (id == "preDelay")
+        {
+            if (! hasMs && s.endsWithChar ('s'))
+                val *= 1000.0;
+        }
+        else if (id == "modulation" || id == "width" || id == "mix")
+        {
+            if (hasPct || val > 1.0)
+                val *= 0.01;
+        }
+        else if (id == "duck")
+        {
+            if (val > 0.0)
+                val = -val;
+        }
+        else if (id == "type")
+        {
+            val = std::round (val);
+        }
+
+        return static_cast<float> (std::clamp (val, static_cast<double> (spec.min), static_cast<double> (spec.max)));
+    }
+
+    float EffectEditor::spaceReverbMeterFillFraction (float peakLinear) noexcept
+    {
+        if (! std::isfinite (peakLinear) || peakLinear <= 1.0e-6f)
+            return 0.0f;
+        const float db = 20.0f * std::log10 (peakLinear);
+        return std::clamp ((db + 48.0f) / 54.0f, 0.0f, 1.0f);
+    }
+
+    juce::String EffectEditor::formatSpaceReverbPeakDb (float peakLinear)
+    {
+        if (! std::isfinite (peakLinear) || peakLinear <= 1.0e-5f)
+            return juce::String::fromUTF8 ("-\xe2\x88\x9e");
+        const float db = 20.0f * std::log10 (peakLinear);
+        if (db < -90.0f)
+            return juce::String::fromUTF8 ("-\xe2\x88\x9e");
+        const float clean = std::abs (db) < 0.05f ? 0.0f : db;
+        return juce::String (clean, 1);
+    }
+
+
+    // ---------------------------------------------------------------------- Mr Delay v5.1 public helpers
+    void EffectEditor::setDelayToneCompareMode (bool show136)
+    {
+        if (delayPresenter != nullptr)
+            delayPresenter->setToneCompareMode (show136);
+    }
+
+    bool EffectEditor::delayToneCompareMode() const noexcept
+    {
+        return delayPresenter != nullptr ? delayPresenter->toneCompare136 : true;
+    }
+
+    void EffectEditor::setDelaySyncMode (bool syncOn)
+    {
+        if (delayPresenter != nullptr)
+            delayPresenter->setSyncMode (syncOn);
+    }
+
+    void EffectEditor::setDelayPingPongMode (bool pingPongOn)
+    {
+        if (delayPresenter != nullptr)
+            delayPresenter->setPingPongMode (pingPongOn);
+    }
+
+    bool EffectEditor::commitDelayValueText (int paramIndex, const juce::String& text)
+    {
+        return delayPresenter != nullptr && delayPresenter->commitValueText (paramIndex, text);
+    }
+
+    void EffectEditor::beginDelayRepeatDrag (bool fine)
+    {
+        if (delayPresenter != nullptr)
+            delayPresenter->beginRepeatDrag (fine);
+    }
+
+    void EffectEditor::updateDelayRepeatDragDeltaPx (float deltaLogicalPx, bool fine)
+    {
+        if (delayPresenter != nullptr)
+            delayPresenter->updateRepeatDragDeltaPx (deltaLogicalPx, fine);
+    }
+
+    void EffectEditor::endDelayRepeatDrag (bool cancel)
+    {
+        if (delayPresenter != nullptr)
+            delayPresenter->endRepeatDrag (cancel);
+    }
+
+    bool EffectEditor::isDelayRepeatDragging() const noexcept
+    {
+        return delayPresenter != nullptr && delayPresenter->repeatDragging;
+    }
+
+    void EffectEditor::beginDelayToneDrag (bool fine)
+    {
+        if (delayPresenter != nullptr)
+            delayPresenter->beginToneDrag (fine);
+    }
+
+    void EffectEditor::updateDelayToneDragNormX (float normX, bool fine)
+    {
+        if (delayPresenter != nullptr)
+            delayPresenter->updateToneDragNormX (normX, fine);
+    }
+
+    void EffectEditor::endDelayToneDrag (bool cancel)
+    {
+        if (delayPresenter != nullptr)
+            delayPresenter->endToneDrag (cancel);
+    }
+
+    bool EffectEditor::isDelayToneDragging() const noexcept
+    {
+        return delayPresenter != nullptr && delayPresenter->toneDragging;
+    }
+
+    void EffectEditor::setDelayHoverRepeatIndex (std::optional<int> tapIndex)
+    {
+        if (delayPresenter != nullptr)
+            delayPresenter->setHoverRepeatIndex (tapIndex);
+    }
+
+    std::optional<int> EffectEditor::delayHoverRepeatIndex() const noexcept
+    {
+        return delayPresenter != nullptr ? delayPresenter->hoverRepeatIndex : std::nullopt;
+    }
+
+    void EffectEditor::setDelayHoverToneHz (std::optional<double> freqHz)
+    {
+        if (delayPresenter != nullptr)
+            delayPresenter->setHoverToneHz (freqHz);
+    }
+
+    std::optional<double> EffectEditor::delayHoverToneHz() const noexcept
+    {
+        return delayPresenter != nullptr ? delayPresenter->hoverToneHz : std::nullopt;
+    }
+
+    void EffectEditor::setDelayPreviewSampleRate (std::optional<double> sampleRateHz)
+    {
+        if (delayPresenter == nullptr)
+            return;
+        delayPresenter->previewSampleRate = sampleRateHz;
+        delayPresenter->lastObservedSr = delayPresenter->effectiveSampleRate();
+        if (delayPresenter->toneGraph != nullptr)
+        {
+            delayPresenter->toneGraph->invalidateCurveCache();
+            delayPresenter->toneGraph->repaint();
+        }
+    }
+
+    double EffectEditor::delayEffectiveSampleRate() const noexcept
+    {
+        return delayPresenter != nullptr ? delayPresenter->effectiveSampleRate() : 48000.0;
+    }
+
+    void EffectEditor::setDelayPreviewBpm (std::optional<double> bpm)
+    {
+        if (delayPresenter == nullptr)
+            return;
+        delayPresenter->previewBpm = bpm;
+        delayPresenter->lastObservedBpm = delayPresenter->effectiveBpm();
+        if (delayPresenter->repeatsGraph != nullptr)
+            delayPresenter->repeatsGraph->repaint();
+        if (delayPresenter->dials[1] != nullptr)
+        {
+            delayPresenter->dials[1]->updateAccessibility();
+            delayPresenter->dials[1]->repaint();
+        }
+    }
+
+    double EffectEditor::delayEffectiveBpm() const noexcept
+    {
+        return delayPresenter != nullptr ? delayPresenter->effectiveBpm() : 120.0;
+    }
+
+    void EffectEditor::setDelayPreviewOutputPeaks (std::optional<std::pair<float, float>> peaksLr)
+    {
+        if (delayPresenter == nullptr)
+            return;
+        delayPresenter->previewOutputPeaks = peaksLr;
+        repaint();
+    }
+
+    bool EffectEditor::delayHasPreviewOutputPeaks() const noexcept
+    {
+        return delayPresenter != nullptr && delayPresenter->previewOutputPeaks.has_value();
+    }
+
+    void EffectEditor::showDelayHelp()
+    {
+        if (delayPresenter != nullptr)
+            delayPresenter->showHelp();
+    }
+
+    std::unique_ptr<juce::Component> EffectEditor::createDelayHelpContent (int width, int height)
+    {
+        const auto* guide = guides::find ("mr-delay");
+        if (guide == nullptr)
+            return nullptr;
+        auto content = std::make_unique<DelayHelpContent> (*guide);
+        content->setSize (width, height);
+        return content;
+    }
+
+    double EffectEditor::computeDelayIntervalMs (double beats, double freeMs, bool sync, double bpm) noexcept
+    {
+        if (! sync)
+            return std::clamp (std::isfinite (freeMs) ? freeMs : 250.0, 1.0, 3000.0);
+        const double clampedBpm = std::clamp ((std::isfinite (bpm) && bpm > 0.0) ? bpm : 120.0, 20.0, 999.0);
+        const double clampedBeats = std::clamp (std::isfinite (beats) ? beats : 0.75, 0.0625, 2.0);
+        return clampedBeats * 60000.0 / clampedBpm;
+    }
+
+    double EffectEditor::computeDelayRulerSpanMs (double intervalMs, double lockedSpanMs) noexcept
+    {
+        const double d = std::max (0.01, std::isfinite (intervalMs) ? intervalMs : 250.0);
+        if (lockedSpanMs > 0.0 && std::isfinite (lockedSpanMs))
+            return std::max (lockedSpanMs, d * 1.04);
+        const double unit = std::pow (10.0, std::floor (std::log10 (d)));
+        static constexpr int kMultiples[] = { 6, 7, 8, 9, 10, 12, 15, 18, 20, 24, 28, 32, 36, 40, 45, 50, 55, 60 };
+        for (int n : kMultiples)
+        {
+            const double candidate = static_cast<double> (n) * unit;
+            if (candidate >= 6.0 * d - 1.0e-9)
+                return candidate;
+        }
+        return 60.0 * unit;
+    }
+
+    std::vector<EffectEditor::DelayRepeatTap> EffectEditor::computeDelayRepeats (double intervalMs,
+                                                                                 double feedback,
+                                                                                 double mix,
+                                                                                 bool pingPong,
+                                                                                 bool bypassed,
+                                                                                 double rulerSpanMs)
+    {
+        std::vector<DelayRepeatTap> out;
+        const double d = std::max (0.01, std::isfinite (intervalMs) ? intervalMs : 250.0);
+        const double fb = std::clamp (std::isfinite (feedback) ? feedback : 0.0, 0.0, 0.95);
+        const double m = std::clamp (std::isfinite (mix) ? mix : 0.0, 0.0, 1.0);
+        const double span = std::max (d, std::isfinite (rulerSpanMs) ? rulerSpanMs : computeDelayRulerSpanMs (d));
+
+        const double dryGain = bypassed ? 1.0 : (1.0 - m);
+        if (dryGain > 0.001)
+        {
+            out.push_back ({ 0, 0, 0.0, dryGain, 20.0 * std::log10 (dryGain) });
+        }
+
+        if (bypassed || m <= 0.001)
+            return out;
+
+        for (int j = 1; j <= 16; ++j)
+        {
+            const double tMs = static_cast<double> (j) * d;
+            if (tMs > span + 1.0e-6)
+                break;
+            const double gain = (j == 1) ? m : (m * std::pow (fb, static_cast<double> (j - 1)));
+            if (gain <= 0.001)
+                break;
+            const int side = ! pingPong ? 0 : ((j % 2 == 1) ? -1 : 1);
+            out.push_back ({ j, side, tMs, gain, 20.0 * std::log10 (gain) });
+        }
+        return out;
+    }
+
+    EffectEditor::DelayToneResponsePoint EffectEditor::computeDelayToneResponse (double freqHz,
+                                                                                 double cutoffHz,
+                                                                                 double sampleRate) noexcept
+    {
+        const double sr = std::max (1000.0, std::isfinite (sampleRate) ? sampleRate : 48000.0);
+        const double maxAllowed = sr * 0.45;
+        const double requested = std::clamp (std::isfinite (cutoffHz) ? cutoffHz : 6000.0, 500.0, 20000.0);
+        const double effFc = std::min (requested, maxAllowed);
+        const bool clamped = requested > (maxAllowed + 1.0e-6);
+
+        // Exact RBJ biquad low-pass coefficients matching Delay::process (Q = 0.7071)
+        const double w0 = 2.0 * std::numbers::pi * effFc / sr;
+        const double c = std::cos (w0), s = std::sin (w0);
+        const double alpha = s / (2.0 * 0.7071);
+        const double a0 = 1.0 + alpha;
+        const double b0 = (1.0 - c) * 0.5 / a0;
+        const double b1 = (1.0 - c) / a0;
+        const double b2 = b0;
+        const double a1 = (-2.0 * c) / a0;
+        const double a2 = (1.0 - alpha) / a0;
+
+        const double f = std::clamp (std::isfinite (freqHz) ? freqHz : 1000.0, 1.0, sr * 0.4995);
+        const double w = 2.0 * std::numbers::pi * f / sr;
+        const std::complex<double> z1 (std::cos (-w), std::sin (-w));
+        const std::complex<double> z2 (std::cos (-2.0 * w), std::sin (-2.0 * w));
+        const auto num = b0 + b1 * z1 + b2 * z2;
+        const auto den = 1.0 + a1 * z1 + a2 * z2;
+        const double denNorm = std::norm (den);
+        const double magSq = denNorm > 1.0e-18 ? (std::norm (num) / denNorm) : 1.0;
+        const double singleDb = 10.0 * std::log10 (std::max (1.0e-18, magSq));
+
+        return { singleDb, 3.0 * singleDb, 6.0 * singleDb, effFc, clamped };
+    }
+
+    double EffectEditor::delayToneHzToNormX (double hz) noexcept
+    {
+        const double clamped = std::clamp (std::isfinite (hz) ? hz : 20.0, 20.0, 20000.0);
+        return std::clamp (std::log10 (clamped / 20.0) / 3.0, 0.0, 1.0);
+    }
+
+    double EffectEditor::delayToneNormXToHz (double normX) noexcept
+    {
+        const double nx = std::clamp (std::isfinite (normX) ? normX : 0.5, 0.0, 1.0);
+        return std::clamp (20.0 * std::pow (10.0, 3.0 * nx), 500.0, 20000.0);
+    }
+
+    juce::String EffectEditor::formatDelayBeatDivision (double beats)
+    {
+        const double b = std::clamp (std::isfinite (beats) ? beats : 0.75, 0.0625, 2.0);
+        for (const auto& d : kDelayDivisions)
+            if (std::abs (b - d.beats) < 1.5e-5)
+                return juce::String (d.label);
+        return formatCleanDecimal (b, 5) + " bt";
+    }
+
+    juce::String EffectEditor::formatDelayMs (double ms)
+    {
+        const double v = std::max (0.0, std::isfinite (ms) ? ms : 0.0);
+        return formatCleanDecimal (v, v < 10.0 ? 2 : 1) + " ms";
+    }
+
+    juce::String EffectEditor::formatDelayToneHz (double hz)
+    {
+        const double v = std::clamp (std::isfinite (hz) ? hz : 6000.0, 20.0, 20000.0);
+        if (v < 1000.0)
+            return juce::String (juce::roundToInt (v)) + " Hz";
+        return juce::String (v / 1000.0, 2) + " kHz";
+    }
+
+    juce::String EffectEditor::formatDelayParamValue (int paramIndex, double value)
+    {
+        switch (paramIndex)
+        {
+            case kDelayTimeIdx:     return formatDelayBeatDivision (value);
+            case kDelayFeedbackIdx: return formatCleanDecimal (std::clamp (value, 0.0, 0.95) * 100.0, 1) + "%";
+            case kDelayToneIdx:     return formatDelayToneHz (value);
+            case kDelayPingPongIdx: return value >= 0.5 ? "On" : "Off";
+            case kDelayMixIdx:      return formatCleanDecimal (std::clamp (value, 0.0, 1.0) * 100.0, 1) + "%";
+            case kDelaySyncIdx:     return value >= 0.5 ? "On" : "Off";
+            case kDelayFreeTimeIdx: return formatDelayMs (std::clamp (value, 1.0, 3000.0));
+            default:                return {};
+        }
+    }
+
+
+    // ---------------------------------------------------------------------- Mr Chorus v5.1 public helpers
+    void EffectEditor::setChorusViewMode (int modeIndex)
+    {
+        if (chorusPresenter != nullptr)
+            chorusPresenter->setViewMode (modeIndex);
+    }
+
+    int EffectEditor::chorusViewMode() const noexcept
+    {
+        return chorusPresenter != nullptr ? chorusPresenter->viewMode : 0;
+    }
+
+    void EffectEditor::setChorusPhaseCycles (double cycles)
+    {
+        if (chorusPresenter != nullptr)
+            chorusPresenter->setPhaseCycles (cycles);
+    }
+
+    double EffectEditor::chorusPhaseCycles() const noexcept
+    {
+        return chorusPresenter != nullptr ? chorusPresenter->phaseCycles : 0.5;
+    }
+
+    bool EffectEditor::commitChorusValueText (int paramIndex, const juce::String& text)
+    {
+        return chorusPresenter != nullptr && chorusPresenter->commitValueText (paramIndex, text);
+    }
+
+    void EffectEditor::setChorusInsertTelemetry (float peakLinearL, float peakLinearR, bool available)
+    {
+        if (chorusPresenter != nullptr)
+            chorusPresenter->setInsertTelemetry (peakLinearL, peakLinearR, available);
+    }
+
+    void EffectEditor::clearChorusInsertTelemetry()
+    {
+        if (chorusPresenter != nullptr)
+            chorusPresenter->clearInsertTelemetry();
+    }
+
+    bool EffectEditor::chorusHasInsertTelemetry() const noexcept
+    {
+        return chorusPresenter != nullptr && chorusPresenter->hasInsertTelemetry;
+    }
+
+    void EffectEditor::setChorusPreviewSampleRate (std::optional<double> sampleRateHz)
+    {
+        if (chorusPresenter == nullptr)
+            return;
+        chorusPresenter->previewSampleRate = sampleRateHz;
+        if (chorusPresenter->graph != nullptr)
+        {
+            chorusPresenter->graph->invalidateCache();
+            chorusPresenter->graph->repaint();
+        }
+        repaint (chorusPresenter->upperCardBounds());
+    }
+
+    double EffectEditor::chorusEffectiveSampleRate() const noexcept
+    {
+        return chorusPresenter != nullptr ? chorusPresenter->effectiveSampleRate() : 48000.0;
+    }
+
+    void EffectEditor::openChorusHelp()
+    {
+        if (chorusPresenter != nullptr)
+            chorusPresenter->openHelp();
+    }
+
+    std::unique_ptr<juce::Component> EffectEditor::createChorusHelpContent (int width, int height) const
+    {
+        return chorusPresenter != nullptr ? chorusPresenter->createHelpContent (width, height) : nullptr;
+    }
+
+    double EffectEditor::chorusDryCoeff (double mix) noexcept
+    {
+        const double m = std::clamp (std::isfinite (mix) ? mix : 0.5, 0.0, 1.0);
+        return 1.0 - 0.5 * m;
+    }
+
+    double EffectEditor::chorusEffectCoeff (double mix) noexcept
+    {
+        return std::clamp (std::isfinite (mix) ? mix : 0.5, 0.0, 1.0);
+    }
+
+    double EffectEditor::chorusMixFromDryCoeff (double dryCoeff) noexcept
+    {
+        const double d = std::isfinite (dryCoeff) ? dryCoeff : 0.75;
+        return std::clamp (2.0 * (1.0 - d), 0.0, 1.0);
+    }
+
+    double EffectEditor::chorusMixFromEffectCoeff (double effectCoeff) noexcept
+    {
+        const double e = std::isfinite (effectCoeff) ? effectCoeff : 0.5;
+        return std::clamp (e, 0.0, 1.0);
+    }
+
+    double EffectEditor::chorusNominalDelayMs (double delayMs, double depthMs, int channel, double cycles) noexcept
+    {
+        const double phaseRad = 2.0 * std::numbers::pi * (cycles + (channel != 0 ? 0.25 : 0.0));
+        return delayMs + 0.5 * depthMs * (1.0 + std::sin (phaseRad));
+    }
+
+    double EffectEditor::chorusResponseMagnitudeDb (double freqHz,
+                                                    double delayMs,
+                                                    double depthMs,
+                                                    double mix,
+                                                    int channel,
+                                                    double cycles,
+                                                    double sampleRate,
+                                                    bool active) noexcept
+    {
+        const double m = std::clamp (std::isfinite (mix) ? mix : 0.5, 0.0, 1.0);
+        if (! active || m <= 1.0e-6)
+            return 0.0;
+        const double fs = std::max (1000.0, std::isfinite (sampleRate) ? sampleRate : 48000.0);
+        const double D = std::max (1.0, chorusNominalDelayMs (delayMs, depthMs, channel, cycles) * fs * 0.001);
+        const double k = std::floor (D) - 1.0;
+        const double q = D - std::floor (D);
+        const double w = 2.0 * std::numbers::pi * std::max (0.0, freqHz) / fs;
+        const double re = (1.0 - 0.5 * m) + m * ((1.0 - q) * std::cos (k * w) + q * std::cos ((k + 1.0) * w));
+        const double im = -m * ((1.0 - q) * std::sin (k * w) + q * std::sin ((k + 1.0) * w));
+        const double mag = std::hypot (re, im);
+        return mag > 1.0e-6 ? (20.0 * std::log10 (mag)) : -120.0;
+    }
+
+    juce::String EffectEditor::formatChorusLevelDb (double coeff)
+    {
+        if (! std::isfinite (coeff) || coeff <= 1.0e-6)
+            return chorusUtf8Minus() + chorusUtf8Infinity() + " dB";
+        const double db = 20.0 * std::log10 (coeff);
+        if (! std::isfinite (db) || db <= -119.99)
+            return chorusUtf8Minus() + chorusUtf8Infinity() + " dB";
+        if (std::abs (db) < 0.05)
+            return "0.0 dB";
+        const juce::String sign = db > 0.0 ? "+" : "-";
+        return sign + juce::String (std::abs (db), 1) + " dB";
+    }
+
+    juce::String EffectEditor::formatChorusParamValue (int paramIndex, double value)
+    {
+        if (paramIndex == kChorusRateIdx)
+            return juce::String (value, 2) + " Hz";
+        if (paramIndex == kChorusDepthIdx || paramIndex == kChorusDelayIdx)
+        {
+            const bool oneDec = std::abs (value * 10.0 - std::round (value * 10.0)) < 1.0e-4;
+            return juce::String (value, oneDec ? 1 : 2) + " ms";
+        }
+        const double pct = std::round (std::clamp (value, 0.0, 1.0) * 10000.0) / 100.0;
+        return formatChorusTrimmed (pct, 2) + "%";
+    }
+
+
+    // ---------------------------------------------------------------------- Mr Phaser v5.1 public helpers
+    void EffectEditor::setPhaserViewMode (int modeIndex)
+    {
+        if (phaserPresenter != nullptr)
+            phaserPresenter->setViewMode (modeIndex);
+    }
+
+    int EffectEditor::phaserViewMode() const noexcept
+    {
+        return phaserPresenter != nullptr ? phaserPresenter->viewMode : 0;
+    }
+
+    void EffectEditor::setPhaserInspectPhase (double phaseCycles)
+    {
+        if (phaserPresenter != nullptr)
+            phaserPresenter->setInspectPhase (phaseCycles);
+    }
+
+    double EffectEditor::phaserInspectPhase() const noexcept
+    {
+        return phaserPresenter != nullptr ? phaserPresenter->activePhaseCycles() : 0.0;
+    }
+
+    void EffectEditor::setPhaserPreviewSampleRate (std::optional<double> sampleRateHz)
+    {
+        if (phaserPresenter != nullptr)
+        {
+            phaserPresenter->previewSampleRateOverride = sampleRateHz;
+            if (phaserPresenter->graph != nullptr)
+            {
+                phaserPresenter->graph->invalidateAllCaches();
+                phaserPresenter->graph->repaint();
+            }
+            repaint();
+        }
+    }
+
+    double EffectEditor::phaserEffectiveSampleRate() const noexcept
+    {
+        return phaserPresenter != nullptr ? phaserPresenter->effectiveSampleRate() : 48000.0;
+    }
+
+    void EffectEditor::setPhaserLivePhaseTelemetry (std::optional<double> livePhaseCycles)
+    {
+        if (phaserPresenter != nullptr)
+            phaserPresenter->setLivePhaseTelemetry (livePhaseCycles);
+    }
+
+    bool EffectEditor::phaserHasLivePhaseTelemetry() const noexcept
+    {
+        return phaserPresenter != nullptr && phaserPresenter->livePhaseTelemetry.has_value();
+    }
+
+    void EffectEditor::setPhaserInsertTelemetry (std::optional<float> peakLeftLinear,
+                                                 std::optional<float> peakRightLinear,
+                                                 std::optional<float> holdLeftLinear,
+                                                 std::optional<float> holdRightLinear)
+    {
+        if (phaserPresenter != nullptr)
+            phaserPresenter->setInsertTelemetry (peakLeftLinear, peakRightLinear, holdLeftLinear, holdRightLinear);
+    }
+
+    void EffectEditor::clearPhaserInsertTelemetry()
+    {
+        if (phaserPresenter != nullptr)
+            phaserPresenter->clearInsertTelemetry();
+    }
+
+    bool EffectEditor::phaserHasInsertTelemetry() const noexcept
+    {
+        return phaserPresenter != nullptr && phaserPresenter->hasInsertPeaks;
+    }
+
+    void EffectEditor::setPhaserAnimationFrozen (bool frozen)
+    {
+        if (phaserPresenter != nullptr)
+            phaserPresenter->animationFrozen = frozen;
+    }
+
+    bool EffectEditor::phaserAnimationFrozen() const noexcept
+    {
+        return phaserPresenter != nullptr && phaserPresenter->animationFrozen;
+    }
+
+    bool EffectEditor::commitPhaserValueText (int paramIndex, const juce::String& text)
+    {
+        return phaserPresenter != nullptr && phaserPresenter->commitValueText (paramIndex, text);
+    }
+
+    void EffectEditor::beginPhaserGraphDrag (float normX, bool fine)
+    {
+        if (phaserPresenter != nullptr)
+            phaserPresenter->beginGraphDrag (normX, fine);
+    }
+
+    void EffectEditor::updatePhaserGraphDrag (float normX)
+    {
+        if (phaserPresenter != nullptr)
+            phaserPresenter->updateGraphDrag (normX);
+    }
+
+    void EffectEditor::endPhaserGraphDrag (bool cancel)
+    {
+        if (phaserPresenter != nullptr)
+            phaserPresenter->endGraphDrag (cancel);
+    }
+
+    bool EffectEditor::isPhaserGraphDragging() const noexcept
+    {
+        return phaserPresenter != nullptr && phaserPresenter->graphDragging;
+    }
+
+    void EffectEditor::setPhaserHoverFreqHz (std::optional<double> freqHz)
+    {
+        if (phaserPresenter != nullptr)
+            phaserPresenter->setHoverFreqHz (freqHz);
+    }
+
+    std::optional<double> EffectEditor::phaserHoverFreqHz() const noexcept
+    {
+        return phaserPresenter != nullptr ? phaserPresenter->hoverFreqHz : std::nullopt;
+    }
+
+    bool EffectEditor::openPhaserHelpDialog()
+    {
+        return phaserPresenter != nullptr && phaserPresenter->openHelpDialog();
+    }
+
+    void EffectEditor::closePhaserHelpDialog()
+    {
+        if (phaserPresenter != nullptr)
+            phaserPresenter->closeHelpDialog();
+    }
+
+    bool EffectEditor::isPhaserHelpDialogOpen() const noexcept
+    {
+        return phaserPresenter != nullptr && phaserPresenter->isHelpDialogOpen();
+    }
+
+    double EffectEditor::phaserSweepHz (double centreHz,
+                                        double depth,
+                                        double phaseCycles,
+                                        int channel,
+                                        double sampleRate) noexcept
+    {
+        const double sr = (std::isfinite (sampleRate) && sampleRate > 100.0) ? sampleRate : 48000.0;
+        const double clampedCentre = std::clamp (std::isfinite (centreHz) ? centreHz : 700.0, 50.0, 0.2 * sr);
+        const double clampedDepth  = std::clamp (std::isfinite (depth) ? depth : 0.7, 0.0, 1.0);
+        const double p = std::isfinite (phaseCycles) ? phaseCycles : 0.0;
+        const double c = (channel == 1) ? 1.0 : 0.0;
+        const double u = std::sin (2.0 * std::numbers::pi * (p + 0.25 * c));
+        return std::min (0.45 * sr, clampedCentre * std::pow (2.0, 2.0 * clampedDepth * u));
+    }
+
+    EffectEditor::PhaserTransferPoint EffectEditor::computePhaserPoint (double freqHz,
+                                                                        double centreHz,
+                                                                        double depth,
+                                                                        double feedback,
+                                                                        double mix,
+                                                                        double phaseCycles,
+                                                                        int channel,
+                                                                        double sampleRate) noexcept
+    {
+        const double sr = (std::isfinite (sampleRate) && sampleRate > 100.0) ? sampleRate : 48000.0;
+        const double fc = phaserSweepHz (centreHz, depth, phaseCycles, channel, sr);
+        const double fb = std::clamp (std::isfinite (feedback) ? feedback : 0.5, 0.0, 0.95);
+        const double mx = std::clamp (std::isfinite (mix) ? mix : 0.5, 0.0, 1.0);
+        const double f  = std::clamp (std::isfinite (freqHz) ? freqHz : 1000.0, 1.0, 0.499 * sr);
+
+        const double t = std::tan (std::numbers::pi * fc / sr);
+        const double a = (t - 1.0) / (t + 1.0);
+        const double w = 2.0 * std::numbers::pi * f / sr;
+        const std::complex<double> q (std::cos (w), -std::sin (w));
+        const std::complex<double> stage = (std::complex<double> (a, 0.0) + q)
+                                         / (std::complex<double> (1.0, 0.0) + a * q);
+        const std::complex<double> stage2 = stage * stage;
+        const std::complex<double> H = stage2 * stage2 * stage2;
+        const std::complex<double> W = H / (std::complex<double> (1.0, 0.0) - fb * q * H);
+        const double m = mx * 0.5;
+        const std::complex<double> Y = std::complex<double> (1.0 - m, 0.0) + m * W;
+
+        PhaserTransferPoint pt;
+        pt.sweepFreqHz = fc;
+        pt.responseDb = 20.0 * std::log10 (std::max (std::abs (Y), 1.0e-6));
+        const double unwrappedRad = -12.0 * std::atan (std::tan (std::numbers::pi * f / sr) / t);
+        pt.unwrappedPhaseDeg = unwrappedRad * (180.0 / std::numbers::pi);
+        return pt;
+    }
+
+    double EffectEditor::phaserScaleDb (double feedback, double mix) noexcept
+    {
+        const double fb = std::clamp (std::isfinite (feedback) ? feedback : 0.5, 0.0, 0.95);
+        const double mx = std::clamp (std::isfinite (mix) ? mix : 0.5, 0.0, 1.0);
+        return (fb * mx > 0.775 || fb > 0.88) ? 24.0 : 12.0;
+    }
+
+    double EffectEditor::phaserNormXToHz (double normX) noexcept
+    {
+        const double u = std::clamp (std::isfinite (normX) ? normX : 0.0, 0.0, 1.0);
+        return 20.0 * std::pow (1000.0, u);
+    }
+
+    double EffectEditor::phaserHzToNormX (double hz) noexcept
+    {
+        const double f = std::clamp (std::isfinite (hz) ? hz : 20.0, 20.0, 20000.0);
+        return std::log10 (f / 20.0) / 3.0;
+    }
+
+    juce::String EffectEditor::formatPhaserFrequency (double hz)
+    {
+        const double f = std::isfinite (hz) ? std::max (0.0, hz) : 0.0;
+        if (f >= 1000.0)
+            return juce::String (f / 1000.0, 2) + " kHz";
+        return juce::String (juce::roundToInt (f)) + " Hz";
+    }
+
+    juce::String EffectEditor::formatPhaserParamValue (int paramIndex, double value)
+    {
+        const double v = std::isfinite (value) ? value : 0.0;
+        if (paramIndex == kPhaserRateIdx)
+            return juce::String (std::clamp (v, 0.02, 8.0), 2) + " Hz";
+        if (paramIndex == kPhaserCentreIdx)
+            return formatPhaserFrequency (std::clamp (v, 100.0, 4000.0));
+        if (paramIndex == kPhaserFeedbackIdx)
+            return juce::String (juce::roundToInt (std::clamp (v, 0.0, 0.95) * 100.0)) + "%";
+        return juce::String (juce::roundToInt (std::clamp (v, 0.0, 1.0) * 100.0)) + "%";
+    }
+
+    juce::String EffectEditor::formatPhaserMixBreakdown (double mix)
+    {
+        const double clamped = std::clamp (std::isfinite (mix) ? mix : 0.5, 0.0, 1.0);
+        const double wet = std::round (clamped * 500.0) / 10.0;
+        const double dry = std::round ((100.0 - wet) * 10.0) / 10.0;
+        auto fmt = [] (double pct) -> juce::String
+        {
+            if (std::abs (pct - std::round (pct)) < 0.05)
+                return juce::String (juce::roundToInt (pct)) + "%";
+            return juce::String (pct, 1) + "%";
+        };
+        return fmt (dry) + " dry / " + fmt (wet) + " wet";
+    }
+
+    juce::String EffectEditor::formatPhaserCycleDuration (double rateHz, bool bypassed)
+    {
+        if (bypassed)
+            return "Bypassed";
+        const double r = std::clamp (std::isfinite (rateHz) ? rateHz : 0.4, 0.02, 8.0);
+        return "Cycle " + juce::String (1.0 / r, 3) + " s";
+    }
+
+
+    // ---------------------------------------------------------------------- Mr Saturator v5.1 public helpers
+    void EffectEditor::setSaturatorViewMode (int modeIndex)
+    {
+        if (saturatorPresenter != nullptr)
+            saturatorPresenter->setViewMode (modeIndex);
+    }
+
+    int EffectEditor::saturatorViewMode() const noexcept
+    {
+        return saturatorPresenter != nullptr ? saturatorPresenter->viewMode : 1;
+    }
+
+    void EffectEditor::setSaturatorFrozen (bool frozen)
+    {
+        if (saturatorPresenter != nullptr)
+            saturatorPresenter->setFrozen (frozen);
+    }
+
+    bool EffectEditor::isSaturatorFrozen() const noexcept
+    {
+        return saturatorPresenter != nullptr && saturatorPresenter->frozen;
+    }
+
+    void EffectEditor::setSaturatorOversample (bool os4x)
+    {
+        if (saturatorPresenter != nullptr)
+            saturatorPresenter->setOversample (os4x);
+    }
+
+    bool EffectEditor::commitSaturatorValueText (int paramIndex, const juce::String& text)
+    {
+        return saturatorPresenter != nullptr && saturatorPresenter->commitValueText (paramIndex, text);
+    }
+
+    void EffectEditor::beginSaturatorGraphDrag (float normX, bool fine)
+    {
+        if (saturatorPresenter != nullptr)
+            saturatorPresenter->beginGraphDrag (normX, fine);
+    }
+
+    void EffectEditor::updateSaturatorGraphDrag (float normX)
+    {
+        if (saturatorPresenter != nullptr)
+            saturatorPresenter->updateGraphDrag (normX);
+    }
+
+    void EffectEditor::endSaturatorGraphDrag (bool cancel)
+    {
+        if (saturatorPresenter != nullptr)
+            saturatorPresenter->endGraphDrag (cancel);
+    }
+
+    bool EffectEditor::isSaturatorGraphDragging() const noexcept
+    {
+        return saturatorPresenter != nullptr && saturatorPresenter->graphDragging;
+    }
+
+    void EffectEditor::setSaturatorHelpOpen (bool open)
+    {
+        if (saturatorPresenter != nullptr)
+            saturatorPresenter->setHelpOpen (open);
+    }
+
+    bool EffectEditor::isSaturatorHelpOpen() const noexcept
+    {
+        return saturatorPresenter != nullptr && saturatorPresenter->isHelpOpen();
+    }
+
+    void EffectEditor::setSaturatorInsertTelemetry (const SaturatorInsertTelemetry& telemetry)
+    {
+        if (saturatorPresenter != nullptr)
+            saturatorPresenter->setInsertTelemetry (telemetry);
+    }
+
+    void EffectEditor::setSaturatorInsertAudioBuffers (const float* inL, const float* inR,
+                                                       const float* outL, const float* outR,
+                                                       int numSamples, double sampleRate, int latencySamples)
+    {
+        if (saturatorPresenter == nullptr)
+            return;
+        const auto t = analyzeSaturatorStereoTelemetry (inL, inR, outL, outR, numSamples, sampleRate, latencySamples);
+        saturatorPresenter->setInsertTelemetry (t);
+    }
+
+    void EffectEditor::clearSaturatorInsertTelemetry()
+    {
+        if (saturatorPresenter != nullptr)
+            saturatorPresenter->clearInsertTelemetry();
+    }
+
+    bool EffectEditor::saturatorHasTelemetry() const noexcept
+    {
+        return saturatorPresenter != nullptr && saturatorPresenter->hasTelemetry;
+    }
+
+    bool EffectEditor::saturatorMetersVisible() const noexcept
+    {
+        return saturatorPresenter != nullptr && saturatorPresenter->metersVisible();
+    }
+
+    bool EffectEditor::saturatorTimerRunning() const noexcept
+    {
+        return isTimerRunning();
+    }
+
+    float EffectEditor::saturatorTransferOutput (float inputNorm, float driveDb) noexcept
+    {
+        const double x = std::isfinite (inputNorm) ? std::clamp (static_cast<double> (inputNorm), -1.0, 1.0) : 0.0;
+        const double d = std::isfinite (driveDb) ? std::clamp (static_cast<double> (driveDb), 0.0, 36.0) : 6.0;
+        return static_cast<float> (std::tanh (x * std::pow (10.0, d / 20.0)));
+    }
+
+    float EffectEditor::saturatorDriveHandleXNorm (float driveDb) noexcept
+    {
+        const double d = std::isfinite (driveDb) ? std::clamp (static_cast<double> (driveDb), 0.0, 36.0) : 6.0;
+        return static_cast<float> (std::pow (10.0, -d / 20.0));
+    }
+
+    float EffectEditor::saturatorXNormToDriveDb (float absXNorm) noexcept
+    {
+        const double ax = std::isfinite (absXNorm) ? std::clamp (static_cast<double> (std::abs (absXNorm)), 0.0158489319, 1.0) : 1.0;
+        return static_cast<float> (std::clamp (-20.0 * std::log10 (ax), 0.0, 36.0));
+    }
+
+    double EffectEditor::saturatorNormXToFreqHz (double normX, double sampleRate) noexcept
+    {
+        const double fs = (std::isfinite (sampleRate) && sampleRate > 100.0) ? sampleRate : 48000.0;
+        const double fMax = std::min (20000.0, fs * 0.5);
+        const double u = std::clamp (std::isfinite (normX) ? normX : 0.0, 0.0, 1.0);
+        return 20.0 * std::pow (std::max (1.001, fMax / 20.0), u);
+    }
+
+    double EffectEditor::saturatorFreqHzToNormX (double freqHz, double sampleRate) noexcept
+    {
+        const double fs = (std::isfinite (sampleRate) && sampleRate > 100.0) ? sampleRate : 48000.0;
+        const double fMax = std::min (20000.0, fs * 0.5);
+        const double f = std::clamp (std::isfinite (freqHz) ? freqHz : 20.0, 20.0, fMax);
+        return std::log (f / 20.0) / std::log (std::max (1.001, fMax / 20.0));
+    }
+
+    EffectEditor::SaturatorInsertTelemetry EffectEditor::analyzeSaturatorStereoTelemetry (
+        const float* inL, const float* inR,
+        const float* outL, const float* outR,
+        int numSamples, double sampleRate, int latencySamples)
+    {
+        SaturatorInsertTelemetry t;
+        if (inL == nullptr || outL == nullptr || numSamples <= 0 || ! std::isfinite (sampleRate) || sampleRate <= 100.0)
+            return t;
+        const float* inRPtr = inR != nullptr ? inR : inL;
+        const float* outRPtr = outR != nullptr ? outR : outL;
+        const int lat = std::max (0, latencySamples);
+
+        float pkInL = 0.0f, pkInR = 0.0f, pkOutL = 0.0f, pkOutR = 0.0f;
+        for (int i = 0; i < numSamples; ++i)
+        {
+            if (std::isfinite (inL[i]))     pkInL  = std::max (pkInL,  std::abs (inL[i]));
+            if (std::isfinite (inRPtr[i]))  pkInR  = std::max (pkInR,  std::abs (inRPtr[i]));
+            if (std::isfinite (outL[i]))    pkOutL = std::max (pkOutL, std::abs (outL[i]));
+            if (std::isfinite (outRPtr[i])) pkOutR = std::max (pkOutR, std::abs (outRPtr[i]));
+        }
+
+        const int outOffset = (numSamples >= kSatFftSize + lat) ? lat : 0;
+        t.preSpectrumDb  = satAnalyzeChannelPair (inL, inRPtr, numSamples, sampleRate, 0);
+        t.postSpectrumDb = satAnalyzeChannelPair (outL, outRPtr, numSamples, sampleRate, outOffset);
+        t.inPeakLinear   = { pkInL, pkInR };
+        t.outPeakLinear  = { pkOutL, pkOutR };
+        t.sampleRate     = sampleRate;
+        t.valid          = true;
+        return t;
+    }
+
+    juce::String EffectEditor::formatSaturatorParamValue (int paramIndex, double value)
+    {
+        const double v = std::isfinite (value) ? value : 0.0;
+        if (paramIndex == kSatToneIdx)
+        {
+            const double hz = std::clamp (v, 1000.0, 20000.0);
+            const double khz = hz / 1000.0;
+            const bool twoDec = std::abs (khz * 10.0 - std::round (khz * 10.0)) > 1.0e-3;
+            return juce::String (khz, twoDec ? 2 : 1) + " kHz";
+        }
+        if (paramIndex == kSatMixIdx)
+        {
+            const int pct = juce::roundToInt (std::clamp (v, 0.0, 1.0) * 100.0);
+            return juce::String (pct) + "%";
+        }
+        if (paramIndex == kSatOversampleIdx)
+        {
+            return v >= 0.5 ? ("4" + satUtf8Times()) : ("1" + satUtf8Times());
+        }
+        // Drive (0..+36 dB) and Output (-24..+6 dB)
+        const bool twoDec = std::abs (v * 10.0 - std::round (v * 10.0)) > 1.0e-3;
+        const double rounded = twoDec ? (std::round (v * 100.0) / 100.0) : (std::round (v * 10.0) / 10.0);
+        const int dec = twoDec ? 2 : 1;
+        if (std::abs (rounded) < 1.0e-5)
+            return juce::String (0.0, 1) + " dB";
+        if (rounded > 0.0)
+            return "+" + juce::String (rounded, dec) + " dB";
+        return "-" + juce::String (-rounded, dec) + " dB";
+    }
+
+    juce::String EffectEditor::formatSaturatorPeakDb (float peakLinear)
+    {
+        if (! std::isfinite (peakLinear) || peakLinear <= 1.0e-6f)
+            return satUtf8Minus() + satUtf8Infinity();
+        const double db = 20.0 * std::log10 (static_cast<double> (peakLinear));
+        if (! std::isfinite (db) || db <= -119.99)
+            return satUtf8Minus() + satUtf8Infinity();
+        const double r = std::round (db * 10.0) / 10.0;
+        if (std::abs (r) < 0.05)
+            return "0.0";
+        if (r > 0.0)
+            return "+" + juce::String (r, 1);
+        return "-" + juce::String (-r, 1);
+    }
+
     void EffectEditor::edit (const std::function<void (model::Effect&)>& fn, bool checkpoint)
     {
         if (effect() == nullptr)
@@ -10114,6 +22802,16 @@ namespace ms::app
             optoPresenter->refreshFromModel();
         if (transientPresenter != nullptr)
             transientPresenter->refreshFromModel();
+        if (spaceReverbPresenter != nullptr)
+            spaceReverbPresenter->refreshFromModel();
+        if (delayPresenter != nullptr)
+            delayPresenter->refreshFromModel();
+        if (chorusPresenter != nullptr)
+            chorusPresenter->refreshFromModel();
+        if (phaserPresenter != nullptr)
+            phaserPresenter->refreshFromModel();
+        if (saturatorPresenter != nullptr)
+            saturatorPresenter->refreshFromModel();
         repaint();
     }
 
@@ -10138,6 +22836,46 @@ namespace ms::app
         if (transientPresenter != nullptr)
         {
             transientPresenter->onTimerSync();
+            if (chrome != nullptr)
+                chrome->syncAutomatedValues();
+            return;
+        }
+        if (spaceReverbPresenter != nullptr)
+        {
+            spaceReverbPresenter->onTimerSync();
+            if (chrome != nullptr)
+                chrome->syncAutomatedValues();
+            return;
+        }
+        if (delayPresenter != nullptr)
+        {
+            delayPresenter->onTimerSync();
+            if (chrome != nullptr)
+                chrome->syncAutomatedValues();
+            return;
+        }
+        if (chorusPresenter != nullptr)
+        {
+            if (! isVisible())
+            {
+                stopTimer();
+                return;
+            }
+            chorusPresenter->onTimerSync();
+            if (chrome != nullptr)
+                chrome->syncAutomatedValues();
+            return;
+        }
+        if (phaserPresenter != nullptr)
+        {
+            phaserPresenter->onTimerTick();
+            if (chrome != nullptr)
+                chrome->syncAutomatedValues();
+            return;
+        }
+        if (saturatorPresenter != nullptr)
+        {
+            saturatorPresenter->onTimerSync();
             if (chrome != nullptr)
                 chrome->syncAutomatedValues();
             return;
@@ -10933,6 +23671,31 @@ namespace ms::app
             transientPresenter->paint (g, getLocalBounds(), uiScale);
             return;
         }
+        if (spaceReverbPresenter != nullptr)
+        {
+            spaceReverbPresenter->paint (g, getLocalBounds(), uiScale);
+            return;
+        }
+        if (delayPresenter != nullptr)
+        {
+            delayPresenter->paint (g, getLocalBounds(), uiScale);
+            return;
+        }
+        if (chorusPresenter != nullptr)
+        {
+            chorusPresenter->paint (g, getLocalBounds(), uiScale);
+            return;
+        }
+        if (phaserPresenter != nullptr)
+        {
+            phaserPresenter->paint (g, getLocalBounds(), uiScale);
+            return;
+        }
+        if (saturatorPresenter != nullptr)
+        {
+            saturatorPresenter->paint (g, getLocalBounds(), uiScale);
+            return;
+        }
 
         const auto upper = chrome->upperDeckArea (getLocalBounds(), uiScale).toFloat();
         paintVisualizationDeck (g, upper, uiScale);
@@ -10974,6 +23737,31 @@ namespace ms::app
         if (transientPresenter != nullptr)
         {
             transientPresenter->layout (getLocalBounds(), uiScale);
+            return;
+        }
+        if (spaceReverbPresenter != nullptr)
+        {
+            spaceReverbPresenter->layout (getLocalBounds(), uiScale);
+            return;
+        }
+        if (delayPresenter != nullptr)
+        {
+            delayPresenter->layout (getLocalBounds(), uiScale);
+            return;
+        }
+        if (chorusPresenter != nullptr)
+        {
+            chorusPresenter->layout (getLocalBounds(), uiScale);
+            return;
+        }
+        if (phaserPresenter != nullptr)
+        {
+            phaserPresenter->layout (getLocalBounds(), uiScale);
+            return;
+        }
+        if (saturatorPresenter != nullptr)
+        {
+            saturatorPresenter->layout (getLocalBounds(), uiScale);
             return;
         }
 

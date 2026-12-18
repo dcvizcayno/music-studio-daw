@@ -1,0 +1,56 @@
+{
+  "id": "mr-flanger",
+  "title": "Mr Flanger: zero-latency stereo comb flanger",
+  "summary": "Zero-latency stereo modulated comb flanger with free or tempo-synced LFO, Sweep and X/Y modulation views, bipolar feedback sign selection, stereo phase offset, and Mix control.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "free-and-sync-timing",
+      "title": "Free rate vs tempo-synced divisions",
+      "body": "Switch between Free and Sync at the top of the left bank without losing either setting. Free sweeps continuously from 0.02 Hz to 8.00 Hz using the Rate dial. Sync locks the full cycle to the host tempo across ten musical divisions from 1/16 to 8 bars (T means triplet and a dot means dotted, such as 1/8T and 1/8.). At 120 BPM, 1 bar is 2 seconds (0.500 Hz) and 4 bars is 8 seconds (0.125 Hz).",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Switching between Free and Sync keeps both your Rate and Division memories intact."
+    },
+    {
+      "id": "sweep-and-delay-excursion",
+      "title": "Reading the Sweep display, Depth and Delay",
+      "body": "Sweep plots one full LFO cycle in seconds horizontally against delay time in milliseconds vertically. The solid accent trace shows the left channel and the dashed cyan trace shows the right channel. Delay sets the center comb time from 0.3 to 12.0 ms. Depth scales the excursion around Delay; at 0% Depth both traces lie completely flat at the base Delay, producing a static comb filter.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Drag horizontally on the graph or press Left and Right arrows when focused to inspect exact L and R delay values locally without altering the LFO."
+    },
+    {
+      "id": "xy-modulation-geometry",
+      "title": "X/Y modulation geometry and stereo Phase",
+      "body": "Switch the center view to X/Y to inspect left delay on the horizontal axis against right delay on the vertical axis. This is a modulation geometry plot, not an audio stereo correlation meter. Phase offsets the right LFO ahead of the left from 0 to 180 degrees: 0 degrees draws a rising diagonal (mono-matched sweep), 90 degrees draws a circle (quadrature stereo motion), and 180 degrees draws a descending diagonal (opposed stereo sweep). Zero Depth collapses to a center point.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Read the live Left, Phase and Right values beneath the plot to verify exact channel delay separation."
+    },
+    {
+      "id": "bipolar-feedback-sign",
+      "title": "Bipolar Feedback and Positive vs Negative sign",
+      "body": "Feedback ranges from -95% to +95% with internal soft saturation and a 15 Hz DC blocker for stability. Positive feedback extends clockwise from 12 o'clock in cyan and produces classic bright jet peaks. Negative feedback extends counterclockwise in amber and cancels even harmonics for a hollow, liquid metallic comb. Use the Negative and Positive buttons to flip sign in a single undo step while preserving magnitude. At 0%, both sign buttons stay unselected because zero has no polarity.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Turn Feedback away from 0% before toggling Negative or Positive."
+    },
+    {
+      "id": "mix-and-bypass",
+      "title": "Mix balance, zero latency and host Bypass",
+      "body": "Mr Flanger runs at zero latency for live tracking and bus inserts. At 0% Mix the output is bit-exact dry passthrough. Raising Mix blends the modulated comb into the dry signal, and at 100% Mix the output is delayed-only for parallel or return tracks. The Active switch in the header bypasses the insert while retaining every stored parameter and muting the display cleanly.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Use 25% to 50% Mix on inserts for classic comb shimmer, or 100% Mix on a dedicated return bus."
+    },
+    {
+      "id": "controls-presets-scaling",
+      "title": "Precision entry, keyboard access, presets and scaling",
+      "body": "Drag any dial vertically, hold Shift for fine adjustment, or double-click to reset to default. Click a main dial label (Rate, Division or Feedback) or any secondary value box (Depth, Delay, Phase or Mix) to type an exact value, or use arrow keys, Home, End and Enter. Compare settings with A/B and directional copy, open Controls in the footer for all eight parameters, and resize smoothly from 50% to 200% using the Zoom menu or corner grip.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Right-click the faceplate or click the Zoom percentage in the footer to save or reset your default window size."
+    }
+  ]
+}

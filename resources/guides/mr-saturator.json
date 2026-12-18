@@ -1,0 +1,56 @@
+{
+  "id": "mr-saturator",
+  "title": "Mr Saturator: warm tape-style drive, tone roll-off and 4x oversampling",
+  "summary": "Single-band tape-style tanh saturation with a post-shaper Tone low-pass filter, wet-only Output trim, parallel Mix, selectable 1x direct or 4x oversampling, Spectrum and Transfer displays, and 30 factory presets.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "signal-flow-and-drive",
+      "title": "Signal flow and central Drive dial",
+      "body": "Mr Saturator runs a single-band tanh waveshaper followed by a 12 dB/oct low-pass Tone filter on the wet branch alone. Drive (0 to +36 dB, Init +6.0 dB) pushes the input harder into smooth odd-harmonic tape saturation. Start near +3 to +12 dB for warmth or push higher for bold harmonic crunch, then trim Output so loudness stays matched when comparing with Active/Bypass.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Double-click Drive or any dial to return it to its Init value; hold Shift for fine adjustment."
+    },
+    {
+      "id": "tone-output-and-mix",
+      "title": "Tone roll-off, wet-only Output trim and linear Mix",
+      "body": "Tone (1.0 to 20.0 kHz, Init 12.0 kHz) rolls off excess high-frequency fizz in the saturated signal without altering the dry branch. Output (-24 to +6 dB, Init -3.0 dB) trims only the processed wet signal before blending. Mix (0% to 100%, Init 100%) blends the latency-aligned dry input linearly with the trimmed wet path. At 0% Mix, changing Output leaves the dry signal untouched.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Use lower Mix (20% to 45%) with higher Drive for parallel punch on drums, bass, or mix buses."
+    },
+    {
+      "id": "spectrum-and-freeze",
+      "title": "Spectrum analyzer, Tone handle and Freeze",
+      "body": "Spectrum view compares stereo input (dashed cyan) against final mixed output (solid copper with warm fill) from 20 Hz to 20 kHz, flanked by stereo IN and OUT peak meters when live insert telemetry is active. Drag the gold vertical line horizontally to move the Tone low-pass cutoff; shading to its right marks the filtered zone. Freeze holds only the analyzer curves for visual comparison while audio, meters and controls keep running.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "When per-insert telemetry is unavailable, Mr Saturator opens in Transfer view and omits empty meters."
+    },
+    {
+      "id": "transfer-curve-and-drive-handle",
+      "title": "Transfer view and draggable Drive handle",
+      "body": "Transfer view plots the exact pre-filter tanh curve from -1 to +1 against the dashed cyan unity diagonal, before Tone, Output and Mix are applied. At 0 dB Drive, full-scale input reaches about 0.762. Drag the gold handle toward the center to increase Drive or outward to back it off; hold Shift for precision or double-click to reset to +6.0 dB. Bypass dims the stored curve without changing saved settings.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Switching between Spectrum and Transfer or toggling Freeze never alters audio, presets or project state."
+    },
+    {
+      "id": "oversampling-and-latency",
+      "title": "4x oversampling vs 1x direct and delay alignment",
+      "body": "4x oversampling (default) wraps the tanh shaper in 65-tap linear-phase up/down filters that strongly suppress high-frequency harmonic aliasing. Its round-trip delay is 16 host samples, applied equally to the dry branch for phase-accurate parallel Mix and reported to the mixer for automatic delay compensation. Switch to 1x direct for zero-sample latency during live tracking when minimal delay matters most.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Check the Latency readout under the 1x / 4x switch: 16 samples in 4x mode, 0 samples in 1x direct."
+    },
+    {
+      "id": "presets-ab-and-keyboard",
+      "title": "30 factory presets, A/B compare, controls and zoom",
+      "body": "Browse Default plus 30 named factory presets across Vocals (7), Rhythm (9), Music (9) and Bus (5), or save your own user presets. Compare ideas with A/B banks and directional copy, or click Restore to revert the active bank. Click any dial label to type exact numbers, use Arrow/Home/End keys on focused dials or graph handles, open Controls in the footer for all five parameters, and resize smoothly from 50% to 200%.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Press Escape to close Help or the Controls drawer; Ctrl+Z undoes parameter gestures cleanly."
+    }
+  ]
+}

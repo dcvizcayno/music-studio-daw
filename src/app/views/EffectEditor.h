@@ -6,6 +6,7 @@
 
 #include <ms/dsp/Effects.h>
 
+#include <array>
 #include <limits>
 #include <map>
 #include <optional>
@@ -42,6 +43,7 @@ namespace ms::app
         void paint (juce::Graphics&) override;
         void resized() override;
         void lookAndFeelChanged() override;
+        void visibilityChanged() override;
 
         /** Scale callback invoked when resizing 50%..200% via grip or Zoom menu. */
         std::function<void (float)> onScaleRequested;
@@ -205,6 +207,234 @@ namespace ms::app
         [[nodiscard]] static juce::String formatTransientPeakDb (float peakLinear, bool valid);
 
 
+
+        // Mr Space Reverb v5.1 helpers (active only when fxType == dsp::EffectType::spaceReverb; no-op for other effects)
+        struct SpaceReverbInsertTelemetry
+        {
+            bool available = false;
+            float inL = 0.0f;
+            float inR = 0.0f;
+            float outL = 0.0f;
+            float outR = 0.0f;
+        };
+        struct SpaceReverbTapInfo
+        {
+            float timeMs = 0.0f;
+            float gain = 0.0f;
+            float gainDb = -60.0f;
+            bool isRight = false;
+        };
+        void setSpaceReverbViewMode (int modeIndex);
+        [[nodiscard]] int spaceReverbViewMode() const noexcept;
+        void setSpaceReverbInsertTelemetry (std::optional<SpaceReverbInsertTelemetry> telemetry);
+        [[nodiscard]] bool spaceReverbMetersVisible() const noexcept;
+        [[nodiscard]] bool spaceReverbTimerRunning() const noexcept { return isTimerRunning(); }
+        [[nodiscard]] juce::Rectangle<float> spaceReverbGraphBoundsLogical() const noexcept;
+        [[nodiscard]] bool commitSpaceReverbValueText (const char* paramId, const juce::String& text);
+        void showSpaceReverbHelp();
+        [[nodiscard]] static float spaceReverbTimeSpanMs (float preDelayMs, float decaySec) noexcept;
+        [[nodiscard]] static std::vector<SpaceReverbTapInfo> spaceReverbEarlyTaps (int typeIndex);
+        [[nodiscard]] static juce::String formatSpaceReverbParamValue (const char* paramId, double value);
+        [[nodiscard]] static std::optional<float> parseSpaceReverbParamText (const char* paramId, const juce::String& text);
+        [[nodiscard]] static float spaceReverbMeterFillFraction (float peakLinear) noexcept;
+        [[nodiscard]] static juce::String formatSpaceReverbPeakDb (float peakLinear);
+
+
+
+        // Mr Delay v5.1 helpers (active only when fxType == dsp::EffectType::delay; no-op for other effects)
+        struct DelayRepeatTap
+        {
+            int index = 0;            // 0 = dry, 1..16 = wet repeat
+            int side = 0;             // 0 = both (L & R), -1 = Left only, +1 = Right only
+            double timeMs = 0.0;
+            double gain = 0.0;
+            double gainDb = -120.0;
+        };
+        struct DelayToneResponsePoint
+        {
+            double singlePassDb = 0.0;
+            double threePassDb = 0.0;
+            double sixPassDb = 0.0;
+            double effectiveCutoffHz = 6000.0;
+            bool clampedToNyquistMargin = false;
+        };
+        void setDelayToneCompareMode (bool show136);
+        [[nodiscard]] bool delayToneCompareMode() const noexcept;
+        void setDelaySyncMode (bool syncOn);
+        void setDelayPingPongMode (bool pingPongOn);
+        [[nodiscard]] bool commitDelayValueText (int paramIndex, const juce::String& text);
+        void beginDelayRepeatDrag (bool fine = false);
+        void updateDelayRepeatDragDeltaPx (float deltaLogicalPx, bool fine = false);
+        void endDelayRepeatDrag (bool cancel);
+        [[nodiscard]] bool isDelayRepeatDragging() const noexcept;
+        void beginDelayToneDrag (bool fine = false);
+        void updateDelayToneDragNormX (float normX, bool fine = false);
+        void endDelayToneDrag (bool cancel);
+        [[nodiscard]] bool isDelayToneDragging() const noexcept;
+        void setDelayHoverRepeatIndex (std::optional<int> tapIndex);
+        [[nodiscard]] std::optional<int> delayHoverRepeatIndex() const noexcept;
+        void setDelayHoverToneHz (std::optional<double> freqHz);
+        [[nodiscard]] std::optional<double> delayHoverToneHz() const noexcept;
+        void setDelayPreviewSampleRate (std::optional<double> sampleRateHz);
+        [[nodiscard]] double delayEffectiveSampleRate() const noexcept;
+        void setDelayPreviewBpm (std::optional<double> bpm);
+        [[nodiscard]] double delayEffectiveBpm() const noexcept;
+        void setDelayPreviewOutputPeaks (std::optional<std::pair<float, float>> peaksLr);
+        [[nodiscard]] bool delayHasPreviewOutputPeaks() const noexcept;
+        [[nodiscard]] bool delayTimerRunning() const noexcept { return isTimerRunning(); }
+        void showDelayHelp();
+        [[nodiscard]] static std::unique_ptr<juce::Component> createDelayHelpContent (int width, int height);
+        [[nodiscard]] static double computeDelayIntervalMs (double beats, double freeMs, bool sync, double bpm) noexcept;
+        [[nodiscard]] static double computeDelayRulerSpanMs (double intervalMs, double lockedSpanMs = 0.0) noexcept;
+        [[nodiscard]] static std::vector<DelayRepeatTap> computeDelayRepeats (double intervalMs,
+                                                                              double feedback,
+                                                                              double mix,
+                                                                              bool pingPong,
+                                                                              bool bypassed,
+                                                                              double rulerSpanMs);
+        [[nodiscard]] static DelayToneResponsePoint computeDelayToneResponse (double freqHz,
+                                                                              double cutoffHz,
+                                                                              double sampleRate) noexcept;
+        [[nodiscard]] static double delayToneHzToNormX (double hz) noexcept;
+        [[nodiscard]] static double delayToneNormXToHz (double normX) noexcept;
+        [[nodiscard]] static juce::String formatDelayBeatDivision (double beats);
+        [[nodiscard]] static juce::String formatDelayMs (double ms);
+        [[nodiscard]] static juce::String formatDelayToneHz (double hz);
+        [[nodiscard]] static juce::String formatDelayParamValue (int paramIndex, double value);
+
+
+
+        // Mr Chorus v5.1 helpers (active only when fxType == dsp::EffectType::chorus; no-op for other effects)
+        void setChorusViewMode (int modeIndex);
+        [[nodiscard]] int chorusViewMode() const noexcept;
+        void setChorusPhaseCycles (double cycles);
+        [[nodiscard]] double chorusPhaseCycles() const noexcept;
+        [[nodiscard]] bool commitChorusValueText (int paramIndex, const juce::String& text);
+        void setChorusInsertTelemetry (float peakLinearL, float peakLinearR, bool available = true);
+        void clearChorusInsertTelemetry();
+        [[nodiscard]] bool chorusHasInsertTelemetry() const noexcept;
+        void setChorusPreviewSampleRate (std::optional<double> sampleRateHz);
+        [[nodiscard]] double chorusEffectiveSampleRate() const noexcept;
+        void openChorusHelp();
+        [[nodiscard]] std::unique_ptr<juce::Component> createChorusHelpContent (int width, int height) const;
+        [[nodiscard]] static double chorusDryCoeff (double mix) noexcept;
+        [[nodiscard]] static double chorusEffectCoeff (double mix) noexcept;
+        [[nodiscard]] static double chorusMixFromDryCoeff (double dryCoeff) noexcept;
+        [[nodiscard]] static double chorusMixFromEffectCoeff (double effectCoeff) noexcept;
+        [[nodiscard]] static double chorusNominalDelayMs (double delayMs, double depthMs, int channel, double cycles) noexcept;
+        [[nodiscard]] static double chorusResponseMagnitudeDb (double freqHz,
+                                                               double delayMs,
+                                                               double depthMs,
+                                                               double mix,
+                                                               int channel,
+                                                               double cycles,
+                                                               double sampleRate,
+                                                               bool active = true) noexcept;
+        [[nodiscard]] static juce::String formatChorusLevelDb (double coeff);
+        [[nodiscard]] static juce::String formatChorusParamValue (int paramIndex, double value);
+
+
+
+        // Mr Phaser v5.1 helpers (active only when fxType == dsp::EffectType::phaser; no-op for other effects)
+        struct PhaserTransferPoint
+        {
+            double responseDb = 0.0;
+            double unwrappedPhaseDeg = 0.0;
+            double sweepFreqHz = 700.0;
+        };
+        void setPhaserViewMode (int modeIndex);
+        [[nodiscard]] int phaserViewMode() const noexcept;
+        void setPhaserInspectPhase (double phaseCycles);
+        [[nodiscard]] double phaserInspectPhase() const noexcept;
+        void setPhaserPreviewSampleRate (std::optional<double> sampleRateHz);
+        [[nodiscard]] double phaserEffectiveSampleRate() const noexcept;
+        void setPhaserLivePhaseTelemetry (std::optional<double> livePhaseCycles);
+        [[nodiscard]] bool phaserHasLivePhaseTelemetry() const noexcept;
+        void setPhaserInsertTelemetry (std::optional<float> peakLeftLinear,
+                                       std::optional<float> peakRightLinear,
+                                       std::optional<float> holdLeftLinear = std::nullopt,
+                                       std::optional<float> holdRightLinear = std::nullopt);
+        void clearPhaserInsertTelemetry();
+        [[nodiscard]] bool phaserHasInsertTelemetry() const noexcept;
+        void setPhaserAnimationFrozen (bool frozen);
+        [[nodiscard]] bool phaserAnimationFrozen() const noexcept;
+        [[nodiscard]] bool commitPhaserValueText (int paramIndex, const juce::String& text);
+        void beginPhaserGraphDrag (float normX, bool fine = false);
+        void updatePhaserGraphDrag (float normX);
+        void endPhaserGraphDrag (bool cancel);
+        [[nodiscard]] bool isPhaserGraphDragging() const noexcept;
+        void setPhaserHoverFreqHz (std::optional<double> freqHz);
+        [[nodiscard]] std::optional<double> phaserHoverFreqHz() const noexcept;
+        [[nodiscard]] bool openPhaserHelpDialog();
+        void closePhaserHelpDialog();
+        [[nodiscard]] bool isPhaserHelpDialogOpen() const noexcept;
+        [[nodiscard]] bool isPhaserTimerRunning() const noexcept { return isTimerRunning(); }
+        [[nodiscard]] static double phaserSweepHz (double centreHz,
+                                                   double depth,
+                                                   double phaseCycles,
+                                                   int channel,
+                                                   double sampleRate) noexcept;
+        [[nodiscard]] static PhaserTransferPoint computePhaserPoint (double freqHz,
+                                                                     double centreHz,
+                                                                     double depth,
+                                                                     double feedback,
+                                                                     double mix,
+                                                                     double phaseCycles,
+                                                                     int channel,
+                                                                     double sampleRate) noexcept;
+        [[nodiscard]] static double phaserScaleDb (double feedback, double mix) noexcept;
+        [[nodiscard]] static double phaserNormXToHz (double normX) noexcept;
+        [[nodiscard]] static double phaserHzToNormX (double hz) noexcept;
+        [[nodiscard]] static juce::String formatPhaserFrequency (double hz);
+        [[nodiscard]] static juce::String formatPhaserParamValue (int paramIndex, double value);
+        [[nodiscard]] static juce::String formatPhaserMixBreakdown (double mix);
+        [[nodiscard]] static juce::String formatPhaserCycleDuration (double rateHz, bool bypassed);
+
+
+
+        // Mr Saturator v5.1 helpers (active only when fxType == dsp::EffectType::saturator; no-op for other effects)
+        struct SaturatorInsertTelemetry
+        {
+            std::vector<float> preSpectrumDb;
+            std::vector<float> postSpectrumDb;
+            std::array<float, 2> inPeakLinear  { 0.0f, 0.0f };
+            std::array<float, 2> outPeakLinear { 0.0f, 0.0f };
+            double sampleRate = 48000.0;
+            bool valid = false;
+        };
+        void setSaturatorViewMode (int modeIndex);
+        [[nodiscard]] int saturatorViewMode() const noexcept;
+        void setSaturatorFrozen (bool frozen);
+        [[nodiscard]] bool isSaturatorFrozen() const noexcept;
+        void setSaturatorOversample (bool os4x);
+        [[nodiscard]] bool commitSaturatorValueText (int paramIndex, const juce::String& text);
+        void beginSaturatorGraphDrag (float normX, bool fine = false);
+        void updateSaturatorGraphDrag (float normX);
+        void endSaturatorGraphDrag (bool cancel);
+        [[nodiscard]] bool isSaturatorGraphDragging() const noexcept;
+        void setSaturatorHelpOpen (bool open);
+        [[nodiscard]] bool isSaturatorHelpOpen() const noexcept;
+        void setSaturatorInsertTelemetry (const SaturatorInsertTelemetry& telemetry);
+        void setSaturatorInsertAudioBuffers (const float* inL, const float* inR,
+                                             const float* outL, const float* outR,
+                                             int numSamples, double sampleRate, int latencySamples = 0);
+        void clearSaturatorInsertTelemetry();
+        [[nodiscard]] bool saturatorHasTelemetry() const noexcept;
+        [[nodiscard]] bool saturatorMetersVisible() const noexcept;
+        [[nodiscard]] bool saturatorTimerRunning() const noexcept;
+        [[nodiscard]] static float saturatorTransferOutput (float inputNorm, float driveDb) noexcept;
+        [[nodiscard]] static float saturatorDriveHandleXNorm (float driveDb) noexcept;
+        [[nodiscard]] static float saturatorXNormToDriveDb (float absXNorm) noexcept;
+        [[nodiscard]] static double saturatorNormXToFreqHz (double normX, double sampleRate = 48000.0) noexcept;
+        [[nodiscard]] static double saturatorFreqHzToNormX (double freqHz, double sampleRate = 48000.0) noexcept;
+        [[nodiscard]] static SaturatorInsertTelemetry analyzeSaturatorStereoTelemetry (
+            const float* inL, const float* inR,
+            const float* outL, const float* outR,
+            int numSamples, double sampleRate, int latencySamples = 0);
+        [[nodiscard]] static juce::String formatSaturatorParamValue (int paramIndex, double value);
+        [[nodiscard]] static juce::String formatSaturatorPeakDb (float peakLinear);
+
+
     private:
         struct Cell;
         struct GatePresenter;
@@ -212,6 +442,11 @@ namespace ms::app
         struct FetPresenter;
         struct OptoPresenter;
         struct TransientShaperPresenter;
+        struct SpaceReverbPresenter;
+        struct DelayPresenter;
+        struct ChorusPresenter;
+        struct PhaserPresenter;
+        struct SaturatorPresenter;
 
         void projectChanged() override;
         void timerCallback() override;
@@ -242,6 +477,11 @@ namespace ms::app
         std::unique_ptr<FetPresenter> fetPresenter;
         std::unique_ptr<OptoPresenter> optoPresenter;
         std::unique_ptr<TransientShaperPresenter> transientPresenter;
+        std::unique_ptr<SpaceReverbPresenter> spaceReverbPresenter;
+        std::unique_ptr<DelayPresenter> delayPresenter;
+        std::unique_ptr<ChorusPresenter> chorusPresenter;
+        std::unique_ptr<PhaserPresenter> phaserPresenter;
+        std::unique_ptr<SaturatorPresenter> saturatorPresenter;
 
         float reductionDb = 0.0f;
         bool hasReduction = false;
