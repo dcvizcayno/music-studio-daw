@@ -5,6 +5,9 @@
 #include "../EffectPresets.h"
 #include "../GuideLibrary.h"
 #include "../SetupSettings.h"
+#include "../ThemeManager.h"
+#include "../ui/LookAndFeel.h"
+#include "../ui/TablerIcons.h"
 
 #include <ms/dsp/BuiltInPresets.h>
 #include <ms/dsp/Spectrum.h>
@@ -13,11 +16,16 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <memory>
+#include <numbers>
+#include <optional>
+#include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace ms::app
@@ -27,29 +35,33 @@ namespace ms::app
 
     namespace
     {
-        constexpr float kPi = juce::MathConstants<float>::pi;
-        constexpr int compactHeaderPx = 30;
-        constexpr double kSr = 48000.0;
+        constexpr float kPi = std::numbers::pi_v<float>;
+        constexpr int compactHeaderPx = 32;
         constexpr int kPts = fp::spectrumPoints;
 
-        // Non-ASCII glyphs are built at run time so every narrow literal in this file stays pure ASCII.
+        // Non-ASCII glyphs are constructed at run time so every source literal remains pure ASCII.
         [[nodiscard]] juce::String dotChar()   { return juce::String::charToString (static_cast<juce::juce_wchar> (0x00b7)); }
         [[nodiscard]] juce::String timesChar() { return juce::String::charToString (static_cast<juce::juce_wchar> (0x00d7)); }
         [[nodiscard]] juce::String arrowChar() { return juce::String::charToString (static_cast<juce::juce_wchar> (0x2192)); }
         [[nodiscard]] juce::String minusChar() { return juce::String::charToString (static_cast<juce::juce_wchar> (0x2212)); }
         [[nodiscard]] juce::String plusMinus() { return juce::String::charToString (static_cast<juce::juce_wchar> (0x00b1)); }
         [[nodiscard]] juce::String phaseChar() { return juce::String::charToString (static_cast<juce::juce_wchar> (0x00d8)); }
+        [[nodiscard]] juce::String infChar()   { return juce::String::charToString (static_cast<juce::juce_wchar> (0x221e)); }
+        [[nodiscard]] juce::String dropTri()   { return juce::String::charToString (static_cast<juce::juce_wchar> (0x25be)); }
 
-        constexpr std::array<const char*, 10> kShapeNames { "Bell", "Low Shelf", "Low Cut", "High Shelf", "High Cut", "Notch", "Band Pass", "Tilt Shelf", "Flat Tilt", "All Pass" };
-        constexpr std::array<const char*, 12> kPlaceNames { "Stereo", "Left", "Right", "Mid", "Side", "All", "Center", "L/R", "Lss/Rss", "Lsr/Rsr", "LFE", "Heights" };
-        constexpr std::array<const char*, 3> kModeNames { "Zero Latency", "Natural Phase", "Linear Phase" };
-        constexpr std::array<const char*, 3> kModeShort { "Zero", "Natural", "Linear" };
+        constexpr std::array<const char*, 10> kShapeNames {
+            "Bell", "Low Shelf", "Low Cut", "High Shelf", "High Cut",
+            "Notch", "Band Pass", "Tilt Shelf", "Flat Tilt", "All Pass" };
+        constexpr std::array<const char*, 12> kPlaceNames {
+            "Stereo", "Left", "Right", "Mid", "Side", "All",
+            "Center", "L/R", "Lss/Rss", "Lsr/Rsr", "LFE", "Heights" };
+        constexpr std::array<const char*, 3> kModeShort { "Zero latency", "Natural", "Linear" };
         constexpr std::array<const char*, 5> kResNames { "Low", "Medium", "High", "Very High", "Maximum" };
         constexpr std::array<const char*, 3> kCharNames { "Clean", "Subtle", "Warm" };
         constexpr std::array<double, 4> kRanges { 3.0, 6.0, 12.0, 30.0 };
 
-        // ---------------------------------------------------------------------------------------------
-        // Contrast-safe colours. Every drawn colour is a token; the accent only falls back to `text`.
+        // -----------------------------------------------------------------------------------------
+        // Contrast-safe token helpers (registered theme tokens only, no literal color constants).
         [[nodiscard]] double relLum (juce::Colour c) noexcept
         {
             auto lin = [] (float v) { return v <= 0.04045f ? v / 12.92f : std::pow ((v + 0.055f) / 1.055f, 2.4f); };
@@ -64,22 +76,111 @@ namespace ms::app
         {
             return contrastOf (colour::accent, bg) >= minRatio ? colour::accent : colour::text;
         }
-        /** A content colour (band colour) made safe as a stroke or fill over `bg` (3:1), else the text token. */
-        [[nodiscard]] juce::Colour contentOn (juce::Colour c, juce::Colour bg) noexcept
-        {
-            return contrastOf (c, bg) >= 3.0 ? c : colour::text;
-        }
-        [[nodiscard]] juce::Colour hiFill (bool on) noexcept            { return on ? colour::accent : colour::textDim; }
+        [[nodiscard]] juce::Colour hiFill (bool on) noexcept { return on ? colour::accent : colour::textDim; }
         [[nodiscard]] juce::Colour hiStroke (bool on, juce::Colour bg) noexcept { return on ? accentOn (bg, 3.0) : colour::textDim; }
-        [[nodiscard]] juce::Colour hiText (bool on, juce::Colour bg) noexcept   { return on ? accentOn (bg, 4.5) : colour::textDim; }
-        /** Text that stays >= 4.5:1 on `bg`: the first of dim, text that passes. */
+        [[nodiscard]] juce::Colour hiText (bool on, juce::Colour bg) noexcept { return on ? accentOn (bg, 4.5) : colour::textDim; }
         [[nodiscard]] juce::Colour readableOn (juce::Colour bg) noexcept
         {
-            if (contrastOf (colour::textDim, bg) >= 4.5) return colour::textDim;
+            if (contrastOf (colour::textDim, bg) >= 4.5)
+                return colour::textDim;
             return colour::text;
         }
 
-        // ---------------------------------------------------------------------------------------------
+        // Data area and stereo meter stay dark even in light Looks (Porcelain, Paper Atelier, etc.).
+        [[nodiscard]] juce::Colour plotWellBg() noexcept
+        {
+            return currentLook().dark
+                       ? colour::canvas.interpolatedWith (colour::onContent, 0.28f)
+                       : colour::onContent.interpolatedWith (colour::pianoBlack, 0.28f);
+        }
+        [[nodiscard]] juce::Colour plotScreenTop() noexcept { return plotWellBg().brighter (0.05f); }
+        [[nodiscard]] juce::Colour plotScreenBot() noexcept { return plotWellBg().darker (0.22f); }
+        [[nodiscard]] juce::Colour plotAxisInk() noexcept
+        {
+            const auto bg = plotWellBg();
+            const auto candidate = currentLook().dark ? colour::textDim : colour::pianoWhite.interpolatedWith (colour::textDim, 0.22f);
+            return contrastOf (candidate, bg) >= 4.5 ? candidate : colour::pianoWhite;
+        }
+        [[nodiscard]] juce::Colour plotGridMajor() noexcept
+        {
+            return currentLook().dark ? colour::gridBar.brighter (0.12f) : colour::pianoBlack.brighter (0.20f);
+        }
+        [[nodiscard]] juce::Colour plotGridMinor() noexcept
+        {
+            return currentLook().dark ? colour::gridBeat : colour::pianoBlack.brighter (0.09f);
+        }
+        [[nodiscard]] juce::Colour plotZeroLine() noexcept
+        {
+            return (currentLook().dark ? colour::textDim : colour::pianoWhite).withAlpha (0.52f);
+        }
+        [[nodiscard]] juce::Colour plotLightRing() noexcept { return colour::pianoWhite.brighter (0.25f); }
+
+        [[nodiscard]] juce::Colour liftOnDarkPlot (juce::Colour c, double minContrast = 4.6) noexcept
+        {
+            const auto bg = plotWellBg();
+            if (contrastOf (c, bg) >= minContrast)
+                return c;
+            for (int step = 1; step <= 8; ++step)
+            {
+                const auto lifted = c.interpolatedWith (colour::pianoWhite, static_cast<float> (step) * 0.08f);
+                if (contrastOf (lifted, bg) >= minContrast)
+                    return lifted;
+            }
+            return colour::pianoWhite;
+        }
+
+        // 8-color repeating band cycle built strictly from registered theme tokens.
+        [[nodiscard]] juce::Colour fabBandColour (int bandIndex) noexcept
+        {
+            const int slot = ((bandIndex % 8) + 8) % 8;
+            juce::Colour base = colour::band1;
+            switch (slot)
+            {
+                case 0: base = colour::meterLow.interpolatedWith (colour::meterMid, 0.56f); break; // Lime/chartreuse
+                case 1: base = colour::danger.interpolatedWith (colour::warning, 0.36f); break;    // Coral
+                case 2: base = colour::solo.interpolatedWith (colour::band4, 0.32f); break;        // Sky blue
+                case 3: base = colour::band2.interpolatedWith (colour::band7, 0.48f); break;       // Orchid
+                case 4: base = colour::band1.interpolatedWith (colour::band2, 0.55f); break;       // Lavender
+                case 5: base = colour::success.interpolatedWith (colour::band4, 0.38f); break;     // Mint/teal
+                case 6: base = colour::warning.interpolatedWith (colour::band6, 0.45f); break;     // Amber
+                case 7: base = colour::band7; break;                                                // Rose
+                default: break;
+            }
+            return liftOnDarkPlot (base, 5.2);
+        }
+
+        [[nodiscard]] juce::Colour sumGoldColour (bool active) noexcept
+        {
+            if (! active)
+                return plotAxisInk().withAlpha (0.75f);
+            const auto gold = colour::meterMid.interpolatedWith (colour::warning, 0.35f)
+                                              .interpolatedWith (colour::pianoWhite, currentLook().dark ? 0.24f : 0.42f);
+            return liftOnDarkPlot (gold, 7.5);
+        }
+
+        [[nodiscard]] juce::Colour analyzerPreColour() noexcept
+        {
+            return liftOnDarkPlot (colour::pianoWhite.interpolatedWith (colour::band3, 0.14f), 6.0);
+        }
+        [[nodiscard]] juce::Colour analyzerPostColour() noexcept
+        {
+            return liftOnDarkPlot (colour::success.interpolatedWith (colour::pianoWhite, 0.32f), 6.5);
+        }
+        [[nodiscard]] juce::Colour analyzerScColour() noexcept
+        {
+            return liftOnDarkPlot (colour::warning.interpolatedWith (colour::danger, 0.32f), 6.0);
+        }
+
+        [[nodiscard]] juce::Colour cardBorderColour() noexcept
+        {
+            return colour::panel.interpolatedWith (colour::text, currentLook().dark ? 0.19f : 0.17f);
+        }
+        [[nodiscard]] juce::Colour controlBorderColour() noexcept
+        {
+            return colour::panel.interpolatedWith (colour::text, currentLook().dark ? 0.27f : 0.24f);
+        }
+
+        // -----------------------------------------------------------------------------------------
         [[nodiscard]] const dsp::ParamSpec* specAt (int i)
         {
             const auto& sp = fp::specs();
@@ -118,11 +219,10 @@ namespace ms::app
             return out;
         }
 
-        /** Sound parameters only: Active, Solo, Freeze, Piano and Layout are view state and never belong to a preset or an A/B bank. */
         [[nodiscard]] bool isSoundParam (int i) noexcept
         {
-            return i != fp::activeIndex && i != fp::soloBandIndex && i != fp::analyzerFreezeIndex && i != fp::pianoVisibleIndex
-                   && i != fp::channelLayoutIndex;
+            return i != fp::activeIndex && i != fp::soloBandIndex && i != fp::analyzerFreezeIndex
+                   && i != fp::pianoVisibleIndex && i != fp::channelLayoutIndex;
         }
 
         [[nodiscard]] bool soundEqual (const std::map<std::string, float>& a, const std::map<std::string, float>& b)
@@ -146,6 +246,13 @@ namespace ms::app
 
         [[nodiscard]] juce::String formatHz (double hz)
         {
+            if (hz >= 10000.0) return juce::String (hz / 1000.0, 2) + " kHz";
+            if (hz >= 1000.0)  return juce::String (hz / 1000.0, 2) + " kHz";
+            if (hz >= 100.0)   return juce::String (juce::roundToInt (hz)) + " Hz";
+            return juce::String (hz, 1) + " Hz";
+        }
+        [[nodiscard]] juce::String formatHzShort (double hz)
+        {
             if (hz >= 10000.0) return juce::String (hz / 1000.0, 1) + "k";
             if (hz >= 1000.0)  return juce::String (hz / 1000.0, 2) + "k";
             if (hz >= 100.0)   return juce::String (juce::roundToInt (hz));
@@ -154,25 +261,25 @@ namespace ms::app
         [[nodiscard]] juce::String formatDb (double db, int decimals = 1)
         {
             double r = std::round (db * std::pow (10.0, decimals)) / std::pow (10.0, decimals);
-            if (r == 0.0) r = 0.0;
+            if (std::abs (r) < 1.0e-9)
+                r = 0.0;
             return juce::String (r > 0.0 ? "+" : "") + juce::String (r, decimals).replace ("-", minusChar());
         }
 
-        [[nodiscard]] juce::Point<float> onCircle (float cx, float cy, float r, float angleRad) noexcept
+        [[nodiscard]] juce::Point<float> polarDeg (float cx, float cy, float r, float degFromTop) noexcept
         {
-            return { cx + r * std::sin (angleRad), cy - r * std::cos (angleRad) };
+            const float rad = degFromTop * (kPi / 180.0f);
+            return { cx + r * std::sin (rad), cy - r * std::cos (rad) };
         }
 
         struct Scaled
         {
             virtual ~Scaled() = default;
-            float ui = 1.0f;   ///< device pixels per design unit
+            float ui = 1.0f;
         };
 
-        /** Draws text inside `r` (design units, under a scale transform of `ui`). The font starts at `px`, shrinks
-            to fit the width down to `minDevicePx` device pixels, and only then falls back to an ellipsis. */
         void drawFit (juce::Graphics& g, const juce::String& text, juce::Rectangle<float> r, juce::Justification just,
-                      float px, Weight weight, float ui, float minDevicePx = 8.5f, bool mono = false, float tracking = 0.0f)
+                      float px, Weight weight, float ui, float minDevicePx = 8.0f, bool mono = false, float tracking = 0.0f)
         {
             if (text.isEmpty() || r.getWidth() < 4.0f)
                 return;
@@ -195,15 +302,29 @@ namespace ms::app
             g.setFont (f);
             g.drawText (text, r, just, widthOf (f) > r.getWidth());
         }
+
+        void drawChevronDown (juce::Graphics& g, float cx, float cy, float halfW, juce::Colour col)
+        {
+            juce::Path p;
+            p.startNewSubPath (cx - halfW, cy - halfW * 0.45f);
+            p.lineTo (cx, cy + halfW * 0.55f);
+            p.lineTo (cx + halfW, cy - halfW * 0.45f);
+            g.setColour (col);
+            g.strokePath (p, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
     }
 
     // =========================================================================================
-    /** Button drawn from tokens: navigation chevrons, preset field, compare, power, chips, pills and toggles. */
     struct MrFabPiView::Btn final : public juce::Button, public Scaled
     {
-        enum class Kind { prev, next, field, compare, power, chip, pill, toggle };
+        enum class Kind
+        {
+            prev, next, presetField, restore, abSlot, copyBank, activeSwitch,
+            toolbarToggle, analyzerDot, stripDropdown, stripButton,
+            footerPill, footerText, footerIcon, footerLook, footerZoom
+        };
 
-        Btn (MrFabPiView& o, Kind k, const juce::String& text, const juce::String& tip, float rad = 7.0f)
+        Btn (MrFabPiView& o, Kind k, const juce::String& text, const juce::String& tip, float rad = 6.0f)
             : juce::Button (text), owner (o), kind (k), radius (rad)
         {
             setClickingTogglesState (false);
@@ -213,98 +334,266 @@ namespace ms::app
             setMouseCursor (juce::MouseCursor::PointingHandCursor);
         }
 
-        void setOn (bool on) { if (getToggleState() != on) { setToggleState (on, juce::dontSendNotification); repaint(); } }
-        void setLabel (const juce::String& t) { if (getButtonText() != t) { setButtonText (t); repaint(); } }
+        void setOn (bool on)
+        {
+            if (getToggleState() != on)
+            {
+                setToggleState (on, juce::dontSendNotification);
+                repaint();
+            }
+        }
+        void setLabel (const juce::String& t)
+        {
+            if (getButtonText() != t)
+            {
+                setButtonText (t);
+                repaint();
+            }
+        }
+
+        std::function<void()> onRightClick;
         float minPx = 8.0f;
         bool dimmed = false;
+        bool highlightedAccent = false;
+        int dotIndex = 0; // 0 Pre, 1 Post, 2 SC
+        tabler::Icon leadingIcon = tabler::Icon::sliders;
+        bool hasLeadingIcon = false;
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (e.mods.isPopupMenu() && onRightClick)
+            {
+                onRightClick();
+                return;
+            }
+            juce::Button::mouseDown (e);
+        }
 
         void paintButton (juce::Graphics& g, bool hovering, bool down) override
         {
             g.addTransform (juce::AffineTransform::scale (ui));
-            const float w = static_cast<float> (getWidth()) / ui, h = static_cast<float> (getHeight()) / ui;
+            const float w = static_cast<float> (getWidth()) / ui;
+            const float h = static_cast<float> (getHeight()) / ui;
             const juce::Rectangle<float> b (0.0f, 0.0f, w, h);
             const bool active = getToggleState();
             const bool byp = owner.bypassed;
+            const bool enabledBtn = isEnabled() && ! dimmed;
 
-            juce::Colour fill = down ? colour::controlDown : (hovering ? colour::controlHover : colour::control);
-            juce::Colour stroke = colour::line;
-            juce::Colour ink = dimmed ? colour::textDim : colour::text;
-
-            if (kind == Kind::power)
+            if (kind == Kind::activeSwitch)
             {
                 const bool on = ! byp;
-                fill = on ? colour::accent : fill;
-                stroke = on ? colour::accent : colour::lineStrong;
-                ink = on ? textOnColour (colour::accent) : colour::text;
+                const float swW = std::min (48.0f, w * 0.44f);
+                const float swH = std::min (23.0f, h * 0.64f);
+                const float swX = w - swW - 2.0f;
+                const float swY = (h - swH) * 0.5f;
+                g.setColour (colour::text);
+                drawFit (g, on ? "Active" : (w < 96.0f ? "Bypass" : "Bypassed"),
+                         { 0.0f, 0.0f, std::max (8.0f, swX - 8.0f), h },
+                         juce::Justification::centredRight, 13.5f, Weight::semibold, ui, 8.0f);
+                const juce::Rectangle<float> track (swX, swY, swW, swH);
+                const float trackR = swH * 0.5f;
+                g.setColour (on ? colour::accent : (hovering ? colour::controlHover : colour::control));
+                g.fillRoundedRectangle (track, trackR);
+                g.setColour (on ? colour::lineStrong : controlBorderColour());
+                g.drawRoundedRectangle (track.reduced (0.5f), trackR, 1.0f);
+                const float thumbR = swH * 0.34f;
+                const float thumbCx = on ? (track.getRight() - trackR) : (track.getX() + trackR);
+                g.setColour (on ? textOnColour (colour::accent) : colour::textDim);
+                g.fillEllipse (thumbCx - thumbR, track.getCentreY() - thumbR, thumbR * 2.0f, thumbR * 2.0f);
+                if (hasKeyboardFocus (true))
+                {
+                    g.setColour (colour::accent);
+                    g.drawRoundedRectangle (b.reduced (1.0f), 6.0f, 1.8f);
+                }
+                return;
             }
-            else if (kind == Kind::pill && active)
+
+            if (kind == Kind::abSlot)
+            {
+                const auto body = b.reduced (0.5f);
+                if (active)
+                {
+                    g.setColour (hiFill (! byp));
+                    g.fillRoundedRectangle (body, 5.0f);
+                    g.setColour (textOnColour (hiFill (! byp)));
+                }
+                else
+                {
+                    if (hovering)
+                    {
+                        g.setColour (colour::controlHover.withAlpha (0.45f));
+                        g.fillRoundedRectangle (body, 5.0f);
+                    }
+                    g.setColour (colour::textDim);
+                }
+                drawFit (g, getButtonText(), body, juce::Justification::centred, 13.5f, Weight::semibold, ui, 8.0f);
+                if (hasKeyboardFocus (true))
+                {
+                    g.setColour (colour::accent);
+                    g.drawRoundedRectangle (body.reduced (0.5f), 5.0f, 1.6f);
+                }
+                return;
+            }
+
+            if (kind == Kind::prev || kind == Kind::next || kind == Kind::presetField)
+            {
+                // Drawn inside the unified header preset pill (background painted by header; hover/focus locally).
+                if (down || hovering)
+                {
+                    g.setColour ((down ? colour::controlDown : colour::controlHover).withAlpha (0.65f));
+                    g.fillRoundedRectangle (b.reduced (1.0f), 5.0f);
+                }
+                if (hasKeyboardFocus (true))
+                {
+                    g.setColour (colour::accent);
+                    g.drawRoundedRectangle (b.reduced (1.0f), 5.0f, 1.6f);
+                }
+                if (kind == Kind::prev || kind == Kind::next)
+                {
+                    const float sz = std::clamp (std::min (w, h) * 0.48f, 10.0f, 17.0f);
+                    tabler::draw (g, kind == Kind::prev ? tabler::Icon::chevronLeft : tabler::Icon::chevronRight,
+                                  b.withSizeKeepingCentre (sz, sz), colour::text, 1.8f);
+                }
+                else
+                {
+                    const float icSz = std::clamp (h * 0.42f, 10.0f, 15.0f);
+                    tabler::draw (g, tabler::Icon::search, { 8.0f, (h - icSz) * 0.5f, icSz, icSz }, colour::textDim, 1.75f);
+                    g.setColour (colour::text);
+                    drawFit (g, getButtonText(), { 12.0f + icSz, 0.0f, std::max (20.0f, w - 34.0f - icSz), h },
+                             juce::Justification::centredLeft, 13.2f, Weight::semibold, ui, 8.5f);
+                    drawChevronDown (g, w - 13.0f, h * 0.5f, 3.8f, colour::textDim);
+                }
+                return;
+            }
+
+            if (kind == Kind::footerText || kind == Kind::footerIcon || kind == Kind::footerLook || kind == Kind::footerZoom)
+            {
+                if (hovering || down || hasKeyboardFocus (true))
+                {
+                    g.setColour (down ? colour::controlDown : colour::controlHover.withAlpha (0.55f));
+                    g.fillRoundedRectangle (b.reduced (0.5f), 5.0f);
+                }
+                if (hasKeyboardFocus (true))
+                {
+                    g.setColour (colour::accent);
+                    g.drawRoundedRectangle (b.reduced (0.8f), 5.0f, 1.6f);
+                }
+                const auto ink = enabledBtn ? (kind == Kind::footerLook ? colour::textDim : colour::text)
+                                            : colour::textFaint;
+                if (kind == Kind::footerIcon)
+                {
+                    const float sz = std::clamp (std::min (w, h) * 0.62f, 11.0f, 18.0f);
+                    tabler::draw (g, leadingIcon, b.withSizeKeepingCentre (sz, sz), enabledBtn ? colour::textDim : colour::textFaint, 1.75f);
+                }
+                else if (kind == Kind::footerZoom)
+                {
+                    const float icSz = std::clamp (h * 0.62f, 11.0f, 16.0f);
+                    tabler::draw (g, tabler::Icon::zoomIn, { 4.0f, (h - icSz) * 0.5f, icSz, icSz }, colour::textDim, 1.7f);
+                    g.setColour (colour::text);
+                    drawFit (g, getButtonText(), { 8.0f + icSz, 0.0f, std::max (16.0f, w - 24.0f - icSz), h },
+                             juce::Justification::centredLeft, 12.5f, Weight::semibold, ui, 8.0f);
+                    drawChevronDown (g, w - 10.0f, h * 0.5f, 3.4f, colour::textDim);
+                }
+                else
+                {
+                    float tx = 4.0f;
+                    if (hasLeadingIcon)
+                    {
+                        const float icSz = std::clamp (h * 0.60f, 11.0f, 16.0f);
+                        tabler::draw (g, leadingIcon, { tx, (h - icSz) * 0.5f, icSz, icSz },
+                                      enabledBtn ? colour::textDim : colour::textFaint, 1.7f);
+                        tx += icSz + 5.0f;
+                    }
+                    g.setColour (ink);
+                    drawFit (g, getButtonText(), { tx, 0.0f, std::max (8.0f, w - tx - 3.0f), h },
+                             hasLeadingIcon ? juce::Justification::centredLeft : juce::Justification::centred,
+                             12.0f, Weight::semibold, ui, 7.8f);
+                }
+                return;
+            }
+
+            // Standard framed button kinds: restore, copyBank, toolbarToggle, analyzerDot, stripDropdown, stripButton, footerPill
+            juce::Colour fill = down ? colour::controlDown : (hovering ? colour::controlHover : colour::control);
+            juce::Colour stroke = (kind == Kind::restore || kind == Kind::copyBank || kind == Kind::footerPill)
+                                      ? controlBorderColour()
+                                      : cardBorderColour();
+            juce::Colour ink = enabledBtn ? colour::text : colour::textDim;
+
+            if (kind == Kind::toolbarToggle && active)
             {
                 fill = hiFill (! byp);
                 stroke = fill;
                 ink = textOnColour (fill);
             }
-            else if (active)
+            else if (kind == Kind::analyzerDot)
             {
-                stroke = hiStroke (! byp, fill);
+                const juce::Colour dotCol = dotIndex == 0 ? analyzerPreColour()
+                                                          : (dotIndex == 1 ? analyzerPostColour() : analyzerScColour());
+                stroke = active ? colour::panel.interpolatedWith (dotCol, 0.50f) : cardBorderColour();
+                ink = active ? colour::text : colour::textDim;
+            }
+            else if (kind == Kind::stripDropdown && highlightedAccent)
+            {
+                fill = colour::control.interpolatedWith (colour::accent, 0.08f);
+                stroke = colour::control.interpolatedWith (colour::accent, 0.48f);
                 ink = hiText (! byp, fill);
             }
-
-            const auto body = b.reduced (1.0f);
-            g.setColour (fill);
-            g.fillRoundedRectangle (body, radius);
-            g.setColour (stroke);
-            g.drawRoundedRectangle (body, radius, 1.0f);
-            if (hasKeyboardFocus (true) || (hovering && kind != Kind::power))
+            else if (active && kind == Kind::stripButton)
             {
-                g.setColour (hasKeyboardFocus (true) ? colour::accent : colour::lineStrong);
-                g.drawRoundedRectangle (body.reduced (1.0f), std::max (1.0f, radius - 1.0f), hasKeyboardFocus (true) ? 2.0f : 1.0f);
+                fill = hiFill (! byp);
+                stroke = fill;
+                ink = textOnColour (fill);
             }
 
-            g.setColour (ink);
-            switch (kind)
+            const auto body = b.reduced (0.5f);
+            g.setColour (fill);
+            g.fillRoundedRectangle (body, radius);
+            g.setColour (hasKeyboardFocus (true) ? colour::accent : (hovering ? colour::lineStrong : stroke));
+            g.drawRoundedRectangle (body, radius, hasKeyboardFocus (true) ? 1.8f : 1.0f);
+
+            if (kind == Kind::restore)
             {
-                case Kind::prev:
-                case Kind::next:
-                {
-                    const float dir = kind == Kind::prev ? -1.0f : 1.0f;
-                    juce::Path p;
-                    const float cx = w * 0.5f, cy = h * 0.5f;
-                    p.startNewSubPath (cx - dir * 3.0f, cy - 6.0f);
-                    p.lineTo (cx + dir * 3.0f, cy);
-                    p.lineTo (cx - dir * 3.0f, cy + 6.0f);
-                    g.strokePath (p, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-                    break;
-                }
-                case Kind::field:
-                {
-                    drawFit (g, getButtonText(), { 13.0f, 0.0f, w - 40.0f, h }, juce::Justification::centredLeft, 14.0f, Weight::medium, ui, 8.5f);
-                    juce::Path c;
-                    c.startNewSubPath (w - 22.0f, h * 0.5f - 2.0f);
-                    c.lineTo (w - 17.0f, h * 0.5f + 3.0f);
-                    c.lineTo (w - 12.0f, h * 0.5f - 2.0f);
-                    g.setColour (colour::textDim);
-                    g.strokePath (c, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-                    break;
-                }
-                case Kind::power:
-                {
-                    const float cx = 20.0f, cy = h * 0.5f;
-                    juce::Path p;
-                    p.addCentredArc (cx, cy, 8.0f, 8.0f, 0.0f, 0.69f, kPi * 2.0f - 0.69f, true);
-                    p.startNewSubPath (cx, cy - 10.0f);
-                    p.lineTo (cx, cy);
-                    g.strokePath (p, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-                    drawFit (g, byp ? "Bypass" : "Active", { 34.0f, 0.0f, w - 38.0f, h }, juce::Justification::centred, 14.0f, Weight::semibold, ui, 8.5f);
-                    break;
-                }
-                case Kind::chip:
-                    drawFit (g, getButtonText(), b.reduced (3.0f, 0.0f), juce::Justification::centred, 10.5f, Weight::medium, ui, minPx);
-                    break;
-                case Kind::compare:
-                case Kind::pill:
-                case Kind::toggle:
-                    drawFit (g, getButtonText(), b.reduced (4.0f, 0.0f), juce::Justification::centred, 13.0f, Weight::semibold, ui, minPx);
-                    break;
+                const float sz = std::clamp (std::min (w, h) * 0.50f, 11.0f, 18.0f);
+                tabler::draw (g, tabler::Icon::restore, body.withSizeKeepingCentre (sz, sz), colour::text, 1.8f);
+            }
+            else if (kind == Kind::copyBank)
+            {
+                const bool aToB = owner.activeAbSlot == 0;
+                const float sz = std::clamp (h * 0.40f, 10.0f, 15.0f);
+                g.setColour (colour::text);
+                drawFit (g, aToB ? "A" : "B", { 4.0f, 0.0f, w * 0.34f, h }, juce::Justification::centred, 13.5f, Weight::semibold, ui, 8.0f);
+                tabler::draw (g, tabler::Icon::copyArrowRight, body.withSizeKeepingCentre (sz, sz), colour::text, 1.8f);
+                drawFit (g, aToB ? "B" : "A", { w * 0.66f - 4.0f, 0.0f, w * 0.34f, h }, juce::Justification::centred, 13.5f, Weight::semibold, ui, 8.0f);
+            }
+            else if (kind == Kind::analyzerDot)
+            {
+                const juce::Colour dotCol = dotIndex == 0 ? analyzerPreColour()
+                                                          : (dotIndex == 1 ? analyzerPostColour() : analyzerScColour());
+                g.setColour (active ? dotCol : colour::textDim);
+                g.fillEllipse (8.5f, h * 0.5f - 3.3f, 6.6f, 6.6f);
+                g.setColour (ink);
+                drawFit (g, getButtonText(), { 19.0f, 0.0f, std::max (8.0f, w - 22.0f), h },
+                         juce::Justification::centredLeft, 11.8f, Weight::semibold, ui, minPx);
+            }
+            else if (kind == Kind::stripDropdown)
+            {
+                g.setColour (ink);
+                drawFit (g, getButtonText(), { 8.0f, 0.0f, std::max (12.0f, w - 26.0f), h },
+                         juce::Justification::centred, 12.0f, Weight::semibold, ui, minPx);
+                drawChevronDown (g, w - 13.0f, h * 0.5f, 3.6f, colour::textDim);
+            }
+            else if (kind == Kind::footerPill)
+            {
+                const float icSz = std::clamp (h * 0.56f, 11.0f, 15.0f);
+                tabler::draw (g, leadingIcon, { 8.0f, (h - icSz) * 0.5f, icSz, icSz }, colour::textDim, 1.7f);
+                g.setColour (ink);
+                drawFit (g, getButtonText(), { 13.0f + icSz, 0.0f, std::max (12.0f, w - 18.0f - icSz), h },
+                         juce::Justification::centredLeft, 12.0f, Weight::semibold, ui, minPx);
+            }
+            else
+            {
+                g.setColour (ink);
+                drawFit (g, getButtonText(), body.reduced (4.0f, 0.0f), juce::Justification::centred, 11.8f, Weight::semibold, ui, minPx);
             }
         }
 
@@ -326,12 +615,9 @@ namespace ms::app
         void paint (juce::Graphics& g) override
         {
             const auto r = getLocalBounds().toFloat().reduced (4.0f);
-            g.setColour (hovering || dragging ? colour::accent : colour::textDim);
-            for (int i = 0; i < 3; ++i)
-            {
-                const float inset = 2.0f + static_cast<float> (i) * 4.0f;
-                g.drawLine (r.getRight() - inset, r.getBottom(), r.getRight(), r.getBottom() - inset, 1.3f);
-            }
+            const float sz = std::clamp (std::min (r.getWidth(), r.getHeight()) * 0.72f, 12.0f, 20.0f);
+            tabler::draw (g, tabler::Icon::resizeCorner, r.withSizeKeepingCentre (sz, sz),
+                          (hovering || dragging) ? colour::accent : colour::textDim, 1.8f);
         }
 
         void mouseEnter (const juce::MouseEvent&) override { hovering = true; repaint(); }
@@ -357,8 +643,10 @@ namespace ms::app
             if (! dragging)
                 return;
             const auto delta = e.getScreenPosition() - startScreen;
+            const float refH = owner.layoutMetrics.legacyHeight ? static_cast<float> (MrFabPiView::legacyBaseHeight)
+                                                                : static_cast<float> (MrFabPiView::baseHeight);
             const float dx = static_cast<float> (delta.x) / static_cast<float> (MrFabPiView::baseWidth);
-            const float dy = static_cast<float> (delta.y) / static_cast<float> (MrFabPiView::baseHeight);
+            const float dy = static_cast<float> (delta.y) / refH;
             const float next = MrFabPiView::clampScale (startScale + (std::abs (dx) >= std::abs (dy) ? dx : dy));
             owner.liveDragScale = next;
             if (owner.onScaleRequested)
@@ -375,7 +663,6 @@ namespace ms::app
 
         void mouseDoubleClick (const juce::MouseEvent&) override
         {
-            // Resets this window only; the saved default size is untouched.
             if (owner.onScaleRequested)
                 owner.onScaleRequested (MrFabPiView::defaultScale);
         }
@@ -387,9 +674,91 @@ namespace ms::app
     };
 
     // =========================================================================================
+    // Owner-contained non-modal overlay frame (zero top-level native modal window spawns).
+    struct MrFabPiView::OverlayFrame final : public juce::Component
+    {
+        OverlayFrame (MrFabPiView& o, const juce::String& heading, std::unique_ptr<juce::Component> bodyComp, float mw, float mh)
+            : owner (o), titleText (heading), content (std::move (bodyComp)), maxDesignW (mw), maxDesignH (mh)
+        {
+            setWantsKeyboardFocus (true);
+            setTitle (heading);
+            closeBtn.setButtonText (timesChar());
+            closeBtn.setTitle ("Close " + heading);
+            closeBtn.setTooltip ("Close (Escape)");
+            closeBtn.setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            closeBtn.onClick = [this] { owner.closeOverlays(); };
+            addAndMakeVisible (closeBtn);
+            if (content != nullptr)
+                addAndMakeVisible (*content);
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            // Dim backdrop contained inside MrFabPiView
+            g.setColour (colour::onContent.withAlpha (0.58f));
+            g.fillRect (getLocalBounds());
+
+            const auto card = cardRect().toFloat();
+            g.setColour (colour::panel);
+            g.fillRoundedRectangle (card, 10.0f);
+            g.setColour (colour::lineStrong);
+            g.drawRoundedRectangle (card.reduced (0.5f), 10.0f, 1.2f);
+
+            const auto hdr = card.withHeight (38.0f);
+            g.setColour (colour::raised);
+            g.fillRoundedRectangle (hdr, 10.0f);
+            g.fillRect (hdr.withTrimmedTop (18.0f));
+            g.setColour (colour::hairline);
+            g.drawLine (card.getX() + 1.0f, hdr.getBottom(), card.getRight() - 1.0f, hdr.getBottom(), 1.0f);
+
+            g.setColour (colour::text);
+            g.setFont (font (14.5f, Weight::semibold));
+            g.drawText (titleText, hdr.reduced (14.0f, 0.0f).withTrimmedRight (36.0f), juce::Justification::centredLeft, true);
+        }
+
+        void resized() override
+        {
+            const auto card = cardRect();
+            closeBtn.setBounds (card.getRight() - 34, card.getY() + 6, 26, 26);
+            if (content != nullptr)
+                content->setBounds (card.withTrimmedTop (39).reduced (1));
+        }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (! cardRect().contains (e.getPosition()))
+                owner.closeOverlays();
+        }
+
+        bool keyPressed (const juce::KeyPress& k) override
+        {
+            if (k == juce::KeyPress::escapeKey)
+            {
+                owner.closeOverlays();
+                return true;
+            }
+            return false;
+        }
+
+        [[nodiscard]] juce::Rectangle<int> cardRect() const noexcept
+        {
+            const int availW = std::max (240, getWidth() - 24);
+            const int availH = std::max (200, getHeight() - 24);
+            const int w = std::min (availW, juce::roundToInt (maxDesignW * std::max (0.65f, owner.map.s)));
+            const int h = std::min (availH, juce::roundToInt (maxDesignH * std::max (0.65f, owner.map.s)));
+            return getLocalBounds().withSizeKeepingCentre (w, h);
+        }
+
+        MrFabPiView& owner;
+        juce::String titleText;
+        std::unique_ptr<juce::Component> content;
+        juce::TextButton closeBtn;
+        float maxDesignW = 540.0f, maxDesignH = 480.0f;
+    };
+
+    // =========================================================================================
     namespace
     {
-        /** Scrollable, token-styled rendering of the built-in guide for the Help dialog. */
         struct HelpPage final : public juce::Component
         {
             explicit HelpPage (const model::guides::Guide& g) : guide (g) { setOpaque (true); }
@@ -454,37 +823,348 @@ namespace ms::app
                 page.setSize (w, page.layoutFor (w));
             }
 
-            void parentHierarchyChanged() override
+            bool keyPressed (const juce::KeyPress& k) override
             {
-                if (isShowing())
-                    viewport.grabKeyboardFocus();
+                if (k == juce::KeyPress::downKey || k == juce::KeyPress::pageDownKey)
+                {
+                    viewport.setViewPosition (0, viewport.getViewPositionY() + (k == juce::KeyPress::pageDownKey ? 180 : 44));
+                    return true;
+                }
+                if (k == juce::KeyPress::upKey || k == juce::KeyPress::pageUpKey)
+                {
+                    viewport.setViewPosition (0, std::max (0, viewport.getViewPositionY() - (k == juce::KeyPress::pageUpKey ? 180 : 44)));
+                    return true;
+                }
+                return false;
             }
 
             HelpPage page;
             juce::Viewport viewport;
         };
-
-        juce::Component::SafePointer<juce::DialogWindow>& helpWindow()
-        {
-            static juce::Component::SafePointer<juce::DialogWindow> w;
-            return w;
-        }
-
-        juce::Component::SafePointer<juce::DialogWindow>& rackWindow()
-        {
-            static juce::Component::SafePointer<juce::DialogWindow> w;
-            return w;
-        }
     }
 
     // =========================================================================================
-    /** "All controls" rack: every global parameter and the selected band's parameters as plain stock controls. */
+    struct MrFabPiView::LookPickerContent final : public juce::Component
+    {
+        explicit LookPickerContent (MrFabPiView& o) : owner (o)
+        {
+            viewport.setViewedComponent (&listComp, false);
+            viewport.setScrollBarsShown (true, false);
+            addAndMakeVisible (viewport);
+            rebuildButtons();
+        }
+        ~LookPickerContent() override { viewport.setViewedComponent (nullptr, false); }
+
+        void rebuildButtons()
+        {
+            buttons.clear();
+            listComp.removeAllChildren();
+            const auto& allLooks = ui::looks();
+            const auto curId = currentLook().id;
+            for (const auto& lk : allLooks)
+            {
+                auto b = std::make_unique<juce::TextButton> ((lk.id == curId ? "* " : "") + lk.name);
+                b->setTooltip (lk.mood);
+                b->setClickingTogglesState (false);
+                b->onClick = [this, id = lk.id]
+                {
+                    if (auto* tm = ThemeManager::globalInstance())
+                        tm->applyConfirmedLook (id.toStdString(), true);
+                    else
+                    {
+                        ui::applyLook (id);
+                        if (auto* lnf = dynamic_cast<StudioLookAndFeel*> (&juce::LookAndFeel::getDefaultLookAndFeel()))
+                            lnf->applyTokens();
+                    }
+                    owner.lookAndFeelChanged();
+                    owner.closeOverlays();
+                };
+                listComp.addAndMakeVisible (*b);
+                buttons.push_back (std::move (b));
+            }
+            resized();
+        }
+
+        void paint (juce::Graphics& g) override { g.fillAll (colour::panel); }
+
+        void resized() override
+        {
+            viewport.setBounds (getLocalBounds().reduced (10));
+            const int w = std::max (200, viewport.getMaximumVisibleWidth());
+            const int cols = w >= 360 ? 2 : 1;
+            const int gap = 8;
+            const int cellW = (w - gap * (cols - 1)) / cols;
+            const int cellH = 34;
+            int y = 0;
+            for (size_t i = 0; i < buttons.size(); ++i)
+            {
+                const int col = static_cast<int> (i) % cols;
+                const int row = static_cast<int> (i) / cols;
+                buttons[i]->setBounds (col * (cellW + gap), row * (cellH + gap), cellW, cellH);
+                y = (row + 1) * (cellH + gap);
+            }
+            listComp.setSize (w, std::max (cellH, y + 6));
+        }
+
+        MrFabPiView& owner;
+        juce::Viewport viewport;
+        juce::Component listComp;
+        std::vector<std::unique_ptr<juce::TextButton>> buttons;
+    };
+
+    // =========================================================================================
+    struct MrFabPiView::SavePresetContent final : public juce::Component
+    {
+        explicit SavePresetContent (MrFabPiView& o) : owner (o)
+        {
+            prompt.setText ("Save current 454 sound parameters as a user preset:", juce::dontSendNotification);
+            prompt.setColour (juce::Label::textColourId, colour::text);
+            addAndMakeVisible (prompt);
+
+            nameEdit.setText (owner.lastLoadedPresetName.isNotEmpty()
+                                  ? (owner.lastLoadedPresetName + " Custom")
+                                  : juce::String ("My Fab-pi Curve"),
+                              false);
+            nameEdit.setColour (juce::TextEditor::backgroundColourId, colour::canvas);
+            nameEdit.setColour (juce::TextEditor::textColourId, colour::text);
+            nameEdit.setColour (juce::TextEditor::outlineColourId, colour::lineStrong);
+            nameEdit.onReturnKey = [this] { commit(); };
+            nameEdit.onEscapeKey = [this] { owner.closeOverlays(); };
+            addAndMakeVisible (nameEdit);
+
+            errLabel.setColour (juce::Label::textColourId, colour::danger);
+            addAndMakeVisible (errLabel);
+
+            saveBtn.setButtonText ("Save preset");
+            saveBtn.onClick = [this] { commit(); };
+            cancelBtn.setButtonText ("Cancel");
+            cancelBtn.onClick = [this] { owner.closeOverlays(); };
+            addAndMakeVisible (saveBtn);
+            addAndMakeVisible (cancelBtn);
+        }
+
+        void commit()
+        {
+            const auto name = nameEdit.getText().trim();
+            if (name.isEmpty() || name.length() > 64 || name.containsAnyOf ("/\\:*?\"<>|") || name.contains (".."))
+            {
+                errLabel.setText ("Use 1 to 64 characters without / \\ : * ? \" < > | or ..", juce::dontSendNotification);
+                return;
+            }
+            owner.saveUserPreset (name);
+            owner.closeOverlays();
+        }
+
+        void paint (juce::Graphics& g) override { g.fillAll (colour::panel); }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (16);
+            prompt.setBounds (r.removeFromTop (24));
+            r.removeFromTop (8);
+            nameEdit.setBounds (r.removeFromTop (30));
+            r.removeFromTop (6);
+            errLabel.setBounds (r.removeFromTop (20));
+            auto row = r.removeFromBottom (32);
+            saveBtn.setBounds (row.removeFromRight (112));
+            row.removeFromRight (8);
+            cancelBtn.setBounds (row.removeFromRight (86));
+        }
+
+        MrFabPiView& owner;
+        juce::Label prompt, errLabel;
+        juce::TextEditor nameEdit;
+        juce::TextButton saveBtn, cancelBtn;
+    };
+
+    // =========================================================================================
+    struct MrFabPiView::DeletePresetContent final : public juce::Component
+    {
+        DeletePresetContent (MrFabPiView& o, const juce::String& name) : owner (o)
+        {
+            prompt.setText ("Delete saved user preset \"" + name + "\"? Factory presets are never deleted.",
+                            juce::dontSendNotification);
+            prompt.setColour (juce::Label::textColourId, colour::text);
+            prompt.setJustificationType (juce::Justification::centredLeft);
+            addAndMakeVisible (prompt);
+
+            delBtn.setButtonText ("Delete preset");
+            delBtn.onClick = [this]
+            {
+                owner.deleteActiveUserPreset();
+                owner.closeOverlays();
+            };
+            cancelBtn.setButtonText ("Cancel");
+            cancelBtn.onClick = [this] { owner.closeOverlays(); };
+            addAndMakeVisible (delBtn);
+            addAndMakeVisible (cancelBtn);
+        }
+
+        void paint (juce::Graphics& g) override { g.fillAll (colour::panel); }
+
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (16);
+            prompt.setBounds (r.removeFromTop (48));
+            auto row = r.removeFromBottom (32);
+            delBtn.setBounds (row.removeFromRight (120));
+            row.removeFromRight (8);
+            cancelBtn.setBounds (row.removeFromRight (86));
+        }
+
+        MrFabPiView& owner;
+        juce::Label prompt;
+        juce::TextButton delBtn, cancelBtn;
+    };
+
+    // =========================================================================================
+    // Owner-contained Dynamic Detector / Spectral / Full Band detail editor overlay.
+    struct MrFabPiView::BandDetailContent final : public juce::Component, private juce::Timer
+    {
+        struct Row
+        {
+            int index = -1;
+            juce::Label label;
+            juce::ComboBox combo;
+            juce::Slider slider;
+            juce::ToggleButton toggle;
+            bool isChoice = false, isToggle = false;
+        };
+
+        BandDetailContent (MrFabPiView& o, int bandIdx, bool dynamicsOnly)
+            : owner (o), band (juce::jlimit (0, fp::bandCount - 1, bandIdx))
+        {
+            const std::vector<int> offsets = dynamicsOnly
+                ? std::vector<int> { fp::bDynRange, fp::bDynThresh, fp::bDynAttack, fp::bDynRelease,
+                                     fp::bDynTrigger, fp::bDynScLow, fp::bDynScHigh, fp::bDynExtSc,
+                                     fp::bSpectral, fp::bSpecDensity, fp::bSpecTilt }
+                : std::vector<int> { fp::bEnabled, fp::bShape, fp::bFreq, fp::bGain, fp::bQ, fp::bSlope,
+                                     fp::bPlace, fp::bDynRange, fp::bDynThresh, fp::bDynAttack, fp::bDynRelease,
+                                     fp::bDynTrigger, fp::bDynScLow, fp::bDynScHigh, fp::bDynExtSc,
+                                     fp::bSpectral, fp::bSpecDensity, fp::bSpecTilt };
+
+            for (int off : offsets)
+            {
+                auto row = std::make_unique<Row>();
+                row->index = fp::bandParam (band, off);
+                build (*row);
+                rows.push_back (std::move (row));
+            }
+            viewport.setViewedComponent (&content, false);
+            viewport.setScrollBarsShown (true, false);
+            for (auto& r : rows)
+            {
+                content.addAndMakeVisible (r->label);
+                if (r->isChoice) content.addAndMakeVisible (r->combo);
+                else if (r->isToggle) content.addAndMakeVisible (r->toggle);
+                else content.addAndMakeVisible (r->slider);
+            }
+            addAndMakeVisible (viewport);
+            sync();
+            startTimerHz (10);
+        }
+        ~BandDetailContent() override { stopTimer(); viewport.setViewedComponent (nullptr, false); }
+
+        void build (Row& r)
+        {
+            const auto* sp = specAt (r.index);
+            if (sp == nullptr)
+                return;
+            r.label.setText (juce::String::fromUTF8 (sp->name), juce::dontSendNotification);
+            r.label.setFont (font (type::body, Weight::semibold));
+            r.label.setColour (juce::Label::textColourId, colour::text);
+            Row* rp = &r;
+            if (dsp::choiceCount (*sp) > 0)
+            {
+                r.isChoice = true;
+                for (int i = 0; i < dsp::choiceCount (*sp); ++i)
+                    r.combo.addItem (juce::String::fromUTF8 (dsp::choiceName (*sp, static_cast<float> (i)).c_str()), i + 1);
+                r.combo.onChange = [this, rp] { if (! syncing) owner.setChoice (rp->index, static_cast<float> (rp->combo.getSelectedId() - 1)); };
+            }
+            else if (sp->toggle)
+            {
+                r.isToggle = true;
+                r.toggle.setButtonText (juce::String::fromUTF8 (sp->name));
+                r.toggle.onClick = [this, rp] { if (! syncing) owner.setChoice (rp->index, rp->toggle.getToggleState() ? 1.0f : 0.0f); };
+            }
+            else
+            {
+                r.slider.setSliderStyle (juce::Slider::LinearHorizontal);
+                r.slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 84, 22);
+                r.slider.setRange (static_cast<double> (sp->min), static_cast<double> (sp->max), 0.0);
+                if (sp->logarithmic && sp->min > 0.0f)
+                    r.slider.setSkewFactorFromMidPoint (std::sqrt (static_cast<double> (sp->min) * sp->max));
+                r.slider.setTextValueSuffix (juce::String (" ") + sp->unit);
+                r.slider.setDoubleClickReturnValue (true, static_cast<double> (sp->defaultValue));
+                r.slider.onDragStart = [this, rp] { dragging = true; owner.beginGesture (rp->index, true); };
+                r.slider.onDragEnd = [this, rp] { owner.beginGesture (rp->index, false); dragging = false; };
+                r.slider.onValueChange = [this, rp]
+                {
+                    if (syncing)
+                        return;
+                    const float v = static_cast<float> (rp->slider.getValue());
+                    if (dragging)
+                        owner.setParam (rp->index, v, false);
+                    else
+                    {
+                        owner.beginGesture (rp->index, true);
+                        owner.setParam (rp->index, v, false);
+                        owner.beginGesture (rp->index, false);
+                    }
+                };
+            }
+        }
+
+        void sync()
+        {
+            syncing = true;
+            for (auto& r : rows)
+            {
+                const float v = owner.param (r->index);
+                if (r->isChoice) r->combo.setSelectedId (juce::roundToInt (v) + 1, juce::dontSendNotification);
+                else if (r->isToggle) r->toggle.setToggleState (v >= 0.5f, juce::dontSendNotification);
+                else if (! r->slider.isMouseButtonDown()) r->slider.setValue (static_cast<double> (v), juce::dontSendNotification);
+            }
+            syncing = false;
+        }
+
+        void timerCallback() override { sync(); }
+        void paint (juce::Graphics& g) override { g.fillAll (colour::panel); }
+
+        void resized() override
+        {
+            viewport.setBounds (getLocalBounds().reduced (12));
+            const int rowH = 32;
+            const int w = std::max (200, viewport.getMaximumVisibleWidth());
+            int y = 0;
+            for (auto& row : rows)
+            {
+                row->label.setBounds (0, y, 165, rowH - 4);
+                const juce::Rectangle<int> c (170, y, std::max (80, w - 174), rowH - 4);
+                row->combo.setBounds (c);
+                row->toggle.setBounds (c);
+                row->slider.setBounds (c);
+                y += rowH;
+            }
+            content.setSize (w, y + 8);
+        }
+
+        MrFabPiView& owner;
+        int band = 0;
+        juce::Viewport viewport;
+        juce::Component content;
+        std::vector<std::unique_ptr<Row>> rows;
+        bool syncing = false, dragging = false;
+    };
+
+    // =========================================================================================
+    /** "All controls" rack: every global parameter and the selected band's parameters. */
     struct MrFabPiView::Rack final : public juce::Component, private juce::Timer
     {
         struct Row
         {
-            int index = -1;       ///< parameter index at the time of creation (band rows re-point on band change)
-            int offset = -1;      ///< band parameter offset, -1 for globals
+            int index = -1;
+            int offset = -1;
             juce::Label label;
             juce::ComboBox combo;
             juce::Slider slider;
@@ -530,7 +1210,7 @@ namespace ms::app
             sync();
             startTimerHz (10);
         }
-        ~Rack() override { viewport.setViewedComponent (nullptr, false); }
+        ~Rack() override { stopTimer(); viewport.setViewedComponent (nullptr, false); }
 
         void build (Row& r)
         {
@@ -541,7 +1221,6 @@ namespace ms::app
             r.label.setFont (font (type::body, Weight::semibold));
             r.label.setColour (juce::Label::textColourId, colour::text);
             r.label.setJustificationType (juce::Justification::centredLeft);
-            const int idx = r.index;
             Row* rp = &r;
             if (dsp::choiceCount (*sp) > 0)
             {
@@ -558,7 +1237,7 @@ namespace ms::app
             else if (sp->toggle)
             {
                 r.isToggle = true;
-                r.toggle.setButtonText (juce::String::fromUTF8 (sp->name));
+                r.toggle.setButtonText ("On");
                 r.toggle.setTitle (juce::String::fromUTF8 (sp->name));
                 r.toggle.onClick = [this, rp] { if (! syncing) owner.setChoice (rp->index, rp->toggle.getToggleState() ? 1.0f : 0.0f); };
             }
@@ -567,6 +1246,7 @@ namespace ms::app
                 r.slider.setSliderStyle (juce::Slider::LinearHorizontal);
                 r.slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 86, 22);
                 r.slider.setRange (static_cast<double> (sp->min), static_cast<double> (sp->max), 0.0);
+                r.slider.setNumDecimalPlacesToDisplay ((sp->max - sp->min) >= 50.0f ? 1 : 2);
                 if (sp->logarithmic && sp->min > 0.0f)
                     r.slider.setSkewFactorFromMidPoint (std::sqrt (static_cast<double> (sp->min) * sp->max));
                 r.slider.setTextValueSuffix (juce::String (" ") + sp->unit);
@@ -589,7 +1269,6 @@ namespace ms::app
                     }
                 };
             }
-            (void) idx;
         }
 
         void repoint()
@@ -606,12 +1285,9 @@ namespace ms::app
             for (auto& r : rows)
             {
                 const float v = owner.param (r->index);
-                if (r->isChoice)
-                    r->combo.setSelectedId (juce::roundToInt (v) + 1, juce::dontSendNotification);
-                else if (r->isToggle)
-                    r->toggle.setToggleState (v >= 0.5f, juce::dontSendNotification);
-                else if (! r->slider.isMouseButtonDown())
-                    r->slider.setValue (static_cast<double> (v), juce::dontSendNotification);
+                if (r->isChoice) r->combo.setSelectedId (juce::roundToInt (v) + 1, juce::dontSendNotification);
+                else if (r->isToggle) r->toggle.setToggleState (v >= 0.5f, juce::dontSendNotification);
+                else if (! r->slider.isMouseButtonDown()) r->slider.setValue (static_cast<double> (v), juce::dontSendNotification);
             }
             syncing = false;
         }
@@ -621,7 +1297,7 @@ namespace ms::app
 
         void resized() override
         {
-            auto r = getLocalBounds().reduced (space::lg);
+            auto r = getLocalBounds().reduced (space::md);
             bandBox.setBounds (r.removeFromTop (30));
             r.removeFromTop (space::sm);
             viewport.setBounds (r);
@@ -630,9 +1306,9 @@ namespace ms::app
             for (auto& row : rows)
             {
                 if (row->offset == 0)
-                    y += 10;   // gap before the band section
-                row->label.setBounds (0, y, 150, rowH - 4);
-                const juce::Rectangle<int> c (156, y, w - 160, rowH - 4);
+                    y += 10;
+                row->label.setBounds (0, y, 160, rowH - 4);
+                const juce::Rectangle<int> c (166, y, std::max (80, w - 170), rowH - 4);
                 row->combo.setBounds (c);
                 row->toggle.setBounds (c);
                 row->slider.setBounds (c);
@@ -651,45 +1327,106 @@ namespace ms::app
     };
 
     // =========================================================================================
+    // Docked v5.1 Selected-Band Inspector (Pill): fixed below the EQ graph so the curve stays clear.
     namespace
     {
-        enum class PF { shape, freq, gain, q, slope, place, dynRange, dynThresh, trigger, split, solo, spectral, extSc, bypass, remove };
-        constexpr int kFieldCount = 15;
+        enum class PF
+        {
+            shape = 0, freq, gain, q, slope, place, dynRange, dynThresh, trigger,
+            split, solo, spectral, extSc, bypass, remove,
+            bandHeading, bandPrev, bandNext,
+            freqReadout, gainReadout, qReadout, slopeReadout, dynReadout
+        };
 
-        [[nodiscard]] const char* fieldLabel (PF f)
+        [[nodiscard]] bool isDialField (PF f) noexcept
+        {
+            return f == PF::freq || f == PF::gain || f == PF::q || f == PF::slope || f == PF::dynRange;
+        }
+        [[nodiscard]] bool isReadoutField (PF f) noexcept
+        {
+            return f == PF::freqReadout || f == PF::gainReadout || f == PF::qReadout
+                   || f == PF::slopeReadout || f == PF::dynReadout;
+        }
+        [[nodiscard]] PF dialForReadout (PF f) noexcept
         {
             switch (f)
             {
-                case PF::shape: return "SHAPE";   case PF::freq: return "FREQ";     case PF::gain: return "GAIN";
-                case PF::q: return "Q";           case PF::slope: return "SLOPE";    case PF::place: return "PLACE";
-                case PF::dynRange: return "DYN";  case PF::dynThresh: return "THRESH"; case PF::trigger: return "TRIGGER";
-                case PF::split: return "Split";   case PF::solo: return "Solo";      case PF::spectral: return "Spectral";
-                case PF::extSc: return "Ext SC";  case PF::bypass: return "Bypass";  case PF::remove: return "Delete";
+                case PF::freqReadout:  return PF::freq;
+                case PF::gainReadout:  return PF::gain;
+                case PF::qReadout:     return PF::q;
+                case PF::slopeReadout: return PF::slope;
+                case PF::dynReadout:   return PF::dynRange;
+                default: return f;
             }
-            return "";
         }
-        [[nodiscard]] bool isNumberField (PF f) { return f == PF::freq || f == PF::gain || f == PF::q || f == PF::slope || f == PF::dynRange || f == PF::dynThresh; }
-        [[nodiscard]] bool isMenuField (PF f) { return f == PF::shape || f == PF::place; }
+        [[nodiscard]] bool isNumberField (PF f) noexcept
+        {
+            return isDialField (f) || f == PF::dynThresh;
+        }
+        [[nodiscard]] bool isMenuField (PF f) noexcept { return f == PF::shape || f == PF::place; }
     }
 
     struct MrFabPiView::Pill final : public juce::Component, public Scaled
     {
-        static constexpr float W = 640.0f, H = 80.0f;
+        static constexpr float W = 936.0f;
         struct Region { PF f; juce::Rectangle<float> r; };
 
         explicit Pill (MrFabPiView& o) : owner (o)
         {
             setOpaque (false);
-            setTitle ("Band inspector");
+            setTitle ("Selected band inspector");
             setWantsKeyboardFocus (false);
-            const float y1 = 6.0f, h1 = 33.0f, y2 = 45.0f, h2 = 28.0f;
-            regions = {
-                { PF::shape, { 8, y1, 92, h1 } },     { PF::freq, { 106, y1, 80, h1 } },   { PF::gain, { 192, y1, 72, h1 } },
-                { PF::q, { 270, y1, 60, h1 } },       { PF::slope, { 336, y1, 82, h1 } },  { PF::place, { 424, y1, 92, h1 } },
-                { PF::dynRange, { 522, y1, 88, h1 } },
-                { PF::trigger, { 92, y2, 62, h2 } },  { PF::dynThresh, { 160, y2, 80, h2 } }, { PF::split, { 246, y2, 50, h2 } },
-                { PF::solo, { 302, y2, 46, h2 } },    { PF::spectral, { 354, y2, 56, h2 } }, { PF::extSc, { 416, y2, 62, h2 } },
-                { PF::bypass, { 484, y2, 66, h2 } },  { PF::remove, { 556, y2, 54, h2 } } };
+            rebuildRegions (129.0f);
+        }
+
+        void rebuildRegions (float h)
+        {
+            inspH = h;
+            const bool compactH = h < 116.0f;
+            regions.clear();
+            // Left identity + cycle + Shape / Placement dropdowns (local coordinates inside 936 x inspH card)
+            const float headY = compactH ? 6.0f : 9.0f;
+            regions.push_back ({ PF::bandHeading, { 11.0f, headY, 82.0f, 26.0f } });
+            regions.push_back ({ PF::bandPrev,    { 95.0f, headY, 26.0f, 26.0f } });
+            regions.push_back ({ PF::bandNext,    { 122.0f, headY, 26.0f, 26.0f } });
+            const float dropY1 = compactH ? 36.0f : 41.0f;
+            const float dropH  = compactH ? 28.0f : 32.0f;
+            const float dropY2 = dropY1 + dropH + (compactH ? 5.0f : 8.0f);
+            regions.push_back ({ PF::shape, { 13.0f, dropY1, 140.0f, dropH } });
+            regions.push_back ({ PF::place, { 13.0f, dropY2, 140.0f, dropH } });
+
+            // 5 rotary dials + recessed value pills (local x centers = 205, 302, 399, 496, 593)
+            const std::array<std::pair<PF, PF>, 5> dialPairs {{
+                { PF::freq, PF::freqReadout },
+                { PF::gain, PF::gainReadout },
+                { PF::q, PF::qReadout },
+                { PF::slope, PF::slopeReadout },
+                { PF::dynRange, PF::dynReadout } }};
+            const float dialTop = compactH ? 18.0f : 26.0f;
+            const float dialH   = compactH ? 52.0f : 64.0f;
+            const float readY   = compactH ? 74.0f : 94.0f;
+            const float readH   = compactH ? 21.0f : 22.0f;
+            for (size_t i = 0; i < 5; ++i)
+            {
+                const float cx = 205.0f + static_cast<float> (i) * 97.0f;
+                regions.push_back ({ dialPairs[i].first,  { cx - 36.0f, dialTop, 72.0f, dialH } });
+                regions.push_back ({ dialPairs[i].second, { cx - 39.0f, readY,   78.0f, readH } });
+            }
+
+            // Right 8 action buttons (local x starts at 657)
+            const float bRowH = compactH ? 25.0f : 29.0f;
+            const float bGap  = compactH ? 6.0f : 7.0f;
+            const float by1   = compactH ? 8.0f : 14.0f;
+            const float by2   = by1 + bRowH + bGap;
+            const float by3   = by2 + bRowH + bGap;
+            regions.push_back ({ PF::solo,      { 657.0f, by1, 58.0f, bRowH } });
+            regions.push_back ({ PF::split,     { 720.0f, by1, 63.0f, bRowH } });
+            regions.push_back ({ PF::bypass,    { 788.0f, by1, 69.0f, bRowH } });
+            regions.push_back ({ PF::remove,    { 862.0f, by1, 62.0f, bRowH } });
+            regions.push_back ({ PF::trigger,   { 657.0f, by2, 126.0f, bRowH } });
+            regions.push_back ({ PF::dynThresh, { 788.0f, by2, 136.0f, bRowH } });
+            regions.push_back ({ PF::spectral,  { 657.0f, by3, 126.0f, bRowH } });
+            regions.push_back ({ PF::extSc,     { 788.0f, by3, 136.0f, bRowH } });
         }
 
         [[nodiscard]] int band() const noexcept { return owner.selBand; }
@@ -697,18 +1434,19 @@ namespace ms::app
         [[nodiscard]] bool enabledField (PF f) const
         {
             const int b = band();
-            if (b < 0) return false;
+            if (b < 0)
+                return false;
+            const PF base = isReadoutField (f) ? dialForReadout (f) : f;
             const auto shape = static_cast<fp::Shape> (juce::jlimit (0, 9, juce::roundToInt (owner.bandValue (b, fp::bShape))));
             const bool gainShape = shape == fp::Shape::bell || shape == fp::Shape::lowShelf || shape == fp::Shape::highShelf
                                    || shape == fp::Shape::tiltShelf || shape == fp::Shape::flatTilt;
             const bool specShape = shape == fp::Shape::bell || shape == fp::Shape::lowShelf || shape == fp::Shape::highShelf;
-            const bool cut = shape == fp::Shape::lowCut || shape == fp::Shape::highCut;
-            switch (f)
+            switch (base)
             {
                 case PF::gain: return gainShape;
                 case PF::dynRange: case PF::dynThresh: case PF::trigger: case PF::extSc: return gainShape;
                 case PF::spectral: return specShape;
-                case PF::q: return shape != fp::Shape::flatTilt && owner.bandValue (b, fp::bSlope) > 6.5f + 0.0f * (cut ? 1.0f : 0.0f);
+                case PF::q: return shape != fp::Shape::flatTilt && owner.bandValue (b, fp::bSlope) > 6.5f;
                 case PF::slope: return shape != fp::Shape::flatTilt;
                 default: return true;
             }
@@ -717,29 +1455,35 @@ namespace ms::app
         [[nodiscard]] juce::String valueText (PF f) const
         {
             const int b = band();
-            if (b < 0) return {};
+            if (b < 0)
+                return {};
             using namespace fp;
             const auto shape = static_cast<Shape> (juce::jlimit (0, 9, juce::roundToInt (owner.bandValue (b, bShape))));
             switch (f)
             {
                 case PF::shape: return kShapeNames[static_cast<size_t> (shape)];
-                case PF::freq:  return formatHz (owner.bandValue (b, bFreq)) + " Hz";
-                case PF::gain:  return enabledField (f) ? formatDb (owner.bandValue (b, bGain)) + " dB" : juce::String ("--");
+                case PF::freq:  return formatHz (owner.bandValue (b, bFreq));
+                case PF::gain:  return formatDb (owner.bandValue (b, bGain)) + " dB";
                 case PF::q:     return juce::String (owner.bandValue (b, bQ), 2);
                 case PF::slope:
                 {
                     const float s = effectiveSlope (shape, owner.bandValue (b, bSlope));
-                    if (s >= brickwallSlope && (shape == Shape::lowCut || shape == Shape::highCut)) return "Brickwall";
+                    if (s >= brickwallSlope && (shape == Shape::lowCut || shape == Shape::highCut))
+                        return "Brickwall";
                     return juce::String (juce::roundToInt (s)) + " dB/oct";
                 }
                 case PF::place: return kPlaceNames[static_cast<size_t> (juce::jlimit (0, 11, juce::roundToInt (owner.bandValue (b, bPlace))))];
                 case PF::dynRange:
                 {
                     const float v = owner.bandValue (b, bDynRange);
-                    return std::fabs (v) < 0.05f ? juce::String ("Static") : formatDb (v) + " dB";
+                    return formatDb (v) + " dB";
                 }
-                case PF::dynThresh: return owner.bandValue (b, bDynThresh) > 0.5f ? juce::String ("Auto") : juce::String (juce::roundToInt (owner.bandValue (b, bDynThresh))) + " dB";
-                case PF::trigger:   return owner.bandValue (b, bDynTrigger) > 0.5f ? "Free" : "Band";
+                case PF::dynThresh:
+                    return owner.bandValue (b, bDynThresh) > 0.5f
+                               ? juce::String ("Auto")
+                               : (formatDb (owner.bandValue (b, bDynThresh), 1) + " dB");
+                case PF::trigger:
+                    return owner.bandValue (b, bDynTrigger) > 0.5f ? "Free" : "Band";
                 default: return {};
             }
         }
@@ -747,94 +1491,251 @@ namespace ms::app
         [[nodiscard]] bool toggleState (PF f) const
         {
             const int b = band();
-            if (b < 0) return false;
+            if (b < 0)
+                return false;
             using namespace fp;
             switch (f)
             {
-                case PF::solo: return juce::roundToInt (owner.param (soloBandIndex)) == b;
+                case PF::solo:     return juce::roundToInt (owner.param (soloBandIndex)) == b;
                 case PF::spectral: return owner.bandValue (b, bSpectral) > 0.5f;
-                case PF::extSc: return owner.bandValue (b, bDynExtSc) > 0.5f;
-                case PF::bypass: return juce::roundToInt (owner.bandValue (b, bEnabled)) == 2;
-                case PF::trigger: return owner.bandValue (b, bDynTrigger) > 0.5f;
+                case PF::extSc:    return owner.bandValue (b, bDynExtSc) > 0.5f;
+                case PF::bypass:   return juce::roundToInt (owner.bandValue (b, bEnabled)) == 2;
+                case PF::trigger:  return owner.bandValue (b, bDynTrigger) > 0.5f;
                 default: return false;
             }
         }
 
+        [[nodiscard]] float normalizedDial (PF f) const
+        {
+            const int b = band();
+            if (b < 0)
+                return 0.0f;
+            const int idx = fp::bandParam (b, offsetOf (f));
+            const auto* sp = specAt (idx);
+            if (sp == nullptr)
+                return 0.0f;
+            const double v = static_cast<double> (owner.param (idx));
+            if (sp->logarithmic && sp->min > 0.0f)
+                return static_cast<float> (juce::jlimit (0.0, 1.0, std::log (std::max (1e-6, v) / sp->min) / std::log (static_cast<double> (sp->max) / sp->min)));
+            return static_cast<float> (juce::jlimit (0.0, 1.0, (v - sp->min) / std::max (1e-6, static_cast<double> (sp->max - sp->min))));
+        }
+
+        void drawDial (juce::Graphics& g, PF f, float cx, float cy, float r, const juce::String& label,
+                       const juce::Rectangle<float>& readoutBox, juce::Colour arcCol, bool bipolar, bool enabled)
+        {
+            const bool dark = currentLook().dark;
+            const auto shade = dark ? colour::canvas : colour::lineStrong;
+            const auto ringTrack = controlBorderColour();
+            const float u = normalizedDial (f);
+            const float angDeg = -135.0f + 270.0f * u;
+            const float startDeg = bipolar ? 0.0f : -135.0f;
+            const auto drawCol = enabled ? arcCol : colour::textFaint;
+
+            // Title above dial
+            g.setColour (enabled ? colour::text : colour::textDim);
+            drawFit (g, label, { cx - 44.0f, cy - r - 20.0f, 88.0f, 15.0f }, juce::Justification::centred, 12.0f, Weight::semibold, ui, 7.5f);
+
+            // 13 perimeter tick marks (-135..+135 deg every 22.5 deg)
+            for (int j = 0; j <= 12; ++j)
+            {
+                const float deg = -135.0f + static_cast<float> (j) * 22.5f;
+                const auto p1 = polarDeg (cx, cy, r + 3.5f, deg);
+                const auto p2 = polarDeg (cx, cy, r + 6.0f, deg);
+                g.setColour (ringTrack.withAlpha (enabled ? 0.90f : 0.40f));
+                g.drawLine (p1.x, p1.y, p2.x, p2.y, 1.15f);
+            }
+
+            // Soft shadow below knob
+            {
+                const float shR = r + 3.5f;
+                juce::ColourGradient sh (shade.withAlpha (dark ? 0.85f : 0.25f), cx, cy + 4.0f,
+                                         shade.withAlpha (0.0f), cx + shR, cy + 4.0f, true);
+                g.setGradientFill (sh);
+                g.fillEllipse (cx - shR, cy + 4.0f - shR, shR * 2.0f, shR * 2.0f);
+            }
+
+            // Track arc
+            {
+                juce::Path tr;
+                tr.addCentredArc (cx, cy, r, r, 0.0f, -135.0f * (kPi / 180.0f), 135.0f * (kPi / 180.0f), true);
+                g.setColour (ringTrack);
+                g.strokePath (tr, juce::PathStrokeType (4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+
+            // Active value arc + tip dot
+            if (std::abs (angDeg - startDeg) > 0.5f && enabled)
+            {
+                const float a0 = std::min (startDeg, angDeg) * (kPi / 180.0f);
+                const float a1 = std::max (startDeg, angDeg) * (kPi / 180.0f);
+                juce::Path va;
+                va.addCentredArc (cx, cy, r, r, 0.0f, a0, a1, true);
+                g.setColour (drawCol);
+                g.strokePath (va, juce::PathStrokeType (3.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+
+            // Machined metallic bevel + domed face
+            const float faceR = std::max (8.0f, r - 4.0f);
+            {
+                juce::ColourGradient bevel (colour::controlHover.interpolatedWith (colour::text, dark ? 0.32f : 0.16f),
+                                            cx, cy - faceR,
+                                            colour::control.interpolatedWith (shade, 0.55f),
+                                            cx, cy + faceR, false);
+                g.setGradientFill (bevel);
+                g.fillEllipse (cx - faceR, cy - faceR, faceR * 2.0f, faceR * 2.0f);
+                const float innerR = std::max (6.0f, faceR - 1.5f);
+                juce::ColourGradient face (colour::controlHover.interpolatedWith (colour::text, dark ? 0.12f : 0.06f),
+                                           cx - innerR * 0.15f, cy - innerR * 0.35f,
+                                           colour::control.interpolatedWith (shade, 0.42f),
+                                           cx, cy + innerR, true);
+                g.setGradientFill (face);
+                g.fillEllipse (cx - innerR, cy - innerR, innerR * 2.0f, innerR * 2.0f);
+            }
+
+            // Pointer needle
+            {
+                const auto p1 = polarDeg (cx, cy, faceR * 0.45f, angDeg);
+                const auto p2 = polarDeg (cx, cy, faceR * 0.84f, angDeg);
+                g.setColour (enabled ? colour::text : colour::textDim);
+                g.drawLine (p1.x, p1.y, p2.x, p2.y, 2.4f);
+            }
+
+            // Tip dot on arc
+            {
+                const auto tip = polarDeg (cx, cy, r, angDeg);
+                g.setColour (drawCol);
+                g.fillEllipse (tip.x - 2.6f, tip.y - 2.6f, 5.2f, 5.2f);
+            }
+
+            // Recessed value pill below dial
+            const bool hotR = hoverAny && (hoverField == f || (isReadoutField (hoverField) && dialForReadout (hoverField) == f));
+            g.setColour (colour::canvas);
+            g.fillRoundedRectangle (readoutBox, 5.0f);
+            g.setColour ((draggingField == f || hotR) ? colour::accent : cardBorderColour());
+            g.drawRoundedRectangle (readoutBox.reduced (0.5f), 5.0f, draggingField == f ? 1.5f : 1.0f);
+
+            const auto textCol = enabled ? (contrastOf (arcCol, colour::canvas) >= 4.5 ? arcCol : hiText (! owner.bypassed, colour::canvas))
+                                         : colour::textFaint;
+            g.setColour (textCol);
+            drawFit (g, valueText (f), readoutBox.reduced (3.0f, 0.0f), juce::Justification::centred, 11.4f, Weight::semibold, ui, 7.2f, true);
+        }
+
         void paint (juce::Graphics& g) override
         {
-            if (band() < 0)
-                return;
             g.addTransform (juce::AffineTransform::scale (ui));
+            const juce::Rectangle<float> card (0.5f, 0.5f, W - 1.0f, inspH - 1.0f);
+            g.setColour (colour::panel);
+            g.fillRoundedRectangle (card, 10.0f);
+            g.setColour (cardBorderColour());
+            g.drawRoundedRectangle (card, 10.0f, 1.0f);
+
+            const int b = band();
+            if (b < 0 || ! owner.bandExists (b))
+            {
+                g.setColour (colour::text);
+                drawFit (g, "Double-click the graph to add a band", { 24.0f, inspH * 0.25f, W - 48.0f, 26.0f },
+                         juce::Justification::centred, 16.5f, Weight::semibold, ui, 9.0f);
+                g.setColour (colour::textDim);
+                drawFit (g, "Choose EQ Sketch to draw a curve, Grab to tame a peak, or click + Band.",
+                         { 24.0f, inspH * 0.54f, W - 48.0f, 22.0f }, juce::Justification::centred, 12.8f, Weight::medium, ui, 8.0f);
+                return;
+            }
+
             const bool on = ! owner.bypassed;
-            const auto bg = colour::panel;
-            const juce::Rectangle<float> box (0.5f, 0.5f, W - 1.0f, H - 1.0f);
-            g.setColour (bg.withAlpha (0.97f));
-            g.fillRoundedRectangle (box, 12.0f);
-            const auto bandCol = bandColour (band() % 7);
-            g.setColour (contentOn (bandCol, bg));
-            g.drawRoundedRectangle (box, 12.0f, 1.5f);
+            const bool compactH = inspH < 116.0f;
+            const auto bandCol = fabBandColour (b);
+            const auto accentCol = hiText (on, colour::panel);
 
-            // Title block (row 2, left)
-            g.setColour (contentOn (bandCol, bg));
-            g.fillEllipse (10.0f, 52.0f, 12.0f, 12.0f);
-            g.setColour (textOnColour (contentOn (bandCol, bg)));
-            drawFit (g, juce::String (band() + 1), { 10.0f, 52.0f, 12.0f, 12.0f }, juce::Justification::centred, 8.0f, Weight::semibold, ui, 6.0f, true);
-            g.setColour (hiText (on, bg));
-            drawFit (g, "BAND " + juce::String (band() + 1), { 26.0f, 48.0f, 62.0f, 20.0f }, juce::Justification::centredLeft, 11.0f, Weight::semibold, ui, 7.5f, false, 0.05f);
+            // Band heading + color badge + < > cycle chevrons
+            const float headCy = compactH ? 19.0f : 23.0f;
+            g.setColour (bandCol);
+            g.fillEllipse (14.0f, headCy - 10.0f, 20.0f, 20.0f);
+            g.setColour (textOnColour (bandCol));
+            drawFit (g, juce::String (b + 1), { 14.0f, headCy - 10.0f, 20.0f, 20.0f }, juce::Justification::centred, 10.8f, Weight::semibold, ui, 6.5f, true);
+            g.setColour (colour::text);
+            drawFit (g, "Band " + juce::String (b + 1), { 42.0f, headCy - 11.0f, 54.0f, 22.0f }, juce::Justification::centredLeft, 13.8f, Weight::semibold, ui, 8.0f);
 
+            const bool multi = owner.occupiedBandCount() > 1;
+            const auto chevCol = multi ? colour::textDim : colour::textFaint;
+            tabler::draw (g, tabler::Icon::chevronLeft, { 101.0f, headCy - 7.5f, 15.0f, 15.0f }, chevCol, 1.8f);
+            tabler::draw (g, tabler::Icon::chevronRight, { 128.0f, headCy - 7.5f, 15.0f, 15.0f }, chevCol, 1.8f);
+
+            // Shape and Placement dropdowns
             for (const auto& rg : regions)
             {
+                if (rg.f != PF::shape && rg.f != PF::place)
+                    continue;
+                const bool hot = hoverAny && hoverField == rg.f;
+                g.setColour (hot ? colour::controlHover : colour::control);
+                g.fillRoundedRectangle (rg.r, 6.0f);
+                g.setColour (hot ? colour::lineStrong : cardBorderColour());
+                g.drawRoundedRectangle (rg.r.reduced (0.5f), 6.0f, 1.0f);
+                g.setColour (colour::text);
+                drawFit (g, valueText (rg.f), rg.r.withTrimmedLeft (10.0f).withTrimmedRight (24.0f),
+                         juce::Justification::centredLeft, 12.4f, Weight::semibold, ui, 7.8f);
+                drawChevronDown (g, rg.r.getRight() - 13.0f, rg.r.getCentreY(), 3.6f, colour::textDim);
+            }
+
+            // 5 machined v5.1 rotary dials
+            const float dialCy = compactH ? 47.0f : 62.0f;
+            const float dialR  = compactH ? 19.0f : 25.0f;
+            const auto dynCol  = currentLook().dark
+                                     ? colour::accent.interpolatedWith (bandCol, 0.72f)
+                                     : colour::onContent.interpolatedWith (bandCol, 0.55f);
+            const std::array<std::tuple<PF, PF, const char*, bool, juce::Colour>, 5> dials {{
+                { PF::freq,     PF::freqReadout,  "Frequency", false, on ? colour::accent : colour::textDim },
+                { PF::gain,     PF::gainReadout,  "Gain",      true,  on ? colour::accent : colour::textDim },
+                { PF::q,        PF::qReadout,     "Q",         false, on ? colour::accent : colour::textDim },
+                { PF::slope,    PF::slopeReadout, "Slope",     false, on ? colour::accent : colour::textDim },
+                { PF::dynRange, PF::dynReadout,   "Dyn range", true,  on ? dynCol : colour::textDim } }};
+
+            for (size_t i = 0; i < dials.size(); ++i)
+            {
+                const auto& [df, rf, lbl, bipolar, col] = dials[i];
+                const float cx = 205.0f + static_cast<float> (i) * 97.0f;
+                juce::Rectangle<float> rbox (cx - 39.0f, compactH ? 74.0f : 94.0f, 78.0f, compactH ? 21.0f : 22.0f);
+                for (const auto& rg : regions)
+                    if (rg.f == rf) { rbox = rg.r; break; }
+                const bool en = enabledField (df) && ! (df == PF::dynRange && owner.areDynamicsSuspended());
+                drawDial (g, df, cx, dialCy, dialR, lbl, rbox, col, bipolar, en);
+            }
+
+            // Right 8 action buttons
+            for (const auto& rg : regions)
+            {
+                if (rg.f != PF::solo && rg.f != PF::split && rg.f != PF::bypass && rg.f != PF::remove
+                    && rg.f != PF::trigger && rg.f != PF::dynThresh && rg.f != PF::spectral && rg.f != PF::extSc)
+                    continue;
                 const bool enabled = enabledField (rg.f);
-                const bool hot = hoverField == rg.f && enabled;
-                const bool num = isNumberField (rg.f);
-                const bool menu = isMenuField (rg.f);
-                const bool tog = ! num && ! menu;
-                const bool state = tog && toggleState (rg.f);
-                juce::Colour fill = hot ? colour::controlHover : colour::control;
-                juce::Colour ink = enabled ? colour::text : colour::textDim;
-                juce::Colour stroke = colour::line;
-                if (state && rg.f != PF::trigger)
-                {
-                    fill = hiFill (on);
-                    stroke = fill;
-                    ink = textOnColour (fill);
-                }
-                else if (rg.f == PF::remove)
-                    ink = colour::text;
+                const bool hot = hoverAny && hoverField == rg.f && enabled;
+                const bool active = (rg.f == PF::solo || rg.f == PF::bypass || rg.f == PF::spectral || rg.f == PF::extSc)
+                                    && toggleState (rg.f);
+                const bool dragThis = (draggingField != PF::remove && draggingField == rg.f);
+                juce::Colour fill = active ? hiFill (on) : (hot ? colour::controlHover : colour::control);
+                juce::Colour stroke = active ? fill
+                                             : (hot ? (rg.f == PF::remove ? colour::danger : colour::lineStrong) : cardBorderColour());
+                juce::Colour ink = active ? textOnColour (fill) : (enabled ? colour::text : colour::textFaint);
                 g.setColour (fill);
                 g.fillRoundedRectangle (rg.r, 6.0f);
-                g.setColour (draggingField == rg.f ? colour::accent : stroke);
-                g.drawRoundedRectangle (rg.r.reduced (0.5f), 6.0f, draggingField == rg.f ? 1.6f : 1.0f);
-                if (num || menu || rg.f == PF::trigger)
+                g.setColour (dragThis ? colour::accent : stroke);
+                g.drawRoundedRectangle (rg.r.reduced (0.5f), 6.0f, dragThis ? 1.5f : 1.0f);
+
+                juce::String label;
+                switch (rg.f)
                 {
-                    const float labelH = rg.f == PF::trigger || rg.f == PF::dynThresh ? 0.0f : 11.0f;
-                    if (rg.r.getHeight() > 30.0f)
-                    {
-                        g.setColour (readableOn (fill));
-                        drawFit (g, fieldLabel (rg.f), { rg.r.getX() + 6.0f, rg.r.getY() + 2.0f, rg.r.getWidth() - 12.0f, labelH }, juce::Justification::centredLeft, 9.0f, Weight::semibold, ui, 7.0f, false, 0.06f);
-                    }
-                    g.setColour (enabled ? (hot ? colour::text : hiText (on, fill)) : colour::textDim);
-                    const auto vr = rg.r.getHeight() > 30.0f ? juce::Rectangle<float> (rg.r.getX() + 6.0f, rg.r.getY() + 12.0f, rg.r.getWidth() - 12.0f, 19.0f)
-                                                             : rg.r.reduced (6.0f, 0.0f);
-                    const juce::String text = rg.f == PF::dynThresh ? "Thr " + valueText (rg.f) : (rg.f == PF::trigger ? "Trig " + valueText (rg.f) : valueText (rg.f));
-                    drawFit (g, text, vr, juce::Justification::centredLeft, 13.0f, Weight::semibold, ui, 7.5f, true);
-                    if (menu)
-                    {
-                        juce::Path c;
-                        const float cx = rg.r.getRight() - 12.0f, cy = rg.r.getY() + 22.0f;
-                        c.startNewSubPath (cx - 3.5f, cy - 1.5f);
-                        c.lineTo (cx, cy + 2.0f);
-                        c.lineTo (cx + 3.5f, cy - 1.5f);
-                        g.setColour (colour::textDim);
-                        g.strokePath (c, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-                    }
+                    case PF::solo:      label = "Solo"; break;
+                    case PF::split:     label = "Split"; break;
+                    case PF::bypass:    label = "Bypass"; break;
+                    case PF::remove:    label = "Delete"; break;
+                    case PF::trigger:   label = "Trig " + dotChar() + " " + valueText (PF::trigger); break;
+                    case PF::dynThresh: label = "Thr " + dotChar() + " " + valueText (PF::dynThresh); break;
+                    case PF::spectral:  label = "Spectral"; break;
+                    case PF::extSc:     label = "Ext SC"; break;
+                    default: break;
                 }
-                else
-                {
-                    g.setColour (ink);
-                    drawFit (g, fieldLabel (rg.f), rg.r.reduced (3.0f, 0.0f), juce::Justification::centred, 12.0f, Weight::semibold, ui, 7.5f);
-                }
+                g.setColour (ink);
+                drawFit (g, label, rg.r.reduced (4.0f, 0.0f), juce::Justification::centred, 11.8f, Weight::semibold, ui, 7.5f);
             }
+            (void) accentCol;
         }
 
         [[nodiscard]] const Region* regionAt (juce::Point<float> p) const
@@ -849,16 +1750,16 @@ namespace ms::app
         void mouseMove (const juce::MouseEvent& e) override
         {
             const auto* rg = regionAt (toDesignLocal (e.position));
-            const auto nf = rg != nullptr ? rg->f : PF::remove;
             const bool any = rg != nullptr;
+            const PF nf = any ? rg->f : PF::remove;
             if (any != hoverAny || (any && nf != hoverField))
             {
                 hoverAny = any;
                 hoverField = nf;
-                if (! any) hoverField = PF::remove;
                 repaint();
             }
-            setMouseCursor (rg != nullptr && isNumberField (rg->f) ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::PointingHandCursor);
+            setMouseCursor (any && isDialField (nf) ? juce::MouseCursor::UpDownResizeCursor
+                                                    : (any ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor));
         }
         void mouseExit (const juce::MouseEvent&) override { hoverAny = false; hoverField = PF::remove; repaint(); }
 
@@ -868,11 +1769,11 @@ namespace ms::app
             const int b = band();
             switch (f)
             {
-                case PF::freq: return owner.bandValue (b, bFreq);
-                case PF::gain: return owner.bandValue (b, bGain);
-                case PF::q: return owner.bandValue (b, bQ);
-                case PF::slope: return owner.bandValue (b, bSlope);
-                case PF::dynRange: return owner.bandValue (b, bDynRange);
+                case PF::freq:      return owner.bandValue (b, bFreq);
+                case PF::gain:      return owner.bandValue (b, bGain);
+                case PF::q:         return owner.bandValue (b, bQ);
+                case PF::slope:     return owner.bandValue (b, bSlope);
+                case PF::dynRange:  return owner.bandValue (b, bDynRange);
                 case PF::dynThresh: return owner.bandValue (b, bDynThresh);
                 default: return 0.0f;
             }
@@ -882,42 +1783,50 @@ namespace ms::app
         {
             using namespace fp;
             const int b = band();
-            if (b < 0) return;
+            if (b < 0)
+                return;
             switch (f)
             {
-                case PF::freq: owner.setBandValue (b, bFreq, static_cast<float> (owner.snapFreq (v)), checkpoint); break;
-                case PF::gain: owner.setBandValue (b, bGain, v, checkpoint); break;
-                case PF::q: owner.setBandValue (b, bQ, v, checkpoint); break;
-                case PF::slope: owner.setBandValue (b, bSlope, v, checkpoint); break;
-                case PF::dynRange: owner.setBandValue (b, bDynRange, v, checkpoint); break;
+                case PF::freq:      owner.setBandValue (b, bFreq, static_cast<float> (owner.snapFreq (v)), checkpoint); break;
+                case PF::gain:      owner.setBandValue (b, bGain, v, checkpoint); break;
+                case PF::q:         owner.setBandValue (b, bQ, v, checkpoint); break;
+                case PF::slope:     owner.setBandValue (b, bSlope, v, checkpoint); break;
+                case PF::dynRange:  owner.setBandValue (b, bDynRange, v, checkpoint); break;
                 case PF::dynThresh: owner.setBandValue (b, bDynThresh, v, checkpoint); break;
                 default: break;
             }
         }
 
-        [[nodiscard]] static int offsetOf (PF f)
+        [[nodiscard]] static int offsetOf (PF f) noexcept
         {
             using namespace fp;
             switch (f)
             {
-                case PF::freq: return bFreq;  case PF::gain: return bGain;  case PF::q: return bQ;  case PF::slope: return bSlope;
-                case PF::dynRange: return bDynRange;  case PF::dynThresh: return bDynThresh;  case PF::shape: return bShape;
-                case PF::place: return bPlace;  case PF::trigger: return bDynTrigger;  case PF::spectral: return bSpectral;
-                case PF::extSc: return bDynExtSc;
+                case PF::freq: case PF::freqReadout:       return bFreq;
+                case PF::gain: case PF::gainReadout:       return bGain;
+                case PF::q: case PF::qReadout:             return bQ;
+                case PF::slope: case PF::slopeReadout:     return bSlope;
+                case PF::dynRange: case PF::dynReadout:    return bDynRange;
+                case PF::dynThresh:                        return bDynThresh;
+                case PF::shape:                            return bShape;
+                case PF::place:                            return bPlace;
+                case PF::trigger:                          return bDynTrigger;
+                case PF::spectral:                         return bSpectral;
+                case PF::extSc:                            return bDynExtSc;
                 default: return bEnabled;
             }
         }
 
         [[nodiscard]] float dragValue (PF f, float start, float dyUp, bool fine) const
         {
-            const float k = fine ? 0.1f : 1.0f;
+            const float k = fine ? 0.12f : 1.0f;
             switch (f)
             {
-                case PF::freq: return std::clamp (start * std::pow (2.0f, dyUp * k / 48.0f), 10.0f, 30000.0f);
-                case PF::gain: return std::clamp (start + dyUp * k * 0.1f, -30.0f, 30.0f);
-                case PF::q: return std::clamp (start * std::pow (2.0f, dyUp * k / 40.0f), 0.025f, 40.0f);
-                case PF::slope: return std::clamp (start + dyUp * k * 0.5f, 0.0f, 97.0f);
-                case PF::dynRange: return std::clamp (start + dyUp * k * 0.1f, -30.0f, 30.0f);
+                case PF::freq:      return std::clamp (start * std::pow (2.0f, dyUp * k / 48.0f), 10.0f, 30000.0f);
+                case PF::gain:      return std::clamp (start + dyUp * k * 0.12f, -30.0f, 30.0f);
+                case PF::q:         return std::clamp (start * std::pow (2.0f, dyUp * k / 40.0f), 0.025f, 40.0f);
+                case PF::slope:     return std::clamp (start + dyUp * k * 0.5f, 0.0f, 97.0f);
+                case PF::dynRange:  return std::clamp (start + dyUp * k * 0.12f, -30.0f, 30.0f);
                 case PF::dynThresh: return std::clamp ((start > 0.5f ? -30.0f : start) + dyUp * k * 0.3f, -60.0f, 1.0f);
                 default: return start;
             }
@@ -926,25 +1835,63 @@ namespace ms::app
         void mouseDown (const juce::MouseEvent& e) override
         {
             const auto* rg = regionAt (toDesignLocal (e.position));
-            if (rg == nullptr || band() < 0)
+            if (rg == nullptr || band() < 0 || ! owner.bandExists (band()))
                 return;
             owner.grabKeyboardFocus();
             const PF f = rg->f;
-            if (! enabledField (f) && f != PF::bypass && f != PF::remove && f != PF::split && f != PF::solo)
-                return;
-            if (owner.midiLearn && (isNumberField (f) || f == PF::spectral || f == PF::extSc))
+            const int b = band();
+
+            if (f == PF::bandHeading)
             {
-                owner.midiArm (fp::bandParam (band(), offsetOf (f)));
+                owner.openBandSettingsOverlay (b);
                 return;
             }
+            if (f == PF::bandPrev) { owner.cycleSelectedBand (-1); return; }
+            if (f == PF::bandNext) { owner.cycleSelectedBand (1); return; }
+
+            if (isReadoutField (f))
+            {
+                const PF df = dialForReadout (f);
+                if (! enabledField (df))
+                    return;
+                const auto r = rg->r.transformedBy (juce::AffineTransform::scale (ui)).toNearestInt();
+                owner.beginTextEntry (b, static_cast<int> (df), r.translated (getX(), getY()));
+                return;
+            }
+
+            if (! enabledField (f) && f != PF::bypass && f != PF::remove && f != PF::split && f != PF::solo)
+                return;
+
+            if (owner.midiLearn && (isNumberField (f) || f == PF::spectral || f == PF::extSc))
+            {
+                owner.armActive = e.mods.isShiftDown();
+                owner.midiArm (fp::bandParam (b, offsetOf (f)));
+                return;
+            }
+
+            if (e.mods.isPopupMenu() && (f == PF::trigger || f == PF::dynThresh || f == PF::spectral))
+            {
+                owner.openDynamicsOverlay();
+                return;
+            }
+
             using namespace fp;
-            const int b = band();
-            if (isNumberField (f))
+            if (isDialField (f))
             {
                 draggingField = f;
                 startY = e.position.y;
                 startValue = currentValue (f);
                 gestureOpen = false;
+                repaint();
+                return;
+            }
+            if (f == PF::dynThresh)
+            {
+                draggingField = f;
+                startY = e.position.y;
+                startValue = currentValue (f);
+                gestureOpen = false;
+                draggedThresh = false;
                 repaint();
                 return;
             }
@@ -956,7 +1903,8 @@ namespace ms::app
                     for (int i = 0; i < 10; ++i) m.addItem (100 + i, kShapeNames[static_cast<size_t> (i)], true, i == cur);
                 else
                     for (int i = 0; i < 12; ++i) m.addItem (200 + i, kPlaceNames[static_cast<size_t> (i)], true, i == cur);
-                m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (localAreaToGlobal (rg->r.transformedBy (juce::AffineTransform::scale (ui)).toNearestInt())),
+                m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this)
+                                     .withTargetScreenArea (localAreaToGlobal (rg->r.transformedBy (juce::AffineTransform::scale (ui)).toNearestInt())),
                                  [safe = juce::Component::SafePointer<Pill> (this), b] (int r)
                                  {
                                      if (safe == nullptr || r == 0) return;
@@ -965,15 +1913,24 @@ namespace ms::app
                                  });
                 return;
             }
+
             switch (f)
             {
-                case PF::trigger: owner.setBandValue (b, bDynTrigger, owner.bandValue (b, bDynTrigger) > 0.5f ? 0.0f : 1.0f, true); break;
-                case PF::split:   owner.splitBand (b); break;
-                case PF::solo:    owner.toggleSolo (b); break;
+                case PF::trigger:  owner.setBandValue (b, bDynTrigger, owner.bandValue (b, bDynTrigger) > 0.5f ? 0.0f : 1.0f, true); break;
+                case PF::split:    (void) owner.splitBand (b); break;
+                case PF::solo:     owner.toggleSolo (b); break;
                 case PF::spectral: owner.setBandValue (b, bSpectral, owner.bandValue (b, bSpectral) > 0.5f ? 0.0f : 1.0f, true); break;
-                case PF::extSc:   owner.setBandValue (b, bDynExtSc, owner.bandValue (b, bDynExtSc) > 0.5f ? 0.0f : 1.0f, true); break;
-                case PF::bypass:  owner.setBandValue (b, bEnabled, juce::roundToInt (owner.bandValue (b, bEnabled)) == 2 ? 1.0f : 2.0f, true); break;
-                case PF::remove:  owner.removeBand (b); break;
+                case PF::extSc:    owner.setBandValue (b, bDynExtSc, owner.bandValue (b, bDynExtSc) > 0.5f ? 0.0f : 1.0f, true); break;
+                case PF::bypass:
+                {
+                    const bool becomingBypassed = juce::roundToInt (owner.bandValue (b, bEnabled)) != 2;
+                    std::vector<std::pair<int, float>> ch { { fp::bandParam (b, bEnabled), becomingBypassed ? 2.0f : 1.0f } };
+                    if (becomingBypassed && juce::roundToInt (owner.param (soloBandIndex)) == b)
+                        ch.push_back ({ soloBandIndex, -1.0f });
+                    owner.setParams (ch, true);
+                    break;
+                }
+                case PF::remove: owner.removeBand (b); break;
                 default: break;
             }
             repaint();
@@ -984,10 +1941,14 @@ namespace ms::app
             if (draggingField == PF::remove || ! isNumberField (draggingField) || band() < 0)
                 return;
             const float dyUp = (startY - e.position.y) / ui;
+            if (std::abs (dyUp) < 2.0f && ! gestureOpen)
+                return;
             const float v = dragValue (draggingField, startValue, dyUp, e.mods.isShiftDown());
             if (! gestureOpen)
             {
                 gestureOpen = true;
+                if (draggingField == PF::dynThresh)
+                    draggedThresh = true;
                 owner.beginGesture (fp::bandParam (band(), offsetOf (draggingField)), true);
             }
             applyNumber (draggingField, v, false);
@@ -996,40 +1957,51 @@ namespace ms::app
 
         void mouseUp (const juce::MouseEvent&) override
         {
+            const bool clickThresh = (draggingField == PF::dynThresh && ! draggedThresh);
             if (gestureOpen && band() >= 0)
                 owner.beginGesture (fp::bandParam (band(), offsetOf (draggingField)), false);
             gestureOpen = false;
+            draggedThresh = false;
             draggingField = PF::remove;
             repaint();
+            if (clickThresh)
+                owner.openDynamicsOverlay();
         }
 
         void mouseDoubleClick (const juce::MouseEvent& e) override
         {
             const auto* rg = regionAt (toDesignLocal (e.position));
-            if (rg == nullptr || band() < 0 || ! isNumberField (rg->f))
+            if (rg == nullptr || band() < 0)
                 return;
-            if (rg->f == PF::dynThresh && owner.bandValue (band(), fp::bDynThresh) <= 0.5f)
+            if (isDialField (rg->f) && enabledField (rg->f))
             {
-                owner.setBandValue (band(), fp::bDynThresh, 1.0f, true);   // back to Auto
+                const int idx = fp::bandParam (band(), offsetOf (rg->f));
+                if (const auto* sp = specAt (idx))
+                    applyNumber (rg->f, sp->defaultValue, true);
                 return;
             }
-            const auto r = rg->r.transformedBy (juce::AffineTransform::scale (ui)).toNearestInt();
-            owner.beginTextEntry (band(), static_cast<int> (rg->f), r.translated (getX(), getY()));
+            if (rg->f == PF::dynThresh)
+            {
+                owner.setBandValue (band(), fp::bDynThresh, 1.0f, true);
+                return;
+            }
         }
 
         void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
         {
             const auto* rg = regionAt (toDesignLocal (e.position));
-            if (rg == nullptr || band() < 0 || ! isNumberField (rg->f) || ! enabledField (rg->f) || w.deltaY == 0.0f)
+            if (rg == nullptr || band() < 0 || w.deltaY == 0.0f)
+                return;
+            const PF f = isReadoutField (rg->f) ? dialForReadout (rg->f) : rg->f;
+            if (! isNumberField (f) || ! enabledField (f))
                 return;
             const float dir = w.deltaY > 0.0f ? 1.0f : -1.0f;
-            const PF f = rg->f;
             float v = currentValue (f);
-            if (f == PF::freq) v *= std::pow (2.0f, dir / 12.0f);
+            if (f == PF::freq) v *= std::pow (2.0f, dir / (e.mods.isShiftDown() ? 48.0f : 12.0f));
             else if (f == PF::gain) v += dir * (e.mods.isShiftDown() ? 0.1f : 0.5f);
             else if (f == PF::q) v *= std::pow (2.0f, dir * 0.1f);
             else if (f == PF::slope) v += dir * 6.0f;
-            else if (f == PF::dynRange) v += dir * 0.5f;
+            else if (f == PF::dynRange) v += dir * (e.mods.isShiftDown() ? 0.1f : 0.5f);
             else if (f == PF::dynThresh) v = (v > 0.5f ? -30.0f : v) + dir * 1.0f;
             owner.beginGesture (fp::bandParam (band(), offsetOf (f)), true);
             applyNumber (f, v, false);
@@ -1038,17 +2010,19 @@ namespace ms::app
         }
 
         MrFabPiView& owner;
+        float inspH = 129.0f;
         std::vector<Region> regions;
         PF hoverField = PF::remove, draggingField = PF::remove;
-        bool hoverAny = false, gestureOpen = false;
+        bool hoverAny = false, gestureOpen = false, draggedThresh = false;
         float startY = 0.0f, startValue = 0.0f;
     };
 
     // =========================================================================================
-    /** The Instance List and EQ Match panels, drawn over the left of the canvas. */
+    /** Instance List and EQ Match side panel (owner-contained over the left of the graph). */
     struct MrFabPiView::SidePanel final : public juce::Component, public Scaled
     {
-        static constexpr float W = 262.0f, H = 344.0f;
+        static constexpr float W = 266.0f;
+        float panelH = 280.0f;
         enum class Kind { instances, match } kind = Kind::instances;
 
         explicit SidePanel (MrFabPiView& o) : owner (o)
@@ -1059,20 +2033,17 @@ namespace ms::app
             matchRef.fill (-120.0f);
         }
 
-        // ---- shared state ---------------------------------------------------------------------
         std::vector<fp::InstanceInfo> list;
         std::uint64_t selfId = 0, refId = 0;
-        std::vector<std::uint64_t> pinned;
         int scroll = 0;
         std::array<float, kPts> collision {};
         bool collisionOn = false;
 
-        // match
         std::array<float, kPts> matchIn {}, matchRef {};
         int inFrames = 0, refFrames = 0;
         bool learnIn = false, learnRef = false;
         int matchBands = 8;
-        int refSource = 0;   ///< 0 saved, 1 side-chain, 2 reference instance
+        int refSource = 0;
         juce::String note;
 
         void refreshList()
@@ -1080,7 +2051,6 @@ namespace ms::app
             list = fp::instances();
             if (const auto* fx = owner.studio.player().builtInEffect (owner.effectId))
                 selfId = fp::instanceId (*fx);
-            // Collisions against the chosen reference.
             collisionOn = false;
             if (refId != 0 && refId != selfId)
                 for (const auto& r : list)
@@ -1118,21 +2088,26 @@ namespace ms::app
                 repaint();
         }
 
-        // ---- layout -----------------------------------------------------------------------------
         struct Hit { int id; juce::Rectangle<float> r; };
         std::vector<Hit> hits;
-        enum { hitRow = 100, hitPin = 300, hitLearnIn = 1, hitSource = 2, hitLearnRef = 3, hitBandsMinus = 4, hitBandsPlus = 5,
-               hitMatch = 6, hitSave = 7, hitClear = 8, hitClose = 9, hitTabInst = 10, hitTabMatch = 11, hitScrollUp = 12, hitScrollDown = 13 };
-
-        void paintButton (juce::Graphics& g, juce::Rectangle<float> r, const juce::String& text, bool on, bool hot, int id)
+        enum
         {
-            juce::Colour fill = on ? hiFill (! owner.bypassed) : (hot ? colour::controlHover : colour::control);
+            hitRow = 100, hitPin = 300,
+            hitLearnIn = 1, hitSource = 2, hitLearnRef = 3, hitBandsMinus = 4, hitBandsPlus = 5,
+            hitPreview = 6, hitCommit = 14, hitCancelPreview = 15,
+            hitSave = 7, hitClear = 8, hitClose = 9, hitTabInst = 10, hitTabMatch = 11,
+            hitScrollUp = 12, hitScrollDown = 13
+        };
+
+        void paintButton (juce::Graphics& g, juce::Rectangle<float> r, const juce::String& text, bool on, int id)
+        {
+            const juce::Colour fill = on ? hiFill (! owner.bypassed) : colour::control;
             g.setColour (fill);
             g.fillRoundedRectangle (r, 6.0f);
-            g.setColour (on ? fill : colour::line);
+            g.setColour (on ? fill : cardBorderColour());
             g.drawRoundedRectangle (r.reduced (0.5f), 6.0f, 1.0f);
             g.setColour (on ? textOnColour (fill) : colour::text);
-            drawFit (g, text, r.reduced (4.0f, 0.0f), juce::Justification::centred, 12.0f, Weight::semibold, ui, 7.5f);
+            drawFit (g, text, r.reduced (4.0f, 0.0f), juce::Justification::centred, 11.4f, Weight::semibold, ui, 7.2f);
             hits.push_back ({ id, r });
         }
 
@@ -1142,15 +2117,15 @@ namespace ms::app
             hits.clear();
             const bool on = ! owner.bypassed;
             const auto bg = colour::panel;
-            const juce::Rectangle<float> box (0.5f, 0.5f, W - 1.0f, H - 1.0f);
-            g.setColour (bg.withAlpha (0.97f));
-            g.fillRoundedRectangle (box, 12.0f);
-            g.setColour (hiStroke (on, bg));
-            g.drawRoundedRectangle (box, 12.0f, 1.2f);
+            const juce::Rectangle<float> box (0.5f, 0.5f, W - 1.0f, panelH - 1.0f);
+            g.setColour (bg.withAlpha (0.96f));
+            g.fillRoundedRectangle (box, 10.0f);
+            g.setColour (colour::lineStrong);
+            g.drawRoundedRectangle (box, 10.0f, 1.0f);
 
-            paintButton (g, { 10, 8, 118, 24 }, "Instance List", kind == Kind::instances, false, hitTabInst);
-            paintButton (g, { 134, 8, 90, 24 }, "EQ Match", kind == Kind::match, false, hitTabMatch);
-            paintButton (g, { 230, 8, 24, 24 }, timesChar(), false, false, hitClose);
+            paintButton (g, { 8.0f, 8.0f, 118.0f, 24.0f }, "Instance List", kind == Kind::instances, hitTabInst);
+            paintButton (g, { 130.0f, 8.0f, 98.0f, 24.0f }, "EQ Match", kind == Kind::match, hitTabMatch);
+            paintButton (g, { 234.0f, 8.0f, 24.0f, 24.0f }, timesChar(), false, hitClose);
 
             if (kind == Kind::instances)
                 paintInstances (g);
@@ -1162,56 +2137,57 @@ namespace ms::app
         {
             const bool on = ! owner.bypassed;
             g.setColour (colour::textDim);
-            drawFit (g, juce::String (static_cast<int> (list.size())) + (list.size() == 1 ? " TRACK" : " TRACKS") + "  " + dotChar() + "  click a row to use it as the collision reference",
-                     { 12, 38, 238, 14 }, juce::Justification::centredLeft, 10.0f, Weight::semibold, ui, 7.0f, false, 0.04f);
-            const float rowH = 56.0f;
-            const int visible = 5;
+            drawFit (g, juce::String (static_cast<int> (list.size())) + (list.size() == 1 ? " TRACK" : " TRACKS")
+                            + " " + dotChar() + " click row for collision ref",
+                     { 10.0f, 36.0f, W - 20.0f, 14.0f }, juce::Justification::centredLeft, 9.8f, Weight::semibold, ui, 7.0f);
+            const float rowH = 50.0f;
+            const int visible = std::max (2, static_cast<int> ((panelH - 76.0f) / (rowH + 4.0f)));
             const int first = juce::jlimit (0, std::max (0, static_cast<int> (list.size()) - visible), scroll);
             for (int i = 0; i < visible && first + i < static_cast<int> (list.size()); ++i)
             {
                 const auto& inst = list[static_cast<size_t> (first + i)];
-                const juce::Rectangle<float> r (10.0f, 58.0f + static_cast<float> (i) * (rowH + 4.0f), W - 20.0f, rowH);
+                const juce::Rectangle<float> r (10.0f, 54.0f + static_cast<float> (i) * (rowH + 4.0f), W - 20.0f, rowH);
                 const bool self = inst.id == selfId, ref = inst.id == refId;
                 g.setColour (self ? colour::raised : colour::canvas);
-                g.fillRoundedRectangle (r, 8.0f);
-                g.setColour (ref ? colour::warning : (self ? hiStroke (on, colour::raised) : colour::line));
-                g.drawRoundedRectangle (r.reduced (0.5f), 8.0f, ref ? 1.6f : 1.0f);
+                g.fillRoundedRectangle (r, 7.0f);
+                g.setColour (ref ? colour::warning : (self ? hiStroke (on, colour::raised) : cardBorderColour()));
+                g.drawRoundedRectangle (r.reduced (0.5f), 7.0f, ref ? 1.5f : 1.0f);
                 g.setColour (self ? hiFill (on) : colour::textDim);
-                g.fillEllipse (r.getX() + 8.0f, r.getY() + 8.0f, 8.0f, 8.0f);
+                g.fillEllipse (r.getX() + 8.0f, r.getY() + 8.0f, 7.0f, 7.0f);
                 g.setColour (colour::text);
-                drawFit (g, juce::String::fromUTF8 (inst.label.c_str()) + (self ? " (this)" : ""), { r.getX() + 22.0f, r.getY() + 3.0f, r.getWidth() - 98.0f, 18.0f },
-                         juce::Justification::centredLeft, 12.0f, Weight::semibold, ui, 7.5f);
+                drawFit (g, juce::String::fromUTF8 (inst.label.c_str()) + (self ? " (this)" : ""),
+                         { r.getX() + 20.0f, r.getY() + 3.0f, r.getWidth() - 86.0f, 16.0f },
+                         juce::Justification::centredLeft, 11.5f, Weight::semibold, ui, 7.2f);
                 g.setColour (colour::textDim);
-                drawFit (g, juce::String (inst.bandsInUse) + " bands" + (inst.active ? "" : "  bypassed"), { r.getX() + 22.0f, r.getY() + 20.0f, r.getWidth() - 98.0f, 14.0f },
-                         juce::Justification::centredLeft, 10.0f, Weight::medium, ui, 7.0f);
-                // mini curve
+                drawFit (g, juce::String (inst.bandsInUse) + " bands" + (inst.active ? "" : " bypassed"),
+                         { r.getX() + 20.0f, r.getY() + 18.0f, r.getWidth() - 86.0f, 13.0f },
+                         juce::Justification::centredLeft, 9.8f, Weight::medium, ui, 6.8f);
                 juce::Path p;
-                const float cx1 = r.getX() + 10.0f, cx2 = r.getRight() - 10.0f, cy = r.getBottom() - 11.0f, amp = 9.0f;
+                const float cx1 = r.getX() + 8.0f, cx2 = r.getRight() - 8.0f, cy = r.getBottom() - 10.0f, amp = 8.0f;
                 const double rd = owner.rangeDb();
                 for (int k = 0; k < kPts; ++k)
                 {
-                    const float x = cx1 + (cx2 - cx1) * static_cast<float> (k) / (kPts - 1);
+                    const float x = cx1 + (cx2 - cx1) * static_cast<float> (k) / static_cast<float> (kPts - 1);
                     const float y = cy - static_cast<float> (juce::jlimit (-1.0, 1.0, inst.curveDb[static_cast<size_t> (k)] / rd)) * amp;
                     if (k == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
                 }
                 g.setColour (colour::line);
-                g.drawLine (cx1, cy, cx2, cy, 1.0f);
+                g.drawLine (cx1, cy, cx2, cy, 0.8f);
                 g.setColour (self ? hiStroke (on, colour::raised) : colour::textDim);
-                g.strokePath (p, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-                // collision badge against this instance's own post spectrum
+                g.strokePath (p, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
                 if (! self)
                 {
                     std::array<float, kPts> c {};
                     fp::computeCollisions (owner.postDb.data(), inst.postSpectrumDb.data(), kPts, c.data());
                     float sum = 0.0f;
                     for (float v : c) sum += v;
-                    if (sum / kPts > 0.06f)
+                    if (sum / static_cast<float> (kPts) > 0.06f)
                     {
-                        const juce::Rectangle<float> badge (r.getRight() - 62.0f, r.getY() + 6.0f, 54.0f, 17.0f);
+                        const juce::Rectangle<float> badge (r.getRight() - 56.0f, r.getY() + 5.0f, 48.0f, 16.0f);
                         g.setColour (colour::warning);
-                        g.fillRoundedRectangle (badge, 5.0f);
+                        g.fillRoundedRectangle (badge, 4.0f);
                         g.setColour (textOnColour (colour::warning));
-                        drawFit (g, "MASK", badge, juce::Justification::centred, 10.0f, Weight::semibold, ui, 7.0f, false, 0.05f);
+                        drawFit (g, "MASK", badge, juce::Justification::centred, 9.5f, Weight::semibold, ui, 6.5f);
                     }
                 }
                 hits.push_back ({ hitRow + first + i, r });
@@ -1219,46 +2195,64 @@ namespace ms::app
             if (list.empty())
             {
                 g.setColour (colour::textDim);
-                drawFit (g, "No other Mr. Fab-pi instances are open.", { 12, 70, 238, 20 }, juce::Justification::centredLeft, 12.0f, Weight::medium, ui, 8.0f);
+                drawFit (g, "No other Mr. Fab-pi instances are open.", { 10.0f, 66.0f, W - 20.0f, 20.0f },
+                         juce::Justification::centredLeft, 11.5f, Weight::medium, ui, 7.5f);
             }
             if (static_cast<int> (list.size()) > visible)
             {
-                paintButton (g, { 10, H - 34, 60, 24 }, "Up", false, false, hitScrollUp);
-                paintButton (g, { 76, H - 34, 60, 24 }, "Down", false, false, hitScrollDown);
+                paintButton (g, { 10.0f, panelH - 30.0f, 58.0f, 22.0f }, "Up", false, hitScrollUp);
+                paintButton (g, { 74.0f, panelH - 30.0f, 58.0f, 22.0f }, "Down", false, hitScrollDown);
             }
         }
 
         void paintMatch (juce::Graphics& g)
         {
             const bool on = ! owner.bypassed;
-            g.setColour (colour::textDim);
-            drawFit (g, "Match this track to a reference spectrum with up to 24 bands.", { 12, 38, 238, 16 }, juce::Justification::centredLeft, 10.5f, Weight::medium, ui, 7.0f);
-            paintButton (g, { 10, 60, 242, 28 }, learnIn ? "Learning input... click to stop (" + juce::String (inFrames) + ")" : (inFrames > 0 ? "Input learned. Click to learn again" : "1. Learn input (play the track)"), learnIn, false, hitLearnIn);
-            const char* srcNames[] { "Saved reference", "Side-chain input", "Instance" };
-            paintButton (g, { 10, 96, 242, 28 }, "2. Reference: " + juce::String (srcNames[refSource]), false, false, hitSource);
+            const bool hasPrev = owner.hasEqMatchPreview();
+            paintButton (g, { 10.0f, 38.0f, 246.0f, 24.0f },
+                         learnIn ? "Learning input... (" + juce::String (inFrames) + ")" : (inFrames > 0 ? "Input learned (re-learn)" : "1. Learn input"),
+                         learnIn, hitLearnIn);
+            const char* srcNames[] { "Saved reference", "Side-chain", "Instance" };
+            paintButton (g, { 10.0f, 66.0f, 246.0f, 24.0f }, "2. Ref: " + juce::String (srcNames[refSource]), false, hitSource);
             if (refSource == 0)
             {
                 g.setColour (colour::textDim);
-                drawFit (g, owner.hasSavedRef ? "A saved reference is ready." : "No saved reference yet. Learn one and press Save.", { 12, 128, 238, 16 }, juce::Justification::centredLeft, 10.5f, Weight::medium, ui, 7.0f);
+                drawFit (g, owner.hasSavedRef ? "Saved reference ready." : "Learn ref & press Save.",
+                         { 12.0f, 94.0f, 242.0f, 18.0f }, juce::Justification::centredLeft, 10.2f, Weight::medium, ui, 7.0f);
             }
             else
-                paintButton (g, { 10, 130, 242, 28 }, learnRef ? "Learning reference... click to stop (" + juce::String (refFrames) + ")" : (refFrames > 0 ? "Reference learned. Click to learn again" : "Learn reference"), learnRef, false, hitLearnRef);
+            {
+                paintButton (g, { 10.0f, 94.0f, 246.0f, 24.0f },
+                             learnRef ? "Learning ref... (" + juce::String (refFrames) + ")" : (refFrames > 0 ? "Ref learned (re-learn)" : "Learn reference"),
+                             learnRef, hitLearnRef);
+            }
+
             g.setColour (colour::text);
-            drawFit (g, "Number of bands", { 12, 170, 120, 22 }, juce::Justification::centredLeft, 12.0f, Weight::semibold, ui, 7.5f);
-            paintButton (g, { 140, 170, 28, 24 }, minusChar(), false, false, hitBandsMinus);
+            drawFit (g, "Bands", { 12.0f, 122.0f, 80.0f, 22.0f }, juce::Justification::centredLeft, 11.4f, Weight::semibold, ui, 7.2f);
+            paintButton (g, { 150.0f, 122.0f, 26.0f, 22.0f }, minusChar(), false, hitBandsMinus);
             g.setColour (hiText (on, colour::panel));
-            drawFit (g, juce::String (matchBands), { 170, 170, 34, 24 }, juce::Justification::centred, 14.0f, Weight::semibold, ui, 8.0f, true);
-            paintButton (g, { 208, 170, 28, 24 }, "+", false, false, hitBandsPlus);
-            paintButton (g, { 10, 204, 242, 30 }, "3. Match: write bands", false, false, hitMatch);
-            paintButton (g, { 10, 242, 118, 26 }, "Save reference", false, false, hitSave);
-            paintButton (g, { 134, 242, 118, 26 }, "Clear", false, false, hitClear);
-            // difference preview
-            const juce::Rectangle<float> pv (10.0f, 278.0f, 242.0f, 56.0f);
-            g.setColour (colour::canvas);
-            g.fillRoundedRectangle (pv, 8.0f);
-            g.setColour (colour::line);
-            g.drawRoundedRectangle (pv.reduced (0.5f), 8.0f, 1.0f);
-            g.drawLine (pv.getX() + 6.0f, pv.getCentreY(), pv.getRight() - 6.0f, pv.getCentreY(), 1.0f);
+            drawFit (g, juce::String (matchBands), { 178.0f, 122.0f, 34.0f, 22.0f }, juce::Justification::centred, 12.5f, Weight::semibold, ui, 7.5f, true);
+            paintButton (g, { 214.0f, 122.0f, 26.0f, 22.0f }, "+", false, hitBandsPlus);
+
+            if (! hasPrev)
+            {
+                paintButton (g, { 10.0f, 150.0f, 246.0f, 26.0f }, "3. Preview match", false, hitPreview);
+            }
+            else
+            {
+                paintButton (g, { 10.0f, 150.0f, 120.0f, 26.0f }, "Commit (" + juce::String (static_cast<int> (owner.pendingMatchBands.size())) + ")", true, hitCommit);
+                paintButton (g, { 136.0f, 150.0f, 120.0f, 26.0f }, "Cancel preview", false, hitCancelPreview);
+            }
+            paintButton (g, { 10.0f, 180.0f, 120.0f, 24.0f }, "Save ref", false, hitSave);
+            paintButton (g, { 136.0f, 180.0f, 120.0f, 24.0f }, "Clear", false, hitClear);
+
+            const float pvH = std::max (36.0f, panelH - 220.0f);
+            const juce::Rectangle<float> pv (10.0f, 210.0f, 246.0f, pvH);
+            g.setColour (plotWellBg());
+            g.fillRoundedRectangle (pv, 6.0f);
+            g.setColour (cardBorderColour());
+            g.drawRoundedRectangle (pv.reduced (0.5f), 6.0f, 1.0f);
+            g.drawLine (pv.getX() + 6.0f, pv.getCentreY(), pv.getRight() - 6.0f, pv.getCentreY(), 0.9f);
             if (inFrames > 0 && (refFrames > 0 || (refSource == 0 && owner.hasSavedRef)))
             {
                 const auto& ref = refSource == 0 ? owner.savedRef : matchRef;
@@ -1266,17 +2260,18 @@ namespace ms::app
                 for (int k = 0; k < kPts; ++k)
                 {
                     const float d = juce::jlimit (-18.0f, 18.0f, ref[static_cast<size_t> (k)] - matchIn[static_cast<size_t> (k)]);
-                    const float x = pv.getX() + 6.0f + (pv.getWidth() - 12.0f) * static_cast<float> (k) / (kPts - 1);
+                    const float x = pv.getX() + 6.0f + (pv.getWidth() - 12.0f) * static_cast<float> (k) / static_cast<float> (kPts - 1);
                     const float y = pv.getCentreY() - d / 18.0f * (pv.getHeight() * 0.5f - 6.0f);
                     if (k == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
                 }
-                g.setColour (hiStroke (on, colour::canvas));
+                g.setColour (sumGoldColour (on));
                 g.strokePath (p, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             }
             else
             {
-                g.setColour (colour::textDim);
-                drawFit (g, note.isNotEmpty() ? note : juce::String ("Reference minus input appears here"), pv.reduced (8.0f, 0.0f), juce::Justification::centredLeft, 11.0f, Weight::medium, ui, 7.0f);
+                g.setColour (plotAxisInk());
+                drawFit (g, note.isNotEmpty() ? note : juce::String ("Ref minus input preview"),
+                         pv.reduced (8.0f, 0.0f), juce::Justification::centredLeft, 10.5f, Weight::medium, ui, 7.0f);
             }
         }
 
@@ -1295,7 +2290,7 @@ namespace ms::app
         {
             if (kind == Kind::instances && w.deltaY != 0.0f)
             {
-                scroll = juce::jlimit (0, std::max (0, static_cast<int> (list.size()) - 5), scroll + (w.deltaY > 0.0f ? -1 : 1));
+                scroll = juce::jlimit (0, std::max (0, static_cast<int> (list.size()) - 4), scroll + (w.deltaY > 0.0f ? -1 : 1));
                 repaint();
             }
         }
@@ -1319,7 +2314,7 @@ namespace ms::app
                 case hitTabInst: owner.setInstanceListVisible (true); return;
                 case hitTabMatch: owner.setMatchPanelVisible (true); return;
                 case hitScrollUp: scroll = std::max (0, scroll - 1); break;
-                case hitScrollDown: scroll = std::min (std::max (0, static_cast<int> (list.size()) - 5), scroll + 1); break;
+                case hitScrollDown: scroll = std::min (std::max (0, static_cast<int> (list.size()) - 4), scroll + 1); break;
                 case hitLearnIn: learnIn = ! learnIn; if (learnIn) inFrames = 0; break;
                 case hitLearnRef: learnRef = ! learnRef; if (learnRef) refFrames = 0; break;
                 case hitSource:
@@ -1330,63 +2325,71 @@ namespace ms::app
                     m.addSeparator();
                     for (size_t i = 0; i < list.size(); ++i)
                         if (list[i].id != selfId)
-                            m.addItem (10 + static_cast<int> (i), "Instance: " + juce::String::fromUTF8 (list[i].label.c_str()), true, refSource == 2 && refId == list[i].id);
-                    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safe = juce::Component::SafePointer<SidePanel> (this)] (int r)
-                    {
-                        if (safe == nullptr || r == 0) return;
-                        if (r == 1) safe->refSource = 0;
-                        else if (r == 2) safe->refSource = 1;
-                        else if (r >= 10 && static_cast<size_t> (r - 10) < safe->list.size()) { safe->refSource = 2; safe->refId = safe->list[static_cast<size_t> (r - 10)].id; }
-                        safe->learnRef = false; safe->refFrames = 0;
-                        safe->repaint();
-                    });
+                            m.addItem (10 + static_cast<int> (i), "Instance: " + juce::String::fromUTF8 (list[i].label.c_str()),
+                                       true, refSource == 2 && refId == list[i].id);
+                    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this),
+                                     [safe = juce::Component::SafePointer<SidePanel> (this)] (int r)
+                                     {
+                                         if (safe == nullptr || r == 0) return;
+                                         if (r == 1) safe->refSource = 0;
+                                         else if (r == 2) safe->refSource = 1;
+                                         else if (r >= 10 && static_cast<size_t> (r - 10) < safe->list.size())
+                                         {
+                                             safe->refSource = 2;
+                                             safe->refId = safe->list[static_cast<size_t> (r - 10)].id;
+                                         }
+                                         safe->learnRef = false;
+                                         safe->refFrames = 0;
+                                         safe->repaint();
+                                     });
                     return;
                 }
                 case hitBandsMinus: matchBands = std::max (1, matchBands - 1); break;
-                case hitBandsPlus: matchBands = std::min (fp::bandCount, matchBands + 1); break;
+                case hitBandsPlus:  matchBands = std::min (fp::bandCount, matchBands + 1); break;
                 case hitSave:
-                    if (refFrames > 0 && refSource != 0) { owner.savedRef = matchRef; owner.hasSavedRef = true; owner.storeState(); note = "Reference saved with this instance."; }
-                    else note = "Learn a reference first.";
+                    if (refFrames > 0 && refSource != 0)
+                    {
+                        owner.savedRef = matchRef;
+                        owner.hasSavedRef = true;
+                        owner.storeState();
+                        note = "Reference saved.";
+                    }
+                    else
+                        note = "Learn a reference first.";
                     break;
                 case hitClear:
-                    owner.hasSavedRef = false; inFrames = refFrames = 0; learnIn = learnRef = false; matchIn.fill (-120.0f); matchRef.fill (-120.0f);
+                    owner.cancelEqMatchPreview();
+                    owner.hasSavedRef = false;
+                    inFrames = refFrames = 0;
+                    learnIn = learnRef = false;
+                    matchIn.fill (-120.0f);
+                    matchRef.fill (-120.0f);
                     owner.storeState();
                     note = "Cleared.";
                     break;
-                case hitMatch:
+                case hitPreview:
                 {
                     const auto& ref = refSource == 0 ? owner.savedRef : matchRef;
                     if (inFrames == 0 || (refSource == 0 ? ! owner.hasSavedRef : refFrames == 0))
                     {
-                        note = "Learn the input and a reference first.";
+                        note = "Learn input & reference first.";
                         break;
                     }
-                    const auto bands = fp::computeEqMatchBandsLog (matchIn.data(), ref.data(), kPts, matchBands);
-                    if (bands.empty())
-                    {
-                        note = "The spectra already match closely.";
-                        break;
-                    }
-                    owner.studio.checkpoint();
-                    std::vector<std::pair<int, float>> changes;
-                    size_t next = 0;
-                    for (int b = 0; b < fp::bandCount && next < bands.size(); ++b)
-                    {
-                        if (owner.bandValue (b, fp::bEnabled) > 0.5f) continue;
-                        const auto& m = bands[next++];
-                        changes.push_back ({ fp::bandParam (b, fp::bShape), static_cast<float> (static_cast<int> (m.shape)) });
-                        changes.push_back ({ fp::bandParam (b, fp::bFreq), static_cast<float> (m.freqHz) });
-                        changes.push_back ({ fp::bandParam (b, fp::bGain), static_cast<float> (m.gainDb) });
-                        changes.push_back ({ fp::bandParam (b, fp::bQ), static_cast<float> (m.q) });
-                        changes.push_back ({ fp::bandParam (b, fp::bSlope), 12.0f });
-                        changes.push_back ({ fp::bandParam (b, fp::bPlace), 0.0f });
-                        changes.push_back ({ fp::bandParam (b, fp::bEnabled), 1.0f });
-                    }
-                    owner.setParams (changes, false);
-                    note = juce::String (static_cast<int> (next)) + " bands written.";
-                    owner.studio.setMessage ("Mr. Fab-pi EQ Match: " + note);
+                    const int n = owner.previewEqMatch (matchIn, ref, matchBands);
+                    note = n > 0 ? ("Previewing " + juce::String (n) + " bands. Commit or Cancel.")
+                                 : juce::String ("Spectra already match closely.");
                     break;
                 }
+                case hitCommit:
+                {
+                    const int written = owner.commitEqMatchPreview();
+                    note = juce::String (written) + " bands committed.";
+                    break;
+                }
+                case hitCancelPreview:
+                    owner.cancelEqMatchPreview();
+                    note = "Preview cancelled.";
+                    break;
                 default: break;
             }
             repaint();
@@ -1425,107 +2428,260 @@ namespace ms::app
         model = fp::createDetached();
         for (size_t i = 0; i < values.size(); ++i)
             values[i] = sanitize (static_cast<int> (i), specAt (static_cast<int> (i)) != nullptr ? specAt (static_cast<int> (i))->defaultValue : 0.0f);
-        preDb.fill (-120.0f); postDb.fill (-120.0f); scDb.fill (-120.0f);
-        curveFreqs.resize (220);
-        curveDb.assign (220, 0.0);
+        preDb.fill (-120.0f);
+        postDb.fill (-120.0f);
+        scDb.fill (-120.0f);
+
+        curveFreqs.resize (240);
+        curveDb.assign (240, 0.0);
         for (size_t i = 0; i < curveFreqs.size(); ++i)
             curveFreqs[i] = 20.0 * std::pow (1000.0, static_cast<double> (i) / static_cast<double> (curveFreqs.size() - 1));
+        for (int b = 0; b < fp::bandCount; ++b)
+        {
+            bandCurveDb[static_cast<size_t> (b)].assign (curveFreqs.size(), 0.0);
+            bandDynCurveDb[static_cast<size_t> (b)].assign (curveFreqs.size(), 0.0);
+        }
 
         {
             const auto env = juce::SystemStats::getEnvironmentVariable ("MS_REDUCED_MOTION", "0").trim().toLowerCase();
-            reducedMotion = env == "1" || env == "true" || env == "yes";
+            bool envRm = env == "1" || env == "true" || env == "yes";
+            if (! envRm)
+            {
+                juce::PropertiesFile props (setup::appSettingsOptions());
+                envRm = props.getBoolValue (setup::key::reducedMotion, false);
+            }
+            reducedMotion = envRm;
         }
 
         using K = Btn::Kind;
-        prevBtn = std::make_unique<Btn> (*this, K::prev, juce::String(), "Previous Mr. Fab-pi preset (sound settings only)");
+
+        // Header controls
+        prevBtn = std::make_unique<Btn> (*this, K::prev, juce::String(), "Previous Mr. Fab-pi preset");
         prevBtn->onClick = [this] { stepPreset (-1); };
-        presetBtn = std::make_unique<Btn> (*this, K::field, "Init - Default", "Choose a Mr. Fab-pi preset: factory and your own. A * marks changed settings");
+        presetBtn = std::make_unique<Btn> (*this, K::presetField, "Init - Default", "Choose a Mr. Fab-pi preset (factory and user). * marks edited state");
         presetBtn->onClick = [this] { showPresetMenu(); };
-        nextBtn = std::make_unique<Btn> (*this, K::next, juce::String(), "Next Mr. Fab-pi preset (sound settings only)");
+        nextBtn = std::make_unique<Btn> (*this, K::next, juce::String(), "Next Mr. Fab-pi preset");
         nextBtn->onClick = [this] { stepPreset (1); };
-        undoBtn = std::make_unique<Btn> (*this, K::chip, "Undo", "Undo the last edit");
-        undoBtn->onClick = [this] { studio.undo(); };
-        redoBtn = std::make_unique<Btn> (*this, K::chip, "Redo", "Redo the edit you undid");
-        redoBtn->onClick = [this] { studio.redo(); };
+        restoreBtn = std::make_unique<Btn> (*this, K::restore, juce::String(), "Restore current preset to its saved sound parameters", 7.0f);
+        restoreBtn->onClick = [this] { restoreActivePreset(); };
 
-        slotABtn = std::make_unique<Btn> (*this, K::compare, "A", "A / B compare: bank A");
+        slotABtn = std::make_unique<Btn> (*this, K::abSlot, "A", "Compare bank A");
         slotABtn->onClick = [this] { switchAbSlot (0); };
-        slotBBtn = std::make_unique<Btn> (*this, K::compare, "B", "A / B compare: bank B");
+        slotBBtn = std::make_unique<Btn> (*this, K::abSlot, "B", "Compare bank B");
         slotBBtn->onClick = [this] { switchAbSlot (1); };
-        copyBtn = std::make_unique<Btn> (*this, K::compare, "A" + arrowChar() + "B", "Copy the active bank to the other bank");
+        copyBtn = std::make_unique<Btn> (*this, K::copyBank, "A" + arrowChar() + "B", "Copy active bank to the other bank", 7.0f);
         copyBtn->onClick = [this] { copyAbSlot(); };
-
-        powerBtn = std::make_unique<Btn> (*this, K::power, "Active", "Active / Bypass: a click-free 10 ms true bypass aligned to the plug-in latency. Your settings are not changed", 8.0f);
+        powerBtn = std::make_unique<Btn> (*this, K::activeSwitch, "Active", "Active / Bypass: click-free 10 ms true bypass aligned to latency");
         powerBtn->onClick = [this] { togglePower(); };
 
-        sizeBtn = std::make_unique<Btn> (*this, K::chip, "Size 100%", "Window size 50% - 200%. Set Current Size as Default applies to new Mr. Fab-pi windows");
-        sizeBtn->onClick = [this] { showScaleMenu (*sizeBtn); };
-        helpBtn = std::make_unique<Btn> (*this, K::chip, "Help", "Open the Mr. Fab-pi walkthroughs");
-        helpBtn->onClick = [this] { showHelp(); };
-        fullBtn = std::make_unique<Btn> (*this, K::chip, "Full Screen", "Full Screen on or off (Esc leaves it)");
+        // Graph toolbar controls
+        sketchBtn = std::make_unique<Btn> (*this, K::toolbarToggle, "EQ Sketch", "EQ Sketch: draw left to right, backtrack to erase, release to fit bands");
+        sketchBtn->onClick = [this] { setSketchMode (! sketchMode); };
+        grabBtn = std::make_unique<Btn> (*this, K::toolbarToggle, "Grab", "Spectrum Grab: freeze peaks and click or drag a peak to create a corrective band");
+        grabBtn->onClick = [this] { setGrabMode (! grabMode); };
+        pianoBtn = std::make_unique<Btn> (*this, K::toolbarToggle, "Piano", "Piano display A0 - C8: click a key to set frequency; dragging snaps to notes");
+        pianoBtn->onClick = [this] { setChoice (fp::pianoVisibleIndex, param (fp::pianoVisibleIndex) >= 0.5f ? 0.0f : 1.0f); };
+        addBandBtn = std::make_unique<Btn> (*this, K::toolbarToggle, "+ Band", "Add a new Bell band at 1 kHz (up to 24 bands)");
+        addBandBtn->onClick = [this] { (void) addBandAt (1000.0, 0.0, true, 0); };
+
+        preBtn = std::make_unique<Btn> (*this, K::analyzerDot, "Pre", "Toggle Pre (input) spectrum trace. Right-click for resolution & tilt");
+        preBtn->dotIndex = 0;
+        preBtn->onClick = [this] { setChoice (fp::analyzerPreIndex, param (fp::analyzerPreIndex) >= 0.5f ? 0.0f : 1.0f); };
+        preBtn->onRightClick = [this] { showAnalyzerMenu (*preBtn); };
+
+        postBtn = std::make_unique<Btn> (*this, K::analyzerDot, "Post", "Toggle Post (output) spectrum trace. Right-click for resolution & tilt");
+        postBtn->dotIndex = 1;
+        postBtn->onClick = [this] { setChoice (fp::analyzerPostIndex, param (fp::analyzerPostIndex) >= 0.5f ? 0.0f : 1.0f); };
+        postBtn->onRightClick = [this] { showAnalyzerMenu (*postBtn); };
+
+        scBtn = std::make_unique<Btn> (*this, K::analyzerDot, "SC", "Toggle external Side-chain spectrum trace. Right-click for resolution & tilt");
+        scBtn->dotIndex = 2;
+        scBtn->onClick = [this] { setChoice (fp::analyzerScIndex, param (fp::analyzerScIndex) >= 0.5f ? 0.0f : 1.0f); };
+        scBtn->onRightClick = [this] { showAnalyzerMenu (*scBtn); };
+
+        holdBtn = std::make_unique<Btn> (*this, K::toolbarToggle, "Hold", "Freeze analyzer spectrum while controls and output meters stay live");
+        holdBtn->onClick = [this] { setChoice (fp::analyzerFreezeIndex, param (fp::analyzerFreezeIndex) >= 0.5f ? 0.0f : 1.0f); };
+
+        rangeBtn = std::make_unique<Btn> (*this, K::toolbarToggle, plusMinus() + "12 dB " + dropTri(), "Display range (+/-3, +/-6, +/-12, +/-30 dB) and analyzer resolution/tilt");
+        rangeBtn->onClick = [this] { showRangeMenu(); };
+
+        // Processing strip controls
+        modeBtn = std::make_unique<Btn> (*this, K::stripDropdown, "Natural", "Processing mode (Zero Latency, Natural Phase, Linear Phase) and live latency");
+        modeBtn->highlightedAccent = true;
+        modeBtn->onClick = [this] { showModeMenu(); };
+
+        charBtn = std::make_unique<Btn> (*this, K::stripDropdown, "Clean", "Character: Clean, Subtle or Warm");
+        charBtn->onClick = [this] { showCharacterMenu(); };
+
+        outBtn = std::make_unique<Btn> (*this, K::stripDropdown, "100% " + dotChar() + " 0.0 dB", "Gain Scale, Output Gain, Pan, Pan Mode, Auto Gain, Phase Invert, Gain-Q and Layout");
+        outBtn->onClick = [this] { showOutputMenu(); };
+
+        instBtn = std::make_unique<Btn> (*this, K::stripButton, "Instances", "Instance List: all Mr. Fab-pi instances in this session with collision detection");
+        instBtn->onClick = [this] { setInstanceListVisible (! showInstances); };
+
+        matchBtn = std::make_unique<Btn> (*this, K::stripButton, "EQ Match", "EQ Match: learn input and reference spectra, preview and commit corrective bands");
+        matchBtn->onClick = [this] { setMatchPanelVisible (! showMatch); };
+
+        midiBtn = std::make_unique<Btn> (*this, K::stripButton, "MIDI Learn", "MIDI Learn: click a band or control, then move a MIDI CC (Shift maps active band)");
+        midiBtn->onClick = [this] { midiLearn = ! midiLearn; armedParam = -1; syncControls(); };
+
+        controlsBtn = std::make_unique<Btn> (*this, K::stripButton, "All controls", "Open all 454 parameters in a scrollable list inside this editor");
+        controlsBtn->onClick = [this] { openRackOverlay(); };
+
+        fullBtn = std::make_unique<Btn> (*this, K::stripButton, "Full screen", "Toggle Full Screen (Escape restores the previous window size)");
         fullBtn->onClick = [this] { toggleFullScreen(); };
 
-        sketchBtn = std::make_unique<Btn> (*this, K::toggle, "EQ Sketch", "EQ Sketch: drag across the canvas to draw a curve; backtrack to erase, release to turn it into bands");
-        sketchBtn->onClick = [this] { sketchMode = ! sketchMode; if (sketchMode) grabMode = false; sketchPts.clear(); syncControls(); };
-        grabBtn = std::make_unique<Btn> (*this, K::toggle, "Grab", "Spectrum Grab: freezes the analyzer and marks its peaks; drag a peak to make a Bell band there");
-        grabBtn->onClick = [this]
-        {
-            grabMode = ! grabMode;
-            if (grabMode) sketchMode = false;
-            frozenHots = hotSpots();
-            setChoice (fp::analyzerFreezeIndex, grabMode ? 1.0f : 0.0f);
-            syncControls();
-        };
-        pianoBtn = std::make_unique<Btn> (*this, K::toggle, "Piano", "Piano display A0 - C8: click a key to move the selected band to that note; dragging snaps to notes");
-        pianoBtn->onClick = [this] { setChoice (fp::pianoVisibleIndex, param (fp::pianoVisibleIndex) >= 0.5f ? 0.0f : 1.0f); };
-        modeBtn = std::make_unique<Btn> (*this, K::toggle, "Natural", "Processing mode: Zero Latency, Natural Phase or Linear Phase (and its resolution)");
-        modeBtn->onClick = [this] { showModeMenu(); };
-        instBtn = std::make_unique<Btn> (*this, K::toggle, "Instances", "Instance List: every Mr. Fab-pi in the session, with collision badges");
-        instBtn->onClick = [this] { setInstanceListVisible (! showInstances); };
-        analyzerBtn = std::make_unique<Btn> (*this, K::toggle, "Analyzer", "Analyzer: Pre, Post and Side-chain traces, resolution, tilt and Freeze");
-        analyzerBtn->onClick = [this] { showAnalyzerMenu(); };
-        charBtn = std::make_unique<Btn> (*this, K::toggle, "Clean", "Character: Clean, Subtle or Warm");
-        charBtn->onClick = [this] { showCharacterMenu(); };
-        outBtn = std::make_unique<Btn> (*this, K::toggle, "Output", "Output: Gain Scale, Auto Gain, output gain, pan and polarity");
-        outBtn->onClick = [this] { showOutputMenu(); };
-        matchBtn = std::make_unique<Btn> (*this, K::toggle, "EQ Match", "EQ Match: write bands that make this track's spectrum match a reference");
-        matchBtn->onClick = [this] { setMatchPanelVisible (! showMatch); };
-        midiBtn = std::make_unique<Btn> (*this, K::toggle, "MIDI Learn", "MIDI Learn: click a control, then move a controller to map it (Shift maps it to the active band)");
-        midiBtn->onClick = [this] { midiLearn = ! midiLearn; armedParam = -1; syncControls(); };
-        controlsBtn = std::make_unique<Btn> (*this, K::toggle, "All controls", "Open every parameter in a plain list");
-        controlsBtn->onClick = [this] { showAllControls(); };
+        // Footer controls
+        controlsFootBtn = std::make_unique<Btn> (*this, K::footerPill, "Controls " + dotChar() + " 454", "Open all 454 parameters inside this editor");
+        controlsFootBtn->leadingIcon = tabler::Icon::sliders;
+        controlsFootBtn->hasLeadingIcon = true;
+        controlsFootBtn->onClick = [this] { openRackOverlay(); };
 
-        for (auto* b : { prevBtn.get(), presetBtn.get(), nextBtn.get(), undoBtn.get(), redoBtn.get(), slotABtn.get(), slotBBtn.get(), copyBtn.get(), powerBtn.get(),
-                         sizeBtn.get(), helpBtn.get(), fullBtn.get(), sketchBtn.get(), grabBtn.get(), pianoBtn.get(), modeBtn.get(), instBtn.get(), analyzerBtn.get(),
-                         charBtn.get(), outBtn.get(), matchBtn.get(), midiBtn.get(), controlsBtn.get() })
+        initBtn = std::make_unique<Btn> (*this, K::footerText, "Init", "Initialize current bank to flat Init - Default (separate from Restore)");
+        initBtn->onClick = [this] { applyInit(); };
+
+        saveBtn = std::make_unique<Btn> (*this, K::footerText, "Save", "Save current settings as a user preset");
+        saveBtn->leadingIcon = tabler::Icon::download;
+        saveBtn->hasLeadingIcon = true;
+        saveBtn->onClick = [this] { openSavePresetOverlay(); };
+
+        deletePresetBtn = std::make_unique<Btn> (*this, K::footerText, "Delete", "Delete active user preset (factory presets are protected)");
+        deletePresetBtn->onClick = [this] { openDeletePresetOverlay(); };
+
+        helpBtn = std::make_unique<Btn> (*this, K::footerText, "Help", "Open the Mr. Fab-pi walkthrough guide");
+        helpBtn->leadingIcon = tabler::Icon::eye;
+        helpBtn->hasLeadingIcon = true;
+        helpBtn->onClick = [this] { openHelpOverlay(); };
+
+        lookBtn = std::make_unique<Btn> (*this, K::footerLook, currentLook().name, "Switch Look across all 14 built-in and custom JSON Looks");
+        lookBtn->leadingIcon = tabler::Icon::palette;
+        lookBtn->hasLeadingIcon = true;
+        lookBtn->onClick = [this] { openLookOverlay(); };
+
+        undoBtn = std::make_unique<Btn> (*this, K::footerIcon, juce::String(), "Undo last edit");
+        undoBtn->leadingIcon = tabler::Icon::undo;
+        undoBtn->onClick = [this] { studio.undo(); };
+
+        redoBtn = std::make_unique<Btn> (*this, K::footerIcon, juce::String(), "Redo last undone edit");
+        redoBtn->leadingIcon = tabler::Icon::redo;
+        redoBtn->onClick = [this] { studio.redo(); };
+
+        sizeBtn = std::make_unique<Btn> (*this, K::footerZoom, "100%", "Scale 50% - 200%, Full Screen, or Set Current Size as Default");
+        sizeBtn->onClick = [this] { showScaleMenu (*sizeBtn); };
+
+        for (auto* b : { prevBtn.get(), presetBtn.get(), nextBtn.get(), restoreBtn.get(),
+                         slotABtn.get(), slotBBtn.get(), copyBtn.get(), powerBtn.get(),
+                         sketchBtn.get(), grabBtn.get(), pianoBtn.get(), addBandBtn.get(),
+                         preBtn.get(), postBtn.get(), scBtn.get(), holdBtn.get(), rangeBtn.get(),
+                         modeBtn.get(), charBtn.get(), outBtn.get(), instBtn.get(),
+                         matchBtn.get(), midiBtn.get(), controlsBtn.get(), fullBtn.get(),
+                         controlsFootBtn.get(), initBtn.get(), saveBtn.get(), deletePresetBtn.get(),
+                         helpBtn.get(), lookBtn.get(), undoBtn.get(), redoBtn.get(), sizeBtn.get() })
             addAndMakeVisible (*b);
 
         pill = std::make_unique<Pill> (*this);
-        addChildComponent (*pill);
+        addAndMakeVisible (*pill);
         side = std::make_unique<SidePanel> (*this);
         addChildComponent (*side);
-
         resizeHandle = std::make_unique<ResizeHandle> (*this);
         addAndMakeVisible (*resizeHandle);
 
         studio.addListener (this);
         refresh();
-        startTimerHz (30);
+        updateTimerState();
     }
 
     MrFabPiView::~MrFabPiView()
     {
         stopTimer();
+        releaseActiveDragGestures();
+        dismissTextEntry();
+        closeOverlays();
         studio.removeListener (this);
     }
 
+    void MrFabPiView::updateTimerState()
+    {
+        if (isVisible())
+        {
+            if (! isTimerRunning())
+                startTimerHz (30);
+        }
+        else
+        {
+            stopTimer();
+        }
+    }
+
+    void MrFabPiView::visibilityChanged()
+    {
+        updateTimerState();
+    }
+
     model::Effect* MrFabPiView::effect() { return studio.project().findEffect (effectId); }
+    const model::Effect* MrFabPiView::effect() const { return studio.project().findEffect (effectId); }
 
     int MrFabPiView::channel() const
     {
         int ch = -1;
         (void) studio.project().findEffect (effectId, &ch);
         return ch;
+    }
+
+    double MrFabPiView::hostSampleRate() const noexcept
+    {
+        if (forcedSampleRate.has_value() && std::isfinite (*forcedSampleRate) && *forcedSampleRate >= 8000.0)
+            return *forcedSampleRate;
+        const double sr = studio.player().sampleRateInUse();
+        return (std::isfinite (sr) && sr >= 8000.0) ? sr : 48000.0;
+    }
+
+    void MrFabPiView::setForcedSampleRateForTest (std::optional<double> sr)
+    {
+        forcedSampleRate = sr;
+        curveDirty = true;
+        syncModel();
+        repaint();
+    }
+
+    void MrFabPiView::setSidechainAvailableForTest (std::optional<bool> available)
+    {
+        forcedSidechainAvailable = available;
+        repaint();
+    }
+
+    bool MrFabPiView::areDynamicsSuspended() const noexcept
+    {
+        const int mode = juce::roundToInt (param (fp::processingModeIndex));
+        const int res = juce::roundToInt (param (fp::linearResolutionIndex));
+        return (mode == 2 && res >= 3) || lastTel.dynDisabledByResolution;
+    }
+
+    bool MrFabPiView::isSidechainMissing() const noexcept
+    {
+        bool scWanted = param (fp::analyzerScIndex) >= 0.5f;
+        if (! scWanted)
+        {
+            for (int b = 0; b < fp::bandCount; ++b)
+                if (bandOn (b) && bandValue (b, fp::bDynExtSc) >= 0.5f)
+                {
+                    scWanted = true;
+                    break;
+                }
+        }
+        if (! scWanted)
+            return false;
+        if (forcedSidechainAvailable.has_value())
+            return ! *forcedSidechainAvailable;
+        if (previewActive)
+            return false;
+        const auto* e = effect();
+        if (e != nullptr && e->sidechain >= 0)
+            return false;
+        float maxSc = -120.0f;
+        for (float v : scDb)
+            maxSc = std::max (maxSc, v);
+        return maxSc <= -115.0f;
     }
 
     float MrFabPiView::param (int index) const noexcept
@@ -1558,7 +2714,10 @@ namespace ms::app
 
     void MrFabPiView::setParams (const std::vector<std::pair<int, float>>& changes, bool checkpoint)
     {
+        if (changes.empty())
+            return;
         std::vector<std::pair<std::string, float>> ids;
+        ids.reserve (changes.size());
         for (const auto& [index, value] : changes)
         {
             const auto* sp = specAt (index);
@@ -1581,8 +2740,6 @@ namespace ms::app
 
     void MrFabPiView::setChoice (int index, float value)
     {
-        if (std::fabs (param (index) - value) < 1.0e-6f)
-            return;
         beginGesture (index, true);
         setParam (index, value, false);
         beginGesture (index, false);
@@ -1590,12 +2747,29 @@ namespace ms::app
 
     void MrFabPiView::beginGesture (int index, bool begin)
     {
+        const int ch = channel();
         const auto* sp = specAt (index);
-        if (sp == nullptr)
+        if (ch < 0 || sp == nullptr)
             return;
-        if (begin)
-            studio.checkpoint();
-        studio.automationGesture (model::AutomationTarget::effectParam, channel(), effectId, sp->id, begin);
+        studio.automationGesture (model::AutomationTarget::effectParam, ch, effectId, sp->id, begin);
+    }
+
+    void MrFabPiView::releaseActiveDragGestures()
+    {
+        if (drag == Drag::node && dragGesture && dragBand >= 0)
+        {
+            beginGesture (fp::bandParam (dragBand, fp::bFreq), false);
+            beginGesture (fp::bandParam (dragBand, fp::bGain), false);
+        }
+        drag = Drag::none;
+        dragGesture = false;
+        dragBand = -1;
+        if (pill != nullptr && pill->gestureOpen && pill->band() >= 0)
+        {
+            beginGesture (fp::bandParam (pill->band(), Pill::offsetOf (pill->draggingField)), false);
+            pill->gestureOpen = false;
+            pill->draggingField = PF::remove;
+        }
     }
 
     void MrFabPiView::setReducedMotion (bool reduced) { reducedMotion = reduced; repaint(); }
@@ -1604,6 +2778,14 @@ namespace ms::app
     {
         previewActive = on;
         liveAudio = on;
+        if (! on)
+        {
+            preDb.fill (-120.0f);
+            postDb.fill (-120.0f);
+            scDb.fill (-120.0f);
+            meterL = meterR = holdL = holdR = 0.0f;
+            peakHoldDbL = peakHoldDbR = -100.0f;
+        }
         curveDirty = true;
         syncModel();
         repaint();
@@ -1611,11 +2793,46 @@ namespace ms::app
 
     bool MrFabPiView::animating() const noexcept { return ! reducedMotion && ! previewActive && liveAudio && ! bypassed; }
 
+    int MrFabPiView::occupiedBandCount() const noexcept
+    {
+        int n = 0;
+        for (int b = 0; b < fp::bandCount; ++b)
+            if (bandExists (b))
+                ++n;
+        return n;
+    }
+
     void MrFabPiView::selectBand (int band)
     {
         selBand = (band >= 0 && band < fp::bandCount && bandExists (band)) ? band : -1;
+        manualInspectPlace = -2;
+        curveDirty = true;
+        syncModel();
         layoutPill();
         repaint();
+    }
+
+    void MrFabPiView::cycleSelectedBand (int delta)
+    {
+        std::vector<int> active;
+        for (int b = 0; b < fp::bandCount; ++b)
+            if (bandExists (b))
+                active.push_back (b);
+        if (active.empty())
+        {
+            selectBand (-1);
+            return;
+        }
+        const auto it = std::find (active.begin(), active.end(), selBand);
+        if (it == active.end())
+        {
+            selectBand (delta >= 0 ? active.front() : active.back());
+            return;
+        }
+        const int idx = static_cast<int> (std::distance (active.begin(), it));
+        const int n = static_cast<int> (active.size());
+        const int next = ((idx + delta) % n + n) % n;
+        selectBand (active[static_cast<size_t> (next)]);
     }
 
     void MrFabPiView::setInstanceListVisible (bool visible)
@@ -1638,6 +2855,45 @@ namespace ms::app
         syncControls();
     }
 
+    void MrFabPiView::setSketchMode (bool on)
+    {
+        sketchMode = on;
+        if (sketchMode)
+        {
+            grabMode = false;
+            dismissTextEntry();
+        }
+        sketchPts.clear();
+        syncControls();
+    }
+
+    void MrFabPiView::setGrabMode (bool on)
+    {
+        grabMode = on;
+        if (grabMode)
+        {
+            sketchMode = false;
+            dismissTextEntry();
+        }
+        frozenHots = hotSpots();
+        setChoice (fp::analyzerFreezeIndex, grabMode ? 1.0f : 0.0f);
+        syncControls();
+    }
+
+    void MrFabPiView::setSketchPreviewDesignPoints (std::vector<juce::Point<float>> pts)
+    {
+        sketchPts = std::move (pts);
+        repaint();
+    }
+
+    void MrFabPiView::cancelSketch()
+    {
+        sketchPts.clear();
+        sketchMode = false;
+        drag = Drag::none;
+        syncControls();
+    }
+
     void MrFabPiView::projectChanged() { refresh(); }
 
     void MrFabPiView::libraryChanged()
@@ -1652,12 +2908,112 @@ namespace ms::app
     }
 
     // -----------------------------------------------------------------------------------------
+    // Owner-contained overlays
+    void MrFabPiView::showOverlay (const juce::String& title, std::unique_ptr<juce::Component> content, float maxW, float maxH)
+    {
+        dismissTextEntry();
+        closeOverlays();
+        overlay = std::make_unique<OverlayFrame> (*this, title, std::move (content), maxW, maxH);
+        addAndMakeVisible (*overlay);
+        layoutOverlay();
+        overlay->toFront (true);
+        overlay->grabKeyboardFocus();
+        repaint();
+    }
+
+    void MrFabPiView::closeOverlays()
+    {
+        if (overlay != nullptr)
+        {
+            removeChildComponent (overlay.get());
+            overlay.reset();
+            repaint();
+        }
+    }
+
+    bool MrFabPiView::isAnyOverlayOpen() const noexcept { return overlay != nullptr; }
+
+    void MrFabPiView::layoutOverlay()
+    {
+        if (overlay != nullptr)
+        {
+            overlay->setBounds (getLocalBounds());
+            overlay->resized();
+        }
+    }
+
+    void MrFabPiView::openHelpOverlay()
+    {
+        const auto* guide = guides::find ("mr-fab-pi");
+        if (guide == nullptr)
+        {
+            studio.setMessage ("Mr. Fab-pi: the help guide is not available in this build.");
+            return;
+        }
+        showOverlay ("Mr. Fab-pi " + dotChar() + " Walkthroughs & Help", std::make_unique<HelpContent> (*guide), 640.0f, 520.0f);
+    }
+
+    void MrFabPiView::openRackOverlay()
+    {
+        showOverlay ("Mr. Fab-pi " + dotChar() + " All controls (" + juce::String (fp::paramCount) + ")",
+                     std::make_unique<Rack> (*this), 560.0f, 520.0f);
+    }
+
+    void MrFabPiView::openLookOverlay()
+    {
+        showOverlay ("Look " + dotChar() + " " + juce::String (static_cast<int> (ui::looks().size())) + " available",
+                     std::make_unique<LookPickerContent> (*this), 480.0f, 440.0f);
+    }
+
+    void MrFabPiView::openDynamicsOverlay()
+    {
+        if (selBand < 0 || ! bandExists (selBand))
+            return;
+        showOverlay ("Band " + juce::String (selBand + 1) + " " + dotChar() + " Dynamics & Spectral",
+                     std::make_unique<BandDetailContent> (*this, selBand, true), 520.0f, 420.0f);
+    }
+
+    void MrFabPiView::openBandSettingsOverlay (int band)
+    {
+        if (band < 0 || ! bandExists (band))
+            return;
+        showOverlay ("Band " + juce::String (band + 1) + " " + dotChar() + " All 18 Settings",
+                     std::make_unique<BandDetailContent> (*this, band, false), 540.0f, 480.0f);
+    }
+
+    void MrFabPiView::openSavePresetOverlay()
+    {
+        if (effect() == nullptr)
+            return;
+        showOverlay ("Save user preset", std::make_unique<SavePresetContent> (*this), 440.0f, 200.0f);
+    }
+
+    void MrFabPiView::openDeletePresetOverlay()
+    {
+        if (! canDeleteActivePreset())
+            return;
+        const auto name = presetEntries[static_cast<size_t> (activePresetIndex)].name;
+        showOverlay ("Delete user preset", std::make_unique<DeletePresetContent> (*this, name), 440.0f, 170.0f);
+    }
+
+    std::unique_ptr<juce::Component> MrFabPiView::createHelpContent (int width, int height)
+    {
+        const auto* guide = guides::find ("mr-fab-pi");
+        if (guide == nullptr)
+            return nullptr;
+        auto content = std::make_unique<HelpContent> (*guide);
+        content->setSize (width, height);
+        return content;
+    }
+
+    // -----------------------------------------------------------------------------------------
     // MIDI Learn
     void MrFabPiView::midiArm (int paramIndex)
     {
         armedParam = paramIndex;
         const auto* sp = specAt (paramIndex);
-        studio.setMessage (juce::String ("Mr. Fab-pi MIDI Learn: move a controller to map ") + (sp != nullptr ? juce::String::fromUTF8 (sp->name) : juce::String ("the control")) + ".");
+        studio.setMessage (juce::String ("Mr. Fab-pi MIDI Learn: move a controller to map ")
+                           + (sp != nullptr ? juce::String::fromUTF8 (sp->name) : juce::String ("the control")) + ".");
         repaint();
     }
 
@@ -1665,10 +3021,8 @@ namespace ms::app
     {
         juce::String text;
         for (const auto& [cc, idx] : midiMap)
-        {
             if (const auto* sp = specAt (idx))
                 text << juce::String (cc) << "=" << juce::String (sp->id) << ";";
-        }
         for (const auto& [cc, off] : activeMidi)
             text << juce::String (cc) << "=#" << juce::String (off) << ";";
         midiText = text.toStdString();
@@ -1711,8 +3065,8 @@ namespace ms::app
         const auto* sp = specAt (target);
         if (sp == nullptr)
             return false;
-        const double n = value / 127.0;
-        double v;
+        const double n = static_cast<double> (value) / 127.0;
+        double v = 0.0;
         if (sp->toggle || dsp::choiceCount (*sp) > 0)
             v = std::round (sp->min + n * (sp->max - sp->min));
         else if (sp->logarithmic && sp->min > 0.0f)
@@ -1740,7 +3094,6 @@ namespace ms::app
                 pe.params[specs[i].id] = sanitize (static_cast<int> (i), vals[i]);
             presetEntries.push_back (std::move (pe));
         }
-
         for (const auto& u : effectPresets::listFor (studio.userLibraryFolder(), dsp::EffectType::mrFabPi))
         {
             if (u.type != dsp::EffectType::mrFabPi)
@@ -1759,13 +3112,14 @@ namespace ms::app
 
     void MrFabPiView::applyPresetByIndex (int idx)
     {
+        if (! presetsLoaded)
+            reloadPresets();
         if (idx < 0 || static_cast<size_t> (idx) >= presetEntries.size() || effect() == nullptr)
             return;
         const auto chosen = presetEntries[static_cast<size_t> (idx)];
         activePresetIndex = idx;
         lastLoadedPresetName = chosen.name;
-        // A preset replaces every sound parameter (a missing one means its default, so old bands are cleared); it never
-        // touches the Active state, the band solo, the analyzer freeze, the piano switch, the layout or the window size.
+        lastLoadedPresetParams = chosen.params;
         edit ([params = chosen.params] (model::Effect& fx)
         {
             int i = 0;
@@ -1778,17 +3132,59 @@ namespace ms::app
                 }
                 ++i;
             }
+            fx.params["soloBand"] = -1.0f;
         }, true);
-        selBand = -1;
+        manualInspectPlace = -2;
+        selBand = firstBandOn();
+        syncControls();
         studio.setMessage ("Mr. Fab-pi preset: " + chosen.name);
+    }
+
+    void MrFabPiView::restoreActivePreset()
+    {
+        if (! presetsLoaded)
+            reloadPresets();
+        if (effect() == nullptr)
+            return;
+        if (! lastLoadedPresetParams.empty())
+        {
+            edit ([params = lastLoadedPresetParams] (model::Effect& fx)
+            {
+                int i = 0;
+                for (const auto& sp : fp::specs())
+                {
+                    if (isSoundParam (i))
+                    {
+                        const auto it = params.find (sp.id);
+                        fx.params[sp.id] = it != params.end() ? it->second : sp.defaultValue;
+                    }
+                    ++i;
+                }
+                fx.params["soloBand"] = -1.0f;
+            }, true);
+            selBand = firstBandOn();
+            syncControls();
+            studio.setMessage ("Mr. Fab-pi: restored preset " + lastLoadedPresetName + ".");
+            return;
+        }
+        for (size_t i = 0; i < presetEntries.size(); ++i)
+            if (presetEntries[i].name == lastLoadedPresetName)
+            {
+                applyPresetByIndex (static_cast<int> (i));
+                return;
+            }
+        applyInit();
     }
 
     void MrFabPiView::applyInit()
     {
         if (effect() == nullptr)
             return;
-        activePresetIndex = -1;
+        activePresetIndex = 0;
         lastLoadedPresetName = "Init - Default";
+        lastLoadedPresetParams.clear();
+        for (const auto& sp : fp::specs())
+            lastLoadedPresetParams[sp.id] = sp.defaultValue;
         edit ([] (model::Effect& fx)
         {
             int i = 0;
@@ -1798,9 +3194,12 @@ namespace ms::app
                     fx.params[sp.id] = sp.defaultValue;
                 ++i;
             }
+            fx.params["soloBand"] = -1.0f;
         }, true);
+        manualInspectPlace = -2;
         selBand = -1;
-        studio.setMessage ("Mr. Fab-pi: reset to Init - Default.");
+        syncControls();
+        studio.setMessage ("Mr. Fab-pi: initialized to Init - Default.");
     }
 
     void MrFabPiView::stepPreset (int delta)
@@ -1817,7 +3216,7 @@ namespace ms::app
                 if (presetEntries[static_cast<size_t> (i)].name == lastLoadedPresetName)
                     anchorIdx = i;
         }
-        const int next = anchorIdx >= 0 ? (anchorIdx + delta + count) % count : (delta > 0 ? 0 : count - 1);
+        const int next = anchorIdx >= 0 ? ((anchorIdx + delta) % count + count) % count : (delta > 0 ? 0 : count - 1);
         applyPresetByIndex (next);
     }
 
@@ -1849,39 +3248,19 @@ namespace ms::app
             menu.addSubMenu ("Your presets", user);
         menu.addSeparator();
         menu.addItem (1, "Save current settings as preset...");
-        menu.addItem (2, "Reset to Init - Default");
-        menu.addItem (3, "Open preset browser...");
+        menu.addItem (2, "Restore current preset");
+        menu.addItem (3, "Initialize to Init - Default");
+        menu.addItem (4, "Open preset browser...");
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (presetBtn.get()),
                             [safe = juce::Component::SafePointer<MrFabPiView> (this)] (int result)
                             {
-                                if (safe == nullptr || result == 0)
-                                    return;
-                                if (result == 1)
-                                    safe->promptSaveUserPreset();
-                                else if (result == 2)
-                                    safe->applyInit();
-                                else if (result == 3)
-                                    EffectPresetView::open (safe->studio, safe->effectId, *safe->presetBtn);
-                                else if (result >= 1000)
-                                    safe->applyPresetByIndex (result - 1000);
+                                if (safe == nullptr || result == 0) return;
+                                if (result == 1) safe->openSavePresetOverlay();
+                                else if (result == 2) safe->restoreActivePreset();
+                                else if (result == 3) safe->applyInit();
+                                else if (result == 4) EffectPresetView::open (safe->studio, safe->effectId, *safe->presetBtn);
+                                else if (result >= 1000) safe->applyPresetByIndex (result - 1000);
                             });
-    }
-
-    void MrFabPiView::promptSaveUserPreset()
-    {
-        if (effect() == nullptr)
-            return;
-        auto* w = new juce::AlertWindow ("Save Mr. Fab-pi Preset", "Saves the current Mr. Fab-pi sound settings to your preset library.",
-                                         juce::MessageBoxIconType::NoIcon);
-        w->addTextEditor ("name", lastLoadedPresetName.isNotEmpty() ? (lastLoadedPresetName + " Custom") : juce::String ("My Fab-pi Curve"));
-        w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
-        w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-        centreWindowOnActiveMonitor (*w, this);
-        w->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<MrFabPiView> (this), w] (int result)
-        {
-            if (safe != nullptr && result == 1)
-                safe->saveUserPreset (w->getTextEditorContents ("name"));
-        }), true);
     }
 
     void MrFabPiView::saveUserPreset (const juce::String& rawName)
@@ -1913,10 +3292,50 @@ namespace ms::app
             return;
         }
         lastLoadedPresetName = name;
+        lastLoadedPresetParams = live;
         reloadPresets();
         studio.saveBrowserLibrary();
         refresh();
         studio.setMessage ("Mr. Fab-pi: saved user preset " + name + ".");
+    }
+
+    bool MrFabPiView::canDeleteActivePreset() const noexcept
+    {
+        return activePresetIndex >= 0
+               && static_cast<size_t> (activePresetIndex) < presetEntries.size()
+               && ! presetEntries[static_cast<size_t> (activePresetIndex)].readOnly;
+    }
+
+    bool MrFabPiView::deleteActiveUserPreset()
+    {
+        if (! canDeleteActivePreset())
+            return false;
+        const auto name = presetEntries[static_cast<size_t> (activePresetIndex)].name;
+        const auto userList = effectPresets::listFor (studio.userLibraryFolder(), dsp::EffectType::mrFabPi);
+        bool removed = false;
+        for (const auto& u : userList)
+        {
+            if (u.type == dsp::EffectType::mrFabPi && u.name == name && u.file.existsAsFile())
+                removed = u.file.deleteFile() || removed;
+        }
+        if (! removed)
+        {
+            const auto folder = effectPresets::folderFor (studio.userLibraryFolder(), dsp::EffectType::mrFabPi);
+            const auto target = effectPresets::fileFor (folder, name);
+            if (target.existsAsFile())
+                removed = target.deleteFile();
+        }
+        if (removed)
+        {
+            reloadPresets();
+            studio.saveBrowserLibrary();
+            activePresetIndex = -1;
+            lastLoadedPresetName = "Init - Default";
+            lastLoadedPresetParams.clear();
+            refresh();
+            studio.setMessage ("Mr. Fab-pi: deleted user preset " + name + ".");
+        }
+        return removed;
     }
 
     void MrFabPiView::updatePresetLabel (const std::map<std::string, float>& live)
@@ -1933,6 +3352,7 @@ namespace ms::app
         {
             activePresetIndex = matched;
             lastLoadedPresetName = presetEntries[static_cast<size_t> (matched)].name;
+            lastLoadedPresetParams = presetEntries[static_cast<size_t> (matched)].params;
             presetLabel = lastLoadedPresetName;
         }
         else
@@ -1981,6 +3401,9 @@ namespace ms::app
             for (const auto& [k, v] : snapshot)
                 e.params[k] = v;
         }, true);
+        if (selBand >= 0 && ! bandExists (selBand))
+            selBand = firstBandOn();
+        syncControls();
         studio.setMessage (slot == 0 ? "Mr. Fab-pi: compare bank A." : "Mr. Fab-pi: compare bank B.");
     }
 
@@ -2010,7 +3433,10 @@ namespace ms::app
                 fx.params["active"] = 1.0f;
             }
             else
+            {
                 fx.params["active"] = 0.0f;
+                fx.params["soloBand"] = -1.0f;
+            }
         }, false);
         beginGesture (fp::activeIndex, false);
     }
@@ -2034,7 +3460,6 @@ namespace ms::app
         }
         bypassed = e->bypassed || values[static_cast<size_t> (fp::activeIndex)] < 0.5f;
 
-        // Saved EQ Match reference and MIDI Learn mappings travel with the effect's saved state.
         const std::string blob = e->pluginState.str();
         if (blob != lastBlob)
         {
@@ -2069,7 +3494,10 @@ namespace ms::app
         }
 
         if (selBand >= 0 && ! bandExists (selBand))
-            selBand = -1;
+            selBand = firstBandOn();
+        else if (selBand < 0)
+            selBand = firstBandOn();
+
         curveDirty = true;
         captureActiveSlot();
         if (! presetsLoaded)
@@ -2079,6 +3507,66 @@ namespace ms::app
         syncControls();
     }
 
+    int MrFabPiView::inspectPlacementFilter() const noexcept
+    {
+        int firstPlace = -1;
+        bool mixed = false;
+        for (int b = 0; b < fp::bandCount; ++b)
+        {
+            if (! bandOn (b))
+                continue;
+            const int pl = juce::jlimit (0, fp::placeCount - 1, juce::roundToInt (bandValue (b, fp::bPlace)));
+            if (firstPlace < 0)
+                firstPlace = pl;
+            else if (pl != firstPlace)
+                mixed = true;
+        }
+        if (! mixed)
+            return -1;
+        if (manualInspectPlace >= 0)
+        {
+            for (int b = 0; b < fp::bandCount; ++b)
+                if (bandOn (b) && juce::roundToInt (bandValue (b, fp::bPlace)) == manualInspectPlace)
+                    return manualInspectPlace;
+        }
+        if (selBand >= 0 && bandOn (selBand))
+            return juce::jlimit (0, fp::placeCount - 1, juce::roundToInt (bandValue (selBand, fp::bPlace)));
+        return firstPlace;
+    }
+
+    void MrFabPiView::cycleInspectPlacement()
+    {
+        std::vector<int> present;
+        for (int b = 0; b < fp::bandCount; ++b)
+        {
+            if (! bandOn (b))
+                continue;
+            const int pl = juce::jlimit (0, fp::placeCount - 1, juce::roundToInt (bandValue (b, fp::bPlace)));
+            if (std::find (present.begin(), present.end(), pl) == present.end())
+                present.push_back (pl);
+        }
+        if (present.size() <= 1u)
+        {
+            manualInspectPlace = -2;
+            return;
+        }
+        const int cur = inspectPlacementFilter();
+        const auto it = std::find (present.begin(), present.end(), cur);
+        const size_t nextIdx = (it == present.end()) ? 0u : (static_cast<size_t> (std::distance (present.begin(), it)) + 1u) % present.size();
+        manualInspectPlace = present[nextIdx];
+        curveDirty = true;
+        syncModel();
+        repaint();
+    }
+
+    juce::String MrFabPiView::sumLegendLabel() const
+    {
+        const int pf = inspectPlacementFilter();
+        if (pf < 0)
+            return "Sum";
+        return "Sum " + dotChar() + " " + juce::String (kPlaceNames[static_cast<size_t> (juce::jlimit (0, 11, pf))]);
+    }
+
     void MrFabPiView::syncModel()
     {
         if (! curveDirty || model == nullptr)
@@ -2086,29 +3574,224 @@ namespace ms::app
         curveDirty = false;
         for (size_t i = 0; i < values.size(); ++i)
             model->setParam (static_cast<int> (i), values[i]);
-        fp::computeCurveDb (*model, curveFreqs.data(), static_cast<int> (curveFreqs.size()), kSr, curveDb.data(), -1);
+
+        const double sr = hostSampleRate();
+        const int count = static_cast<int> (curveFreqs.size());
+        const int pf = inspectPlacementFilter();
+
+        // Compute combined response without falsely adding unrelated L/R or M/S channels.
+        if (pf < 0)
+        {
+            fp::computeCurveDb (*model, curveFreqs.data(), count, sr, curveDb.data(), -1);
+        }
+        else
+        {
+            std::vector<double> tmp (static_cast<size_t> (count), 0.0);
+            std::fill (curveDb.begin(), curveDb.end(), 0.0);
+            auto addPlace = [&] (int pl)
+            {
+                fp::computeCurveDb (*model, curveFreqs.data(), count, sr, tmp.data(), pl);
+                for (int i = 0; i < count; ++i)
+                    curveDb[static_cast<size_t> (i)] += tmp[static_cast<size_t> (i)];
+            };
+            // Stereo (0) affects L, R, Mid, Side; All (5) affects all speaker groups.
+            if (pf >= 1 && pf <= 4)
+            {
+                addPlace (0);
+                addPlace (5);
+                addPlace (pf);
+            }
+            else if (pf == 0)
+            {
+                addPlace (0);
+                addPlace (5);
+            }
+            else
+            {
+                addPlace (5);
+                if (pf != 5)
+                    addPlace (pf);
+            }
+        }
+
+        // Per-band responses (and dashed dynamic excursion limits) evaluated via native DSP helper.
+        const bool dynActive = ! areDynamicsSuspended();
+        for (int b = 0; b < fp::bandCount; ++b)
+        {
+            const auto bs = static_cast<size_t> (b);
+            bandHasDynCurve[bs] = false;
+            if (! bandExists (b))
+                continue;
+
+            const bool wasBypassed = juce::roundToInt (bandValue (b, fp::bEnabled)) == 2;
+            if (wasBypassed)
+                model->setParam (fp::bandParam (b, fp::bEnabled), 1.0f);
+
+            for (int i = 0; i < count; ++i)
+                bandCurveDb[bs][static_cast<size_t> (i)] = fp::evaluateBandMagnitudeDb (*model, b, curveFreqs[static_cast<size_t> (i)], sr);
+
+            const float dynRng = bandValue (b, fp::bDynRange);
+            const auto shape = static_cast<fp::Shape> (juce::jlimit (0, 9, juce::roundToInt (bandValue (b, fp::bShape))));
+            const bool gainShape = shape == fp::Shape::bell || shape == fp::Shape::lowShelf || shape == fp::Shape::highShelf
+                                   || shape == fp::Shape::tiltShelf || shape == fp::Shape::flatTilt;
+            if (! wasBypassed && dynActive && gainShape && std::fabs (dynRng) > 0.05f)
+            {
+                const int gainIdx = fp::bandParam (b, fp::bGain);
+                const float origGain = values[static_cast<size_t> (gainIdx)];
+                const float gainScale = std::max (0.05f, param (fp::gainScaleIndex));
+                const float shiftedGain = juce::jlimit (-30.0f, 30.0f, origGain + dynRng / gainScale);
+                model->setParam (gainIdx, shiftedGain);
+                for (int i = 0; i < count; ++i)
+                    bandDynCurveDb[bs][static_cast<size_t> (i)] = fp::evaluateBandMagnitudeDb (*model, b, curveFreqs[static_cast<size_t> (i)], sr);
+                model->setParam (gainIdx, origGain);
+                bandHasDynCurve[bs] = true;
+            }
+
+            if (wasBypassed)
+                model->setParam (fp::bandParam (b, fp::bEnabled), 2.0f);
+        }
 
         if (previewActive)
         {
-            // Plausible spectra for screenshots and tests: a tilted noise floor with a few resonances.
             for (int k = 0; k < kPts; ++k)
             {
                 const double f = fp::pointFrequency (k);
                 const double lf = std::log2 (f / 1000.0);
-                double pre = -33.0 - 0.6 * lf * lf + 5.5 * std::sin (k * 0.61) * 0.5;
-                for (const double pk : { 235.0, 563.0, 1600.0, 3200.0 })
-                    pre += 9.0 * std::exp (-std::pow (std::log2 (f / pk) / 0.09, 2.0));
-                if (f > 9000.0) pre -= 5.0 * std::log2 (f / 9000.0);
+                double pre = -44.0 - 0.55 * lf * lf + 5.2 * std::sin (static_cast<double> (k) * 0.63)
+                             + 3.1 * std::cos (static_cast<double> (k) * 1.47);
+                for (const double pk : { 58.0, 225.0, 620.0, 1850.0, 4400.0 })
+                    pre += 8.5 * std::exp (-std::pow (std::log2 (f / pk) / 0.10, 2.0));
+                if (f > 11000.0)
+                    pre -= 3.5 * std::log2 (f / 11000.0);
                 preDb[static_cast<size_t> (k)] = static_cast<float> (pre);
-                scDb[static_cast<size_t> (k)] = static_cast<float> (pre - 14.0 + 7.0 * std::exp (-std::pow (std::log2 (f / 70.0) / 0.5, 2.0)));
-                double eq = 0.0;
+                scDb[static_cast<size_t> (k)] = static_cast<float> (pre - 12.0 + 7.5 * std::exp (-std::pow (std::log2 (f / 68.0) / 0.45, 2.0)));
                 const double pos = std::log (f / 20.0) / std::log (1000.0) * static_cast<double> (curveFreqs.size() - 1);
                 const auto i0 = static_cast<size_t> (std::clamp (static_cast<int> (pos), 0, static_cast<int> (curveFreqs.size()) - 2));
-                eq = curveDb[i0] + (curveDb[i0 + 1] - curveDb[i0]) * (pos - static_cast<double> (i0));
+                const double eq = curveDb[i0] + (curveDb[i0 + 1] - curveDb[i0]) * (pos - static_cast<double> (i0));
                 postDb[static_cast<size_t> (k)] = static_cast<float> (pre + eq);
             }
-            meterL = 0.62f; meterR = 0.58f; holdL = 0.74f; holdR = 0.7f;
-            lastTel.peakL = 0.84f; lastTel.peakR = 0.8f;
+            meterL = 0.78f;
+            meterR = 0.80f;
+            holdL = 0.81f;
+            holdR = 0.82f;
+            peakHoldDbL = -12.4f;
+            peakHoldDbR = -12.2f;
+            lastTel.peakL = 0.245f;
+            lastTel.peakR = 0.246f;
+        }
+
+        geometryDirty = true;
+    }
+
+    void MrFabPiView::rebuildStaticGridCache()
+    {
+        const auto grid = gridRect();
+        const double R = rangeDb();
+        if (cachedGridRect == grid && std::abs (cachedRangeDb - R) < 1.0e-6 && ! cachedGridMajor.isEmpty())
+            return;
+
+        cachedGridRect = grid;
+        cachedRangeDb = R;
+        cachedGridMajor.clear();
+        cachedGridMinor.clear();
+        cachedGridZero.clear();
+
+        const std::array<double, 31> freqs {
+            20, 30, 40, 50, 60, 70, 80, 90, 100, 150, 200, 300, 400, 500, 600, 700, 800, 900,
+            1000, 1500, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 15000, 20000 };
+        for (const double f : freqs)
+        {
+            const float x = freqToX (f);
+            const bool major = (f == 20.0 || f == 50.0 || f == 100.0 || f == 200.0 || f == 500.0
+                                || f == 1000.0 || f == 2000.0 || f == 5000.0 || f == 10000.0 || f == 20000.0);
+            auto& target = major ? cachedGridMajor : cachedGridMinor;
+            target.startNewSubPath (x, grid.getY());
+            target.lineTo (x, grid.getBottom());
+        }
+
+        for (int k = -4; k <= 4; ++k)
+        {
+            const float y = dbToY (R * static_cast<double> (k) / 4.0);
+            auto& target = (k == 0) ? cachedGridZero : cachedGridMajor;
+            target.startNewSubPath (grid.getX(), y);
+            target.lineTo (grid.getRight(), y);
+        }
+        geometryDirty = true;
+    }
+
+    void MrFabPiView::rebuildCurveGeometryCache()
+    {
+        rebuildStaticGridCache();
+        if (! geometryDirty)
+            return;
+        geometryDirty = false;
+
+        const auto grid = gridRect();
+        const float y0 = dbToY (0.0);
+        const float xLeft = grid.getX();
+        const float xRight = grid.getRight();
+
+        auto buildCurvePath = [&] (const std::vector<double>& dbVals, juce::Path& strokePath, juce::Path* fillPath)
+        {
+            strokePath.clear();
+            if (fillPath != nullptr)
+                fillPath->clear();
+            for (size_t i = 0; i < curveFreqs.size(); ++i)
+            {
+                const float x = freqToX (curveFreqs[i]);
+                const float y = juce::jlimit (grid.getY() - 220.0f, grid.getBottom() + 260.0f, dbToY (dbVals[i]));
+                if (i == 0)
+                {
+                    strokePath.startNewSubPath (x, y);
+                    if (fillPath != nullptr)
+                    {
+                        fillPath->startNewSubPath (xLeft, y0);
+                        fillPath->lineTo (x, y);
+                    }
+                }
+                else
+                {
+                    strokePath.lineTo (x, y);
+                    if (fillPath != nullptr)
+                        fillPath->lineTo (x, y);
+                }
+            }
+            if (fillPath != nullptr)
+            {
+                fillPath->lineTo (xRight, y0);
+                fillPath->closeSubPath();
+            }
+        };
+
+        buildCurvePath (curveDb, cachedSumPath, nullptr);
+
+        for (int b = 0; b < fp::bandCount; ++b)
+        {
+            const auto bs = static_cast<size_t> (b);
+            cachedBandStroke[bs].clear();
+            cachedBandFill[bs].clear();
+            cachedBandDynStroke[bs].clear();
+            cachedBandDynFill[bs].clear();
+            if (! bandExists (b))
+                continue;
+            buildCurvePath (bandCurveDb[bs], cachedBandStroke[bs], &cachedBandFill[bs]);
+            if (bandHasDynCurve[bs])
+            {
+                juce::Path rawDyn;
+                buildCurvePath (bandDynCurveDb[bs], rawDyn, nullptr);
+                const float dashDyn[2] { 3.5f, 4.0f };
+                juce::PathStrokeType (1.05f).createDashedStroke (cachedBandDynStroke[bs], rawDyn, dashDyn, 2);
+                // Band polygon between static curve and dynamic limit curve
+                cachedBandDynFill[bs].startNewSubPath (freqToX (curveFreqs.front()),
+                                                       juce::jlimit (grid.getY() - 220.0f, grid.getBottom() + 260.0f, dbToY (bandCurveDb[bs].front())));
+                for (size_t i = 1; i < curveFreqs.size(); ++i)
+                    cachedBandDynFill[bs].lineTo (freqToX (curveFreqs[i]),
+                                                  juce::jlimit (grid.getY() - 220.0f, grid.getBottom() + 260.0f, dbToY (bandCurveDb[bs][i])));
+                for (size_t i = curveFreqs.size(); i-- > 0;)
+                    cachedBandDynFill[bs].lineTo (freqToX (curveFreqs[i]),
+                                                  juce::jlimit (grid.getY() - 220.0f, grid.getBottom() + 260.0f, dbToY (bandDynCurveDb[bs][i])));
+                cachedBandDynFill[bs].closeSubPath();
+            }
         }
     }
 
@@ -2116,63 +3799,87 @@ namespace ms::app
     {
         if (modeBtn == nullptr)
             return;
+
         const int mode = juce::jlimit (0, 2, juce::roundToInt (param (fp::processingModeIndex)));
         const int res = juce::jlimit (0, 4, juce::roundToInt (param (fp::linearResolutionIndex)));
-        modeBtn->setLabel (mode == 2 ? juce::String (kModeShort[2]) + " " + dotChar() + " " + kResNames[static_cast<size_t> (res)] : juce::String (kModeShort[static_cast<size_t> (mode)]));
-        modeBtn->setOn (mode == 2);
+        modeBtn->setLabel (mode == 2
+                               ? (juce::String (kModeShort[2]) + " " + dotChar() + " " + kResNames[static_cast<size_t> (res)])
+                               : juce::String (kModeShort[static_cast<size_t> (mode)]));
+        const int lat = lastTel.latencySamples > 0 ? lastTel.latencySamples
+                                                   : (mode == 1 ? fp::naturalPhaseLatencySamples
+                                                                : (mode == 2 ? fp::linearPhaseLatency (res, hostSampleRate()) : 0));
+        modeBtn->setTooltip ("Processing mode (" + modeBtn->getButtonText() + ") " + dotChar() + " Latency: "
+                             + juce::String (lat) + " samples at " + juce::String (hostSampleRate() / 1000.0, 1) + " kHz");
+
         const int ch = juce::jlimit (0, 2, juce::roundToInt (param (fp::characterModeIndex)));
         charBtn->setLabel (kCharNames[static_cast<size_t> (ch)]);
-        charBtn->setOn (ch > 0);
-        {
-            juce::String a;
-            if (param (fp::analyzerPreIndex) >= 0.5f) a << "Pre";
-            if (param (fp::analyzerPostIndex) >= 0.5f) a << (a.isEmpty() ? "" : "+") << "Post";
-            if (param (fp::analyzerScIndex) >= 0.5f) a << (a.isEmpty() ? "" : "+") << "SC";
-            analyzerBtn->setLabel (a.isEmpty() ? juce::String ("Analyzer off") : a);
-            analyzerBtn->setOn (a.isNotEmpty());
-        }
+
         {
             const int pct = juce::roundToInt (param (fp::gainScaleIndex) * 100.0f);
             const float db = param (fp::outputGainDbIndex);
-            juce::String o = juce::String (pct) + "% " + dotChar() + " " + (db <= fp::silenceOutputDb ? juce::String (minusChar() + "inf") : formatDb (db)) + " dB";
+            juce::String o = juce::String (pct) + "% " + dotChar() + " "
+                             + (db <= fp::silenceOutputDb ? (minusChar() + infChar()) : formatDb (db)) + " dB";
             if (param (fp::autoGainIndex) >= 0.5f) o << " " << dotChar() << " Auto";
             if (param (fp::phaseInvertIndex) >= 0.5f) o << " " << dotChar() << " " << phaseChar();
             outBtn->setLabel (o);
-            outBtn->setOn (pct != 100 || std::fabs (db) > 0.05f || param (fp::autoGainIndex) >= 0.5f || param (fp::phaseInvertIndex) >= 0.5f);
         }
+
+        preBtn->setOn (param (fp::analyzerPreIndex) >= 0.5f);
+        postBtn->setOn (param (fp::analyzerPostIndex) >= 0.5f);
+        scBtn->setOn (param (fp::analyzerScIndex) >= 0.5f);
+        holdBtn->setOn (param (fp::analyzerFreezeIndex) >= 0.5f);
+        rangeBtn->setLabel (plusMinus() + juce::String (static_cast<int> (rangeDb())) + " dB " + dropTri());
+
         pianoBtn->setOn (param (fp::pianoVisibleIndex) >= 0.5f);
         sketchBtn->setOn (sketchMode);
         grabBtn->setOn (grabMode);
+        addBandBtn->dimmed = occupiedBandCount() >= fp::bandCount;
         instBtn->setOn (showInstances);
         matchBtn->setOn (showMatch);
         midiBtn->setOn (midiLearn);
+        fullBtn->setOn (fullScreenActive);
+
         slotABtn->setOn (activeAbSlot == 0);
         slotBBtn->setOn (activeAbSlot == 1);
         copyBtn->setLabel (activeAbSlot == 0 ? "A" + arrowChar() + "B" : "B" + arrowChar() + "A");
+        copyBtn->setTooltip (activeAbSlot == 0 ? "Copy bank A to bank B" : "Copy bank B to bank A");
         powerBtn->setOn (! bypassed);
-        powerBtn->setTooltip (juce::String (bypassed ? "Bypassed" : "Active") + ". Click to switch. A click-free 10 ms true bypass aligned to the latency; settings are not changed.");
+        powerBtn->setTooltip (juce::String (bypassed ? "Bypassed" : "Active") + ". Click-free 10 ms true bypass aligned to latency.");
+
         undoBtn->dimmed = ! studio.canUndo();
         redoBtn->dimmed = ! studio.canRedo();
-        undoBtn->repaint();
-        redoBtn->repaint();
+        controlsFootBtn->setLabel (map.s < 0.68f ? juce::String ("454") : ("Controls " + dotChar() + " 454"));
+        deletePresetBtn->dimmed = ! canDeleteActivePreset();
+        deletePresetBtn->setEnabled (canDeleteActivePreset());
+        lookBtn->setLabel (currentLook().name);
 
         const int pct = juce::roundToInt (currentScale() * 100.0f);
-        sizeBtn->setLabel (isCompact() ? juce::String (pct) + "%" : "Size " + juce::String (pct) + "%");
-        helpBtn->setLabel (isCompact() ? "?" : "Help");
+        sizeBtn->setLabel (juce::String (pct) + "%");
         presetBtn->setLabel (presetLabel);
+
         layoutPill();
         repaint();
     }
 
     void MrFabPiView::timerCallback()
     {
+        if (entryErrorTicks > 0)
+        {
+            if (--entryErrorTicks == 0)
+            {
+                entryErrorText.clear();
+                repaint();
+            }
+        }
+
         bool changed = false;
         if (const int ch = channel(); ch >= 0)
         {
             auto poll = [&] (int i)
             {
                 const auto* sp = specAt (i);
-                if (sp == nullptr) return;
+                if (sp == nullptr)
+                    return;
                 if (const auto v = studio.automatedValue (model::AutomationTarget::effectParam, ch, effectId, sp->id))
                 {
                     const float sv = sanitize (i, *v);
@@ -2186,7 +3893,7 @@ namespace ms::app
             for (int i = 0; i < fp::globalParamCount; ++i)
                 poll (i);
             for (int b = 0; b < fp::bandCount; ++b)
-                for (int off : { fp::bEnabled, fp::bFreq, fp::bGain, fp::bQ })
+                for (int off : { fp::bEnabled, fp::bFreq, fp::bGain, fp::bQ, fp::bDynRange })
                     poll (fp::bandParam (b, off));
         }
         if (changed)
@@ -2206,38 +3913,53 @@ namespace ms::app
                 tel = fp::readTelemetry (*fx);
                 have = true;
             }
-            const bool audible = have && std::max (tel.peakL, tel.peakR) > 1.0e-4f;
+            const bool audible = have && std::max (tel.peakL, tel.peakR) > 1.0e-5f;
             const bool wasLive = liveAudio;
             liveAudio = audible;
-            auto toLevel = [] (float linear)
+            auto toDb = [] (float linear)
             {
-                const float db = 20.0f * std::log10 (std::max (1.0e-6f, std::isfinite (linear) ? linear : 0.0f));
-                return juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f);
+                return linear > 1.0e-6f ? 20.0f * std::log10 (linear) : -120.0f;
             };
-            const float a = audible ? 0.5f : 0.2f;
-            const float tl = audible ? toLevel (tel.rmsL) : 0.0f, tr = audible ? toLevel (tel.rmsR) : 0.0f;
-            const float pl = audible ? toLevel (tel.peakL) : 0.0f, pr = audible ? toLevel (tel.peakR) : 0.0f;
+            auto toLevel = [&] (float linear)
+            {
+                return juce::jlimit (0.0f, 1.0f, (toDb (linear) + 60.0f) / 60.0f);
+            };
+            const float a = audible ? 0.55f : 0.25f;
+            const float tl = audible ? toLevel (tel.peakL) : 0.0f;
+            const float tr = audible ? toLevel (tel.peakR) : 0.0f;
             const float oldL = meterL, oldR = meterR;
             meterL += (tl - meterL) * a;
             meterR += (tr - meterR) * a;
-            holdL = std::max (pl, holdL - 0.01f);
-            holdR = std::max (pr, holdR - 0.01f);
-            for (size_t k = 0; k < kPts; ++k)
+            holdL = std::max (tl, holdL - 0.008f);
+            holdR = std::max (tr, holdR - 0.008f);
+            const float dbL = audible ? toDb (tel.peakL) : -120.0f;
+            const float dbR = audible ? toDb (tel.peakR) : -120.0f;
+            peakHoldDbL = dbL >= peakHoldDbL ? dbL : std::max (-120.0f, peakHoldDbL - 0.4f);
+            peakHoldDbR = dbR >= peakHoldDbR ? dbR : std::max (-120.0f, peakHoldDbR - 0.4f);
+
+            // Freeze stops spectrum refresh while meters & controls keep updating.
+            if (param (fp::analyzerFreezeIndex) < 0.5f)
             {
-                const float target = have ? 0.0f : 0.0f;
-                (void) target;
-                preDb[k] += ((have ? tel.preSpectrumDb[k] : -120.0f) - preDb[k]) * 0.6f;
-                postDb[k] += ((have ? tel.postSpectrumDb[k] : -120.0f) - postDb[k]) * 0.6f;
-                scDb[k] += ((have ? tel.scSpectrumDb[k] : -120.0f) - scDb[k]) * 0.6f;
+                for (size_t k = 0; k < static_cast<size_t> (kPts); ++k)
+                {
+                    preDb[k] += ((have ? tel.preSpectrumDb[k] : -120.0f) - preDb[k]) * 0.6f;
+                    postDb[k] += ((have ? tel.postSpectrumDb[k] : -120.0f) - postDb[k]) * 0.6f;
+                    scDb[k] += ((have ? tel.scSpectrumDb[k] : -120.0f) - scDb[k]) * 0.6f;
+                }
             }
             lastTel = tel;
             if (std::fabs (meterL - oldL) + std::fabs (meterR - oldR) > 0.002f || wasLive != liveAudio || audible)
                 changed = true;
             if (changed || audible)
-                repaint (map.rect (12.0f, 79.0f, 936.0f, 368.0f).expanded (2));
+            {
+                repaint (map.rect (12.0f, layoutMetrics.graphY, 936.0f, layoutMetrics.graphH).expanded (2));
+                repaint (map.rect (650.0f, layoutMetrics.footY, 156.0f, layoutMetrics.footH).expanded (2));
+            }
         }
         else if (changed)
+        {
             repaint();
+        }
 
         if ((showInstances || showMatch) && side != nullptr)
         {
@@ -2249,6 +3971,8 @@ namespace ms::app
 
     void MrFabPiView::lookAndFeelChanged()
     {
+        cachedGridMajor.clear();
+        geometryDirty = true;
         syncControls();
         repaint();
     }
@@ -2259,31 +3983,29 @@ namespace ms::app
     {
         juce::PopupMenu menu;
         const float cur = currentScale();
-        for (const float pct : { 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f })
+        for (const float pct : { 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f })
         {
             const int id = juce::roundToInt (pct * 100.0f);
             menu.addItem (id, juce::String (id) + "%", true, std::fabs (cur - pct) < 0.04f);
         }
         menu.addSeparator();
-        menu.addItem (1000, "Full Screen");
+        menu.addItem (1000, "Full Screen", true, fullScreenActive);
         menu.addItem (1001, "Set Current Size as Default");
         menu.addItem (1002, "Reset Default Size");
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&anchor),
                             [safe = juce::Component::SafePointer<MrFabPiView> (this)] (int result)
                             {
-                                if (safe == nullptr || result == 0)
-                                    return;
-                                if (result == 1000)
-                                    safe->toggleFullScreen();
+                                if (safe == nullptr || result == 0) return;
+                                if (result == 1000) safe->toggleFullScreen();
                                 else if (result == 1001)
                                 {
                                     MrFabPiView::saveDefaultScale (safe->currentScale());
-                                    safe->studio.setMessage ("Mr. Fab-pi: saved " + juce::String (juce::roundToInt (safe->currentScale() * 100.0f)) + "% as the default size for new windows.");
+                                    safe->studio.setMessage ("Mr. Fab-pi: saved " + juce::String (juce::roundToInt (safe->currentScale() * 100.0f)) + "% as default scale.");
                                 }
                                 else if (result == 1002)
                                 {
                                     MrFabPiView::resetDefaultScale();
-                                    safe->studio.setMessage ("Mr. Fab-pi: default size for new windows reset to 100%. This window is unchanged.");
+                                    safe->studio.setMessage ("Mr. Fab-pi: reset default scale to 100%.");
                                 }
                                 else if (result >= 50 && result <= 200 && safe->onScaleRequested)
                                     safe->onScaleRequested (static_cast<float> (result) / 100.0f);
@@ -2293,65 +4015,26 @@ namespace ms::app
     void MrFabPiView::toggleFullScreen()
     {
         if (auto* top = getTopLevelComponent())
+        {
             if (auto* peer = top->getPeer())
-                peer->setFullScreen (! peer->isFullScreen());
-    }
-
-    void MrFabPiView::showHelp()
-    {
-        if (helpWindow() != nullptr)
-        {
-            helpWindow()->toFront (true);
-            return;
+            {
+                const bool entering = ! peer->isFullScreen();
+                if (entering)
+                {
+                    preFullScreenBounds = top->getBounds();
+                    peer->setFullScreen (true);
+                    fullScreenActive = true;
+                }
+                else
+                {
+                    peer->setFullScreen (false);
+                    fullScreenActive = false;
+                    if (! preFullScreenBounds.isEmpty())
+                        top->setBounds (preFullScreenBounds);
+                }
+                syncControls();
+            }
         }
-        const auto* guide = guides::find ("mr-fab-pi");
-        if (guide == nullptr)
-        {
-            studio.setMessage ("Mr. Fab-pi: the help guide is not available in this build.");
-            return;
-        }
-        auto content = std::make_unique<HelpContent> (*guide);
-        const auto area = activeMonitorArea (this);
-        content->setSize (std::max (320, std::min (720, area.getWidth() - 80)), std::max (240, std::min (640, area.getHeight() - 120)));
-
-        juce::DialogWindow::LaunchOptions o;
-        o.dialogTitle = "Mr. Fab-pi - walkthroughs and tips";
-        o.dialogBackgroundColour = colour::panel;
-        o.content.setOwned (content.release());
-        o.escapeKeyTriggersCloseButton = true;
-        o.useNativeTitleBar = true;
-        o.resizable = true;
-        helpWindow() = launchDialogOnActiveMonitor (o, this);
-    }
-
-    std::unique_ptr<juce::Component> MrFabPiView::createHelpContent (int width, int height)
-    {
-        const auto* guide = guides::find ("mr-fab-pi");
-        if (guide == nullptr)
-            return nullptr;
-        auto content = std::make_unique<HelpContent> (*guide);
-        content->setSize (width, height);
-        return content;
-    }
-
-    void MrFabPiView::showAllControls()
-    {
-        if (rackWindow() != nullptr)
-        {
-            rackWindow()->toFront (true);
-            return;
-        }
-        auto content = std::make_unique<Rack> (*this);
-        content->setSize (520, 560);
-
-        juce::DialogWindow::LaunchOptions o;
-        o.dialogTitle = "Mr. Fab-pi " + dotChar() + " All controls (" + juce::String (fp::paramCount) + ")";
-        o.dialogBackgroundColour = colour::panel;
-        o.content.setOwned (content.release());
-        o.escapeKeyTriggersCloseButton = true;
-        o.useNativeTitleBar = true;
-        o.resizable = true;
-        rackWindow() = launchDialogOnActiveMonitor (o, this);
     }
 
     void MrFabPiView::showModeMenu()
@@ -2359,27 +4042,31 @@ namespace ms::app
         juce::PopupMenu m;
         const int mode = juce::roundToInt (param (fp::processingModeIndex));
         const int res = juce::roundToInt (param (fp::linearResolutionIndex));
+        const double sr = hostSampleRate();
         m.addItem (1, "Zero Latency (0 samples, analog-matched magnitude)", true, mode == 0);
-        m.addItem (2, "Natural Phase (16 samples, analog-matched magnitude and phase)", true, mode == 1);
-        m.addItem (3, "Linear Phase", true, mode == 2);
+        m.addItem (2, "Natural Phase (16 samples, analog-matched magnitude & phase)", true, mode == 1);
+        m.addItem (3, "Linear Phase (" + juce::String (fp::linearPhaseLatency (res, sr)) + " samples at " + juce::String (sr / 1000.0, 1) + " kHz)", true, mode == 2);
         m.addSeparator();
         for (int r = 0; r < 5; ++r)
-            m.addItem (11 + r, juce::String ("Linear resolution: ") + kResNames[static_cast<size_t> (r)] + " (" + juce::String (fp::linearPhaseLatencyAt441 (r)) + " samples at 44.1 kHz)"
-                                   + (r >= 3 ? " - no dynamic or spectral bands" : ""), true, r == res);
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (modeBtn.get()), [safe = juce::Component::SafePointer<MrFabPiView> (this)] (int r)
-        {
-            if (safe == nullptr || r == 0) return;
-            if (r <= 3) safe->setChoice (fp::processingModeIndex, static_cast<float> (r - 1));
-            else
-            {
-                safe->beginGesture (fp::linearResolutionIndex, true);
-                safe->setParams ({ { fp::linearResolutionIndex, static_cast<float> (r - 11) }, { fp::processingModeIndex, 2.0f } }, false);
-                safe->beginGesture (fp::linearResolutionIndex, false);
-            }
-        });
+            m.addItem (11 + r, juce::String ("Linear resolution: ") + kResNames[static_cast<size_t> (r)]
+                                   + " (" + juce::String (fp::linearPhaseLatency (r, sr)) + " samples)"
+                                   + (r >= 3 ? " - dynamics suspended" : ""),
+                       true, r == res);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (modeBtn.get()),
+                         [safe = juce::Component::SafePointer<MrFabPiView> (this)] (int r)
+                         {
+                             if (safe == nullptr || r == 0) return;
+                             if (r <= 3) safe->setChoice (fp::processingModeIndex, static_cast<float> (r - 1));
+                             else
+                             {
+                                 safe->beginGesture (fp::linearResolutionIndex, true);
+                                 safe->setParams ({ { fp::linearResolutionIndex, static_cast<float> (r - 11) }, { fp::processingModeIndex, 2.0f } }, false);
+                                 safe->beginGesture (fp::linearResolutionIndex, false);
+                             }
+                         });
     }
 
-    void MrFabPiView::showAnalyzerMenu()
+    void MrFabPiView::showAnalyzerMenu (juce::Component& anchor)
     {
         juce::PopupMenu m;
         m.addItem (1, "Pre (input)", true, param (fp::analyzerPreIndex) >= 0.5f);
@@ -2387,24 +4074,28 @@ namespace ms::app
         m.addItem (3, "Side-chain", true, param (fp::analyzerScIndex) >= 0.5f);
         m.addSeparator();
         const int res = juce::roundToInt (param (fp::analyzerResIndex));
-        for (int i = 0; i < 4; ++i) m.addItem (11 + i, "Resolution " + juce::String (1024 << i), true, i == res);
+        for (int i = 0; i < 4; ++i)
+            m.addItem (11 + i, "Resolution " + juce::String (1024 << i), true, i == res);
         m.addSeparator();
         const float tilt = param (fp::analyzerTiltIndex);
-        const float tilts[] { 0.0f, 3.0f, 4.5f, 6.0f };
-        for (int i = 0; i < 4; ++i) m.addItem (21 + i, "Tilt " + juce::String (tilts[i], 1) + " dB/oct", true, std::fabs (tilt - tilts[i]) < 0.05f);
+        const float tilts[] { 0.0f, 3.0f, 4.5f, 6.0f, 9.0f };
+        for (int i = 0; i < 5; ++i)
+            m.addItem (21 + i, "Tilt " + juce::String (tilts[i], 1) + " dB/oct", true, std::fabs (tilt - tilts[i]) < 0.05f);
         m.addSeparator();
-        m.addItem (30, "Freeze", true, param (fp::analyzerFreezeIndex) >= 0.5f);
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (analyzerBtn.get()), [safe = juce::Component::SafePointer<MrFabPiView> (this), tilts] (int r)
-        {
-            if (safe == nullptr || r == 0) return;
-            auto flip = [&] (int idx) { safe->setChoice (idx, safe->param (idx) >= 0.5f ? 0.0f : 1.0f); };
-            if (r == 1) flip (fp::analyzerPreIndex);
-            else if (r == 2) flip (fp::analyzerPostIndex);
-            else if (r == 3) flip (fp::analyzerScIndex);
-            else if (r >= 11 && r <= 14) safe->setChoice (fp::analyzerResIndex, static_cast<float> (r - 11));
-            else if (r >= 21 && r <= 24) safe->setChoice (fp::analyzerTiltIndex, tilts[r - 21]);
-            else if (r == 30) flip (fp::analyzerFreezeIndex);
-        });
+        m.addItem (30, "Hold (Freeze)", true, param (fp::analyzerFreezeIndex) >= 0.5f);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&anchor),
+                         [safe = juce::Component::SafePointer<MrFabPiView> (this)] (int r)
+                         {
+                             if (safe == nullptr || r == 0) return;
+                             const float ts[] { 0.0f, 3.0f, 4.5f, 6.0f, 9.0f };
+                             auto flip = [&] (int idx) { safe->setChoice (idx, safe->param (idx) >= 0.5f ? 0.0f : 1.0f); };
+                             if (r == 1) flip (fp::analyzerPreIndex);
+                             else if (r == 2) flip (fp::analyzerPostIndex);
+                             else if (r == 3) flip (fp::analyzerScIndex);
+                             else if (r >= 11 && r <= 14) safe->setChoice (fp::analyzerResIndex, static_cast<float> (r - 11));
+                             else if (r >= 21 && r <= 25) safe->setChoice (fp::analyzerTiltIndex, ts[r - 21]);
+                             else if (r == 30) flip (fp::analyzerFreezeIndex);
+                         });
     }
 
     void MrFabPiView::showCharacterMenu()
@@ -2414,21 +4105,33 @@ namespace ms::app
         m.addItem (1, "Clean (transparent linear path)", true, cur == 0);
         m.addItem (2, "Subtle (gentle program-dependent colour)", true, cur == 1);
         m.addItem (3, "Warm (tube-like harmonic warmth)", true, cur == 2);
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (charBtn.get()), [safe = juce::Component::SafePointer<MrFabPiView> (this)] (int r)
-        {
-            if (safe != nullptr && r > 0) safe->setChoice (fp::characterModeIndex, static_cast<float> (r - 1));
-        });
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (charBtn.get()),
+                         [safe = juce::Component::SafePointer<MrFabPiView> (this)] (int r)
+                         {
+                             if (safe != nullptr && r > 0) safe->setChoice (fp::characterModeIndex, static_cast<float> (r - 1));
+                         });
     }
 
     void MrFabPiView::showOutputMenu()
     {
         juce::PopupMenu m;
         const float scale = param (fp::gainScaleIndex);
+        juce::PopupMenu scaleSub;
         for (const int pct : { 0, 50, 75, 100, 125, 150, 200 })
-            m.addItem (1000 + pct, "Gain Scale " + juce::String (pct) + "%", true, std::abs (scale * 100.0f - static_cast<float> (pct)) < 0.6f);
+            scaleSub.addItem (1000 + pct, juce::String (pct) + "%", true, std::abs (scale * 100.0f - static_cast<float> (pct)) < 0.6f);
+        m.addSubMenu ("Gain Scale (" + juce::String (juce::roundToInt (scale * 100.0f)) + "%)", scaleSub);
+
+        const float outs[] { -96.0f, -12.0f, -6.0f, -3.0f, 0.0f, 3.0f, 6.0f, 12.0f };
+        juce::PopupMenu outSub;
+        for (int i = 0; i < 8; ++i)
+            outSub.addItem (100 + i, outs[i] <= -95.5f ? ("Output " + minusChar() + infChar()) : ("Output " + formatDb (outs[i]) + " dB"),
+                            true, std::fabs (param (fp::outputGainDbIndex) - outs[i]) < 0.05f);
+        m.addSubMenu ("Output Gain", outSub);
+
         m.addSeparator();
-        m.addItem (2, "Auto Gain (static makeup from the curve)", true, param (fp::autoGainIndex) >= 0.5f);
+        m.addItem (2, "Auto Gain (static makeup)", true, param (fp::autoGainIndex) >= 0.5f);
         m.addItem (3, "Phase Invert (" + phaseChar() + ")", true, param (fp::phaseInvertIndex) >= 0.5f);
+        m.addItem (4, "Gain-Q Interaction", true, param (fp::gainQInteractionIndex) >= 0.5f);
         m.addSeparator();
         const int pm = juce::roundToInt (param (fp::outputPanModeIndex));
         m.addItem (11, "Pan mode: L/R", true, pm == 0);
@@ -2437,22 +4140,30 @@ namespace ms::app
         m.addItem (14, "Pan " + minusChar() + "50%");
         m.addItem (15, "Pan +50%");
         m.addSeparator();
-        const float outs[] { -96.0f, -12.0f, -6.0f, -3.0f, 0.0f, 3.0f, 6.0f, 12.0f };
-        for (int i = 0; i < 8; ++i)
-            m.addItem (100 + i, outs[i] <= -95.5f ? juce::String ("Output " + minusChar() + "inf") : "Output " + formatDb (outs[i]) + " dB", true, std::fabs (param (fp::outputGainDbIndex) - outs[i]) < 0.05f);
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (outBtn.get()), [safe = juce::Component::SafePointer<MrFabPiView> (this), outs] (int r)
-        {
-            if (safe == nullptr || r == 0) return;
-            if (r >= 1000) safe->setChoice (fp::gainScaleIndex, static_cast<float> (r - 1000) / 100.0f);
-            else if (r == 2) safe->setChoice (fp::autoGainIndex, safe->param (fp::autoGainIndex) >= 0.5f ? 0.0f : 1.0f);
-            else if (r == 3) safe->setChoice (fp::phaseInvertIndex, safe->param (fp::phaseInvertIndex) >= 0.5f ? 0.0f : 1.0f);
-            else if (r == 11) safe->setChoice (fp::outputPanModeIndex, 0.0f);
-            else if (r == 12) safe->setChoice (fp::outputPanModeIndex, 1.0f);
-            else if (r == 13) safe->setChoice (fp::outputPanIndex, 0.0f);
-            else if (r == 14) safe->setChoice (fp::outputPanIndex, -0.5f);
-            else if (r == 15) safe->setChoice (fp::outputPanIndex, 0.5f);
-            else if (r >= 100 && r < 108) safe->setChoice (fp::outputGainDbIndex, outs[r - 100]);
-        });
+        juce::PopupMenu laySub;
+        const int lay = juce::roundToInt (param (fp::channelLayoutIndex));
+        const char* layNames[] { "Stereo", "Mono", "5.1", "7.1.4", "9.1.6" };
+        for (int i = 0; i < 5; ++i)
+            laySub.addItem (200 + i, layNames[i], true, i == lay);
+        m.addSubMenu ("Channel Layout", laySub);
+
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (outBtn.get()),
+                         [safe = juce::Component::SafePointer<MrFabPiView> (this)] (int r)
+                         {
+                             if (safe == nullptr || r == 0) return;
+                             const float outVals[] { -96.0f, -12.0f, -6.0f, -3.0f, 0.0f, 3.0f, 6.0f, 12.0f };
+                             if (r >= 1000) safe->setChoice (fp::gainScaleIndex, static_cast<float> (r - 1000) / 100.0f);
+                             else if (r == 2) safe->setChoice (fp::autoGainIndex, safe->param (fp::autoGainIndex) >= 0.5f ? 0.0f : 1.0f);
+                             else if (r == 3) safe->setChoice (fp::phaseInvertIndex, safe->param (fp::phaseInvertIndex) >= 0.5f ? 0.0f : 1.0f);
+                             else if (r == 4) safe->setChoice (fp::gainQInteractionIndex, safe->param (fp::gainQInteractionIndex) >= 0.5f ? 0.0f : 1.0f);
+                             else if (r == 11) safe->setChoice (fp::outputPanModeIndex, 0.0f);
+                             else if (r == 12) safe->setChoice (fp::outputPanModeIndex, 1.0f);
+                             else if (r == 13) safe->setChoice (fp::outputPanIndex, 0.0f);
+                             else if (r == 14) safe->setChoice (fp::outputPanIndex, -0.5f);
+                             else if (r == 15) safe->setChoice (fp::outputPanIndex, 0.5f);
+                             else if (r >= 100 && r < 108) safe->setChoice (fp::outputGainDbIndex, outVals[r - 100]);
+                             else if (r >= 200 && r < 205) safe->setChoice (fp::channelLayoutIndex, static_cast<float> (r - 200));
+                         });
     }
 
     void MrFabPiView::showRangeMenu()
@@ -2460,11 +4171,31 @@ namespace ms::app
         juce::PopupMenu m;
         const int cur = juce::roundToInt (param (fp::displayRangeIndex));
         for (int i = 0; i < 4; ++i)
-            m.addItem (1 + i, plusMinus() + juce::String (static_cast<int> (kRanges[static_cast<size_t> (i)])) + " dB" + (i < 2 ? "  (mastering)" : "  (mixing)"), true, i == cur);
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safe = juce::Component::SafePointer<MrFabPiView> (this)] (int r)
-        {
-            if (safe != nullptr && r > 0) safe->setChoice (fp::displayRangeIndex, static_cast<float> (r - 1));
-        });
+            m.addItem (1 + i, plusMinus() + juce::String (static_cast<int> (kRanges[static_cast<size_t> (i)])) + " dB"
+                                  + (i < 2 ? "  (mastering)" : "  (mixing)"), true, i == cur);
+        m.addSeparator();
+        const int res = juce::roundToInt (param (fp::analyzerResIndex));
+        juce::PopupMenu resSub;
+        for (int i = 0; i < 4; ++i)
+            resSub.addItem (21 + i, juce::String (1024 << i) + " pts", true, i == res);
+        m.addSubMenu ("Analyzer Resolution", resSub);
+
+        const float tilt = param (fp::analyzerTiltIndex);
+        const float tilts[] { 0.0f, 3.0f, 4.5f, 6.0f, 9.0f };
+        juce::PopupMenu tiltSub;
+        for (int i = 0; i < 5; ++i)
+            tiltSub.addItem (31 + i, juce::String (tilts[i], 1) + " dB/oct", true, std::fabs (tilt - tilts[i]) < 0.05f);
+        m.addSubMenu ("Analyzer Tilt", tiltSub);
+
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (rangeBtn.get()),
+                         [safe = juce::Component::SafePointer<MrFabPiView> (this)] (int r)
+                         {
+                             if (safe == nullptr || r == 0) return;
+                             const float ts[] { 0.0f, 3.0f, 4.5f, 6.0f, 9.0f };
+                             if (r >= 1 && r <= 4) safe->setChoice (fp::displayRangeIndex, static_cast<float> (r - 1));
+                             else if (r >= 21 && r <= 24) safe->setChoice (fp::analyzerResIndex, static_cast<float> (r - 21));
+                             else if (r >= 31 && r <= 35) safe->setChoice (fp::analyzerTiltIndex, ts[r - 31]);
+                         });
     }
 
     void MrFabPiView::showBandMenu (int band)
@@ -2473,7 +4204,8 @@ namespace ms::app
             return;
         selectBand (band);
         juce::PopupMenu m, shapes, places;
-        const int shape = juce::roundToInt (bandValue (band, fp::bShape)), place = juce::roundToInt (bandValue (band, fp::bPlace));
+        const int shape = juce::roundToInt (bandValue (band, fp::bShape));
+        const int place = juce::roundToInt (bandValue (band, fp::bPlace));
         for (int i = 0; i < 10; ++i) shapes.addItem (100 + i, kShapeNames[static_cast<size_t> (i)], true, i == shape);
         for (int i = 0; i < 12; ++i) places.addItem (200 + i, kPlaceNames[static_cast<size_t> (i)], true, i == place);
         m.addSubMenu ("Shape", shapes);
@@ -2481,24 +4213,59 @@ namespace ms::app
         m.addSeparator();
         m.addItem (1, juce::roundToInt (bandValue (band, fp::bEnabled)) == 2 ? "Enable band" : "Bypass band");
         m.addItem (2, "Solo band", true, juce::roundToInt (param (fp::soloBandIndex)) == band);
-        m.addItem (3, "Split into Mid and Side");
-        m.addItem (4, "Dynamic: off", bandValue (band, fp::bDynRange) != 0.0f);
+        m.addItem (3, (place == 3 || place == 4) ? "Split into Mid and Side" : "Split into Left and Right");
+        m.addItem (4, "Dynamic: off", std::fabs (bandValue (band, fp::bDynRange)) > 0.05f);
+        m.addItem (6, "All 18 settings...");
         m.addItem (5, "Delete band");
-        m.showMenuAsync (juce::PopupMenu::Options(), [safe = juce::Component::SafePointer<MrFabPiView> (this), band] (int r)
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this),
+                         [safe = juce::Component::SafePointer<MrFabPiView> (this), band] (int r)
+                         {
+                             if (safe == nullptr || r == 0) return;
+                             if (r >= 200) safe->setBandValue (band, fp::bPlace, static_cast<float> (r - 200), true);
+                             else if (r >= 100) safe->setBandValue (band, fp::bShape, static_cast<float> (r - 100), true);
+                             else if (r == 1)
+                             {
+                                 const bool byp = juce::roundToInt (safe->bandValue (band, fp::bEnabled)) != 2;
+                                 std::vector<std::pair<int, float>> ch { { fp::bandParam (band, fp::bEnabled), byp ? 2.0f : 1.0f } };
+                                 if (byp && juce::roundToInt (safe->param (fp::soloBandIndex)) == band)
+                                     ch.push_back ({ fp::soloBandIndex, -1.0f });
+                                 safe->setParams (ch, true);
+                             }
+                             else if (r == 2) safe->toggleSolo (band);
+                             else if (r == 3) (void) safe->splitBand (band);
+                             else if (r == 4) safe->setBandValue (band, fp::bDynRange, 0.0f, true);
+                             else if (r == 5) safe->removeBand (band);
+                             else if (r == 6) safe->openBandSettingsOverlay (band);
+                         });
+    }
+
+    void MrFabPiView::showBandJumpMenu()
+    {
+        juce::PopupMenu m;
+        for (int b = 0; b < fp::bandCount; ++b)
         {
-            if (safe == nullptr || r == 0) return;
-            if (r >= 200) safe->setBandValue (band, fp::bPlace, static_cast<float> (r - 200), true);
-            else if (r >= 100) safe->setBandValue (band, fp::bShape, static_cast<float> (r - 100), true);
-            else if (r == 1) safe->setBandValue (band, fp::bEnabled, juce::roundToInt (safe->bandValue (band, fp::bEnabled)) == 2 ? 1.0f : 2.0f, true);
-            else if (r == 2) safe->toggleSolo (band);
-            else if (r == 3) safe->splitBand (band);
-            else if (r == 4) safe->setBandValue (band, fp::bDynRange, 0.0f, true);
-            else if (r == 5) safe->removeBand (band);
-        });
+            if (! bandExists (b))
+                continue;
+            const int sh = juce::jlimit (0, 9, juce::roundToInt (bandValue (b, fp::bShape)));
+            const int pl = juce::jlimit (0, 11, juce::roundToInt (bandValue (b, fp::bPlace)));
+            const juce::String desc = "Band " + juce::String (b + 1) + "  " + dotChar() + "  "
+                                      + kShapeNames[static_cast<size_t> (sh)] + "  " + formatHz (bandValue (b, fp::bFreq))
+                                      + "  " + formatDb (bandValue (b, fp::bGain)) + " dB  ("
+                                      + kPlaceNames[static_cast<size_t> (pl)] + ")";
+            m.addItem (1 + b, desc, true, b == selBand);
+        }
+        if (m.getNumItems() == 0)
+            return;
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this),
+                         [safe = juce::Component::SafePointer<MrFabPiView> (this)] (int r)
+                         {
+                             if (safe != nullptr && r >= 1 && r <= fp::bandCount)
+                                 safe->selectBand (r - 1);
+                         });
     }
 
     // -----------------------------------------------------------------------------------------
-    // Bands
+    // Bands, Sketch, Grab, EQ Match
     int MrFabPiView::firstFreeBand() const noexcept
     {
         for (int b = 0; b < fp::bandCount; ++b)
@@ -2512,17 +4279,18 @@ namespace ms::app
         const int b = firstFreeBand();
         if (b < 0)
         {
-            studio.setMessage ("Mr. Fab-pi: all 24 bands are in use.");
+            studio.setMessage ("Mr. Fab-pi: all 24 bands are in use. Delete a band before adding another.");
             return -1;
         }
         std::vector<std::pair<int, float>> ch {
-            { fp::bandParam (b, fp::bShape), static_cast<float> (shape) },
+            { fp::bandParam (b, fp::bShape), static_cast<float> (juce::jlimit (0, 9, shape)) },
             { fp::bandParam (b, fp::bFreq), static_cast<float> (juce::jlimit (10.0, 30000.0, snapFreq (freqHz))) },
             { fp::bandParam (b, fp::bGain), static_cast<float> (juce::jlimit (-30.0, 30.0, gainDb)) },
             { fp::bandParam (b, fp::bQ), 1.0f },
             { fp::bandParam (b, fp::bSlope), 12.0f },
             { fp::bandParam (b, fp::bPlace), 0.0f },
             { fp::bandParam (b, fp::bDynRange), 0.0f },
+            { fp::bandParam (b, fp::bDynThresh), 1.0f },
             { fp::bandParam (b, fp::bSpectral), 0.0f },
             { fp::bandParam (b, fp::bEnabled), 1.0f } };
         setParams (ch, checkpoint);
@@ -2532,7 +4300,7 @@ namespace ms::app
 
     void MrFabPiView::removeBand (int band)
     {
-        if (band < 0 || band >= fp::bandCount)
+        if (band < 0 || band >= fp::bandCount || ! bandExists (band))
             return;
         std::vector<std::pair<int, float>> ch;
         for (int off = 0; off < fp::paramsPerBand; ++off)
@@ -2542,33 +4310,49 @@ namespace ms::app
             ch.push_back ({ fp::soloBandIndex, -1.0f });
         setParams (ch, true);
         if (selBand == band)
-            selBand = -1;
+            selBand = firstBandOn();
         layoutPill();
         repaint();
     }
 
-    void MrFabPiView::splitBand (int band)
+    bool MrFabPiView::splitBand (int band)
     {
+        if (band < 0 || band >= fp::bandCount || ! bandExists (band))
+            return false;
         const int dst = firstFreeBand();
-        if (band < 0 || dst < 0)
+        if (dst < 0)
         {
-            studio.setMessage ("Mr. Fab-pi: no free band to split into.");
-            return;
+            studio.setMessage ("Mr. Fab-pi: all 24 bands are in use; cannot split without a free slot.");
+            return false;
         }
+        const int origPlace = juce::roundToInt (bandValue (band, fp::bPlace));
+        const bool midSide = (origPlace == 3 || origPlace == 4);
+        const float placeA = midSide ? 3.0f : 1.0f; // Mid or Left
+        const float placeB = midSide ? 4.0f : 2.0f; // Side or Right
         std::vector<std::pair<int, float>> ch;
         for (int off = 0; off < fp::paramsPerBand; ++off)
             ch.push_back ({ fp::bandParam (dst, off), bandValue (band, off) });
-        ch.push_back ({ fp::bandParam (band, fp::bPlace), 3.0f });
-        ch.push_back ({ fp::bandParam (dst, fp::bPlace), 4.0f });
-        ch.push_back ({ fp::bandParam (dst, fp::bEnabled), 1.0f });
+        ch.push_back ({ fp::bandParam (band, fp::bPlace), placeA });
+        ch.push_back ({ fp::bandParam (dst, fp::bPlace), placeB });
+        ch.push_back ({ fp::bandParam (dst, fp::bEnabled), bandValue (band, fp::bEnabled) });
         setParams (ch, true);
-        studio.setMessage ("Mr. Fab-pi: band " + juce::String (band + 1) + " is now Mid and band " + juce::String (dst + 1) + " is Side.");
+        studio.setMessage ("Mr. Fab-pi: band " + juce::String (band + 1) + (midSide ? " is Mid and band " : " is Left and band ")
+                           + juce::String (dst + 1) + (midSide ? " is Side." : " is Right."));
         selectBand (band);
+        return true;
     }
 
     void MrFabPiView::toggleSolo (int band)
     {
-        setChoice (fp::soloBandIndex, juce::roundToInt (param (fp::soloBandIndex)) == band ? -1.0f : static_cast<float> (band));
+        if (band < 0 || ! bandExists (band))
+            return;
+        const bool turningOn = juce::roundToInt (param (fp::soloBandIndex)) != band;
+        if (turningOn && juce::roundToInt (bandValue (band, fp::bEnabled)) == 2)
+        {
+            setParams ({ { fp::bandParam (band, fp::bEnabled), 1.0f }, { fp::soloBandIndex, static_cast<float> (band) } }, true);
+            return;
+        }
+        setChoice (fp::soloBandIndex, turningOn ? static_cast<float> (band) : -1.0f);
     }
 
     void MrFabPiView::commitSketch()
@@ -2579,6 +4363,18 @@ namespace ms::app
             repaint();
             return;
         }
+        int freeSlots = 0;
+        for (int b = 0; b < fp::bandCount; ++b)
+            if (bandValue (b, fp::bEnabled) < 0.5f)
+                ++freeSlots;
+        if (freeSlots <= 0)
+        {
+            sketchPts.clear();
+            studio.setMessage ("Mr. Fab-pi EQ Sketch: all 24 bands are in use.");
+            repaint();
+            return;
+        }
+
         std::array<float, kPts> in {}, ref {};
         for (int k = 0; k < kPts; ++k)
         {
@@ -2599,7 +4395,7 @@ namespace ms::app
             ref[static_cast<size_t> (k)] = v;
         }
         sketchPts.clear();
-        const auto bands = fp::computeEqMatchBandsLog (in.data(), ref.data(), kPts, 6);
+        const auto bands = fp::computeEqMatchBandsLog (in.data(), ref.data(), kPts, std::min (6, freeSlots));
         if (bands.empty())
         {
             studio.setMessage ("Mr. Fab-pi EQ Sketch: draw a larger curve (at least 1 dB).");
@@ -2611,7 +4407,8 @@ namespace ms::app
         int firstBand = -1;
         for (int b = 0; b < fp::bandCount && next < bands.size(); ++b)
         {
-            if (bandValue (b, fp::bEnabled) > 0.5f) continue;
+            if (bandValue (b, fp::bEnabled) > 0.5f)
+                continue;
             const auto& m = bands[next++];
             if (firstBand < 0) firstBand = b;
             changes.push_back ({ fp::bandParam (b, fp::bShape), static_cast<float> (static_cast<int> (m.shape)) });
@@ -2627,9 +4424,60 @@ namespace ms::app
         studio.setMessage ("Mr. Fab-pi EQ Sketch: " + juce::String (static_cast<int> (next)) + " bands created.");
     }
 
+    int MrFabPiView::previewEqMatch (const std::array<float, fp::spectrumPoints>& inputSpec,
+                                     const std::array<float, fp::spectrumPoints>& refSpec,
+                                     int maxBands)
+    {
+        pendingMatchBands = fp::computeEqMatchBandsLog (inputSpec.data(), refSpec.data(), kPts,
+                                                        juce::jlimit (1, fp::bandCount, maxBands));
+        repaint();
+        return static_cast<int> (pendingMatchBands.size());
+    }
+
+    void MrFabPiView::cancelEqMatchPreview()
+    {
+        if (! pendingMatchBands.empty())
+        {
+            pendingMatchBands.clear();
+            repaint();
+        }
+    }
+
+    int MrFabPiView::commitEqMatchPreview()
+    {
+        if (pendingMatchBands.empty())
+            return 0;
+        std::vector<std::pair<int, float>> changes;
+        size_t next = 0;
+        int firstBand = -1;
+        for (int b = 0; b < fp::bandCount && next < pendingMatchBands.size(); ++b)
+        {
+            if (bandValue (b, fp::bEnabled) > 0.5f)
+                continue;
+            const auto& m = pendingMatchBands[next++];
+            if (firstBand < 0) firstBand = b;
+            changes.push_back ({ fp::bandParam (b, fp::bShape), static_cast<float> (static_cast<int> (m.shape)) });
+            changes.push_back ({ fp::bandParam (b, fp::bFreq), static_cast<float> (m.freqHz) });
+            changes.push_back ({ fp::bandParam (b, fp::bGain), static_cast<float> (m.gainDb) });
+            changes.push_back ({ fp::bandParam (b, fp::bQ), static_cast<float> (m.q) });
+            changes.push_back ({ fp::bandParam (b, fp::bSlope), 12.0f });
+            changes.push_back ({ fp::bandParam (b, fp::bPlace), 0.0f });
+            changes.push_back ({ fp::bandParam (b, fp::bEnabled), 1.0f });
+        }
+        pendingMatchBands.clear();
+        if (! changes.empty())
+        {
+            setParams (changes, true);
+            if (firstBand >= 0)
+                selectBand (firstBand);
+            studio.setMessage ("Mr. Fab-pi EQ Match: " + juce::String (static_cast<int> (next)) + " bands committed.");
+        }
+        return static_cast<int> (next);
+    }
+
     void MrFabPiView::commitGrab (const Hot& hot, double gainDb)
     {
-        const int b = addBandAt (hot.hz, gainDb, true);
+        const int b = addBandAt (hot.hz, gainDb, true, 0);
         if (b >= 0)
             setBandValue (b, fp::bQ, 3.0f, false);
     }
@@ -2648,16 +4496,101 @@ namespace ms::app
     {
         if (param (fp::pianoVisibleIndex) < 0.5f || juce::ModifierKeys::currentModifiers.isAltDown())
             return hz;
-        const double midi = 69.0 + 12.0 * std::log2 (std::max (1.0, hz) / 440.0);
-        return fp::noteFrequency (juce::roundToInt (midi));
+        return snapFreqRaw (hz);
+    }
+
+    bool MrFabPiView::commitNumericEntry (int band, int field, const juce::String& rawText)
+    {
+        const juce::String s = rawText.trim();
+        if (band < 0 || band >= fp::bandCount || ! bandExists (band) || s.isEmpty())
+            return false;
+
+        const auto fld = static_cast<PF> (field);
+        if (fld == PF::freq)
+        {
+            if (const auto hz = fp::parseFrequencyText (s.toStdString()))
+            {
+                setBandValue (band, fp::bFreq, static_cast<float> (juce::jlimit (10.0, 30000.0, *hz)), true);
+                return true;
+            }
+            return false;
+        }
+        if (fld == PF::slope && s.containsIgnoreCase ("brick"))
+        {
+            setBandValue (band, fp::bSlope, 97.0f, true);
+            return true;
+        }
+        if (fld == PF::dynThresh && s.containsIgnoreCase ("auto"))
+        {
+            setBandValue (band, fp::bDynThresh, 1.0f, true);
+            return true;
+        }
+
+        // Strict numeric validation so malformed strings are visibly rejected.
+        juce::String cleaned = s.replace (minusChar(), "-")
+                                .replace ("dB/oct", "", true)
+                                .replace ("db", "", true)
+                                .replace ("hz", "", true)
+                                .trim();
+        if (cleaned.isEmpty())
+            return false;
+        char* endPtr = nullptr;
+        const double d = std::strtod (cleaned.toRawUTF8(), &endPtr);
+        if (endPtr == cleaned.toRawUTF8() || (endPtr != nullptr && *endPtr != '\0') || ! std::isfinite (d))
+            return false;
+
+        switch (fld)
+        {
+            case PF::gain:
+                if (d < -30.0 || d > 30.0) return false;
+                setBandValue (band, fp::bGain, static_cast<float> (d), true);
+                return true;
+            case PF::q:
+                if (d < 0.025 || d > 40.0) return false;
+                setBandValue (band, fp::bQ, static_cast<float> (d), true);
+                return true;
+            case PF::slope:
+                if (d < 0.0 || d > 97.0) return false;
+                setBandValue (band, fp::bSlope, static_cast<float> (d), true);
+                return true;
+            case PF::dynRange:
+                if (d < -30.0 || d > 30.0) return false;
+                setBandValue (band, fp::bDynRange, static_cast<float> (d), true);
+                return true;
+            case PF::dynThresh:
+                if (d < -60.0 || d > 1.0) return false;
+                setBandValue (band, fp::bDynThresh, static_cast<float> (d), true);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    void MrFabPiView::dismissTextEntry()
+    {
+        if (entry != nullptr)
+        {
+            removeChildComponent (entry.get());
+            entry.reset();
+            entryBand = -1;
+            entryField = -1;
+        }
     }
 
     void MrFabPiView::beginTextEntry (int band, int field, juce::Rectangle<int> where)
     {
+        dismissTextEntry();
+        if (sketchMode || grabMode)
+        {
+            sketchMode = false;
+            grabMode = false;
+            sketchPts.clear();
+            syncControls();
+        }
         entry = std::make_unique<juce::TextEditor>();
         entry->setMultiLine (false);
         entry->setReturnKeyStartsNewLine (false);
-        entry->setFont (monoFont (13.0f));
+        entry->setFont (monoFont (12.5f));
         entry->setColour (juce::TextEditor::backgroundColourId, colour::canvas);
         entry->setColour (juce::TextEditor::textColourId, colour::text);
         entry->setColour (juce::TextEditor::outlineColourId, colour::accent);
@@ -2667,6 +4600,7 @@ namespace ms::app
         entry->setTitle ("Type a value");
         entryBand = band;
         entryField = field;
+
         const auto f = static_cast<PF> (field);
         juce::String text;
         if (f == PF::freq) text = juce::String (bandValue (band, fp::bFreq), 2);
@@ -2675,41 +4609,26 @@ namespace ms::app
         else if (f == PF::slope) text = juce::String (juce::roundToInt (bandValue (band, fp::bSlope)));
         else if (f == PF::dynRange) text = juce::String (bandValue (band, fp::bDynRange), 2);
         else text = bandValue (band, fp::bDynThresh) > 0.5f ? juce::String ("auto") : juce::String (bandValue (band, fp::bDynThresh), 1);
+
         entry->setText (text, false);
-        entry->setTooltip (f == PF::freq ? "Type a frequency: 100, 1k, 2.5k, A4, C#3+13" : "Type a value and press Return");
+        entry->setTooltip (f == PF::freq ? "Type frequency: 440, 2.5k, A4, C#3+13" : "Type a number and press Return");
         entry->onReturnKey = [this]
         {
             const juce::String s = entry != nullptr ? entry->getText().trim() : juce::String();
             const int b = entryBand;
-            const auto fld = static_cast<PF> (entryField);
-            bool ok = false;
-            if (b >= 0 && s.isNotEmpty())
+            const int fld = entryField;
+            if (! commitNumericEntry (b, fld, s))
             {
-                const std::string str = s.toStdString();
-                const double d = juce::String (s).getDoubleValue();
-                switch (fld)
-                {
-                    case PF::freq:
-                        if (const auto hz = fp::parseFrequencyText (str)) { setBandValue (b, fp::bFreq, static_cast<float> (juce::jlimit (10.0, 30000.0, *hz)), true); ok = true; }
-                        break;
-                    case PF::gain: setBandValue (b, fp::bGain, static_cast<float> (d), true); ok = true; break;
-                    case PF::q: setBandValue (b, fp::bQ, static_cast<float> (d), true); ok = true; break;
-                    case PF::slope:
-                        setBandValue (b, fp::bSlope, s.containsIgnoreCase ("brick") ? 97.0f : static_cast<float> (d), true);
-                        ok = true;
-                        break;
-                    case PF::dynRange: setBandValue (b, fp::bDynRange, static_cast<float> (d), true); ok = true; break;
-                    case PF::dynThresh: setBandValue (b, fp::bDynThresh, s.containsIgnoreCase ("auto") ? 1.0f : static_cast<float> (d), true); ok = true; break;
-                    default: break;
-                }
+                entryErrorText = "Invalid value: \"" + s + "\"";
+                entryErrorTicks = 90;
+                studio.setMessage ("Mr. Fab-pi: invalid entry \"" + s + "\".");
+                repaint();
             }
-            if (! ok)
-                studio.setMessage ("Mr. Fab-pi: that is not a value I can read.");
-            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MrFabPiView> (this)] { if (safe != nullptr) safe->entry.reset(); });
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MrFabPiView> (this)] { if (safe != nullptr) safe->dismissTextEntry(); });
         };
         entry->onEscapeKey = [this]
         {
-            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MrFabPiView> (this)] { if (safe != nullptr) safe->entry.reset(); });
+            juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MrFabPiView> (this)] { if (safe != nullptr) safe->dismissTextEntry(); });
         };
         entry->onFocusLost = entry->onEscapeKey;
         addAndMakeVisible (*entry);
@@ -2719,28 +4638,68 @@ namespace ms::app
     }
 
     // -----------------------------------------------------------------------------------------
-    // Geometry (design units)
-    juce::Rectangle<float> MrFabPiView::plotRect() const noexcept { return { 24.0f, 91.0f, 870.0f, 344.0f }; }
+    // Geometry (single design-unit coordinate map for painting, pointer hit-tests, and tests)
+    void MrFabPiView::computeLayoutMetrics (float logicalH) noexcept
+    {
+        LayoutMetrics m;
+        if (logicalH <= 540.0f)
+        {
+            // Original 960 x 508 host size: plot panel 234, inspector 103, reclaimed gaps = 508 exact.
+            m.designH = 508.0f;
+            m.legacyHeight = true;
+            m.headerH = 56.0f;
+            m.graphY = 64.0f;   m.graphH = 234.0f;
+            m.toolbarY = 70.0f; m.toolbarH = 24.0f;
+            m.plotY = 99.0f;    m.plotH = 191.0f;
+            m.gridY = 100.0f;   m.gridH = 170.0f;
+            m.meterY = 99.0f;   m.meterH = 191.0f;
+            m.inspY = 304.0f;   m.inspH = 103.0f;
+            m.stripY = 415.0f;  m.stripH = 34.0f;
+            m.footY = 459.0f;   m.footH = 39.0f;
+        }
+        else
+        {
+            // Expanded 960 x 646 design target (exact coordinates from v5.1 specification).
+            m.designH = 646.0f;
+            m.legacyHeight = false;
+            m.headerH = 56.0f;
+            m.graphY = 68.0f;   m.graphH = 340.0f;
+            m.toolbarY = 78.0f; m.toolbarH = 27.0f;
+            m.plotY = 114.0f;   m.plotH = 284.0f;
+            m.gridY = 115.0f;   m.gridH = 261.0f;
+            m.meterY = 114.0f;  m.meterH = 284.0f;
+            m.inspY = 418.0f;   m.inspH = 129.0f;
+            m.stripY = 559.0f;  m.stripH = 34.0f;
+            m.footY = 605.0f;   m.footH = 39.0f;
+        }
+        layoutMetrics = m;
+    }
+
+    juce::Rectangle<float> MrFabPiView::plotRect() const noexcept
+    {
+        return { 22.0f, layoutMetrics.plotY, 848.0f, layoutMetrics.plotH };
+    }
 
     juce::Rectangle<float> MrFabPiView::gridRect() const noexcept
     {
-        const auto p = plotRect();
-        const bool piano = param (fp::pianoVisibleIndex) >= 0.5f;
-        const float x1 = p.getX() + 46.0f, x2 = p.getRight() - 10.0f, y1 = p.getY() + 10.0f;
-        const float y2 = piano ? p.getBottom() - 42.0f : p.getBottom() - 18.0f;
-        return { x1, y1, x2 - x1, y2 - y1 };
+        return { 53.0f, layoutMetrics.gridY, 803.0f, layoutMetrics.gridH };
+    }
+
+    juce::Rectangle<float> MrFabPiView::meterRect() const noexcept
+    {
+        return { 880.0f, layoutMetrics.meterY, 58.0f, layoutMetrics.meterH };
+    }
+
+    juce::Rectangle<float> MrFabPiView::inspectorRect() const noexcept
+    {
+        return { 12.0f, layoutMetrics.inspY, 936.0f, layoutMetrics.inspH };
     }
 
     juce::Rectangle<float> MrFabPiView::pianoRect() const noexcept
     {
         const auto g = gridRect();
-        return { g.getX(), g.getBottom() + 17.0f, g.getWidth(), 22.0f };
-    }
-
-    juce::Rectangle<float> MrFabPiView::rangeRect() const noexcept
-    {
-        const auto g = gridRect();
-        return { g.getRight() - 58.0f, g.getY() + 6.0f, 52.0f, 22.0f };
+        const float ph = layoutMetrics.legacyHeight ? 20.0f : 24.0f;
+        return { g.getX(), g.getBottom() - ph, g.getWidth(), ph };
     }
 
     float MrFabPiView::freqToX (double hz) const noexcept
@@ -2766,14 +4725,16 @@ namespace ms::app
     {
         const auto g = gridRect();
         const double R = rangeDb();
-        return g.getY() + g.getHeight() * static_cast<float> (0.5 - juce::jlimit (-R * 1.5, R * 1.5, db) / (2.0 * R));
+        const double center = static_cast<double> (g.getY()) + static_cast<double> (g.getHeight()) * 0.5;
+        return static_cast<float> (center - db * static_cast<double> (g.getHeight()) / (2.0 * R));
     }
 
     double MrFabPiView::yToDb (float y) const noexcept
     {
         const auto g = gridRect();
         const double R = rangeDb();
-        return (0.5 - static_cast<double> ((y - g.getY()) / std::max (1.0f, g.getHeight()))) * 2.0 * R;
+        const double center = static_cast<double> (g.getY()) + static_cast<double> (g.getHeight()) * 0.5;
+        return (center - static_cast<double> (y)) * (2.0 * R) / std::max (1.0, static_cast<double> (g.getHeight()));
     }
 
     juce::Point<float> MrFabPiView::toDesign (juce::Point<float> d) const noexcept
@@ -2784,22 +4745,35 @@ namespace ms::app
     juce::Point<float> MrFabPiView::nodePosition (int band) const noexcept
     {
         const auto shape = static_cast<fp::Shape> (juce::jlimit (0, 9, juce::roundToInt (bandValue (band, fp::bShape))));
-        const bool gains = shape == fp::Shape::bell || shape == fp::Shape::lowShelf || shape == fp::Shape::highShelf
-                           || shape == fp::Shape::tiltShelf || shape == fp::Shape::flatTilt;
-        const double g = gains ? bandValue (band, fp::bGain) * param (fp::gainScaleIndex) : 0.0;
+        double g = 0.0;
+        const double sc = static_cast<double> (param (fp::gainScaleIndex));
+        if (shape == fp::Shape::bell)
+            g = static_cast<double> (bandValue (band, fp::bGain)) * sc;
+        else if (shape == fp::Shape::lowShelf || shape == fp::Shape::highShelf)
+            g = static_cast<double> (bandValue (band, fp::bGain)) * sc * 0.5;
+        // Cut, notch, bandPass, tiltShelf, flatTilt, allPass anchor at 0 dB.
         return { freqToX (bandValue (band, fp::bFreq)), dbToY (g) };
+    }
+
+    juce::Point<float> MrFabPiView::clampedNodePosition (int band) const noexcept
+    {
+        const auto g = gridRect();
+        const auto p = nodePosition (band);
+        const float bottomClamp = (param (fp::pianoVisibleIndex) >= 0.5f) ? (pianoRect().getY() - 10.0f) : (g.getBottom() - 10.0f);
+        return { juce::jlimit (g.getX() + 8.0f, g.getRight() - 8.0f, p.x),
+                 juce::jlimit (g.getY() + 11.0f, std::max (g.getY() + 12.0f, bottomClamp), p.y) };
     }
 
     int MrFabPiView::hitBand (juce::Point<float> p) const noexcept
     {
         int best = -1;
-        float bestD = 11.5f;
+        float bestD = 12.5f; // >= 24 px interaction target diameter at nominal scale
         for (int b = 0; b < fp::bandCount; ++b)
         {
             if (! bandExists (b))
                 continue;
-            const float d = nodePosition (b).getDistanceFrom (p);
-            if (d < bestD || (b == selBand && d < bestD + 2.0f))
+            const float d = clampedNodePosition (b).getDistanceFrom (p);
+            if (d < bestD || (b == selBand && d < bestD + 2.5f))
             {
                 best = b;
                 bestD = d;
@@ -2813,28 +4787,21 @@ namespace ms::app
     {
         if (pill == nullptr)
             return;
-        const bool show = selBand >= 0 && bandExists (selBand) && ! map.compact;
-        pill->setVisible (show);
-        if (! show)
-            return;
-        const auto g = gridRect();
-        const auto n = nodePosition (selBand);
-        const float x = juce::jlimit (g.getX(), g.getRight() - Pill::W, n.x - Pill::W * 0.5f);
-        float y = n.y + 20.0f;
-        if (y + Pill::H > g.getBottom() - 2.0f)
-            y = n.y - 20.0f - Pill::H;
-        y = juce::jlimit (g.getY() + 2.0f, g.getBottom() - Pill::H - 2.0f, y);
+        pill->setVisible (true);
         pill->ui = map.s;
-        pill->setBounds (map.rect (x, y, Pill::W, Pill::H));
-        pill->toFront (false);
-        if (resizeHandle != nullptr)
-            resizeHandle->toFront (false);
+        pill->rebuildRegions (layoutMetrics.inspH);
+        const auto r = inspectorRect();
+        pill->setBounds (map.rect (r.getX(), r.getY(), r.getWidth(), r.getHeight()));
         pill->repaint();
     }
 
     void MrFabPiView::layoutAll()
     {
-        const float W = static_cast<float> (getWidth()), H = static_cast<float> (getHeight());
+        const float W = static_cast<float> (std::max (1, getWidth()));
+        const float H = static_cast<float> (std::max (1, getHeight()));
+        const float aspect = W / H;
+        computeLayoutMetrics (aspect > 1.68f ? 508.0f : 646.0f);
+
         const float s = currentScale();
         const bool compact = scaleIsCompact (s);
 
@@ -2844,96 +4811,127 @@ namespace ms::app
         {
             map.s = s;
             map.ox = (W - static_cast<float> (baseWidth) * s) * 0.5f;
-            map.oy = std::max (0.0f, (H - static_cast<float> (baseHeight) * s) * 0.5f);
+            map.oy = std::max (0.0f, (H - layoutMetrics.designH * s) * 0.5f);
             map.yTop = 0.0f;
-            map.headerH = juce::roundToInt (79.0f * s);
+            map.headerH = juce::roundToInt (58.0f * s);
         }
         else
         {
-            const float bodyH = H - static_cast<float> (compactHeaderPx);
-            const float bodyDesign = static_cast<float> (baseHeight - 79);
-            const float cs = std::max (0.3f, std::min (W / static_cast<float> (baseWidth), bodyH / bodyDesign));
+            const float bodyH = std::max (1.0f, H - static_cast<float> (compactHeaderPx));
+            const float bodyDesign = layoutMetrics.designH - 58.0f;
+            const float cs = std::max (0.28f, std::min (W / static_cast<float> (baseWidth), bodyH / bodyDesign));
             map.s = cs;
             map.ox = (W - static_cast<float> (baseWidth) * cs) * 0.5f;
-            map.yTop = 79.0f;
+            map.yTop = 58.0f;
             map.oy = static_cast<float> (compactHeaderPx) + std::max (0.0f, (bodyH - bodyDesign * cs) * 0.5f);
             map.headerH = compactHeaderPx;
         }
 
-        std::vector<Btn*> all { prevBtn.get(), presetBtn.get(), nextBtn.get(), undoBtn.get(), redoBtn.get(), slotABtn.get(), slotBBtn.get(), copyBtn.get(), powerBtn.get(),
-                                sizeBtn.get(), helpBtn.get(), fullBtn.get(), sketchBtn.get(), grabBtn.get(), pianoBtn.get(), modeBtn.get(), instBtn.get(),
-                                analyzerBtn.get(), charBtn.get(), outBtn.get(), matchBtn.get(), midiBtn.get(), controlsBtn.get() };
-        for (auto* b : all)
-            b->ui = map.s;
+        const std::array<Btn*, 33> allBtns {{
+            prevBtn.get(), presetBtn.get(), nextBtn.get(), restoreBtn.get(),
+            slotABtn.get(), slotBBtn.get(), copyBtn.get(), powerBtn.get(),
+            sketchBtn.get(), grabBtn.get(), pianoBtn.get(), addBandBtn.get(),
+            preBtn.get(), postBtn.get(), scBtn.get(), holdBtn.get(), rangeBtn.get(),
+            modeBtn.get(), charBtn.get(), outBtn.get(), instBtn.get(),
+            matchBtn.get(), midiBtn.get(), controlsBtn.get(), fullBtn.get(),
+            controlsFootBtn.get(), initBtn.get(), saveBtn.get(), deletePresetBtn.get(),
+            helpBtn.get(), lookBtn.get(), undoBtn.get(), redoBtn.get() }};
+        for (auto* b : allBtns)
+            if (b != nullptr) b->ui = map.s;
+        if (sizeBtn != nullptr)
+            sizeBtn->ui = map.s;
 
+        // Header
         if (! compact)
         {
-            fullBtn->setVisible (true);
-            prevBtn->setBounds (map.rect (267.0f, 20.0f, 34.0f, 40.0f));
-            presetBtn->setBounds (map.rect (305.0f, 20.0f, 240.0f, 40.0f));
-            nextBtn->setBounds (map.rect (549.0f, 20.0f, 34.0f, 40.0f));
-            undoBtn->setBounds (map.rect (591.0f, 23.0f, 40.0f, 34.0f));
-            redoBtn->setBounds (map.rect (635.0f, 23.0f, 40.0f, 34.0f));
-            slotABtn->setBounds (map.rect (686.0f, 23.0f, 36.0f, 34.0f));
-            slotBBtn->setBounds (map.rect (726.0f, 23.0f, 36.0f, 34.0f));
-            copyBtn->setBounds (map.rect (766.0f, 23.0f, 54.0f, 34.0f));
-            powerBtn->setBounds (map.rect (838.0f, 20.0f, 99.0f, 40.0f));
-            sizeBtn->setBounds (map.rect (838.0f, 62.0f, 58.0f, 16.0f));
-            helpBtn->setBounds (map.rect (900.0f, 62.0f, 37.0f, 16.0f));
-            fullBtn->setBounds (map.rect (686.0f, 62.0f, 134.0f, 16.0f));
-            for (auto* b : { sizeBtn.get(), helpBtn.get(), fullBtn.get(), undoBtn.get(), redoBtn.get() })
-                b->minPx = 8.0f;
+            // Exact proportions from SVG header (scale 1.11628 on 860 -> 960 wide)
+            prevBtn->setBounds (map.rect (241.0f, 11.0f, 38.0f, 37.0f));
+            presetBtn->setBounds (map.rect (279.0f, 11.0f, 240.0f, 37.0f));
+            nextBtn->setBounds (map.rect (519.0f, 11.0f, 38.0f, 37.0f));
+            restoreBtn->setBounds (map.rect (565.0f, 11.0f, 38.0f, 37.0f));
+            slotABtn->setBounds (map.rect (629.0f, 14.0f, 37.0f, 31.0f));
+            slotBBtn->setBounds (map.rect (666.0f, 14.0f, 37.0f, 31.0f));
+            copyBtn->setBounds (map.rect (714.0f, 11.0f, 73.0f, 37.0f));
+            powerBtn->setBounds (map.rect (805.0f, 11.0f, 139.0f, 37.0f));
         }
         else
         {
-            fullBtn->setVisible (false);
-            const int y = 4, h = 22;
-            int x = 24;
-            auto put = [&] (Btn& b, int w) { b.ui = 0.8f; b.setBounds (x, y, w, h); x += w + 4; };
-            put (*prevBtn, 22);
-            put (*presetBtn, std::max (60, getWidth() - x - 330));
-            put (*nextBtn, 22);
-            put (*undoBtn, 30);
-            put (*redoBtn, 30);
+            const int y = 4, h = 24;
+            int x = 28;
+            auto put = [&] (Btn& b, int w) { b.ui = 0.80f; b.setBounds (x, y, w, h); x += w + 3; };
+            put (*prevBtn, 20);
+            const int presetW = std::max (86, getWidth() - x - 238);
+            put (*presetBtn, presetW);
+            put (*nextBtn, 20);
+            put (*restoreBtn, 24);
             put (*slotABtn, 22);
             put (*slotBBtn, 22);
-            put (*copyBtn, 38);
-            put (*powerBtn, 64);
-            put (*sizeBtn, 46);
-            put (*helpBtn, 22);
-            for (auto* b : { sizeBtn.get(), helpBtn.get(), undoBtn.get(), redoBtn.get() })
-                b->minPx = 8.0f;
+            put (*copyBtn, 44);
+            put (*powerBtn, std::max (78, getWidth() - x - 6));
         }
 
-        struct Slot { Btn* b; float w; };
-        const std::array<Slot, 11> footer {{ { sketchBtn.get(), 62.0f }, { grabBtn.get(), 46.0f }, { pianoBtn.get(), 50.0f }, { modeBtn.get(), 110.0f }, { instBtn.get(), 74.0f },
-                                             { analyzerBtn.get(), 92.0f }, { charBtn.get(), 66.0f }, { outBtn.get(), 150.0f }, { matchBtn.get(), 68.0f },
-                                             { midiBtn.get(), 66.0f }, { controlsBtn.get(), 84.0f } }};
-        float fx = 20.0f;
-        for (const auto& sl : footer)
-        {
-            sl.b->setBounds (map.rect (fx, 460.0f, sl.w, 34.0f));
-            sl.b->minPx = 7.5f;
-            fx += sl.w + 4.0f;
-        }
-        for (auto* b : { slotABtn.get(), slotBBtn.get(), copyBtn.get() })
-            b->minPx = 8.0f;
+        // Graph toolbar
+        const float ty = layoutMetrics.toolbarY, th = layoutMetrics.toolbarH;
+        sketchBtn->setBounds (map.rect (23.0f, ty, 91.0f, th));
+        grabBtn->setBounds (map.rect (119.0f, ty, 58.0f, th));
+        pianoBtn->setBounds (map.rect (182.0f, ty, 60.0f, th));
+        addBandBtn->setBounds (map.rect (247.0f, ty, 76.0f, th));
+        preBtn->setBounds (map.rect (563.0f, ty, 53.0f, th));
+        postBtn->setBounds (map.rect (621.0f, ty, 54.0f, th));
+        scBtn->setBounds (map.rect (680.0f, ty, 48.0f, th));
+        holdBtn->setBounds (map.rect (733.0f, ty, 58.0f, th));
+        rangeBtn->setBounds (map.rect (796.0f, ty, 73.0f, th));
 
+        // Processing strip
+        const float sy = layoutMetrics.stripY, sh = layoutMetrics.stripH;
+        modeBtn->setBounds (map.rect (13.0f, sy, 127.0f, sh));
+        charBtn->setBounds (map.rect (146.0f, sy, 90.0f, sh));
+        outBtn->setBounds (map.rect (242.0f, sy, 145.0f, sh));
+        instBtn->setBounds (map.rect (393.0f, sy, 101.0f, sh));
+        matchBtn->setBounds (map.rect (500.0f, sy, 104.0f, sh));
+        midiBtn->setBounds (map.rect (610.0f, sy, 103.0f, sh));
+        controlsBtn->setBounds (map.rect (719.0f, sy, 110.0f, sh));
+        fullBtn->setBounds (map.rect (835.0f, sy, 112.0f, sh));
+
+        // Footer
+        const float fy = layoutMetrics.footY + 9.0f;
+        const float fh = 25.0f;
+        controlsFootBtn->setBounds (map.rect (12.0f, fy, 118.0f, fh));
+        initBtn->setBounds (map.rect (135.0f, fy, 42.0f, fh));
+        saveBtn->setBounds (map.rect (182.0f, fy, 62.0f, fh));
+        deletePresetBtn->setBounds (map.rect (246.0f, fy, 58.0f, fh));
+        helpBtn->setBounds (map.rect (316.0f, fy, 68.0f, fh));
+        lookBtn->setBounds (map.rect (394.0f, fy, 172.0f, fh));
+        undoBtn->setBounds (map.rect (572.0f, fy, 36.0f, fh));
+        redoBtn->setBounds (map.rect (609.0f, fy, 36.0f, fh));
+        sizeBtn->setBounds (map.rect (810.0f, fy, 98.0f, fh));
+
+        // Docked inspector
+        layoutPill();
+
+        // Side panel (Instance List / EQ Match) inside plot left
         if (side != nullptr)
         {
             side->ui = map.s;
-            side->setBounds (map.rect (plotRect().getX(), plotRect().getY(), SidePanel::W, SidePanel::H));
-            side->setVisible ((showInstances || showMatch) && ! compact);
+            side->panelH = std::max (180.0f, layoutMetrics.plotH - 4.0f);
+            side->setBounds (map.rect (plotRect().getX() + 2.0f, plotRect().getY() + 2.0f, SidePanel::W, side->panelH));
+            side->setVisible (showInstances || showMatch);
             side->toFront (false);
         }
-        layoutPill();
 
         if (resizeHandle != nullptr)
         {
-            const int grip = std::max (24, juce::roundToInt (18.0f * s));
-            resizeHandle->setBounds (getWidth() - grip, getHeight() - grip, grip, grip);
+            resizeHandle->setBounds (map.rect (914.0f, layoutMetrics.footY + 6.0f, 34.0f, 30.0f));
             resizeHandle->toFront (false);
         }
+
+        if (overlay != nullptr)
+        {
+            layoutOverlay();
+            overlay->toFront (false);
+        }
+
+        geometryDirty = true;
     }
 
     void MrFabPiView::resized()
@@ -2947,79 +4945,152 @@ namespace ms::app
     void MrFabPiView::paintHeader (juce::Graphics& g)
     {
         const bool on = ! bypassed;
-        const auto bg = colour::panel;
-        g.setColour (hiStroke (on, bg));
         if (! map.compact)
         {
-            const std::array<float, 5> hs { 9.0f, 20.0f, 31.0f, 15.0f, 7.0f };
-            for (size_t i = 0; i < hs.size(); ++i)
-                g.drawLine (28.0f + static_cast<float> (i) * 5.0f, 40.0f - hs[i] * 0.5f, 28.0f + static_cast<float> (i) * 5.0f, 40.0f + hs[i] * 0.5f, 3.1f);
+            // Header strip fill + bottom hairline
+            g.setColour (colour::raised);
+            g.fillRoundedRectangle (2.0f, 2.0f, 956.0f, 55.0f, 12.0f);
+            g.fillRect (2.0f, 40.0f, 956.0f, 17.0f);
+            g.setColour (cardBorderColour());
+            g.drawLine (3.0f, 58.0f, 957.0f, 58.0f, 1.0f);
+
+            // Identity badge + waveform icon
+            const juce::Rectangle<float> badge (14.5f, 11.0f, 37.0f, 37.0f);
+            g.setColour (colour::raised.interpolatedWith (colour::accent, 0.10f));
+            g.fillRoundedRectangle (badge, 8.5f);
+            g.setColour (colour::raised.interpolatedWith (colour::accent, 0.34f));
+            g.drawRoundedRectangle (badge.reduced (0.5f), 8.5f, 1.0f);
+            tabler::draw (g, tabler::Icon::waveform, badge.withSizeKeepingCentre (24.0f, 24.0f), hiStroke (on, badge.isEmpty() ? colour::raised : colour::raised), 1.85f);
+
+            // Title and subtitle
             g.setColour (colour::text);
-            drawFit (g, "Mr. Fab-pi", { 65.0f, 12.0f, 196.0f, 28.0f }, juce::Justification::centredLeft, 22.0f, Weight::semibold, map.s, 10.0f, false, -0.03f);
-            g.setColour (readableOn (bg));
-            drawFit (g, "24-Band Mastering & Spectral Equalizer", { 65.0f, 43.0f, 196.0f, 18.0f }, juce::Justification::centredLeft, 13.0f, Weight::medium, map.s, 8.0f);
+            drawFit (g, "Mr. Fab-pi", { 61.0f, 10.0f, 174.0f, 23.0f }, juce::Justification::centredLeft, 18.8f, Weight::semibold, map.s, 10.0f, false, -0.02f);
+            g.setColour (readableOn (colour::raised));
+            drawFit (g, "24-band mastering & spectral EQ", { 61.0f, 33.0f, 174.0f, 15.0f }, juce::Justification::centredLeft, 11.0f, Weight::medium, map.s, 8.0f);
+
+            // Unified preset pill frame + dividers
+            const juce::Rectangle<float> pFrame (241.0f, 11.0f, 316.0f, 37.0f);
+            g.setColour (colour::control);
+            g.fillRoundedRectangle (pFrame, 7.5f);
+            g.setColour (controlBorderColour());
+            g.drawRoundedRectangle (pFrame.reduced (0.5f), 7.5f, 1.0f);
+            g.setColour (cardBorderColour());
+            g.drawLine (279.0f, 17.0f, 279.0f, 42.0f, 1.0f);
+            g.drawLine (519.0f, 17.0f, 519.0f, 42.0f, 1.0f);
+
+            // Dividers & A/B inset trough
+            g.drawLine (614.0f, 15.0f, 614.0f, 44.0f, 1.0f);
+            const juce::Rectangle<float> abFrame (626.0f, 11.0f, 80.0f, 37.0f);
+            g.setColour (colour::canvas);
+            g.fillRoundedRectangle (abFrame, 7.5f);
+            g.setColour (controlBorderColour());
+            g.drawRoundedRectangle (abFrame.reduced (0.5f), 7.5f, 1.0f);
+            g.setColour (cardBorderColour());
+            g.drawLine (799.0f, 15.0f, 799.0f, 44.0f, 1.0f);
         }
         else
         {
-            const std::array<float, 5> hs { 5.0f, 11.0f, 16.0f, 8.0f, 4.0f };
-            for (size_t i = 0; i < hs.size(); ++i)
-            {
-                const float x = 5.0f + static_cast<float> (i) * 3.4f;
-                g.drawLine (x, 15.0f - hs[i] * 0.5f, x, 15.0f + hs[i] * 0.5f, 2.0f);
-            }
+            g.setColour (colour::raised);
+            g.fillRect (0, 0, getWidth(), compactHeaderPx);
+            g.setColour (cardBorderColour());
+            g.drawLine (0.0f, static_cast<float> (compactHeaderPx) - 0.5f, static_cast<float> (getWidth()), static_cast<float> (compactHeaderPx) - 0.5f, 1.0f);
+            tabler::draw (g, tabler::Icon::waveform, { 6.0f, 6.0f, 18.0f, 18.0f }, hiStroke (on, colour::raised), 1.8f);
         }
+    }
+
+    void MrFabPiView::paintGraphHeader (juce::Graphics& g)
+    {
+        const bool on = ! bypassed;
+        const float ty = layoutMetrics.toolbarY;
+        const float cy = ty + layoutMetrics.toolbarH * 0.5f;
+
+        // Vertical divider after + Band
+        g.setColour (cardBorderColour());
+        g.drawLine (337.0f, ty + 4.0f, 337.0f, ty + layoutMetrics.toolbarH - 4.0f, 1.0f);
+
+        // Sum legend swatch + label (clickable to cycle placement inspection when mixed)
+        g.setColour (sumGoldColour (on));
+        g.drawLine (351.0f, cy, 373.0f, cy, 2.2f);
+        g.setColour (colour::text);
+        drawFit (g, sumLegendLabel(), { 379.0f, ty, 78.0f, layoutMetrics.toolbarH }, juce::Justification::centredLeft, 12.0f, Weight::semibold, map.s, 7.5f);
+
+        // Occupied band slot count (clickable to open band jump list)
+        const int occ = occupiedBandCount();
+        g.setColour (readableOn (colour::raised));
+        drawFit (g, juce::String (occ) + " / 24 bands", { 460.0f, ty, 98.0f, layoutMetrics.toolbarH }, juce::Justification::centredLeft, 11.8f, Weight::semibold, map.s, 7.5f);
+
+        // OUT heading above Stereo Output meter
+        g.setColour (readableOn (colour::raised));
+        drawFit (g, "OUT", { 880.0f, ty, 58.0f, layoutMetrics.toolbarH }, juce::Justification::centred, 11.2f, Weight::semibold, map.s, 7.2f, false, 0.06f);
     }
 
     void MrFabPiView::paintSpectrum (juce::Graphics& g, juce::Rectangle<float> grid)
     {
-        const bool on = ! bypassed;
-        const float gy2 = grid.getBottom(), gh = grid.getHeight();
-        auto specY = [&] (float db) { return gy2 - juce::jlimit (0.0f, 1.0f, (db + 100.0f) / 85.0f) * gh; };
+        // Do not draw synthetic analyzer activity in native silence.
+        const bool anyActivity = previewActive || liveAudio || param (fp::analyzerFreezeIndex) >= 0.5f;
+        if (! anyActivity)
+            return;
+
+        const float gy2 = grid.getBottom();
+        const float gh = grid.getHeight();
+        const float tilt = param (fp::analyzerTiltIndex);
+        auto specY = [&] (float db, double f)
+        {
+            const float tilted = db + tilt * static_cast<float> (std::log2 (std::max (20.0, f) / 1000.0));
+            return juce::jlimit (grid.getY() + 1.0f, gy2 + 1.0f, gy2 - juce::jlimit (0.0f, 1.0f, (tilted + 94.0f) / 86.0f) * gh);
+        };
         auto trace = [&] (const std::array<float, kPts>& a, bool closed)
         {
             juce::Path p;
             for (int k = 0; k < kPts; ++k)
             {
-                const float x = freqToX (fp::pointFrequency (k));
-                const float y = specY (a[static_cast<size_t> (k)]);
+                const double f = fp::pointFrequency (k);
+                const float x = freqToX (f);
+                const float y = specY (a[static_cast<size_t> (k)], f);
                 if (k == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
             }
             if (closed)
             {
-                p.lineTo (freqToX (20000.0), gy2);
-                p.lineTo (freqToX (20.0), gy2);
+                p.lineTo (grid.getRight(), gy2 + 1.0f);
+                p.lineTo (grid.getX(), gy2 + 1.0f);
                 p.closeSubPath();
             }
             return p;
         };
-        const bool anyPre = param (fp::analyzerPreIndex) >= 0.5f, anyPost = param (fp::analyzerPostIndex) >= 0.5f, anySc = param (fp::analyzerScIndex) >= 0.5f;
-        if (anyPre)
+
+        if (param (fp::analyzerPreIndex) >= 0.5f)
         {
-            g.setColour (colour::lineStrong.withAlpha (0.35f));
+            const auto preCol = analyzerPreColour();
+            juce::ColourGradient mist (preCol.withAlpha (0.28f), 0.0f, grid.getY(), preCol.withAlpha (0.05f), 0.0f, gy2, false);
+            g.setGradientFill (mist);
             g.fillPath (trace (preDb, true));
-            g.setColour (colour::textDim.withAlpha (0.55f));
-            g.strokePath (trace (preDb, false), juce::PathStrokeType (1.2f));
+            g.setColour (preCol.withAlpha (0.55f));
+            g.strokePath (trace (preDb, false), juce::PathStrokeType (1.0f));
         }
-        if (anyPost)
+        if (param (fp::analyzerPostIndex) >= 0.5f)
         {
-            g.setColour (hiFill (on).withAlpha (0.20f));
-            g.fillPath (trace (postDb, true));
-            g.setColour (hiStroke (on, colour::canvas).withAlpha (0.85f));
-            g.strokePath (trace (postDb, false), juce::PathStrokeType (1.3f));
+            const auto postCol = analyzerPostColour();
+            g.setColour (postCol.withAlpha (0.64f));
+            g.strokePath (trace (postDb, false), juce::PathStrokeType (1.05f));
         }
-        if (anySc)
+        if (param (fp::analyzerScIndex) >= 0.5f && ! isSidechainMissing())
         {
-            g.setColour (colour::warning.withAlpha (0.9f));
-            g.strokePath (trace (scDb, false), juce::PathStrokeType (1.3f));
+            const auto scCol = analyzerScColour();
+            juce::Path dashed;
+            const float dashLen[2] { 4.0f, 3.0f };
+            juce::PathStrokeType (1.25f).createDashedStroke (dashed, trace (scDb, false), dashLen, 2);
+            g.setColour (scCol.withAlpha (0.85f));
+            g.fillPath (dashed);
         }
         if (side != nullptr && side->collisionOn)
         {
             for (int k = 0; k < kPts - 1; ++k)
             {
                 const float c = side->collision[static_cast<size_t> (k)];
-                if (c < 0.12f) continue;
+                if (c < 0.12f)
+                    continue;
                 const float x1 = freqToX (fp::pointFrequency (k)), x2 = freqToX (fp::pointFrequency (k + 1));
-                g.setColour (colour::warning.withAlpha (0.10f + 0.28f * c));
+                g.setColour (colour::warning.withAlpha (0.10f + 0.25f * c));
                 g.fillRect (x1, grid.getY(), std::max (1.0f, x2 - x1), gh);
             }
         }
@@ -3027,301 +5098,442 @@ namespace ms::app
 
     void MrFabPiView::paintCurves (juce::Graphics& g, juce::Rectangle<float> grid)
     {
+        rebuildCurveGeometryCache();
         const bool on = ! bypassed;
-        const float y0 = dbToY (0.0);
-        juce::Path curve, fill;
-        for (size_t i = 0; i < curveFreqs.size(); ++i)
-        {
-            const float x = freqToX (curveFreqs[i]);
-            const float y = dbToY (curveDb[i]);
-            if (i == 0) { curve.startNewSubPath (x, y); fill.startNewSubPath (x, y0); fill.lineTo (x, y); }
-            else { curve.lineTo (x, y); fill.lineTo (x, y); }
-        }
-        fill.lineTo (freqToX (curveFreqs.back()), y0);
-        fill.closeSubPath();
-        g.setColour (hiFill (on).withAlpha (0.14f));
-        g.fillPath (fill);
+        const float dashByp[2] { 4.0f, 5.0f };
 
-        if (selBand >= 0 && bandExists (selBand) && model != nullptr)
+        // Individual translucent band fills (29% normal, 39% selected) + dashed dynamic limits
+        for (int b = 0; b < fp::bandCount; ++b)
         {
-            juce::Path bp, bf;
+            if (! bandExists (b))
+                continue;
+            const auto bs = static_cast<size_t> (b);
+            const bool activeBand = bandOn (b) && on;
+            const bool sel = (b == selBand);
+            const auto col = fabBandColour (b);
+
+            if (activeBand)
+            {
+                g.setColour (col.withAlpha (sel ? 0.39f : 0.29f));
+                g.fillPath (cachedBandFill[bs]);
+
+                if (bandHasDynCurve[bs])
+                {
+                    g.setColour (col.withAlpha (0.28f));
+                    g.fillPath (cachedBandDynFill[bs]);
+                    g.setColour (col.withAlpha (0.85f));
+                    g.fillPath (cachedBandDynStroke[bs]);
+                }
+
+                g.setColour (col.withAlpha (0.88f));
+                g.strokePath (cachedBandStroke[bs], juce::PathStrokeType (sel ? 1.55f : 1.15f, juce::PathStrokeType::beveled, juce::PathStrokeType::rounded));
+            }
+            else
+            {
+                juce::Path dPath;
+                juce::PathStrokeType (1.1f).createDashedStroke (dPath, cachedBandStroke[bs], dashByp, 2);
+                g.setColour (plotAxisInk().withAlpha (0.50f));
+                g.fillPath (dPath);
+            }
+        }
+
+        // EQ Match preview curve (dashed accent before commit)
+        if (! pendingMatchBands.empty())
+        {
+            juce::Path mp;
             for (size_t i = 0; i < curveFreqs.size(); ++i)
             {
-                const float x = freqToX (curveFreqs[i]);
-                const float y = dbToY (fp::evaluateBandMagnitudeDb (*model, selBand, curveFreqs[i], kSr));
-                if (i == 0) { bp.startNewSubPath (x, y); bf.startNewSubPath (x, y0); bf.lineTo (x, y); }
-                else { bp.lineTo (x, y); bf.lineTo (x, y); }
+                double db = 0.0;
+                const double f = curveFreqs[i];
+                for (const auto& mb : pendingMatchBands)
+                {
+                    const double oct = std::log2 (f / std::max (10.0, mb.freqHz));
+                    db += mb.gainDb * std::exp (-0.5 * std::pow (oct * mb.q * 1.48, 2.0));
+                }
+                const float x = freqToX (f);
+                const float y = juce::jlimit (grid.getY(), grid.getBottom(), dbToY (db));
+                if (i == 0) mp.startNewSubPath (x, y); else mp.lineTo (x, y);
             }
-            bf.lineTo (freqToX (curveFreqs.back()), y0);
-            bf.closeSubPath();
-            const auto bc = contentOn (bandColour (selBand % 7), colour::canvas);
-            g.setColour (bc.withAlpha (0.20f));
-            g.fillPath (bf);
-            g.setColour (bc.withAlpha (0.9f));
-            g.strokePath (bp, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            juce::Path dashed;
+            const float dm[2] { 5.0f, 4.0f };
+            juce::PathStrokeType (1.8f).createDashedStroke (dashed, mp, dm, 2);
+            g.setColour (colour::accent.withAlpha (0.90f));
+            g.fillPath (dashed);
         }
-        g.setColour (hiStroke (on, colour::canvas));
-        g.strokePath (curve, juce::PathStrokeType (2.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+        // Combined gold total curve
+        const auto gold = sumGoldColour (on);
+        if (on)
+        {
+            g.setColour (gold.withAlpha (0.10f));
+            g.strokePath (cachedSumPath, juce::PathStrokeType (5.0f, juce::PathStrokeType::beveled, juce::PathStrokeType::rounded));
+        }
+        g.setColour (gold);
+        g.strokePath (cachedSumPath, juce::PathStrokeType (2.0f, juce::PathStrokeType::beveled, juce::PathStrokeType::rounded));
         (void) grid;
     }
 
     void MrFabPiView::paintNodes (juce::Graphics& g, juce::Rectangle<float> grid)
     {
+        // Paint unselected bands first, selected band last so its high-contrast ring stays on top.
+        std::vector<int> order;
+        order.reserve (fp::bandCount);
         for (int b = 0; b < fp::bandCount; ++b)
+            if (bandExists (b) && b != selBand)
+                order.push_back (b);
+        if (selBand >= 0 && bandExists (selBand))
+            order.push_back (selBand);
+
+        for (int b : order)
         {
-            if (! bandExists (b))
-                continue;
-            const auto pos = nodePosition (b);
-            if (pos.x < grid.getX() - 1.0f || pos.x > grid.getRight() + 1.0f)
+            const auto pos = clampedNodePosition (b);
+            if (pos.x < grid.getX() - 2.0f || pos.x > grid.getRight() + 2.0f)
                 continue;
             const bool bypassedBand = juce::roundToInt (bandValue (b, fp::bEnabled)) == 2;
-            const bool sel = b == selBand, hot = b == hoverBand;
-            const auto col = bandColour (b % 7);
+            const bool sel = (b == selBand);
+            const bool hot = (b == hoverBand);
+            const auto col = bypassedBand ? plotAxisInk() : fabBandColour (b);
             const float r = sel ? 10.0f : 9.0f;
-            // live dynamic position
+
+            // Live dynamic excursion displacement marker from audio telemetry
             const float dyn = lastTel.bandDynGainDb[static_cast<size_t> (b)];
-            if (std::fabs (dyn) > 0.05f)
+            if (std::fabs (dyn) > 0.05f && ! bypassedBand)
             {
-                const float dy = dbToY (static_cast<double> (bandValue (b, fp::bGain) * param (fp::gainScaleIndex) + dyn));
-                g.setColour (contentOn (col, colour::canvas));
-                g.drawLine (pos.x, pos.y, pos.x, dy, 1.0f);
+                const float dy = juce::jlimit (grid.getY() + 4.0f, grid.getBottom() - 4.0f,
+                                               dbToY (static_cast<double> (bandValue (b, fp::bGain) * param (fp::gainScaleIndex) + dyn)));
+                g.setColour (col);
+                g.drawLine (pos.x, pos.y, pos.x, dy, 1.2f);
                 g.drawEllipse (pos.x - 4.0f, dy - 4.0f, 8.0f, 8.0f, 1.5f);
             }
-            if (bandValue (b, fp::bDynRange) != 0.0f || bandValue (b, fp::bSpectral) > 0.5f)
+
+            if (sel)
             {
-                g.setColour (contentOn (col, colour::canvas));
-                g.drawEllipse (pos.x - r - 3.5f, pos.y - r - 3.5f, 2.0f * (r + 3.5f), 2.0f * (r + 3.5f), bandValue (b, fp::bSpectral) > 0.5f ? 2.2f : 1.0f);
+                g.setColour (col.withAlpha (0.85f));
+                g.drawEllipse (pos.x - 16.0f, pos.y - 16.0f, 32.0f, 32.0f, 1.15f);
+                g.setColour (colour::onContent);
+                g.fillEllipse (pos.x - 13.0f, pos.y - 13.0f, 26.0f, 26.0f);
+                g.setColour (plotLightRing());
+                g.drawEllipse (pos.x - 13.0f, pos.y - 13.0f, 26.0f, 26.0f, 1.6f);
             }
-            if (bypassedBand)
+            else if (hot)
             {
-                g.setColour (colour::canvas);
-                g.fillEllipse (pos.x - r, pos.y - r, 2.0f * r, 2.0f * r);
-                g.setColour (colour::textDim);
-                g.drawEllipse (pos.x - r + 1.0f, pos.y - r + 1.0f, 2.0f * r - 2.0f, 2.0f * r - 2.0f, 1.5f);
-                g.setColour (readableOn (colour::canvas));
+                g.setColour (plotLightRing().withAlpha (0.75f));
+                g.drawEllipse (pos.x - r - 2.5f, pos.y - r - 2.5f, 2.0f * (r + 2.5f), 2.0f * (r + 2.5f), 1.3f);
             }
-            else
-            {
-                g.setColour (col);
-                g.fillEllipse (pos.x - r, pos.y - r, 2.0f * r, 2.0f * r);
-                g.setColour (textOnColour (col));
-            }
-            drawFit (g, juce::String (b + 1), { pos.x - r, pos.y - r, 2.0f * r, 2.0f * r }, juce::Justification::centred, 10.5f, Weight::semibold, map.s, 6.0f, true);
-            if (sel || hot)
-            {
-                g.setColour (sel ? colour::text : colour::lineStrong);
-                g.drawEllipse (pos.x - r - 2.0f, pos.y - r - 2.0f, 2.0f * r + 4.0f, 2.0f * r + 4.0f, sel ? 2.0f : 1.2f);
-            }
-            if (midiLearn && armedParam >= 0 && armedParam >= fp::globalParamCount && (armedParam - fp::globalParamCount) / fp::paramsPerBand == b)
+
+            g.setColour (col);
+            g.fillEllipse (pos.x - r, pos.y - r, 2.0f * r, 2.0f * r);
+            g.setColour (colour::onContent);
+            g.drawEllipse (pos.x - r, pos.y - r, 2.0f * r, 2.0f * r, 1.1f);
+
+            g.setColour (textOnColour (col));
+            drawFit (g, juce::String (b + 1), { pos.x - r, pos.y - r, 2.0f * r, 2.0f * r },
+                     juce::Justification::centred, 10.8f, Weight::semibold, map.s, 6.2f, true);
+
+            if (midiLearn && armedParam >= fp::globalParamCount && (armedParam - fp::globalParamCount) / fp::paramsPerBand == b)
             {
                 g.setColour (colour::warning);
-                g.drawEllipse (pos.x - r - 5.0f, pos.y - r - 5.0f, 2.0f * r + 10.0f, 2.0f * r + 10.0f, 2.0f);
+                g.drawEllipse (pos.x - 18.0f, pos.y - 18.0f, 36.0f, 36.0f, 1.8f);
             }
         }
     }
 
     void MrFabPiView::paintPiano (juce::Graphics& g, juce::Rectangle<float> strip)
     {
+        g.setColour (colour::pianoWhite);
+        g.fillRect (strip);
         const double halfStep = std::pow (2.0, 1.0 / 24.0);
         const double selHz = selBand >= 0 ? static_cast<double> (bandValue (selBand, fp::bFreq)) : 0.0;
-        for (int note = 21; note <= 108; ++note)
+
+        // White key separators & C octave markers (C1..C10 across 20 Hz..20 kHz)
+        for (int note = 16; note < 137; ++note)
         {
             const double f = fp::noteFrequency (note);
-            const float x1 = freqToX (f / halfStep), x2 = freqToX (f * halfStep);
-            const int semi = note % 12;
-            const bool black = semi == 1 || semi == 3 || semi == 6 || semi == 8 || semi == 10;
-            const juce::Rectangle<float> k (x1, strip.getY(), std::max (1.0f, x2 - x1), strip.getHeight());
-            g.setColour (colour::pianoWhite);
-            g.fillRect (k.withTrimmedRight (0.5f));
-            if (black)
+            const float x = freqToX (f);
+            if (x < strip.getX() || x > strip.getRight())
+                continue;
+            const int semi = ((note % 12) + 12) % 12;
+            const bool black = (semi == 1 || semi == 3 || semi == 6 || semi == 8 || semi == 10);
+            if (! black)
+            {
+                g.setColour (colour::pianoBlack.withAlpha (0.35f));
+                g.drawLine (x - 3.0f, strip.getY() + 1.0f, x - 3.0f, strip.getBottom() - 1.0f, 0.6f);
+                if (semi == 0)
+                {
+                    g.setColour (colour::pianoBlack);
+                    g.setFont (monoFont (7.6f));
+                    g.drawText ("C" + juce::String (note / 12 - 1),
+                                juce::Rectangle<float> (x - 2.0f, strip.getBottom() - 9.0f, 22.0f, 8.5f),
+                                juce::Justification::centredLeft, false);
+                }
+            }
+        }
+        // Black keys on top
+        for (int note = 16; note < 137; ++note)
+        {
+            const double f = fp::noteFrequency (note);
+            const float x = freqToX (f);
+            if (x < strip.getX() + 2.0f || x > strip.getRight() - 2.0f)
+                continue;
+            const int semi = ((note % 12) + 12) % 12;
+            if (semi == 1 || semi == 3 || semi == 6 || semi == 8 || semi == 10)
             {
                 g.setColour (colour::pianoBlack);
-                g.fillRect (k.withHeight (strip.getHeight() * 0.58f).withTrimmedRight (0.5f));
+                g.fillRoundedRectangle (x - 2.6f, strip.getY(), 5.2f, strip.getHeight() * 0.62f, 1.0f);
             }
             if (selHz > 0.0 && selHz >= f / halfStep && selHz < f * halfStep)
             {
                 g.setColour (colour::accent);
-                g.drawRect (k.expanded (0.0f, 0.5f), 1.6f);
+                g.drawRect (x - 3.0f, strip.getY(), 6.0f, strip.getHeight(), 1.5f);
             }
         }
-        g.setColour (colour::lineStrong);
-        g.drawRect (strip, 1.0f);
-        g.setColour (colour::pianoBlack);
-        for (int oct = 1; oct <= 8; ++oct)
-        {
-            const double f = fp::noteFrequency (12 * (oct + 1));
-            g.setFont (monoFont (7.0f));
-            g.drawText ("C" + juce::String (oct), juce::Rectangle<float> (freqToX (f / halfStep) - 2.0f, strip.getBottom() - 8.0f, 16.0f, 8.0f), juce::Justification::centredLeft, false);
-        }
-        if (selBand >= 0 && selHz > 0.0)
-        {
-            int cents = 0;
-            const auto name = fp::noteNameForFrequency (selHz, &cents);
-            g.setColour (readableOn (colour::canvas));
-            drawFit (g, juce::String (name) + (cents != 0 ? juce::String (cents > 0 ? "+" : "") + juce::String (cents) : juce::String()), { strip.getRight() - 70.0f, strip.getY() - 14.0f, 70.0f, 13.0f },
-                     juce::Justification::centredRight, 10.0f, Weight::semibold, map.s, 7.0f, true);
-        }
+        g.setColour (cardBorderColour());
+        g.drawRect (strip, 0.8f);
     }
 
     void MrFabPiView::paintMeter (juce::Graphics& g, juce::Rectangle<float> m)
     {
-        const bool on = ! bypassed;
-        g.setColour (colour::canvas);
-        g.fillRoundedRectangle (m, 9.0f);
-        g.setColour (colour::line);
-        g.drawRoundedRectangle (m.reduced (0.5f), 9.0f, 1.0f);
-        const float peakLin = std::max (lastTel.peakL, lastTel.peakR);
-        const float peakDb = 20.0f * std::log10 (std::max (1.0e-6f, peakLin));
-        g.setColour (hiText (on, colour::canvas));
-        drawFit (g, peakLin > 1.0e-4f ? juce::String (peakDb, 1).replace ("-", minusChar()) : juce::String ("--"), { m.getX(), m.getY() + 5.0f, m.getWidth(), 16.0f },
-                 juce::Justification::centred, 10.5f, Weight::semibold, map.s, 7.0f, true);
-        const float by = m.getY() + 26.0f, bh = m.getHeight() - 36.0f;
-        const float lv[2] { meterL, meterR }, hv[2] { holdL, holdR };
+        const auto well = plotWellBg();
+        const auto ink = plotAxisInk();
+        g.setColour (well);
+        g.fillRoundedRectangle (m, 6.0f);
+        g.setColour (cardBorderColour());
+        g.drawRoundedRectangle (m.reduced (0.5f), 6.0f, 1.0f);
+
+        const float barY = m.getY() + 18.0f;
+        const float barH = std::max (60.0f, m.getHeight() - 44.0f);
+        const float barW = 12.0f;
+        const float barX[2] { m.getX() + 24.0f, m.getX() + 39.0f };
+        const float lv[2] { bypassed ? 0.0f : meterL, bypassed ? 0.0f : meterR };
+        const float hv[2] { bypassed ? 0.0f : holdL, bypassed ? 0.0f : holdR };
+        const float pkDb[2] { peakHoldDbL, peakHoldDbR };
+
+        // dBFS scale ticks on left (0, -6, -12, -18, -24, -36, -48, -60)
+        const std::array<int, 8> ticks { 0, 6, 12, 18, 24, 36, 48, 60 };
+        g.setColour (ink);
+        for (int d : ticks)
+        {
+            const float y = barY + (static_cast<float> (d) / 60.0f) * barH;
+            drawFit (g, d == 0 ? juce::String ("0") : (minusChar() + juce::String (d)),
+                     { m.getX() + 1.0f, y - 5.0f, 20.0f, 10.0f }, juce::Justification::centredRight, 9.2f, Weight::medium, map.s, 6.5f, true);
+        }
+
+        // Segmented vertical LED bars (L and R)
         for (int c = 0; c < 2; ++c)
         {
-            const juce::Rectangle<float> bar (m.getX() + 6.0f + static_cast<float> (c) * 12.5f, by, 10.0f, bh);
-            g.setColour (colour::meterTrack);
+            const juce::Rectangle<float> bar (barX[c], barY, barW, barH);
+            g.setColour (colour::pianoBlack.brighter (0.10f));
             g.fillRoundedRectangle (bar, 2.0f);
-            const float h = bh * juce::jlimit (0.0f, 1.0f, lv[c]);
+
+            const float h = barH * juce::jlimit (0.0f, 1.0f, lv[c]);
             if (h > 0.5f)
             {
                 juce::ColourGradient grad (colour::meterLow, 0.0f, bar.getBottom(), colour::meterHigh, 0.0f, bar.getY(), false);
-                grad.addColour (0.7, colour::meterMid);
+                grad.addColour (0.35, colour::meterLow.interpolatedWith (colour::meterMid, 0.35f));
+                grad.addColour (0.72, colour::meterMid);
                 g.setGradientFill (grad);
-                g.fillRoundedRectangle (bar.withTrimmedTop (bh - h), 2.0f);
+                g.fillRect (bar.getX(), bar.getBottom() - h, bar.getWidth(), h);
             }
+
+            // Horizontal dark segment cuts
+            g.setColour (well);
+            for (float sy = barY; sy <= barY + barH; sy += 3.6f)
+                g.drawLine (bar.getX(), sy, bar.getRight(), sy, 1.0f);
+
+            // Peak hold cap (distinct overload color when > 0 dBFS)
             if (hv[c] > 0.01f)
             {
-                g.setColour (colour::text);
-                g.fillRect (bar.getX(), bar.getBottom() - bh * juce::jlimit (0.0f, 1.0f, hv[c]) - 1.0f, bar.getWidth(), 2.0f);
+                const bool over = pkDb[c] > 0.0f;
+                const float py = juce::jlimit (bar.getY(), bar.getBottom() - 2.0f, bar.getBottom() - barH * juce::jlimit (0.0f, 1.0f, hv[c]));
+                g.setColour (over ? colour::danger : sumGoldColour (true));
+                g.fillRect (bar.getX(), py, bar.getWidth(), 2.0f);
             }
+
+            g.setColour (ink);
+            drawFit (g, c == 0 ? "L" : "R", { bar.getX(), bar.getBottom() + 4.0f, bar.getWidth(), 14.0f },
+                     juce::Justification::centred, 10.2f, Weight::semibold, map.s, 7.0f);
         }
     }
 
     void MrFabPiView::paintCanvas (juce::Graphics& g, juce::Rectangle<float> plot)
     {
-        const bool on = ! bypassed;
+        rebuildStaticGridCache();
         const auto grid = gridRect();
-        g.setColour (colour::canvas);
-        g.fillRoundedRectangle (plot, 9.0f);
-        g.setColour (colour::line);
-        g.drawRoundedRectangle (plot.reduced (0.5f), 9.0f, 1.0f);
+        const auto well = plotWellBg();
+        const auto ink = plotAxisInk();
 
-        // dB grid
-        const double R = rangeDb();
-        const double stepDb = R / 3.0;
-        g.setFont (monoFont (10.0f));
-        for (int i = -3; i <= 3; ++i)
+        // Recessed dark plot card (stays dark in light themes)
+        g.setColour (well);
+        g.fillRoundedRectangle (plot, 6.0f);
+        g.setColour (cardBorderColour());
+        g.drawRoundedRectangle (plot.reduced (0.5f), 6.0f, 1.0f);
+
+        // Subtle gradient inside data area
         {
-            const float y = dbToY (i * stepDb);
-            g.setColour (i == 0 ? colour::lineStrong : colour::line);
-            g.drawLine (grid.getX(), y, grid.getRight(), y, i == 0 ? 1.4f : 1.0f);
-            g.setColour (readableOn (colour::canvas));
-            drawFit (g, (i == 0 ? juce::String ("0") : formatDb (i * stepDb, R <= 6.0 ? 1 : 0)), { plot.getX() + 2.0f, y - 7.0f, 42.0f, 14.0f }, juce::Justification::centredRight, 10.0f, Weight::medium, map.s, 7.0f, true);
+            juce::ColourGradient scr (plotScreenTop(), 0.0f, grid.getY(), plotScreenBot(), 0.0f, grid.getBottom(), false);
+            g.setGradientFill (scr);
+            g.fillRect (grid);
         }
-        // frequency grid
-        const std::array<double, 10> fl { 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0, 20000.0 };
-        for (const double f : fl)
+
+        // Cached static grid lines
+        g.setColour (plotGridMinor());
+        g.strokePath (cachedGridMinor, juce::PathStrokeType (0.65f));
+        g.setColour (plotGridMajor());
+        g.strokePath (cachedGridMajor, juce::PathStrokeType (0.85f));
+        g.setColour (plotZeroLine());
+        g.strokePath (cachedGridZero, juce::PathStrokeType (1.05f));
+
+        // dB axis labels outside data area (left)
+        const double R = rangeDb();
+        g.setColour (ink);
+        for (int k = -4; k <= 4; ++k)
+        {
+            if (R <= 3.1 && (k % 2 != 0))
+                continue;
+            const double val = R * static_cast<double> (k) / 4.0;
+            const float y = juce::jlimit (grid.getY() + 6.0f, grid.getBottom() - 4.0f, dbToY (val));
+            const juce::String txt = (k == 0) ? juce::String ("0") : formatDb (val, (std::fabs (val - std::round (val)) > 0.05) ? 1 : 0);
+            drawFit (g, txt, { plot.getX() + 1.0f, y - 6.5f, 26.0f, 13.0f }, juce::Justification::centredRight, 10.2f, Weight::medium, map.s, 7.0f, true);
+        }
+
+        // Frequency axis labels outside data area (bottom)
+        const std::array<double, 10> majorFreqs { 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0, 20000.0 };
+        for (const double f : majorFreqs)
         {
             const float x = freqToX (f);
-            g.setColour (colour::line);
-            g.drawLine (x, grid.getY(), x, grid.getBottom(), 1.0f);
-            g.setColour (readableOn (colour::canvas));
-            drawFit (g, f >= 1000.0 ? juce::String (f / 1000.0, f >= 10000.0 ? 0 : 0) + "k" : juce::String (static_cast<int> (f)), { x - 22.0f, grid.getBottom() + 2.0f, 44.0f, 13.0f },
-                     juce::Justification::centred, 10.0f, Weight::medium, map.s, 7.0f, true);
+            const juce::String lbl = f >= 1000.0 ? (juce::String (static_cast<int> (f / 1000.0)) + "k") : juce::String (static_cast<int> (f));
+            drawFit (g, lbl, { x - 18.0f, grid.getBottom() + 3.0f, 36.0f, 14.0f }, juce::Justification::centred, 10.5f, Weight::medium, map.s, 7.0f, true);
         }
 
+        // Clipped plot layers: analyzer -> individual bands & dynamic limits -> gold total -> sketch
         g.saveState();
-        g.reduceClipRegion (grid.expanded (0.0f, 1.0f).toNearestInt());
+        g.reduceClipRegion (grid.toNearestInt());
         paintSpectrum (g, grid);
         paintCurves (g, grid);
+        if (sketchPts.size() > 1)
+        {
+            juce::Path sp;
+            for (size_t i = 0; i < sketchPts.size(); ++i)
+                if (i == 0) sp.startNewSubPath (sketchPts[i]); else sp.lineTo (sketchPts[i]);
+            g.setColour (colour::accent);
+            g.strokePath (sp, juce::PathStrokeType (2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
         g.restoreState();
 
-        // Spectrum Grab markers
+        // Piano overlay inside bottom of data area
+        if (param (fp::pianoVisibleIndex) >= 0.5f)
+            paintPiano (g, pianoRect());
+
+        // Grab markers
         if (grabMode)
         {
             const auto hots = frozenHots.empty() ? hotSpots() : frozenHots;
             for (const auto& h : hots)
             {
                 const float x = freqToX (h.hz);
+                const float tagY = (x > grid.getX() + 365.0f) ? (grid.getY() + 10.0f) : (grid.getY() + 38.0f);
                 g.setColour (colour::warning);
-                juce::Path tri;
-                tri.addTriangle (x - 5.0f, grid.getY() + 3.0f, x + 5.0f, grid.getY() + 3.0f, x, grid.getY() + 11.0f);
-                g.fillPath (tri);
-                g.drawLine (x, grid.getY() + 11.0f, x, grid.getBottom(), 1.0f);
-                g.setColour (textOnColour (colour::warning));
-                const juce::Rectangle<float> tag (x - 22.0f, grid.getY() + 12.0f, 44.0f, 14.0f);
-                g.setColour (colour::warning);
+                g.drawLine (x, tagY + 14.0f, x, grid.getBottom(), 1.0f);
+                const juce::Rectangle<float> tag (x - 24.0f, tagY, 48.0f, 15.0f);
                 g.fillRoundedRectangle (tag, 4.0f);
                 g.setColour (textOnColour (colour::warning));
-                drawFit (g, formatHz (h.hz), tag, juce::Justification::centred, 10.0f, Weight::semibold, map.s, 7.0f, true);
+                drawFit (g, formatHzShort (h.hz), tag, juce::Justification::centred, 9.6f, Weight::semibold, map.s, 6.8f, true);
             }
         }
 
+        // Status/mode hint pill inside top-left of data area
+        juce::String hint;
+        bool warnHint = false;
+        if (entryErrorText.isNotEmpty()) { hint = entryErrorText; warnHint = true; }
+        else if (sketchMode) hint = "Draw left to right " + dotChar() + " Backtrack to erase " + dotChar() + " Release to fit";
+        else if (grabMode) hint = "Choose a peak to add a corrective bell";
+        else if (midiLearn) { hint = armedParam >= 0 ? "MIDI Learn: move a controller now" : "MIDI Learn: click a band or dial to map"; warnHint = true; }
+        else if (isSidechainMissing()) { hint = "External sidechain signal missing"; warnHint = true; }
+        else if (areDynamicsSuspended()) { hint = "Dynamics & spectral suspended in Linear Very High / Maximum"; warnHint = true; }
+
+        if (hint.isNotEmpty())
+        {
+            const juce::Rectangle<float> hb (grid.getX() + 11.0f, grid.getY() + 9.0f, 340.0f, 24.0f);
+            g.setColour (well.brighter (0.10f).withAlpha (0.94f));
+            g.fillRoundedRectangle (hb, 5.0f);
+            g.setColour (warnHint ? colour::warning : cardBorderColour());
+            g.drawRoundedRectangle (hb.reduced (0.5f), 5.0f, 1.0f);
+            g.setColour (warnHint ? colour::warning : plotLightRing());
+            drawFit (g, hint, hb.reduced (10.0f, 0.0f), juce::Justification::centredLeft, 11.2f, Weight::semibold, map.s, 7.2f);
+        }
+
+        // Band handles painted LAST
         paintNodes (g, grid);
 
-        // EQ Sketch trail
-        if (sketchPts.size() > 1)
+        // Hover cursor readout (frequency, dB, note)
+        if (hoverInPlot && ! sketchMode && entry == nullptr)
         {
-            juce::Path p;
-            for (size_t i = 0; i < sketchPts.size(); ++i)
-                if (i == 0) p.startNewSubPath (sketchPts[i]); else p.lineTo (sketchPts[i]);
-            g.setColour (accentOn (colour::canvas, 3.0));
-            g.strokePath (p, juce::PathStrokeType (2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            const double f = xToFreq (hoverPlotDesign.x);
+            const double d = yToDb (hoverPlotDesign.y);
+            const auto note = fp::noteNameForFrequency (f);
+            const juce::String txt = formatHz (f) + " " + dotChar() + " " + formatDb (d) + " dB " + dotChar() + " " + juce::String (note);
+            const float bx = juce::jlimit (grid.getX() + 8.0f, grid.getRight() - 168.0f, hoverPlotDesign.x - 80.0f);
+            const float by = hoverPlotDesign.y > grid.getBottom() - 40.0f ? hoverPlotDesign.y - 30.0f : hoverPlotDesign.y + 14.0f;
+            const juce::Rectangle<float> cb (bx, by, 160.0f, 20.0f);
+            g.setColour (colour::panel.withAlpha (0.94f));
+            g.fillRoundedRectangle (cb, 5.0f);
+            g.setColour (cardBorderColour());
+            g.drawRoundedRectangle (cb.reduced (0.5f), 5.0f, 1.0f);
+            g.setColour (colour::text);
+            drawFit (g, txt, cb.reduced (6.0f, 0.0f), juce::Justification::centred, 10.2f, Weight::medium, map.s, 7.0f, true);
         }
-        if (sketchMode)
-        {
-            g.setColour (hiText (on, colour::canvas));
-            drawFit (g, "EQ SKETCH: drag left to right, backtrack to erase, release to commit", { grid.getX() + 8.0f, grid.getY() + 4.0f, 420.0f, 16.0f }, juce::Justification::centredLeft, 11.0f, Weight::semibold, map.s, 7.5f, false, 0.03f);
-        }
-        else if (grabMode)
-        {
-            g.setColour (hiText (on, colour::canvas));
-            drawFit (g, "SPECTRUM GRAB (frozen): drag a flagged peak to make a Bell band", { grid.getX() + 8.0f, grid.getY() + 4.0f, 420.0f, 16.0f }, juce::Justification::centredLeft, 11.0f, Weight::semibold, map.s, 7.5f, false, 0.03f);
-        }
-        else if (param (fp::analyzerFreezeIndex) >= 0.5f)
-        {
-            g.setColour (hiText (on, colour::canvas));
-            drawFit (g, "ANALYZER FROZEN", { grid.getX() + 8.0f, grid.getY() + 4.0f, 200.0f, 16.0f }, juce::Justification::centredLeft, 11.0f, Weight::semibold, map.s, 7.5f, false, 0.05f);
-        }
-        if (midiLearn)
-        {
-            g.setColour (colour::warning);
-            drawFit (g, armedParam >= 0 ? "MIDI LEARN: move a controller now" : "MIDI LEARN: click a band or an inspector control", { grid.getX() + 8.0f, grid.getY() + 22.0f, 360.0f, 16.0f }, juce::Justification::centredLeft, 11.0f, Weight::semibold, map.s, 7.5f, false, 0.03f);
-        }
+    }
 
-        // Display range pill
-        {
-            const auto rr = rangeRect();
-            g.setColour (colour::raised);
-            g.fillRoundedRectangle (rr, 6.0f);
-            g.setColour (colour::line);
-            g.drawRoundedRectangle (rr.reduced (0.5f), 6.0f, 1.0f);
-            g.setColour (hiText (on, colour::raised));
-            drawFit (g, plusMinus() + juce::String (static_cast<int> (R)) + " dB", rr, juce::Justification::centred, 11.0f, Weight::semibold, map.s, 7.0f, true);
-        }
+    void MrFabPiView::paintFooterDecor (juce::Graphics& g)
+    {
+        const float fy = layoutMetrics.footY;
+        g.setColour (cardBorderColour());
+        g.drawLine (12.0f, fy, 948.0f, fy, 1.0f);
+        g.drawLine (309.0f, fy + 12.0f, 309.0f, fy + 32.0f, 1.0f);
 
-        if (param (fp::pianoVisibleIndex) >= 0.5f)
-            paintPiano (g, pianoRect());
+        // Peak readout pill (x=656, w=144, h=28)
+        const juce::Rectangle<float> pkBox (656.0f, fy + 8.0f, 144.0f, 27.0f);
+        g.setColour (colour::canvas);
+        g.fillRoundedRectangle (pkBox, 5.0f);
+        g.setColour (cardBorderColour());
+        g.drawRoundedRectangle (pkBox.reduced (0.5f), 5.0f, 1.0f);
 
-        // The latency readout and the status line
+        const float maxDb = std::max (peakHoldDbL, peakHoldDbR);
+        juce::String pkText;
+        juce::Colour pkInk = colour::textDim;
+        if (bypassed)
         {
-            g.setColour (readableOn (colour::canvas));
-            const int lat = lastTel.latencySamples;
-            const auto status = juce::String (lastTel.dynDisabledByResolution ? "Dynamic and spectral bands rest at this resolution   " : "")
-                                + (lat > 0 ? juce::String (lat) + " samples" : juce::String ("0 samples"));
-            drawFit (g, status, { grid.getX() + 200.0f, grid.getBottom() + 2.0f, grid.getWidth() - 400.0f, 13.0f }, juce::Justification::centredRight, 10.0f, Weight::medium, map.s, 7.0f);
+            pkText = "Bypassed";
+            pkInk = readableOn (colour::canvas);
         }
+        else if (maxDb <= -90.0f)
+        {
+            pkText = "Peak " + minusChar() + infChar() + " dB";
+            pkInk = readableOn (colour::canvas);
+        }
+        else
+        {
+            pkText = "Peak " + formatDb (maxDb, 1) + " dB";
+            pkInk = maxDb > 0.0f ? colour::danger
+                                 : (contrastOf (colour::success, colour::canvas) >= 4.5 ? colour::success : accentOn (colour::canvas, 4.5));
+        }
+        g.setColour (pkInk);
+        drawFit (g, pkText, pkBox.reduced (6.0f, 0.0f), juce::Justification::centred, 11.8f, Weight::semibold, map.s, 7.5f, true);
     }
 
     void MrFabPiView::paintBody (juce::Graphics& g)
     {
+        // Graph panel card
+        const juce::Rectangle<float> graphCard (12.0f, layoutMetrics.graphY, 936.0f, layoutMetrics.graphH);
         g.setColour (colour::raised);
-        g.fillRoundedRectangle (12.0f, 79.0f, 936.0f, 368.0f, 12.0f);
+        g.fillRoundedRectangle (graphCard, 10.0f);
+        g.setColour (cardBorderColour());
+        g.drawRoundedRectangle (graphCard.reduced (0.5f), 10.0f, 1.0f);
+
+        paintGraphHeader (g);
         paintCanvas (g, plotRect());
-        paintMeter (g, { 902.0f, 91.0f, 34.0f, 344.0f });
-        g.setColour (readableOn (colour::panel));
-        drawFit (g, "Mastering " + dotChar() + " Native", { 826.0f, 466.0f, 110.0f, 22.0f }, juce::Justification::centredRight, 12.0f, Weight::medium, map.s, 7.0f);
+        paintMeter (g, meterRect());
+        paintFooterDecor (g);
     }
 
     void MrFabPiView::paint (juce::Graphics& g)
@@ -3333,9 +5545,9 @@ namespace ms::app
             g.saveState();
             g.addTransform (juce::AffineTransform::scale (map.s).translated (map.ox, map.oy));
             g.setColour (colour::panel);
-            g.fillRoundedRectangle (1.0f, 1.0f, 958.0f, static_cast<float> (baseHeight) - 2.0f, 19.0f);
-            g.setColour (colour::line);
-            g.drawRoundedRectangle (1.5f, 1.5f, 957.0f, static_cast<float> (baseHeight) - 3.0f, 19.0f, 1.0f);
+            g.fillRoundedRectangle (1.0f, 1.0f, 958.0f, layoutMetrics.designH - 2.0f, 14.0f);
+            g.setColour (controlBorderColour());
+            g.drawRoundedRectangle (1.0f, 1.0f, 958.0f, layoutMetrics.designH - 2.0f, 14.0f, 1.2f);
             paintHeader (g);
             paintBody (g);
             g.restoreState();
@@ -3343,9 +5555,9 @@ namespace ms::app
         else
         {
             g.setColour (colour::panel);
-            g.fillRoundedRectangle (0.5f, 0.5f, W - 1.0f, H - 1.0f, 10.0f);
-            g.setColour (colour::line);
-            g.drawRoundedRectangle (0.5f, 0.5f, W - 1.0f, H - 1.0f, 10.0f, 1.0f);
+            g.fillRoundedRectangle (0.5f, 0.5f, W - 1.0f, H - 1.0f, 8.0f);
+            g.setColour (controlBorderColour());
+            g.drawRoundedRectangle (0.5f, 0.5f, W - 1.0f, H - 1.0f, 8.0f, 1.0f);
             paintHeader (g);
             g.saveState();
             g.addTransform (juce::AffineTransform::scale (map.s).translated (map.ox, map.oy - map.yTop * map.s));
@@ -3371,21 +5583,24 @@ namespace ms::app
     void MrFabPiView::mouseMove (const juce::MouseEvent& e)
     {
         const auto p = toDesign (e.position);
-        const int hb = gridRect().expanded (6.0f).contains (p) ? hitBand (p) : -1;
-        if (hb != hoverBand)
-        {
-            hoverBand = hb;
-            repaint (map.rect (24.0f, 91.0f, 870.0f, 344.0f));
-        }
+        const bool inGrid = gridRect().contains (p);
+        const int hb = gridRect().expanded (8.0f).contains (p) ? hitBand (p) : -1;
+        hoverPlotDesign = p;
+        const bool hoverChanged = (hb != hoverBand) || (inGrid != hoverInPlot) || inGrid;
+        hoverBand = hb;
+        hoverInPlot = inGrid;
+        if (hoverChanged)
+            repaint (map.rect (22.0f, layoutMetrics.plotY, 848.0f, layoutMetrics.plotH));
         setMouseCursor (hb >= 0 ? juce::MouseCursor::PointingHandCursor
                                 : (sketchMode ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor));
     }
 
     void MrFabPiView::mouseExit (const juce::MouseEvent&)
     {
-        if (hoverBand != -1)
+        if (hoverBand != -1 || hoverInPlot)
         {
             hoverBand = -1;
+            hoverInPlot = false;
             repaint();
         }
     }
@@ -3395,9 +5610,23 @@ namespace ms::app
         grabKeyboardFocus();
         const auto p = toDesign (e.position);
         const auto grid = gridRect();
+
+        // Click on Sum legend cycles placement filter when mixed placements exist
+        if (juce::Rectangle<float> (348.0f, layoutMetrics.toolbarY, 108.0f, layoutMetrics.toolbarH).contains (p))
+        {
+            cycleInspectPlacement();
+            return;
+        }
+        // Click on "N / 24 bands" opens accessible band jump list (great for overlapping handles & compact mode)
+        if (juce::Rectangle<float> (456.0f, layoutMetrics.toolbarY, 102.0f, layoutMetrics.toolbarH).contains (p))
+        {
+            showBandJumpMenu();
+            return;
+        }
+
         if (e.mods.isPopupMenu())
         {
-            if (grid.contains (p))
+            if (grid.expanded (8.0f).contains (p))
             {
                 const int hb = hitBand (p);
                 if (hb >= 0) { showBandMenu (hb); return; }
@@ -3405,6 +5634,7 @@ namespace ms::app
             showScaleMenu (*this);
             return;
         }
+
         drag = Drag::none;
         dragGesture = false;
 
@@ -3414,14 +5644,10 @@ namespace ms::app
             if (selBand >= 0 && bandExists (selBand))
                 setBandValue (selBand, fp::bFreq, static_cast<float> (hz), true);
             else
-                (void) addBandAt (hz, 0.0, true);
+                (void) addBandAt (hz, 0.0, true, 0);
             return;
         }
-        if (rangeRect().contains (p))
-        {
-            showRangeMenu();
-            return;
-        }
+
         if (! grid.expanded (8.0f).contains (p))
             return;
 
@@ -3429,7 +5655,8 @@ namespace ms::app
         {
             drag = Drag::sketch;
             sketchPts.clear();
-            sketchPts.push_back (p);
+            sketchPts.push_back ({ juce::jlimit (grid.getX(), grid.getRight(), p.x),
+                                   juce::jlimit (grid.getY(), grid.getBottom(), p.y) });
             return;
         }
         if (grabMode)
@@ -3437,21 +5664,27 @@ namespace ms::app
             if (frozenHots.empty())
                 frozenHots = hotSpots();
             for (const auto& h : frozenHots)
-                if (std::fabs (freqToX (h.hz) - p.x) < 14.0f)
+                if (std::fabs (freqToX (h.hz) - p.x) < 18.0f)
                 {
                     grabHot = h;
                     drag = Drag::grab;
                     dragStartDesign = p;
                     return;
                 }
+            // Fallback: pick strongest nearby spectral bin at pointer
+            grabHot = { xToFreq (p.x), -20.0f };
+            drag = Drag::grab;
+            dragStartDesign = p;
+            return;
         }
+
         const int hb = hitBand (p);
         if (hb >= 0)
         {
             if (midiLearn)
             {
+                armActive = e.mods.isShiftDown();
                 midiArm (fp::bandParam (hb, fp::bGain));
-                armActive = juce::ModifierKeys::currentModifiers.isShiftDown();
                 selectBand (hb);
                 return;
             }
@@ -3459,37 +5692,31 @@ namespace ms::app
             drag = Drag::node;
             dragBand = hb;
             dragStartDesign = p;
-            dragOffset = p - nodePosition (hb);
+            dragOffset = p - clampedNodePosition (hb);
             dragStartFreq = bandValue (hb, fp::bFreq);
             dragStartGain = bandValue (hb, fp::bGain);
             return;
-        }
-        if (selBand >= 0)
-        {
-            selBand = -1;
-            layoutPill();
-            repaint();
         }
     }
 
     void MrFabPiView::mouseDrag (const juce::MouseEvent& e)
     {
         const auto p = toDesign (e.position);
+        const auto grid = gridRect();
         if (drag == Drag::sketch)
         {
-            const auto grid = gridRect();
             const float x = juce::jlimit (grid.getX(), grid.getRight(), p.x);
             const float y = juce::jlimit (grid.getY(), grid.getBottom(), p.y);
-            while (! sketchPts.empty() && sketchPts.back().x > x)   // backtracking erases
+            while (! sketchPts.empty() && sketchPts.back().x > x)
                 sketchPts.pop_back();
             sketchPts.push_back ({ x, y });
-            repaint (map.rect (24.0f, 91.0f, 870.0f, 344.0f));
+            repaint (map.rect (22.0f, layoutMetrics.plotY, 848.0f, layoutMetrics.plotH));
             return;
         }
         if (drag == Drag::grab)
         {
             dragStartDesign = p;
-            repaint (map.rect (24.0f, 91.0f, 870.0f, 344.0f));
+            repaint (map.rect (22.0f, layoutMetrics.plotY, 848.0f, layoutMetrics.plotH));
             return;
         }
         if (drag != Drag::node || dragBand < 0 || ! bandExists (dragBand))
@@ -3498,20 +5725,23 @@ namespace ms::app
         const auto shape = static_cast<fp::Shape> (juce::jlimit (0, 9, juce::roundToInt (bandValue (dragBand, fp::bShape))));
         const bool gains = shape == fp::Shape::bell || shape == fp::Shape::lowShelf || shape == fp::Shape::highShelf
                            || shape == fp::Shape::tiltShelf || shape == fp::Shape::flatTilt;
+        const bool shelfHalfAnchor = (shape == fp::Shape::lowShelf || shape == fp::Shape::highShelf);
         const bool fine = e.mods.isShiftDown();
         const bool freqOnly = e.mods.isAltDown() && param (fp::pianoVisibleIndex) < 0.5f;
         const bool gainOnly = e.mods.isCtrlDown() || e.mods.isCommandDown();
         double newF = dragStartFreq, newG = dragStartGain;
         if (! gainOnly)
         {
-            const float x = fine ? nodePosition (dragBand).x + (p.x - dragOffset.x - nodePosition (dragBand).x) * 0.1f : p.x - dragOffset.x;
+            const float curX = clampedNodePosition (dragBand).x;
+            const float x = fine ? curX + (p.x - dragOffset.x - curX) * 0.14f : (p.x - dragOffset.x);
             newF = juce::jlimit (10.0, 30000.0, snapFreq (xToFreq (x)));
         }
         if (gains && ! freqOnly)
         {
             const double scale = std::max (0.05, static_cast<double> (param (fp::gainScaleIndex)));
-            const double raw = yToDb (p.y - dragOffset.y) / scale;
-            newG = fine ? dragStartGain + (raw - dragStartGain) * 0.1 : raw;
+            const double anchorMul = shelfHalfAnchor ? 2.0 : 1.0;
+            const double raw = (yToDb (p.y - dragOffset.y) * anchorMul) / scale;
+            newG = fine ? dragStartGain + (raw - dragStartGain) * 0.14 : raw;
             newG = juce::jlimit (-30.0, 30.0, newG);
         }
         if (! dragGesture)
@@ -3526,18 +5756,22 @@ namespace ms::app
         setParams (ch, false);
         syncModel();
         layoutPill();
-        repaint (map.rect (24.0f, 91.0f, 870.0f, 344.0f));
+        repaint (map.rect (12.0f, layoutMetrics.graphY, 936.0f, layoutMetrics.graphH));
     }
 
     void MrFabPiView::mouseUp (const juce::MouseEvent& e)
     {
         const auto p = toDesign (e.position);
         if (drag == Drag::sketch)
+        {
             commitSketch();
+            sketchMode = false;
+            syncControls();
+        }
         else if (drag == Drag::grab)
         {
-            if (std::fabs (p.y - dragStartDesign.y) >= 0.0f)
-                commitGrab (grabHot, yToDb (p.y));
+            const double cutDb = (std::abs (p.y - dragStartDesign.y) < 4.0f) ? -std::min (3.0, rangeDb() * 0.4) : yToDb (p.y);
+            commitGrab (grabHot, cutDb);
             frozenHots.clear();
             grabMode = false;
             setChoice (fp::analyzerFreezeIndex, 0.0f);
@@ -3566,12 +5800,11 @@ namespace ms::app
         if (hb >= 0)
         {
             selectBand (hb);
-            const auto n = nodePosition (hb);
-            const auto r = map.rect (n.x - 36.0f, n.y - 30.0f, 72.0f, 22.0f);
-            beginTextEntry (hb, static_cast<int> (PF::freq), r);
+            openBandSettingsOverlay (hb);
             return;
         }
-        (void) addBandAt (xToFreq (p.x), yToDb (p.y), true);
+        const double gain = (param (fp::pianoVisibleIndex) >= 0.5f && pianoRect().contains (p)) ? 0.0 : yToDb (p.y);
+        (void) addBandAt (xToFreq (p.x), gain, true, 0);
     }
 
     void MrFabPiView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
@@ -3579,7 +5812,7 @@ namespace ms::app
         if (w.deltaY == 0.0f)
             return;
         const auto p = toDesign (e.position);
-        if (! gridRect().expanded (6.0f).contains (p))
+        if (! gridRect().expanded (8.0f).contains (p))
             return;
         int b = hitBand (p);
         if (b < 0)
@@ -3608,17 +5841,47 @@ namespace ms::app
         const int code = k.getKeyCode();
         if (code == juce::KeyPress::escapeKey)
         {
+            if (isAnyOverlayOpen())
+            {
+                closeOverlays();
+                return true;
+            }
+            if (entry != nullptr)
+            {
+                dismissTextEntry();
+                return true;
+            }
+            if (fullScreenActive)
+            {
+                toggleFullScreen();
+                return true;
+            }
             if (auto* top = getTopLevelComponent())
                 if (auto* peer = top->getPeer())
-                    if (peer->isFullScreen()) { peer->setFullScreen (false); return true; }
-            if (sketchMode || grabMode || midiLearn)
+                    if (peer->isFullScreen())
+                    {
+                        toggleFullScreen();
+                        return true;
+                    }
+            if (sketchMode || grabMode || midiLearn || hasEqMatchPreview())
             {
+                sketchPts.clear();
                 sketchMode = grabMode = midiLearn = false;
                 armedParam = -1;
+                cancelEqMatchPreview();
                 syncControls();
                 return true;
             }
             return false;
+        }
+
+        if (entry != nullptr || isAnyOverlayOpen())
+            return false;
+
+        if (code == juce::KeyPress::F1Key)
+        {
+            openHelpOverlay();
+            return true;
         }
         if (selBand < 0 || ! bandExists (selBand))
         {
@@ -3637,18 +5900,12 @@ namespace ms::app
         }
         if (code == juce::KeyPress::tabKey)
         {
-            int n = selBand;
-            for (int i = 0; i < fp::bandCount; ++i)
-            {
-                n = (n + (shift ? fp::bandCount - 1 : 1)) % fp::bandCount;
-                if (bandExists (n)) { selectBand (n); break; }
-            }
+            cycleSelectedBand (shift ? -1 : 1);
             return true;
         }
         if (code == juce::KeyPress::returnKey)
         {
-            const auto n = nodePosition (selBand);
-            beginTextEntry (selBand, static_cast<int> (PF::freq), map.rect (n.x - 36.0f, n.y - 30.0f, 72.0f, 22.0f));
+            openBandSettingsOverlay (selBand);
             return true;
         }
         if (k.getTextCharacter() == 's' || k.getTextCharacter() == 'S')

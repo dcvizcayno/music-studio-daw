@@ -2,7 +2,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace ms::dsp::spectralDelay
@@ -208,10 +211,69 @@ namespace ms::dsp::spectralDelay
             }
         };
 
+        /** Preallocated lock-free SPSC ring buffer and peak accumulator for off-audio-thread UI analysis. */
+        struct AnalysisTap
+        {
+            static constexpr std::size_t capacity = 8192;
+            static constexpr std::size_t mask = capacity - 1;
+
+            std::array<float, capacity> preL {};
+            std::array<float, capacity> preR {};
+            std::array<float, capacity> postL {};
+            std::array<float, capacity> postR {};
+
+            mutable std::atomic<int> subscribers { 0 };
+            std::atomic<std::uint64_t> writePos { 0 };
+            std::atomic<std::uint64_t> generation { 0 };
+            std::atomic<double> sampleRate { 48000.0 };
+            mutable std::atomic<float> peakHoldL { 0.0f };
+            mutable std::atomic<float> peakHoldR { 0.0f };
+            mutable std::array<std::atomic<float>, numRegions> bandEnergyHold {};
+
+            void reset (double sr) noexcept
+            {
+                generation.fetch_add (1, std::memory_order_acq_rel);
+                sampleRate.store (sr, std::memory_order_relaxed);
+                writePos.store (0, std::memory_order_release);
+                peakHoldL.store (0.0f, std::memory_order_relaxed);
+                peakHoldR.store (0.0f, std::memory_order_relaxed);
+                for (auto& e : bandEnergyHold)
+                    e.store (0.0f, std::memory_order_relaxed);
+                preL.fill (0.0f);
+                preR.fill (0.0f);
+                postL.fill (0.0f);
+                postR.fill (0.0f);
+                generation.fetch_add (1, std::memory_order_release);
+            }
+
+            static void atomicMax (std::atomic<float>& target, float candidate) noexcept
+            {
+                float cur = target.load (std::memory_order_relaxed);
+                while (candidate > cur
+                       && ! target.compare_exchange_weak (cur, candidate, std::memory_order_relaxed))
+                {
+                }
+            }
+        };
+
+        [[nodiscard]] float outputDbToLinear (float db) noexcept
+        {
+            const float clamped = std::clamp (db, -18.0f, 18.0f);
+            if (clamped == 0.0f)
+                return 1.0f;
+            return std::pow (10.0f, clamped / 20.0f);
+        }
+
         class MrSpectralDelayEffect final : public Effect
         {
         public:
-            MrSpectralDelayEffect() : Effect (EffectType::mrSpectralDelay) {}
+            MrSpectralDelayEffect()
+                : Effect (EffectType::mrSpectralDelay),
+                  tap (std::make_unique<AnalysisTap>())
+            {
+            }
+
+            [[nodiscard]] const AnalysisTap& analysisTap() const noexcept { return *tap; }
 
             void prepare (double sr, int /*maximumBlockSize*/) override
             {
@@ -231,11 +293,15 @@ namespace ms::dsp::spectralDelay
                     b.reset();
                 mixSmoothed = std::clamp (param (pMix) * 0.01f, 0.0f, 1.0f);
                 mixPrimed = false;
+                outputSmoothed = outputDbToLinear (param (pOutputGainDb));
+                outputPrimed = false;
                 tailGate = 1.0f;
                 tailClearing = false;
                 haveLastTransport = false;
                 lastPlaying = false;
                 lastBeat = 0.0;
+                if (tap != nullptr)
+                    tap->reset (sampleRate);
             }
 
             void setTransportBeat (double beat, bool playing) noexcept override
@@ -304,6 +370,18 @@ namespace ms::dsp::spectralDelay
                     mixSmoothed = targetMix;
                     mixPrimed = true;
                 }
+                const float outputTarget = outputDbToLinear (param (pOutputGainDb));
+                if (! outputPrimed)
+                {
+                    outputSmoothed = outputTarget;
+                    outputPrimed = true;
+                }
+
+                const bool tapOn = (tap != nullptr) && (tap->subscribers.load (std::memory_order_relaxed) > 0);
+                std::uint64_t wp = tapOn ? tap->writePos.load (std::memory_order_relaxed) : 0;
+                float blockPeakL = 0.0f;
+                float blockPeakR = 0.0f;
+                std::array<float, numRegions> blockBandPeak {};
 
                 for (int i = 0; i < numSamples; ++i)
                 {
@@ -323,6 +401,7 @@ namespace ms::dsp::spectralDelay
                     }
 
                     mixSmoothed += (targetMix - mixSmoothed) * paramAlpha;
+                    outputSmoothed += (outputTarget - outputSmoothed) * paramAlpha;
 
                     const float dryL = std::isfinite (left[i]) ? left[i] : 0.0f;
                     const float dryR = std::isfinite (right[i]) ? right[i] : 0.0f;
@@ -341,8 +420,33 @@ namespace ms::dsp::spectralDelay
 
                     const float wetL = w0L + w1L + w2L;
                     const float wetR = w0R + w1R + w2R;
-                    left[i]  = dryL * (1.0f - mixSmoothed) + wetL * mixSmoothed;
-                    right[i] = dryR * (1.0f - mixSmoothed) + wetR * mixSmoothed;
+                    const float outL = (dryL * (1.0f - mixSmoothed) + wetL * mixSmoothed) * outputSmoothed;
+                    const float outR = (dryR * (1.0f - mixSmoothed) + wetR * mixSmoothed) * outputSmoothed;
+                    left[i] = outL;
+                    right[i] = outR;
+
+                    if (tapOn)
+                    {
+                        const std::size_t idx = static_cast<std::size_t> (wp + static_cast<std::uint64_t> (i)) & AnalysisTap::mask;
+                        tap->preL[idx] = dryL;
+                        tap->preR[idx] = dryR;
+                        tap->postL[idx] = outL;
+                        tap->postR[idx] = outR;
+                        blockPeakL = std::max (blockPeakL, std::fabs (outL));
+                        blockPeakR = std::max (blockPeakR, std::fabs (outR));
+                        blockBandPeak[0] = std::max (blockBandPeak[0], std::max (std::fabs (w0L), std::fabs (w0R)));
+                        blockBandPeak[1] = std::max (blockBandPeak[1], std::max (std::fabs (w1L), std::fabs (w1R)));
+                        blockBandPeak[2] = std::max (blockBandPeak[2], std::max (std::fabs (w2L), std::fabs (w2R)));
+                    }
+                }
+
+                if (tapOn)
+                {
+                    tap->writePos.store (wp + static_cast<std::uint64_t> (numSamples), std::memory_order_release);
+                    AnalysisTap::atomicMax (tap->peakHoldL, blockPeakL);
+                    AnalysisTap::atomicMax (tap->peakHoldR, blockPeakR);
+                    for (size_t k = 0; k < numRegions; ++k)
+                        AnalysisTap::atomicMax (tap->bandEnergyHold[k], blockBandPeak[k]);
                 }
             }
 
@@ -356,11 +460,14 @@ namespace ms::dsp::spectralDelay
             std::array<BandDelayLine, numRegions> bands;
             float mixSmoothed = 0.5f;
             bool mixPrimed = false;
+            float outputSmoothed = 1.0f;
+            bool outputPrimed = false;
             float tailGate = 1.0f;
             bool tailClearing = false;
             bool haveLastTransport = false;
             bool lastPlaying = false;
             double lastBeat = 0.0;
+            std::unique_ptr<AnalysisTap> tap;
         };
     }
 
@@ -389,27 +496,144 @@ namespace ms::dsp::spectralDelay
         return std::clamp (syncChoiceBeats (syncIndex) * msPerBeat, 1.0, 2000.0);
     }
 
+    std::array<double, numRegions> crossoverWeights (double freqHz,
+                                                     double lowMidHz,
+                                                     double midHighHz,
+                                                     double sampleRate) noexcept
+    {
+        const double sr = (std::isfinite (sampleRate) && sampleRate > 1000.0) ? sampleRate : 48000.0;
+        const double f1 = std::clamp (lowMidHz, 60.0, 1200.0);
+        const double f2 = std::clamp (midHighHz, std::max (f1 + 120.0, 1000.0), 12000.0);
+        const double f = std::clamp (freqHz, 0.0, sr * 0.499);
+
+        auto lr4LowpassMag = [sr] (double hz, double fc) noexcept -> double
+        {
+            const double fcClamped = std::clamp (fc, 20.0, sr * 0.45);
+            const double denom = std::tan (pi * fcClamped / sr);
+            if (denom <= 1.0e-12)
+                return 0.0;
+            const double r = std::tan (pi * hz / sr) / denom;
+            const double r2 = r * r;
+            return 1.0 / (1.0 + r2 * r2);
+        };
+
+        const double l1 = lr4LowpassMag (f, f1);
+        const double l2 = lr4LowpassMag (f, f2);
+        return { l1, (1.0 - l1) * l2, (1.0 - l1) * (1.0 - l2) };
+    }
+
+    void addAnalysisSubscriber (const Effect& fx) noexcept
+    {
+        if (fx.type() != EffectType::mrSpectralDelay)
+            return;
+        const auto& sd = static_cast<const MrSpectralDelayEffect&> (fx);
+        sd.analysisTap().subscribers.fetch_add (1, std::memory_order_relaxed);
+    }
+
+    void removeAnalysisSubscriber (const Effect& fx) noexcept
+    {
+        if (fx.type() != EffectType::mrSpectralDelay)
+            return;
+        const auto& sd = static_cast<const MrSpectralDelayEffect&> (fx);
+        int cur = sd.analysisTap().subscribers.load (std::memory_order_relaxed);
+        while (cur > 0 && ! sd.analysisTap().subscribers.compare_exchange_weak (cur, cur - 1, std::memory_order_relaxed))
+        {
+        }
+    }
+
+    bool isAnalysisActive (const Effect& fx) noexcept
+    {
+        if (fx.type() != EffectType::mrSpectralDelay)
+            return false;
+        const auto& sd = static_cast<const MrSpectralDelayEffect&> (fx);
+        return sd.analysisTap().subscribers.load (std::memory_order_relaxed) > 0;
+    }
+
+    bool readAnalysisSnapshot (const Effect& fx,
+                               AnalysisSnapshot& out,
+                               std::uint64_t lastWritePos,
+                               bool consumePeaks) noexcept
+    {
+        if (fx.type() != EffectType::mrSpectralDelay)
+            return false;
+        const auto& tap = static_cast<const MrSpectralDelayEffect&> (fx).analysisTap();
+
+        const std::uint64_t gen1 = tap.generation.load (std::memory_order_acquire);
+        if ((gen1 & 1u) != 0u)
+            return false;
+
+        const std::uint64_t wp1 = tap.writePos.load (std::memory_order_acquire);
+        if (wp1 == 0u || wp1 == lastWritePos)
+            return false;
+
+        constexpr std::uint64_t fftN = static_cast<std::uint64_t> (analysisFftSize);
+        const std::uint64_t avail = std::min (wp1, fftN);
+        const std::size_t pad = static_cast<std::size_t> (fftN - avail);
+        if (pad > 0u)
+        {
+            std::fill_n (out.preL.begin(), pad, 0.0f);
+            std::fill_n (out.preR.begin(), pad, 0.0f);
+            std::fill_n (out.postL.begin(), pad, 0.0f);
+            std::fill_n (out.postR.begin(), pad, 0.0f);
+        }
+
+        const std::uint64_t startPos = wp1 - avail;
+        for (std::uint64_t i = 0; i < avail; ++i)
+        {
+            const std::size_t dst = pad + static_cast<std::size_t> (i);
+            const std::size_t src = static_cast<std::size_t> (startPos + i) & AnalysisTap::mask;
+            out.preL[dst] = tap.preL[src];
+            out.preR[dst] = tap.preR[src];
+            out.postL[dst] = tap.postL[src];
+            out.postR[dst] = tap.postR[src];
+        }
+
+        const std::uint64_t wp2 = tap.writePos.load (std::memory_order_acquire);
+        const std::uint64_t gen2 = tap.generation.load (std::memory_order_acquire);
+        if (gen2 != gen1 || (wp2 - wp1) > (AnalysisTap::capacity - avail))
+            return false;
+
+        const float pkL = consumePeaks ? tap.peakHoldL.exchange (0.0f, std::memory_order_relaxed)
+                                       : tap.peakHoldL.load (std::memory_order_relaxed);
+        const float pkR = consumePeaks ? tap.peakHoldR.exchange (0.0f, std::memory_order_relaxed)
+                                       : tap.peakHoldR.load (std::memory_order_relaxed);
+        for (size_t k = 0; k < numRegions; ++k)
+        {
+            out.bandEnergy[k] = consumePeaks ? tap.bandEnergyHold[k].exchange (0.0f, std::memory_order_relaxed)
+                                             : tap.bandEnergyHold[k].load (std::memory_order_relaxed);
+        }
+
+        out.writePosition = wp1;
+        out.generation = gen1;
+        out.sampleRate = tap.sampleRate.load (std::memory_order_relaxed);
+        out.peakL = pkL;
+        out.peakR = pkR;
+        out.validFrames = static_cast<int> (avail);
+        return true;
+    }
+
     const std::vector<ParamSpec>& specs()
     {
         static const std::vector<ParamSpec> s {
-            { "lowMidHz",   "Low / Mid",     "Hz",   60.0f,  1200.0f,  250.0f, true,  false, nullptr },
-            { "midHighHz",  "Mid / High",    "Hz", 1000.0f, 12000.0f, 2500.0f, true,  false, nullptr },
-            { "sync",       "Tempo Sync",    "",      0.0f,     1.0f,    0.0f, false, true,  nullptr },
-            { "lowMs",      "Low Time",      "ms",    1.0f,  2000.0f,  320.0f, true,  false, nullptr },
-            { "lowSync",    "Low Sync",      "",      0.0f,     8.0f,    5.0f, false, false, syncChoices },
-            { "lowFb",      "Low Feedback",  "%",     0.0f,    90.0f,   32.0f, false, false, nullptr },
-            { "lowGain",    "Low Gain",      "dB",  -24.0f,    12.0f,    0.0f, false, false, nullptr },
-            { "midMs",      "Mid Time",      "ms",    1.0f,  2000.0f,  180.0f, true,  false, nullptr },
-            { "midSync",    "Mid Sync",      "",      0.0f,     8.0f,    3.0f, false, false, syncChoices },
-            { "midFb",      "Mid Feedback",  "%",     0.0f,    90.0f,   40.0f, false, false, nullptr },
-            { "midGain",    "Mid Gain",      "dB",  -24.0f,    12.0f,    0.0f, false, false, nullptr },
-            { "highMs",     "High Time",     "ms",    1.0f,  2000.0f,   90.0f, true,  false, nullptr },
-            { "highSync",   "High Sync",     "",      0.0f,     8.0f,    2.0f, false, false, syncChoices },
-            { "highFb",     "High Feedback", "%",     0.0f,    90.0f,   48.0f, false, false, nullptr },
-            { "highGain",   "High Gain",     "dB",  -24.0f,    12.0f,    0.0f, false, false, nullptr },
-            { "glideMs",    "Glide",         "ms",    5.0f,   250.0f,   35.0f, true,  false, nullptr },
-            { "mix",        "Mix",           "%",     0.0f,   100.0f,   50.0f, false, false, nullptr },
-            { "tailPolicy", "Tail Policy",   "",      0.0f,     1.0f,    0.0f, false, false, tailChoices }
+            { "lowMidHz",     "Low / Mid",     "Hz",   60.0f,  1200.0f,  250.0f, true,  false, nullptr },
+            { "midHighHz",    "Mid / High",    "Hz", 1000.0f, 12000.0f, 2500.0f, true,  false, nullptr },
+            { "sync",         "Tempo Sync",    "",      0.0f,     1.0f,    0.0f, false, true,  nullptr },
+            { "lowMs",        "Low Time",      "ms",    1.0f,  2000.0f,  320.0f, true,  false, nullptr },
+            { "lowSync",      "Low Sync",      "",      0.0f,     8.0f,    5.0f, false, false, syncChoices },
+            { "lowFb",        "Low Feedback",  "%",     0.0f,    90.0f,   32.0f, false, false, nullptr },
+            { "lowGain",      "Low Gain",      "dB",  -24.0f,    12.0f,    0.0f, false, false, nullptr },
+            { "midMs",        "Mid Time",      "ms",    1.0f,  2000.0f,  180.0f, true,  false, nullptr },
+            { "midSync",      "Mid Sync",      "",      0.0f,     8.0f,    3.0f, false, false, syncChoices },
+            { "midFb",        "Mid Feedback",  "%",     0.0f,    90.0f,   40.0f, false, false, nullptr },
+            { "midGain",      "Mid Gain",      "dB",  -24.0f,    12.0f,    0.0f, false, false, nullptr },
+            { "highMs",       "High Time",     "ms",    1.0f,  2000.0f,   90.0f, true,  false, nullptr },
+            { "highSync",     "High Sync",     "",      0.0f,     8.0f,    2.0f, false, false, syncChoices },
+            { "highFb",       "High Feedback", "%",     0.0f,    90.0f,   48.0f, false, false, nullptr },
+            { "highGain",     "High Gain",     "dB",  -24.0f,    12.0f,    0.0f, false, false, nullptr },
+            { "glideMs",      "Glide",         "ms",    5.0f,   250.0f,   35.0f, true,  false, nullptr },
+            { "mix",          "Mix",           "%",     0.0f,   100.0f,   50.0f, false, false, nullptr },
+            { "tailPolicy",   "Tail Policy",   "",      0.0f,     1.0f,    0.0f, false, false, tailChoices },
+            { "outputGainDb", "Overall Gain",  "dB",  -18.0f,    18.0f,    0.0f, false, false, nullptr }
         };
         return s;
     }

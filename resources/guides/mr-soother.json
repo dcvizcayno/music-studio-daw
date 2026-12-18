@@ -6,8 +6,8 @@
   "steps": [
     {
       "id": "overview-views",
-      "title": "What Mr. Soother does and its three views",
-      "body": "Mr. Soother listens for frequencies that stand out from the sound around them and pulls them down only while they stand out. Depth sets how strongly, Detail goes from broad balancing to narrow cuts, and Max Cut caps the reduction. The Spectrum Desk is the main editor. The Preset Studio drawer opens a searchable list of 44 factory sounds, and the Mastering Monitor adds an output meter, peak and clip readout, deepest cut and a 6 second history. Switching views never changes the sound.",
+      "title": "What Mr. Soother does and its two views",
+      "body": "Mr. Soother listens for frequencies that stand out from the sound around them and pulls them down only while they stand out. Depth sets how strongly, Detail goes from broad balancing to narrow cuts, and Max Cut caps the reduction. Spectrum Desk shows live input, detector sensitivity, the selected band trace and actual amber cuts, with Hold to freeze the display. Mastering Monitor replaces the plot with dual analog VU needles, RMS, peak and clip readouts, and 6 seconds of reduction history. Switching views or Hold never changes the sound.",
       "showMe": "mixer",
       "check": "manual",
       "hint": "Start from Mic edge on a vocal, or Clean reference to hear the unprocessed sound."
@@ -15,10 +15,10 @@
     {
       "id": "bands-window-tilt",
       "title": "Sensitivity bands, window and frequency tilts",
-      "body": "The plot shows where Mr. Soother is more or less sensitive, not an EQ curve. Raising a band node makes that area react sooner and never boosts the audio. Add up to 8 bands (double-click the plot) as Bell, Shelf, Cut, Band Pass, Band Reject or Tilt shapes, each with its own Q, slope and focus. The window ends set the range that is listened to. The Low and High tilts shift Detail, attack and release between the low and high ends, so lows can stay broad and slow while highs stay sharp and quick.",
+      "body": "The plot shows where Mr. Soother is more or less sensitive, not an EQ curve. Raising a band node makes that area react sooner and never boosts the audio. Use the persistent band inspector and numbered chips to manage up to 8 bands across Bell, Shelf, Cut, Band Pass, Band Reject and Tilt shapes, each with frequency, sensitivity, Q, slope and focus. Drag the dotted window edges to limit detection. Open Tilt, range & gain or Controls (80) in the footer for frequency tilts, trims and exact numeric access.",
       "showMe": "mixer",
       "check": "manual",
-      "hint": "Double-click empty plot to add a band. Select a band to see its shape, Q, slope and focus."
+      "hint": "Double-click empty plot to add a band. Scroll on a node for Q, or click any numeric field to type."
     },
     {
       "id": "stereo-focus-listen",

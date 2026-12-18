@@ -146,4 +146,19 @@ namespace ms::dsp::studioEq
     /** Copies the live adaptive resonance reduction curve (dB <= 0.0 across 64 log-spaced points from
         20 Hz to 20 kHz) from a running Studio EQ. Lock-free; returns count copied (0 if inactive). */
     int readResonanceCurve (const Effect&, float* destDb, int count) noexcept;
+
+    /** Read-only live metering and dynamics telemetry snapshot (lock-free, zero audio modification). */
+    struct LiveTelemetry
+    {
+        float outputPeakLinearL = 0.0f;
+        float outputPeakLinearR = 0.0f;
+        float dynamicGainDb = 0.0f;
+        float hitWeight = 0.0f;
+        float resMaxCutDb = 0.0f;
+        bool active = false;
+    };
+
+    /** Reads and resets the held L/R post-output peaks plus current dynamic/hit/resonance telemetry
+        from a running Studio EQ. Lock-free; returns false for any other effect type. */
+    bool readLiveTelemetry (const Effect&, LiveTelemetry& dest) noexcept;
 }

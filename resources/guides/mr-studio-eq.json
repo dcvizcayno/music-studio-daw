@@ -1,0 +1,56 @@
+{
+  "id": "mr-studio-eq",
+  "title": "Mr Studio EQ: Adaptive studio equalizer",
+  "summary": "Adaptive studio equalizer with a large centered Gain knob, interactive multi-band curve, eight free bands with Mid/Side and Hits/Tails routing, dynamic band, Linear phase, Adaptive Resonance control, live Watch spectrum with corrective hints, and a searchable response-card preset gallery.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "centered-output-gain",
+      "title": "Use the large centered Gain knob",
+      "body": "The large centered Gain dial adjusts final EQ output from -18 to +18 dB while staying anchored at the horizontal center regardless of which band you select. Drag vertically to adjust (hold Shift for fine control), scroll the mouse wheel, press Arrow keys, or click the dB value underneath for exact numeric entry. Double-click the dial or press Home to return to 0.0 dB. Changing Gain moves the output meters without shifting the EQ curve, and factory preset recall or hover previews always keep your Gain level intact.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Use Init in the footer when you want to reset everything in the active bank, including Gain."
+    },
+    {
+      "id": "graph-bands-and-routing",
+      "title": "Shape curves on the graph and band strip",
+      "body": "Select any band from its numbered node on the graph or from the paged band strip below it. Drag nodes for frequency and band gain, scroll the wheel for Q, double-click blank graph space to add a free bell (up to eight free bands alongside classic and dynamic sections), or right-click a node for Edit band. The left panel shows concise controls for the selected band, while Edit band exposes Shape (Bell, Low shelf, High shelf, Low cut, High cut, Notch), Placement (Stereo, Mid, Side), Timing (Always, Hits, Tails), and cut slopes. With Mid/Side bands active, the solid curve shows Mid and the dashed curve shows Side.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Press Tab to cycle through active bands from low to high, or Delete to remove the selected band."
+    },
+    {
+      "id": "watch-spectrum-and-hints",
+      "title": "Watch the live spectrum and corrective hints",
+      "body": "Toggle Watch to view the live input spectrum with a dotted three-second peak hold trace. Switch the display range between +/-3, +/-6, +/-12, and +/-24 dB without altering any audio settings. Enable Hints to highlight up to two non-overlapping ringing or build-up peaks above their neighbours. Hover to inspect frequency, musical note, and excess dB, then click + Dip to insert a targeted corrective bell cut. Hints never commit on hover.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Turn Watch off to freeze the spectrum picture while you fine-tune bands."
+    },
+    {
+      "id": "monitoring-linear-phase-and-resonance",
+      "title": "Hear the change, Linear phase, and Resonance",
+      "body": "Enable Hear the change to audition only the difference added or removed by the EQ. Enable Linear phase to process always-on stereo bands with zero phase shift (the mixer automatically compensates its 4352-sample delay; dynamic, Mid/Side, and timed bands remain low-latency). Enable Resonance to dynamically tame narrow resonant peaks (1024-sample compensation) and click the adjacent sliders button to tune frequency bounds, sensitivity, attenuation cap, attack, release, transient protection, and removed-signal audition.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Hear the change and Resonance removed-signal audition remain separate so you can isolate either stage cleanly."
+    },
+    {
+      "id": "amount-match-meters-and-presets",
+      "title": "Scale with Amount, Match level, and Preset Gallery",
+      "body": "On the right panel, drag Amount from 0% to 200% (unity at 100%) to scale active band gains together, and toggle Match level to automatically compensate average loudness changes. Monitor real processed levels on the stereo L/R bars and peak readout, which highlights overload above 0 dBFS. Click the preset search bar in the header to open the searchable preset gallery with miniature response cards, category filters, reversible Hear on hover audition, and Save as preset.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Hovering a factory preset card previews it without adding undo history and preserves your Output Gain."
+    },
+    {
+      "id": "banks-controls-looks-and-scaling",
+      "title": "A/B banks, Controls drawer, Looks, and zoom",
+      "body": "Compare two full EQ settings with A | B in the header and copy either direction with A -> B / B -> A. Toggle Active to bypass processing without losing your edits. Open Controls - 98 in the footer for a complete scrollable parameter drawer, switch between all 14 built-in and custom JSON Looks from the Look button, and scale smoothly from 50% to 200% using the Zoom menu or bottom-right resize grip.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Press Ctrl+Z / Ctrl+Shift+Z for Undo/Redo, F1 to open this guide, and Esc to close any open panel."
+    }
+  ]
+}

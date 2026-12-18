@@ -257,7 +257,7 @@ target_link_libraries(ms_mr_lovendor_view_tests PRIVATE
 target_compile_definitions(ms_mr_lovendor_view_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 catch_discover_tests(ms_mr_lovendor_view_tests PROPERTIES RESOURCE_LOCK app_settings)
 
-# Native v5.1 plugin editor UI, isolation & audio parity regression suite (40 plugins; Mr Lovendor runs in ms_mr_lovendor_view_tests).
+# Native v5.1 plugin editor UI, isolation & audio parity regression suite (44 plugins; Mr Lovendor runs in ms_mr_lovendor_view_tests).
 add_executable(ms_v51_plugins_ui_tests
     app/MrGlueViewTests.cpp
     app/MrGateViewTests.cpp
@@ -299,6 +299,10 @@ add_executable(ms_v51_plugins_ui_tests
     app/MrReverbViewTests.cpp
     app/MrTunerViewTests.cpp
     app/MrToneEqViewTests.cpp
+    app/MrSootherViewTests.cpp
+    app/MrFabPiViewTests.cpp
+    app/StudioEqViewTests.cpp
+    app/MrSpectralDelayViewTests.cpp
     ${PROJECT_SOURCE_DIR}/src/app/Studio.cpp
     ${PROJECT_SOURCE_DIR}/src/app/StudioWorkflows.cpp
     ${PROJECT_SOURCE_DIR}/src/app/StudioLaunch.cpp

@@ -93,7 +93,9 @@ juce_add_binary_data(ms_guide_data
         ${PROJECT_SOURCE_DIR}/resources/guides/mr-utility.json
         ${PROJECT_SOURCE_DIR}/resources/guides/mr-reverb.json
         ${PROJECT_SOURCE_DIR}/resources/guides/mr-tuner.json
-        ${PROJECT_SOURCE_DIR}/resources/guides/mr-tone-eq.json)
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-tone-eq.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-studio-eq.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-spectral-delay.json)
 add_library(ms_guides STATIC GuideLibrary.cpp)
 target_include_directories(ms_guides PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_guides PUBLIC ms_model ms_juce PRIVATE ms_guide_data)

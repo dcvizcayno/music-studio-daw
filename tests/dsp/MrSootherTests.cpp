@@ -452,7 +452,7 @@ namespace
         { "echoDelay", 17, 12868830063057802077ull },
         { "reverb", 39, 15617852641657041898ull },
         { "delay", 7, 7131055031121144542ull },
-        { "mrSpectralDelay", 18, 16352814407968719937ull },
+        { "mrSpectralDelay", 19, 421816456355571574ull }, // 0..17 preserved identically; 18 (outputGainDb) appended in v5.1
         { "mrGranular", 8, 11595045061967718152ull },
         { "chorus", 4, 7525656335978042071ull },
         { "mrDoubler", 9, 4818259206865464909ull },

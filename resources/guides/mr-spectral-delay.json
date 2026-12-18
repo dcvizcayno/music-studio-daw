@@ -1,0 +1,56 @@
+{
+  "id": "mr-spectral-delay",
+  "title": "Mr Spectral Delay: three-band stereo delay",
+  "summary": "Three-band Linkwitz-Riley 24 dB/octave stereo delay with independent Low, Mid, and High timing, musical tempo sync across nine divisions, bounded feedback, per-band gain, post-mix Overall Gain, live input/output spectrum analyzer, and predicted echo timeline.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "echo-timeline-and-spectrum",
+      "title": "Read the Echoes timeline and Spectrum display",
+      "body": "The left Echoes display shows predicted repeat arrivals in milliseconds on a shared time scale across all three bands: lime for Low (1), mint for Mid (2), and amber for High (3). Stems alternate above and below the center line for readability and do not indicate polarity or panning; hover any stem to inspect exact band, repeat number, arrival time, and decay level. The right Spectrum display layers live dotted Input and translucent mint Output FFT traces behind the three Linkwitz-Riley crossover envelopes and the gold wet gain guide.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Click Freeze in the top-right corner of the analyzer to hold the live spectrum while all controls and audio stay responsive."
+    },
+    {
+      "id": "spectral-handles-and-crossovers",
+      "title": "Shape bands with numbered handles and split guides",
+      "body": "Drag numbered handles 1, 2, or 3 vertically inside the Spectrum display to adjust Low, Mid, or High band gain from -24 to +12 dB; each band gain scales its delayed return outside the feedback loop so repeats stay stable. Drag either dotted crossover boundary horizontally to move the Low/Mid (60 to 1200 Hz) or Mid/High (1000 to 12000 Hz) split. A minimum 120 Hz spacing is enforced automatically between crossovers, and handles take priority whenever targets overlap.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Double-click any handle, crossover guide, or rotary dial (or press Home when focused) to return it to its default value."
+    },
+    {
+      "id": "band-cards-and-tempo-sync",
+      "title": "Dial in band Time, Division, Feedback, and Gain",
+      "body": "Low, Mid, and High sit in three equal cards below the display, each with Time or Division, Feedback (0 to 90%), and a larger band Gain dial. Enable Tempo sync to switch all three Time dials to musical note divisions (1/16 through 1/1, including triplets and dotted values) locked to the song BPM, clamped at 2000 ms. Switching between free milliseconds and Tempo sync preserves both values independently.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Hold Shift while dragging or pressing Arrow keys for fine adjustments; click any numeric readout box below a dial to type an exact value."
+    },
+    {
+      "id": "overall-gain-glide-and-mix",
+      "title": "Balance Overall Gain, Glide, Mix, and Tail Policy",
+      "body": "The centered Overall Gain dial (-18 to +18 dB, unity at 12 o'clock) trims both stereo channels smoothly after the dry/wet Mix stage and strictly outside every feedback loop, leaving delay memory and saturation untouched. Glide (5 to 250 ms) smooths delay time transitions without zipper noise, and Mix blends 0 to 100% wet. Choose Natural Decay to let echoes ring after transport stop, or Clear on Stop to fade and clear delay buffers on stop or seek.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Factory preset changes preserve your Overall Gain setting so loudness stays predictable while auditioning; explicit Init resets unity (0.0 dB)."
+    },
+    {
+      "id": "presets-ab-and-controls",
+      "title": "Presets, A/B comparison, and full Controls drawer",
+      "body": "Browse all six factory presets (Cascading Tails, Shimmer Sweep, Synced Polyrhythm, Dub Sub Anchor, Vocal Air Halo, and Guitar Split Space) or save your own user presets storing all 19 parameters. Compare variations across Bank A and Bank B, copy the active bank across, restore edits in the active bank, or open Controls - 19 in the footer for a scrollable keyboard-accessible list of every setting.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Toggle Active in the header to bypass processing cleanly at unity with zero extra latency."
+    },
+    {
+      "id": "looks-scaling-and-shortcuts",
+      "title": "Looks, scaling, and keyboard shortcuts",
+      "body": "Switch between all 14 built-in Looks and custom JSON Looks from the footer Look picker or by clicking the plug-in title badge; the analyzer display remains dark for legibility across light and dark Looks. Scale the window smoothly from 50% to 200% using the footer Zoom menu or bottom-right resize grip, press Ctrl+Z / Ctrl+Shift+Z for Undo/Redo, F1 to open this guide, and Esc to close overlays.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Right-click any dial or handle to open exact entry directly, or right-click the chassis for quick Zoom options."
+    }
+  ]
+}

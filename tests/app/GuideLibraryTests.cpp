@@ -160,8 +160,8 @@ TEST_CASE ("The Mr Britie guide parses cleanly with all ten walkthrough steps", 
 
 TEST_CASE ("The Mr Machinist guide parses cleanly with all eight walkthrough steps", "[guides][machinist]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-machinist");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-machinist");
@@ -198,8 +198,8 @@ TEST_CASE ("The Mr Machinist guide parses cleanly with all eight walkthrough ste
 
 TEST_CASE ("The Mr Boss guide parses cleanly with all seven walkthrough steps", "[guides][boss]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-boss");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-boss");
@@ -259,8 +259,8 @@ TEST_CASE ("The Mr Boss guide parses cleanly with all seven walkthrough steps", 
 
 TEST_CASE ("The Mr Fab-pi guide parses cleanly with all eight walkthrough steps", "[guides][fabpi]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-fab-pi");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-fab-pi");
@@ -301,8 +301,8 @@ TEST_CASE ("The Mr Fab-pi guide parses cleanly with all eight walkthrough steps"
 
 TEST_CASE ("The Mr Soother guide parses cleanly with all eight walkthrough steps and no raw parameter ids", "[guides][soother]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-soother");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-soother");
@@ -348,8 +348,8 @@ TEST_CASE ("The Mr Soother guide parses cleanly with all eight walkthrough steps
 
 TEST_CASE ("The Mr Vocal Studio guide parses cleanly with all ten walkthrough steps and no raw parameter ids", "[guides][vocalstudio]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-vocal-studio");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-vocal-studio");
@@ -400,8 +400,8 @@ TEST_CASE ("The Mr Vocal Studio guide parses cleanly with all ten walkthrough st
 
 TEST_CASE ("The Mr Lovendor guide parses cleanly with all eight walkthrough steps and no raw parameter ids", "[guides][lovendor]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-lovendor");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-lovendor");
@@ -454,8 +454,8 @@ TEST_CASE ("The Mr Lovendor guide parses cleanly with all eight walkthrough step
 
 TEST_CASE ("The Mr Space Reverb guide parses cleanly and covers Decay/Reflections and Damping vs High cut", "[guides]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-space-reverb");
     REQUIRE (g != nullptr);
     CHECK (g->topic == "mixing");
@@ -471,8 +471,8 @@ TEST_CASE ("The Mr Space Reverb guide parses cleanly and covers Decay/Reflection
 
 TEST_CASE ("The Mr Delay guide parses cleanly with all five walkthrough steps and no raw parameter ids", "[guides][delay]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-delay");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-delay");
@@ -513,8 +513,8 @@ TEST_CASE ("The Mr Delay guide parses cleanly with all five walkthrough steps an
 
 TEST_CASE ("The Mr Chorus guide parses cleanly with all four walkthrough steps", "[guides][chorus]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-chorus");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-chorus");
@@ -563,8 +563,8 @@ TEST_CASE ("The Mr Chorus guide parses cleanly with all four walkthrough steps",
 
 TEST_CASE ("The Mr Doubler guide parses cleanly with all six walkthrough steps and no raw parameter ids", "[guides][doubler]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-doubler");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-doubler");
@@ -606,8 +606,8 @@ TEST_CASE ("The Mr Doubler guide parses cleanly with all six walkthrough steps a
 
 TEST_CASE ("The Mr Flanger guide parses cleanly with all six walkthrough steps and no raw parameter ids", "[guides][flanger]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-flanger");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-flanger");
@@ -658,8 +658,8 @@ TEST_CASE ("The Mr Flanger guide parses cleanly with all six walkthrough steps a
 
 TEST_CASE ("The Mr Tremolo guide parses cleanly with all six walkthrough steps and no raw parameter ids", "[guides][tremolo]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-tremolo");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-tremolo");
@@ -701,8 +701,8 @@ TEST_CASE ("The Mr Tremolo guide parses cleanly with all six walkthrough steps a
 
 TEST_CASE ("The Mr Phaser guide parses cleanly with all six walkthrough steps and no raw parameter ids", "[guides][phaser]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-phaser");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-phaser");
@@ -742,8 +742,8 @@ TEST_CASE ("The Mr Phaser guide parses cleanly with all six walkthrough steps an
 
 TEST_CASE ("The Mr Saturator guide parses cleanly with all six walkthrough steps and no raw parameter ids", "[guides][saturator]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-saturator");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-saturator");
@@ -786,8 +786,8 @@ TEST_CASE ("The Mr Saturator guide parses cleanly with all six walkthrough steps
 
 TEST_CASE ("The Mr Tape guide parses cleanly with all six walkthrough steps and no raw parameter ids", "[guides][mrTape]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-tape");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-tape");
@@ -831,8 +831,8 @@ TEST_CASE ("The Mr Tape guide parses cleanly with all six walkthrough steps and 
 
 TEST_CASE ("The Mr Pitch Shifter guide parses cleanly with all six walkthrough steps and no raw parameter ids", "[guides][pitchShift]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-pitch-shifter");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-pitch-shifter");
@@ -890,8 +890,8 @@ TEST_CASE ("The Mr Pitch Shifter guide parses cleanly with all six walkthrough s
 
 TEST_CASE ("The Mr Amp guide parses cleanly with all six walkthrough steps and no raw parameter ids", "[guides][mrAmp]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-amp");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-amp");
@@ -951,8 +951,8 @@ TEST_CASE ("The Mr Amp guide parses cleanly with all six walkthrough steps and n
 
 TEST_CASE ("The Mr De-esser guide parses cleanly with all six walkthrough steps and no raw parameter ids", "[guides][deesser]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-de-esser");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-de-esser");
@@ -995,8 +995,8 @@ TEST_CASE ("The Mr De-esser guide parses cleanly with all six walkthrough steps 
 
 TEST_CASE ("The Mr Denoise guide parses cleanly with all six walkthrough steps and no raw parameter ids", "[guides][mrDenoise]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-denoise");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-denoise");
@@ -1046,8 +1046,8 @@ TEST_CASE ("The Mr Denoise guide parses cleanly with all six walkthrough steps a
 
 TEST_CASE ("The Mr Vocal Rider guide parses cleanly with all six walkthrough steps and no raw parameter ids", "[guides][mrVocalRider]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-vocal-rider");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-vocal-rider");
@@ -1090,8 +1090,8 @@ TEST_CASE ("The Mr Vocal Rider guide parses cleanly with all six walkthrough ste
 
 TEST_CASE ("The Mr EQ guide parses cleanly with all six walkthrough steps and no raw parameter ids", "[guides][mreq]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-eq");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-eq");
@@ -1134,8 +1134,8 @@ TEST_CASE ("The Mr EQ guide parses cleanly with all six walkthrough steps and no
 
 TEST_CASE ("The Mr Compressor guide parses cleanly with all six walkthrough steps and no raw parameter ids", "[guides][compressor][mrCompressor]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-compressor");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-compressor");
@@ -1185,8 +1185,8 @@ TEST_CASE ("The Mr Compressor guide parses cleanly with all six walkthrough step
 
 TEST_CASE ("The Mr Utility guide parses cleanly with all six walkthrough steps and no raw parameter ids", "[guides][utility]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-utility");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-utility");
@@ -1230,8 +1230,8 @@ TEST_CASE ("The Mr Utility guide parses cleanly with all six walkthrough steps a
 
 TEST_CASE ("The Mr Reverb guide parses cleanly with all six walkthrough steps and no raw parameter ids", "[guides][reverb]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-reverb");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-reverb");
@@ -1274,8 +1274,8 @@ TEST_CASE ("The Mr Reverb guide parses cleanly with all six walkthrough steps an
 
 TEST_CASE ("The Mr Tuner guide parses cleanly with all six walkthrough steps and no raw parameter ids", "[guides][tuner]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-tuner");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-tuner");
@@ -1327,8 +1327,8 @@ TEST_CASE ("The Mr Tuner guide parses cleanly with all six walkthrough steps and
 
 TEST_CASE ("The Mr Tone EQ guide parses cleanly with all six walkthrough steps and no raw parameter ids", "[guides][mrToneEq]")
 {
-    CHECK (app::guides::builtIn().size() == 33);
-    CHECK (app::guides::builtInFiles().size() == 33);
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
     const auto* g = app::guides::find ("mr-tone-eq");
     REQUIRE (g != nullptr);
     CHECK (g->id == "mr-tone-eq");
@@ -1369,5 +1369,113 @@ TEST_CASE ("The Mr Tone EQ guide parses cleanly with all six walkthrough steps a
     }
     CHECK (mentionsSpectrumScale);
     CHECK (app::guides::find ("mr-lovendor") != nullptr);
+    CHECK (app::guides::find ("mastering") != nullptr);
+}
+
+
+TEST_CASE ("The Mr Studio EQ guide parses cleanly with all six walkthrough steps and no raw parameter ids", "[guides][studioEq]")
+{
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
+    const auto* g = app::guides::find ("mr-studio-eq");
+    REQUIRE (g != nullptr);
+    CHECK (g->id == "mr-studio-eq");
+    CHECK_FALSE (g->title.empty());
+    CHECK_FALSE (g->summary.empty());
+    REQUIRE (g->steps.size() == 6);
+
+    std::set<std::string> stepIds;
+    const auto plainAscii = [] (const std::string& text)
+    {
+        for (const unsigned char c : text)
+            if (c >= 0x7F || (c < 0x20 && c != '\n'))
+                return false;
+        return true;
+    };
+    CHECK (plainAscii (g->title));
+    CHECK (plainAscii (g->summary));
+    bool mentionsGain = false;
+    bool mentionsLinearDelay = false;
+    bool mentionsResonanceDelay = false;
+    for (const auto& s : g->steps)
+    {
+        INFO (s.id);
+        CHECK_FALSE (s.id.empty());
+        CHECK (stepIds.insert (s.id).second);
+        CHECK_FALSE (s.title.empty());
+        CHECK_FALSE (s.body.empty());
+        CHECK (s.check == "manual");
+        CHECK (model::guides::isKnownCheck (s.check));
+        CHECK (app::guides::isKnownView (s.showMe));
+        CHECK (s.showMe == "mixer");
+        CHECK (s.actions.empty());
+        CHECK (plainAscii (s.title));
+        CHECK (plainAscii (s.body));
+        CHECK (s.body.size() <= 700);
+        if (s.body.find ("-18 to +18 dB") != std::string::npos)
+            mentionsGain = true;
+        if (s.body.find ("4352") != std::string::npos)
+            mentionsLinearDelay = true;
+        if (s.body.find ("1024") != std::string::npos)
+            mentionsResonanceDelay = true;
+        for (const char* leaked : { "lowCut", "highCut", "b1Shape", "dynFreq", "hearChange", "matchLevel", "linearPhase", "resEnabled", "studioEq" })
+            CHECK (s.body.find (leaked) == std::string::npos);
+    }
+    CHECK (mentionsGain);
+    CHECK (mentionsLinearDelay);
+    CHECK (mentionsResonanceDelay);
+    CHECK (app::guides::find ("mr-lovendor") != nullptr);
+    CHECK (app::guides::find ("mastering") != nullptr);
+}
+
+
+TEST_CASE ("The Mr Spectral Delay guide parses cleanly with all six walkthrough steps and no raw parameter ids", "[guides][mrSpectralDelay]")
+{
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
+    const auto* g = app::guides::find ("mr-spectral-delay");
+    REQUIRE (g != nullptr);
+    CHECK (g->id == "mr-spectral-delay");
+    CHECK (g->topic == "mixing");
+    CHECK_FALSE (g->title.empty());
+    CHECK_FALSE (g->summary.empty());
+    REQUIRE (g->steps.size() == 6);
+
+    std::set<std::string> stepIds;
+    const auto plainAscii = [] (const std::string& text)
+    {
+        for (const unsigned char c : text)
+            if (c >= 0x7F || (c < 0x20 && c != '\n'))
+                return false;
+        return true;
+    };
+    CHECK (plainAscii (g->title));
+    CHECK (plainAscii (g->summary));
+    bool sawEchoes = false, sawOverallGain = false, sawCrossovers = false;
+    for (const auto& s : g->steps)
+    {
+        INFO (s.id);
+        CHECK_FALSE (s.id.empty());
+        CHECK (stepIds.insert (s.id).second);
+        CHECK_FALSE (s.title.empty());
+        CHECK_FALSE (s.body.empty());
+        CHECK (s.check == "manual");
+        CHECK (model::guides::isKnownCheck (s.check));
+        CHECK (app::guides::isKnownView (s.showMe));
+        CHECK (s.showMe == "mixer");
+        CHECK (s.actions.empty());
+        CHECK (plainAscii (s.title));
+        CHECK (plainAscii (s.body));
+        CHECK (s.body.size() <= 700);
+        if (s.body.find ("Echoes") != std::string::npos) sawEchoes = true;
+        if (s.body.find ("Overall Gain") != std::string::npos) sawOverallGain = true;
+        if (s.body.find ("120 Hz") != std::string::npos) sawCrossovers = true;
+        for (const char* leaked : { "outputGainDb", "lowMidHz", "midHighHz", "tailPolicy", "mrSpectralDelay" })
+            CHECK (s.body.find (leaked) == std::string::npos);
+    }
+    CHECK (sawEchoes);
+    CHECK (sawOverallGain);
+    CHECK (sawCrossovers);
+    CHECK (app::guides::find ("mr-tone-eq") != nullptr);
     CHECK (app::guides::find ("mastering") != nullptr);
 }

@@ -271,3 +271,192 @@ TEST_CASE ("F12 Spectral Delay: tempo changes, seeks/tail policy, feedback decay
     CHECK (createEffect (EffectType::delay) != nullptr);
     CHECK (createEffect (EffectType::echoDelay) != nullptr);
 }
+
+TEST_CASE ("F12 Spectral Delay v5.1: 19-param contract, post-mix outputGainDb outside feedback, L/R isolation, 9 sync divisions, crossovers, and lock-free analysis tap", "[dsp][spectralDelay][mrSpectralDelay][v51]")
+{
+    const auto& sp = paramSpecs (EffectType::mrSpectralDelay);
+    REQUIRE (sp.size() == 19u);
+    REQUIRE (sd::numParams == 19);
+    CHECK (std::string (sp[sd::pOutputGainDb].id) == "outputGainDb");
+    CHECK (sp[sd::pOutputGainDb].min == Catch::Approx (-18.0f));
+    CHECK (sp[sd::pOutputGainDb].max == Catch::Approx (18.0f));
+    CHECK (sp[sd::pOutputGainDb].defaultValue == Catch::Approx (0.0f));
+    CHECK (paramIndex (EffectType::mrSpectralDelay, "outputGainDb") == 18);
+
+    // 1. All 6 factory presets resolve cleanly to 19 values with unity outputGainDb = 0.0 dB
+    const auto& bank = builtInPresets (EffectType::mrSpectralDelay);
+    REQUIRE (bank.size() == 6u);
+    for (const auto& p : bank)
+    {
+        const auto vals = valuesFor (EffectType::mrSpectralDelay, p);
+        REQUIRE (vals.size() == 19u);
+        CHECK (vals[sd::pOutputGainDb] == Catch::Approx (0.0f).margin (1.0e-6f));
+    }
+
+    // 2. Output Gain at 0% Mix and 100% Mix separately: -6 dB produces ~0.501187x reference amplitude after settling,
+    //    and remains strictly outside feedback loops (identical ratio even at high feedback).
+    constexpr double sr = 48000.0;
+    const double expectedNeg6 = std::pow (10.0, -6.0 / 20.0); // 0.50118723...
+    for (const float mixPct : { 0.0f, 100.0f })
+    {
+        auto runGain = [sr, mixPct] (float outDb)
+        {
+            auto fx = createEffect (EffectType::mrSpectralDelay);
+            fx->prepare (sr, 256);
+            fx->setParam (sd::pMix, mixPct);
+            fx->setParam (sd::pLowMs, 40.0f);
+            fx->setParam (sd::pMidMs, 30.0f);
+            fx->setParam (sd::pHighMs, 20.0f);
+            fx->setParam (sd::pLowFb, 75.0f);
+            fx->setParam (sd::pMidFb, 80.0f);
+            fx->setParam (sd::pHighFb, 85.0f);
+            fx->setParam (sd::pOutputGainDb, outDb);
+            fx->reset();
+
+            const int total = 24000;
+            std::vector<float> l (static_cast<size_t> (total)), r (static_cast<size_t> (total));
+            for (int i = 0; i < total; ++i)
+            {
+                const double t = static_cast<double> (i) / sr;
+                l[static_cast<size_t> (i)] = 0.35f * static_cast<float> (std::sin (twoPi * 440.0 * t));
+                r[static_cast<size_t> (i)] = 0.30f * static_cast<float> (std::cos (twoPi * 1200.0 * t));
+            }
+            processBlocks (*fx, l, r, 256, 120.0);
+            return std::make_pair (l, r);
+        };
+
+        const auto ref = runGain (0.0f);
+        const auto cut = runGain (-6.0f);
+        float maxRatioErrL = 0.0f, maxRatioErrR = 0.0f;
+        int checked = 0;
+        for (size_t i = 8000; i < ref.first.size(); ++i)
+        {
+            if (std::fabs (ref.first[i]) > 0.05f)
+            {
+                maxRatioErrL = std::max (maxRatioErrL, static_cast<float> (std::fabs (cut.first[i] / ref.first[i] - expectedNeg6)));
+                ++checked;
+            }
+            if (std::fabs (ref.second[i]) > 0.05f)
+                maxRatioErrR = std::max (maxRatioErrR, static_cast<float> (std::fabs (cut.second[i] / ref.second[i] - expectedNeg6)));
+        }
+        CHECK (checked > 1000);
+        CHECK (maxRatioErrL < 1.0e-4f);
+        CHECK (maxRatioErrR < 1.0e-4f);
+    }
+
+    // 3. Left-only impulse, original defaults, wet-only mix: earliest high return starts near 90 ms; zero right leakage
+    {
+        auto fx = createEffect (EffectType::mrSpectralDelay);
+        fx->prepare (sr, 256);
+        fx->setParam (sd::pMix, 100.0f);
+        fx->reset();
+
+        const int total = static_cast<int> (sr * 0.20);
+        std::vector<float> l (static_cast<size_t> (total), 0.0f), r (static_cast<size_t> (total), 0.0f);
+        l[0] = 0.8f;
+        processBlocks (*fx, l, r, 256, 120.0);
+
+        float maxRight = 0.0f;
+        for (float s : r)
+            maxRight = std::max (maxRight, std::fabs (s));
+        CHECK (maxRight == 0.0f);
+
+        int firstArrival = -1;
+        for (int i = 0; i < total; ++i)
+        {
+            if (std::fabs (l[static_cast<size_t> (i)]) > 1.0e-3f)
+            {
+                firstArrival = i;
+                break;
+            }
+        }
+        REQUIRE (firstArrival > 0);
+        const double arrivalMs = static_cast<double> (firstArrival) * 1000.0 / sr;
+        CHECK (arrivalMs == Catch::Approx (90.0).margin (2.0));
+    }
+
+    // 4. All 9 sync choices at 20, 120, and 300 BPM + invalid BPM fallback (120 BPM) + 2000 ms clamp
+    {
+        constexpr std::array<double, 9> expectedAt120 { 125.0, 500.0 / 3.0, 250.0, 375.0, 1000.0 / 3.0, 500.0, 750.0, 1000.0, 2000.0 };
+        for (int idx = 0; idx < 9; ++idx)
+        {
+            CHECK (sd::regionDelayMs (true, 100.0f, idx, 120.0) == Catch::Approx (expectedAt120[static_cast<size_t> (idx)]).margin (0.01));
+            CHECK (sd::regionDelayMs (true, 100.0f, idx, 0.0) == Catch::Approx (expectedAt120[static_cast<size_t> (idx)]).margin (0.01));
+            const double at20 = sd::regionDelayMs (true, 100.0f, idx, 20.0);
+            const double at300 = sd::regionDelayMs (true, 100.0f, idx, 300.0);
+            CHECK (at20 >= 1.0);
+            CHECK (at20 <= 2000.0);
+            CHECK (at300 == Catch::Approx (std::clamp (sd::syncChoiceBeats (idx) * 200.0, 1.0, 2000.0)).margin (0.01));
+        }
+    }
+
+    // 5. Analytic crossover weights sum identically to 1.0 across the spectrum and enforce 120 Hz spacing
+    for (double f : { 20.0, 80.0, 250.0, 1000.0, 2500.0, 8000.0, 19500.0 })
+    {
+        const auto w = sd::crossoverWeights (f, 250.0, 2500.0, 48000.0);
+        CHECK (w[0] + w[1] + w[2] == Catch::Approx (1.0).margin (1.0e-9));
+        CHECK (w[0] >= 0.0);
+        CHECK (w[1] >= 0.0);
+        CHECK (w[2] >= 0.0);
+    }
+    // At crossover split f1 = 250 Hz, Low weight is exactly 0.5 (-6 dB)
+    CHECK (sd::crossoverWeights (250.0, 250.0, 2500.0, 48000.0)[0] == Catch::Approx (0.5).margin (1.0e-6));
+
+    // 6. Extreme crossover sweep + 90% feedback + glide: finite, bounded, 0 latency
+    {
+        auto fx = createEffect (EffectType::mrSpectralDelay);
+        fx->prepare (sr, 256);
+        fx->setParam (sd::pLowMidHz, 1200.0f);
+        fx->setParam (sd::pMidHighHz, 1000.0f); // guard enforces >= 1320 Hz
+        fx->setParam (sd::pLowFb, 90.0f);
+        fx->setParam (sd::pMidFb, 90.0f);
+        fx->setParam (sd::pHighFb, 90.0f);
+        fx->setParam (sd::pGlideMs, 5.0f);
+        fx->setParam (sd::pOutputGainDb, 6.0f);
+        fx->reset();
+        CHECK (fx->latencySamples() == 0);
+
+        std::vector<float> l (8192, 0.0f), r (8192, 0.0f);
+        for (int i = 0; i < 1024; ++i)
+            l[static_cast<size_t> (i)] = r[static_cast<size_t> (i)] = 0.9f * static_cast<float> (std::sin (twoPi * 600.0 * static_cast<double> (i) / sr));
+        processBlocks (*fx, l, r, 64, 120.0);
+        for (size_t i = 0; i < l.size(); ++i)
+        {
+            REQUIRE (std::isfinite (l[i]));
+            REQUIRE (std::isfinite (r[i]));
+            CHECK (std::fabs (l[i]) < 20.0f);
+            CHECK (std::fabs (r[i]) < 20.0f);
+        }
+    }
+
+    // 7. Lock-free read-only audio analysis tap lifecycle
+    {
+        auto fx = createEffect (EffectType::mrSpectralDelay);
+        fx->prepare (sr, 256);
+        CHECK_FALSE (sd::isAnalysisActive (*fx));
+
+        sd::AnalysisSnapshot snap;
+        std::vector<float> l (2048, 0.25f), r (2048, -0.25f);
+        processBlocks (*fx, l, r, 256, 120.0);
+        CHECK_FALSE (sd::readAnalysisSnapshot (*fx, snap, 0, true));
+
+        sd::addAnalysisSubscriber (*fx);
+        CHECK (sd::isAnalysisActive (*fx));
+        for (int i = 0; i < 2048; ++i)
+        {
+            const double t = static_cast<double> (i) / sr;
+            l[static_cast<size_t> (i)] = 0.4f * static_cast<float> (std::sin (twoPi * 1000.0 * t));
+            r[static_cast<size_t> (i)] = -0.4f * static_cast<float> (std::sin (twoPi * 1000.0 * t));
+        }
+        processBlocks (*fx, l, r, 256, 120.0);
+        REQUIRE (sd::readAnalysisSnapshot (*fx, snap, 0, true));
+        CHECK (snap.writePosition >= 2048u);
+        CHECK (snap.peakL > 0.1f);
+        CHECK (snap.peakR > 0.1f);
+        CHECK (snap.sampleRate == Catch::Approx (sr));
+        CHECK_FALSE (sd::readAnalysisSnapshot (*fx, snap, snap.writePosition, true)); // no new frames
+
+        sd::removeAnalysisSubscriber (*fx);
+        CHECK_FALSE (sd::isAnalysisActive (*fx));
+    }
+}
