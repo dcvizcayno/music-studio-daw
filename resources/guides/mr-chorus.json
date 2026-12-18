@@ -1,0 +1,40 @@
+{
+  "id": "mr-chorus",
+  "title": "Mr Chorus: dual-voice stereo chorus",
+  "summary": "Dual-voice stereo chorus with a 90-degree quadrature sweep, permanently linked Dry and Effect blend faders, two-cycle Sweep display, and frozen analytical Response inspection.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "voices-and-sweep",
+      "title": "Rate, Depth, Delay and the 90-degree stereo offset",
+      "body": "Rate sets modulation speed in cycles per second (0.05 to 5.00 Hz, logarithmic), and the footer shows one cycle duration (1 / Rate). Delay sets the shortest nominal delay (2 to 30 ms), and Depth adds up to its displayed amount (0 to 10 ms) above Delay. The right voice leads the left voice by a quarter cycle (90 degrees) for stereo width with independent channels and no crossfeed. At zero Depth both voices coincide at the static Delay time.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Start with slow rates (0.15 to 0.60 Hz) and modest depth for natural width, then check mono playback."
+    },
+    {
+      "id": "linked-dry-and-effect",
+      "title": "Permanently linked Dry and Effect blend law",
+      "body": "The Dry and Effect faders and the Mix dial all edit the same native Mix parameter (0 to 100%). For normalized Mix m, Dry gain is (1 - 0.5 * m) and Effect gain is m. At 50% Mix, Dry is 75% (-2.5 dB) and Effect is 50% (-6.0 dB). Even at 100% Mix, half of the dry signal (50%, -6.0 dB) still remains alongside full Effect (0.0 dB). The link symbol explains this fixed relationship and cannot be unlocked.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Because Dry stays in the upper half even at 100% Mix, Mr Chorus always keeps dry anchor and comb cancellation."
+    },
+    {
+      "id": "sweep-and-response",
+      "title": "Inspecting Sweep cycles and frozen Response",
+      "body": "Sweep plots two full modulation cycles of nominal L (solid) and R (dashed) delay in milliseconds. Drag horizontally across the graph or use Left and Right arrows to inspect any phase without moving audio or writing automation. Switch to Response to freeze the selected phase and view the analytical combined dry plus delayed transfer magnitude from 0 to 500 Hz (+6 to -18 dB display limits). At 0% Mix or Bypass the response is flat at 0 dB.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Response is an analytical snapshot of the moving comb filter, not an editable EQ or live spectrum."
+    },
+    {
+      "id": "controls-presets-and-scale",
+      "title": "Keyboard access, presets, A/B compare and scaling",
+      "body": "Drag dials and faders vertically, hold Shift for fine adjustment, double-click to reset, or press Escape mid-drag to cancel. Click any numeric readout or press Enter or Space on a focused dial or fader to type an exact value, and use Arrows, Page Up/Down, Home and End for keyboard edits. Use the header for Default and 25 factory presets, Restore, A/B compare with directional copy, and Active/Bypass. Scale smoothly from 50% to 200% via Zoom or the resize grip.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Open Controls in the footer for a scrollable list of all four parameters at any zoom scale."
+    }
+  ]
+}

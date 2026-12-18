@@ -1,0 +1,28 @@
+{
+  "id": "mr-space-reverb",
+  "title": "Mr Space Reverb: decay graph, reflections, and return filtering",
+  "summary": "Six-space algorithmic return reverb with pre-delay, feedback damping, return high/low cut filters, stereo width, movement modulation, and self or external sidechain ducking. Explains the Decay and Reflections views and the difference between Damping and High cut.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "decay-and-reflections-views",
+      "title": "Decay view vs Reflections view",
+      "body": "The time display offers two views of the same ten parameters without changing sound or preset state. Decay plots a nominal straight-line guide from 0 dB at Pre-delay down to -60 dB at Pre-delay plus Decay, with yellow markers for any discrete early taps. It is a nominal RT60 guide rather than sampled audio history. Reflections magnifies the first 100 ms after Pre-delay on a linear gain axis, showing the eight alternating Left (yellow) and Right (cyan) early-reflection taps before Width and return filtering. Plate and Spring spaces have no separate early taps and show an explanatory empty state."
+    },
+    {
+      "id": "damping-vs-high-cut",
+      "title": "Damping vs High cut (feedback loop vs return path)",
+      "body": "Damping (1.00 to 16.00 kHz) controls a one-pole low-pass filter inside the eight-line feedback delay network. Lowering Damping makes high frequencies decay faster than lows over time, darkening the tail progressively while keeping the initial onset natural. Low cut (20 Hz to 1.00 kHz) and High cut (1.00 to 20.00 kHz) are return-path output filters applied after the reverb and Width stage. High cut rolls off high frequencies across the entire wet return immediately (including early reflections), while Low cut keeps bass and mud out of the return."
+    },
+    {
+      "id": "space-and-blend-controls",
+      "title": "Space, Type, Ducking, and Mix",
+      "body": "Choose among six spaces: Room, Chamber, Plate, Hall, Spring, and Ambience. Pre-delay (0 to 250 ms) delays the reverb onset to keep dry transients clear. Movement (0 to 100%) modulates two FDN delay lines to reduce metallic ringing. Width (0 to 100%) narrows or widens only the wet side component, reaching pure mono at 0%. Duck (-24.0 to 0.0 dB) lowers the wet return before the Mix blend while the key signal is loud; Master inserts key from themselves, and channel inserts can pick valid non-cyclic external keys via the footer Key selector. Mix (0 to 100%) blends dry and wet, with return-bus factory presets set to 100% wet."
+    },
+    {
+      "id": "direct-editing-and-shortcuts",
+      "title": "Graph handles, Decay scrub, and keyboard access",
+      "body": "Drag the yellow start handle horizontally to set Pre-delay and the amber endpoint handle to set Decay (time scale locks while dragging for steady feel). Drag the large RT60 seconds digits vertically to scrub Decay, or click DECAY (or press Enter/Space on any dial or readout) to type exact values in ms, s, Hz, kHz, dB, or %. Hold Shift for fine adjustment, press Escape to cancel an active drag or edit, double-click to reset to default, and use Arrow keys, Page Up/Down, Home, and End on any focused control."
+    }
+  ]
+}

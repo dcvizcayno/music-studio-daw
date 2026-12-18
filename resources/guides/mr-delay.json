@@ -1,0 +1,48 @@
+{
+  "id": "mr-delay",
+  "title": "Mr Delay: tempo-synced stereo and ping-pong delay",
+  "summary": "Stereo and ping-pong delay with two independent time memories (Sync beats and Free milliseconds), an interactive L/R repeat timeline, and a 1/3/6-pass low-pass Tone response view.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "two-time-memories",
+      "title": "Sync beats and Free milliseconds stay independent",
+      "body": "Sync sets the repeat interval in musical beats against the live host tempo (beats times 60000 divided by BPM). Free sets the interval directly in milliseconds from 1 to 3000 ms and ignores tempo changes. Switching between Free and Sync keeps both stored times intact without overwriting either memory. Click the Time label or press Enter to pick straight, dotted, or triplet note divisions or enter an exact value.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Hold Shift while dragging the Time dial for fine adjustment without snapping to note divisions."
+    },
+    {
+      "id": "repeat-timeline-and-channels",
+      "title": "Reading the L/R repeat timeline and Ping-pong routing",
+      "body": "The Repeats graph maps nominal impulse tap gains down to -60 dB. The white stem at 0 ms shows dry level (omitted at 100% Mix). Left repeats rise above the center line and Right repeats extend below it; below the line means Right channel, not inverted polarity. In Stereo both sides repeat independently. Ping-pong sums input to mono into the Left delay first, then alternates Left and Right. Zero Feedback shows one wet repeat.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Drag the first wet echo stem left or right to change delay time, or point at any stem to inspect its timing and nominal gain."
+    },
+    {
+      "id": "tone-filter-and-pass-comparison",
+      "title": "Tone low-pass filter and 1 / 3 / 6 pass comparison",
+      "body": "Tone shapes each repeat through a single low-pass filter (500 Hz to 20 kHz, Q 0.7071, effectively clamped below 0.45 times sample rate). The solid gold curve shows one filter pass. Switching to 1 / 3 / 6 overlays dashed curves for three and six cumulative passes so you can see how repeats darken over time. These curves show relative filter shape without scalar feedback loss; they are not extra EQ bands or a live spectrum.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Drag the gold cutoff handle horizontally to tune Tone, or press Enter on the graph to type a frequency in Hz."
+    },
+    {
+      "id": "feedback-mix-and-returns",
+      "title": "Feedback, Mix, Bypass, and FX return presets",
+      "body": "Feedback (0 to 95%) controls how much filtered signal returns on each repeat. Mix (0 to 100%) blends dry and wet signals; at 0% Mix only dry passes and wet stems hide, while 100% wet presets in the Returns group omit dry for send/return buses. Toggling Bypass passes dry at unity while keeping all seven parameters intact.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Use the five Returns factory presets when placing Mr Delay on an aux or FX return channel."
+    },
+    {
+      "id": "keyboard-presets-and-scaling",
+      "title": "Keyboard editing, presets, A/B compare, and zoom",
+      "body": "Drag dials vertically or use arrow keys (Shift for fine steps, Home/End for range limits, double-click or Delete to reset, Escape to cancel a drag, Enter or Space to type a value). Use the Controls drawer in the footer for direct access to all seven parameters, A/B and directional copy to compare settings, and the Zoom menu or corner grip to scale between 50% and 200%.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "All 30 factory presets and Default preserve exact triplet and free-time values across project save and reopen."
+    }
+  ]
+}
