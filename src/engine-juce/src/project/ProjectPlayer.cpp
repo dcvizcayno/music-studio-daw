@@ -1164,6 +1164,14 @@ namespace ms::engine
                         if (sampleRate > 0.0)
                             guardStage ("prepare", [&] { runtime->prepare (sampleRate, blockSize); return 0; });
                     }
+                    else if (fx.isRetiredNative())
+                    {
+                        const auto* label = model::retiredNativeEffectDisplayName (fx.type);
+                        loadProblems.push_back (mc.name + ": "
+                                                + std::string (label != nullptr ? label : fx.type)
+                                                + " is inactive (dry pass-through); audio may differ. Saved settings are preserved.");
+                        continue;
+                    }
                     else if (const auto type = dsp::effectTypeFromString (fx.type))
                     {
                         runtime->builtIn = dsp::createEffect (*type);
@@ -1286,6 +1294,15 @@ namespace ms::engine
                     if (haveCached)
                     {
                         runtime = cached->second;
+                    }
+                    else if (fx.isRetiredNative())
+                    {
+                        const auto* label = model::retiredNativeEffectDisplayName (fx.type);
+                        const std::string trName = track.name.empty() ? "Audio track" : track.name;
+                        loadProblems.push_back (trName + " clip FX: "
+                                                + std::string (label != nullptr ? label : fx.type)
+                                                + " is inactive (dry pass-through); audio may differ. Saved settings are preserved.");
+                        continue;
                     }
                     else if (const auto type = dsp::effectTypeFromString (fx.type))
                     {

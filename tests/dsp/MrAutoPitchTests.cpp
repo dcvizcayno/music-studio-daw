@@ -267,3 +267,128 @@ TEST_CASE ("VP04 & VP05: Zero-strength dry alignment, unvoiced guard, determinis
         REQUIRE (hfUp > hfDn * 1.15);
     }
 }
+
+TEST_CASE ("v5.1: Seven vocalProfile ranges, Legacy preservation, coherent telemetry, A4 calibration, and small blocks", "[dsp][mrAutoPitch]")
+{
+    SECTION ("Parameter schema preserves indices 0..26 and appends vocalProfile at 27")
+    {
+        const auto& specs = mrAutoPitch::specs();
+        REQUIRE (specs.size() == 28);
+        REQUIRE (std::string (specs[mrAutoPitch::voiceRangeIndex].id) == "voiceRange");
+        REQUIRE (std::string (specs[mrAutoPitch::vocalProfileIndex].id) == "vocalProfile");
+        REQUIRE (mrAutoPitch::vocalProfileIndex == 27);
+        REQUIRE (specs[mrAutoPitch::vocalProfileIndex].defaultValue == Approx (0.0f));
+        REQUIRE (choiceCount (specs[mrAutoPitch::vocalProfileIndex]) == 8);
+        REQUIRE (choiceName (specs[mrAutoPitch::vocalProfileIndex], 0.0f) == "Legacy");
+        REQUIRE (choiceName (specs[mrAutoPitch::vocalProfileIndex], 1.0f) == "Bass");
+        REQUIRE (choiceName (specs[mrAutoPitch::vocalProfileIndex], 7.0f) == "Generic");
+    }
+
+    SECTION ("vocalRangeBoundsHz matches exact v5.1 tables for Legacy and all 7 profiles")
+    {
+        double lo = 0.0, hi = 0.0;
+        mrAutoPitch::vocalRangeBoundsHz (0, 0, lo, hi);
+        CHECK (lo == Approx (65.0));  CHECK (hi == Approx (1400.0));
+        mrAutoPitch::vocalRangeBoundsHz (1, 0, lo, hi);
+        CHECK (lo == Approx (65.0));  CHECK (hi == Approx (550.0));
+        mrAutoPitch::vocalRangeBoundsHz (2, 0, lo, hi);
+        CHECK (lo == Approx (110.0)); CHECK (hi == Approx (900.0));
+        mrAutoPitch::vocalRangeBoundsHz (3, 0, lo, hi);
+        CHECK (lo == Approx (180.0)); CHECK (hi == Approx (1600.0));
+
+        const std::pair<double, double> expected[7] {
+            { 62.0, 360.0 }, { 78.0, 450.0 }, { 98.0, 590.0 },
+            { 146.0, 740.0 }, { 165.0, 990.0 }, { 196.0, 1400.0 }, { 62.0, 1600.0 }
+        };
+        for (int p = 1; p <= 7; ++p)
+        {
+            mrAutoPitch::vocalRangeBoundsHz (0, p, lo, hi);
+            CHECK (lo == Approx (expected[p - 1].first));
+            CHECK (hi == Approx (expected[p - 1].second));
+        }
+    }
+
+    SECTION ("Bass profile tracks 65.41 Hz (C2) cleanly while Soprano profile rejects 65 Hz")
+    {
+        constexpr double sr = 48000.0;
+        const int n = 48000;
+        std::vector<float> c2 (static_cast<size_t> (n));
+        for (int i = 0; i < n; ++i)
+        {
+            const double ph = 2.0 * std::numbers::pi * 65.4064 * static_cast<double> (i) / sr;
+            c2[static_cast<size_t> (i)] = 0.30f * static_cast<float> (std::sin (ph) + 0.35 * std::sin (2.0 * ph));
+        }
+
+        auto runProfile = [&] (int profileIdx)
+        {
+            auto fx = createEffect (EffectType::mrAutoPitch);
+            fx->prepare (sr, 256);
+            fx->setParam (mrAutoPitch::followSongKeyIndex, 0.0f);
+            fx->setParam (mrAutoPitch::scaleIndex, 0.0f);
+            fx->setParam (mrAutoPitch::vocalProfileIndex, static_cast<float> (profileIdx));
+            fx->setParam (mrAutoPitch::voicingGateIndex, 0.35f);
+            auto l = c2, r = c2;
+            runBlocks (*fx, l, r, 64);
+            return mrAutoPitch::readTelemetry (*fx);
+        };
+
+        const auto bassTel = runProfile (1);    // Bass: 62..360 Hz
+        const auto sopranoTel = runProfile (6); // Soprano: 196..1400 Hz
+        CHECK (bassTel.voiced);
+        CHECK (bassTel.detectedHz == Approx (65.41f).margin (2.5f));
+        CHECK (bassTel.targetMidi == 36); // C2
+        CHECK (bassTel.sequence > 0);
+        // Soprano should not report a 65 Hz fundamental below 196 Hz
+        if (sopranoTel.voiced)
+            CHECK (sopranoTel.detectedHz >= 190.0f);
+    }
+
+    SECTION ("Coherent telemetry updates detectedHz/refHz/sequence, clears stale note on silence, and tracks A4=430/440/450")
+    {
+        for (double sr : { 44100.0, 48000.0, 96000.0 })
+        {
+            for (float refA4 : { 430.0f, 440.0f, 450.0f })
+            {
+                auto fx = createEffect (EffectType::mrAutoPitch);
+                fx->prepare (sr, 32);
+                fx->setParam (mrAutoPitch::followSongKeyIndex, 0.0f);
+                fx->setParam (mrAutoPitch::scaleIndex, 0.0f);
+                fx->setParam (mrAutoPitch::refHzIndex, refA4);
+                fx->setParam (mrAutoPitch::vocalProfileIndex, 7.0f); // Generic
+
+                const int n = static_cast<int> (sr * 0.45);
+                std::vector<float> l (static_cast<size_t> (n)), r (static_cast<size_t> (n));
+                for (int i = 0; i < n; ++i)
+                    l[static_cast<size_t> (i)] = r[static_cast<size_t> (i)]
+                        = 0.28f * static_cast<float> (std::sin (2.0 * std::numbers::pi * refA4 * static_cast<double> (i) / sr));
+
+                runBlocks (*fx, l, r, 32);
+                const auto tel = mrAutoPitch::readTelemetry (*fx);
+                REQUIRE (tel.voiced);
+                CHECK (tel.refHz == Approx (refA4).margin (0.01f));
+                CHECK (tel.detectedHz == Approx (refA4).margin (2.0f));
+                CHECK (tel.targetMidi == 69);
+                CHECK (std::abs ((tel.detectedMidi - 69.0f) * 100.0f) < 6.0f);
+                const auto seqVoiced = tel.sequence;
+
+                // Feed silence -> voiced must clear so UI never shows stale pitch/Hz
+                std::vector<float> silL (static_cast<size_t> (sr * 0.25), 0.0f);
+                std::vector<float> silR (silL.size(), 0.0f);
+                runBlocks (*fx, silL, silR, 16);
+                const auto silTel = mrAutoPitch::readTelemetry (*fx);
+                CHECK_FALSE (silTel.voiced);
+                CHECK (silTel.detectedHz == Approx (0.0f));
+                CHECK (silTel.sequence >= seqVoiced);
+            }
+        }
+    }
+
+    SECTION ("isCharacterPresetParamId matches only the 7 tuning-character fields")
+    {
+        for (const char* id : { "retuneMs", "tolerance", "strength", "smooth", "vibratoKeep", "sustainRelease", "voicingGate" })
+            CHECK (mrAutoPitch::isCharacterPresetParamId (id));
+        for (const char* id : { "key", "scale", "followSongKey", "refHz", "voiceRange", "vocalProfile",
+                                "formantPreserve", "formantShift", "detuneCents", "transpose", "mix", "outputDb", "note0" })
+            CHECK_FALSE (mrAutoPitch::isCharacterPresetParamId (id));
+    }
+}

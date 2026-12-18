@@ -560,7 +560,7 @@ TEST_CASE ("Mr Tape reel velocities (1.6 / 3.2 / 6.4 rad/s), continuous speed sw
     }
 }
 
-TEST_CASE ("UI-04 / TM-10: Deterministic offline renders across Pilot 4 + Soother + Vocal Studio are bit-identical under rapid theme switching",
+TEST_CASE ("UI-04 / TM-10: Deterministic offline renders across Pilot 4 + Soother + Vocal Rider are bit-identical under rapid theme switching",
            "[uiV5][ui04][tm10][audio]")
 {
     const juce::ScopedJuceInitialiser_GUI juce;
@@ -595,9 +595,9 @@ TEST_CASE ("UI-04 / TM-10: Deterministic offline renders across Pilot 4 + Soothe
     song.findTrack (trackId)->mixerChannel = 1;
     song.addAudioClip (trackId, wav, 0.0, 2.0);
 
-    // Pilot 4 (Mr Tape, Mr OSS, Mr De-esser, Mr Studio EQ) + Mr. Soother + Mr. Vocal Studio
+    // Pilot 4 (Mr Tape, Mr OSS, Mr De-esser, Mr Studio EQ) + Mr. Soother + Mr Vocal Rider
     const std::array<const char*, 6> effectTypes { {
-        "mrTape", "mrOss", "deEsser", "studioEq", "mrSoother", "mrVocalStudio"
+        "mrTape", "mrOss", "deEsser", "studioEq", "mrSoother", "mrVocalRider"
     } };
     std::vector<model::Id> fxIds;
     for (const char* fxType : effectTypes)

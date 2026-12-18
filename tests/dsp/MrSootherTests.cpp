@@ -465,7 +465,7 @@ namespace
         { "mrBoss", 6, 3690716585964789355ull },
         { "mrAmp", 15, 4347652098455673951ull },
         { "pitchShift", 4, 1687349058284348746ull },
-        { "mrAutoPitch", 27, 5863770691074833786ull },
+        { "mrAutoPitch", 28, 4441289013898404065ull }, // 0..26 preserved identically; 27 (vocalProfile) appended in v5.1
         { "mrDenoise", 34, 3734405090607511963ull },
         { "mrTuner", 2, 9809342244189893267ull },
         { "mrUtility", 22, 17963704028773605705ull },
@@ -496,7 +496,7 @@ TEST_CASE ("Mr. Soother is registered with stable ids, aliases, display name and
     CHECK (effectTypeFromString ("mr_soother") == EffectType::mrSoother);
     CHECK (effectTypeFromString ("native:mr_soother") == EffectType::mrSoother);
     CHECK (supportsSidechain (EffectType::mrSoother));
-    CHECK (allEffectTypes.size() == 48);
+    CHECK (allEffectTypes.size() == 47);
     CHECK (maxParams >= soo::paramCount);
 
     // The description feeds search; it must not collide with the compressor and vintage searches.

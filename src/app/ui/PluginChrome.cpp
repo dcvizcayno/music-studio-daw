@@ -1754,7 +1754,6 @@ namespace ms::app
             case dsp::EffectType::mrAutoPitch:
             case dsp::EffectType::mrSpectralDelay:
             case dsp::EffectType::mrGranular:
-            case dsp::EffectType::mrVocalStudio:
                 return tabler::Icon::waveform;
 
             case dsp::EffectType::mrTuner:
@@ -1822,7 +1821,6 @@ namespace ms::app
 
             case dsp::EffectType::pitchShift:
             case dsp::EffectType::mrAutoPitch:
-            case dsp::EffectType::mrVocalStudio:
                 return "Pitch";
 
             case dsp::EffectType::mrDenoise:

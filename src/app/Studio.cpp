@@ -547,6 +547,14 @@ namespace ms::app
         return out;
     }
 
+    juce::StringArray Studio::retiredEffectSlots() const
+    {
+        juce::StringArray out;
+        for (const auto& s : song.retiredNativeEffectSlots())
+            out.add (juce::String::fromUTF8 (s.c_str()));
+        return out;
+    }
+
     void Studio::setSafeModeThirdParty (bool on)
     {
         if (safeModeThirdParty == on)
@@ -3595,6 +3603,9 @@ namespace ms::app
             if (! problems.empty() && ! safeWithoutThirdParty)
                 setMessage (juce::String (static_cast<int> (problems.size())) + " item(s) could not be loaded: "
                             + juce::String::fromUTF8 (problems.front().c_str()));
+            else if (const auto retired = retiredEffectSlots(); ! retired.isEmpty())
+                setMessage (juce::String (retired.size()) + " legacy built-in effect slot(s) inactive (dry pass-through; audio may differ): "
+                            + retired[0]);
             listeners.call ([] (Listener& l) { l.pluginsChanged(); });
         }
         return result;

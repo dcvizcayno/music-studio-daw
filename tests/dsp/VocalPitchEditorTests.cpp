@@ -321,4 +321,44 @@ TEST_CASE ("VP16-VP18 & VP20: Stage C timing stretch, per-note gain, sibilance t
         REQUIRE (sk.modeIndex == 0); // Major
         REQUIRE (sk.confidence > 0.70f);
     }
+
+    SECTION ("v5.1: Custom A4 reference (430/440/450 Hz) shifts analyzed MIDI cents consistently and curve anchors render cleanly")
+    {
+        constexpr double sr = 48000.0;
+        const int n = static_cast<int> (sr * 1.0);
+        std::vector<float> tone (static_cast<size_t> (n), 0.0f);
+        for (int i = 0; i < n; ++i)
+        {
+            const double t = static_cast<double> (i) / sr;
+            if (t >= 0.1 && t < 0.9)
+            {
+                const double win = std::min (1.0, (t - 0.1) / 0.02) * std::min (1.0, (0.9 - t) / 0.02);
+                tone[static_cast<size_t> (i)] = static_cast<float> (0.30 * win * std::sin (2.0 * std::numbers::pi * 440.0 * t));
+            }
+        }
+        const auto an430 = analyzeVocalMono (tone.data(), n, sr, 430.0);
+        const auto an440 = analyzeVocalMono (tone.data(), n, sr, 440.0);
+        const auto an450 = analyzeVocalMono (tone.data(), n, sr, 450.0);
+        REQUIRE (an430.notes.size() == 1);
+        REQUIRE (an440.notes.size() == 1);
+        REQUIRE (an450.notes.size() == 1);
+        CHECK (an440.notes[0].medianMidi == Approx (69.0f).margin (0.05f));
+        CHECK (an430.notes[0].medianMidi > an440.notes[0].medianMidi + 0.30f);
+        CHECK (an450.notes[0].medianMidi < an440.notes[0].medianMidi - 0.30f);
+
+        // Curve anchors bend the pitch non-destructively while keeping raw source untouched
+        std::vector<VocalNoteEdit> edits (1);
+        edits[0].startSec = an440.notes[0].startSec;
+        edits[0].endSec = an440.notes[0].endSec;
+        edits[0].origMedianMidi = an440.notes[0].medianMidi;
+        edits[0].curveAnchors = { { 0.25, 69.0f }, { 0.55, 70.0f }, { 0.80, 70.0f } };
+
+        std::vector<float> rendered (tone.size(), 0.0f);
+        REQUIRE (renderVocalPitchEdits (tone.data(), nullptr, n, sr, an440, edits, {}, rendered.data(), nullptr));
+        PitchDetector det;
+        det.prepare (sr, 65.0);
+        const auto pLate = det.analyze (rendered.data() + static_cast<int> (0.62 * sr), 8192, 440.0);
+        REQUIRE (pLate.valid);
+        CHECK (pLate.midiNote == 70); // Bent up +100 ct from A4 to Bb4
+    }
 }

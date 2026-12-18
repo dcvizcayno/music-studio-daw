@@ -136,7 +136,6 @@ add_executable(ms_dsp_tests
     dsp/MrBossTests.cpp
     dsp/MrFabPiTests.cpp
     dsp/MrSootherTests.cpp
-    dsp/MrVocalStudioTests.cpp
     dsp/MrMachinistTests.cpp
     dsp/MrLovendorTests.cpp
     dsp/MrOssTests.cpp
@@ -257,7 +256,7 @@ target_link_libraries(ms_mr_lovendor_view_tests PRIVATE
 target_compile_definitions(ms_mr_lovendor_view_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 catch_discover_tests(ms_mr_lovendor_view_tests PROPERTIES RESOURCE_LOCK app_settings)
 
-# Native v5.1 plugin editor UI, isolation & audio parity regression suite (44 plugins; Mr Lovendor runs in ms_mr_lovendor_view_tests).
+# Native v5.1 plugin editor UI, isolation & audio parity regression suite (45 plugins; Mr Lovendor runs in ms_mr_lovendor_view_tests).
 add_executable(ms_v51_plugins_ui_tests
     app/MrGlueViewTests.cpp
     app/MrGateViewTests.cpp
@@ -303,6 +302,7 @@ add_executable(ms_v51_plugins_ui_tests
     app/MrFabPiViewTests.cpp
     app/StudioEqViewTests.cpp
     app/MrSpectralDelayViewTests.cpp
+    app/MrAutoPitchViewTests.cpp
     ${PROJECT_SOURCE_DIR}/src/app/Studio.cpp
     ${PROJECT_SOURCE_DIR}/src/app/StudioWorkflows.cpp
     ${PROJECT_SOURCE_DIR}/src/app/StudioLaunch.cpp
@@ -348,8 +348,8 @@ add_executable(ms_v51_plugins_ui_tests
     ${PROJECT_SOURCE_DIR}/src/app/views/MrTunerView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrUtilityView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrVocalRiderView.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/views/MrVocalStudioView.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/views/StudioEqView.cpp)
+    ${PROJECT_SOURCE_DIR}/src/app/views/StudioEqView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/VocalPitchEditorView.cpp)
 target_link_libraries(ms_v51_plugins_ui_tests PRIVATE
     ms_build_info ms_looks_ui ms_theme_manager ms_effect_picker ms_assistant_store ms_assistant
     ms_analysis_tools ms_engine_juce ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys

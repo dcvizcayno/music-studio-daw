@@ -1737,3 +1737,90 @@ TEST_CASE ("BL-3 Mix Snapshots change offline export output cleanly on A/B recal
     CHECK_THAT (rmsQuiet, WithinAbs (0.125 / std::sqrt (2.0), 0.01));
     CHECK (rmsLoud > rmsQuiet * 3.5f);
 }
+
+TEST_CASE ("Offline export emits pre-render warnings for retired built-in Mr. Vocal Studio placeholders and renders dry pass-through",
+           "[export][retired]")
+{
+    TempDir tmp;
+    constexpr double sr = 48000.0;
+    const auto clipFile = tmp.dir.getChildFile ("vocal_take.wav");
+    {
+        juce::AudioBuffer<float> buf (2, static_cast<int> (sr));
+        for (int i = 0; i < buf.getNumSamples(); ++i)
+        {
+            const float s = 0.25f * static_cast<float> (std::sin (2.0 * juce::MathConstants<double>::pi * 440.0 * static_cast<double> (i) / sr));
+            buf.setSample (0, i, s);
+            buf.setSample (1, i, s);
+        }
+        juce::WavAudioFormat fmt;
+        auto out = clipFile.createOutputStream();
+        REQUIRE (out != nullptr);
+        std::unique_ptr<juce::AudioFormatWriter> w (fmt.createWriterFor (out.get(), sr, 2, 24, {}, 0));
+        REQUIRE (w != nullptr);
+        out.release();
+        REQUIRE (w->writeFromAudioSampleBuffer (buf, 0, buf.getNumSamples()));
+    }
+
+    // Clean project: zero retired warnings.
+    model::Project clean;
+    clean.bpm = 120.0;
+    clean.mixer.resize (2);
+    clean.mixer[0].volume = 1.0f;
+    clean.mixer[1].volume = 1.0f;
+    clean.mixer[1].name = "Lead Vocal";
+    const auto trId = clean.addTrack ("Lead Vocal", model::TrackKind::audio);
+    clean.findTrack (trId)->mixerChannel = 1;
+    clean.addAudioClip (trId, clipFile.getFullPathName().toStdString(), 0.0, 2.0);
+    CHECK (app::retiredEffectWarnings (clean).empty());
+
+    // Legacy project containing retired Mr. Vocal Studio placeholder (loaded via legacy JSON).
+    auto jsonText = app::projectToJson (clean);
+    juce::var root;
+    REQUIRE (juce::JSON::parse (jsonText, root).wasOk());
+    auto* mixerArr = root["mixer"].getArray();
+    REQUIRE (mixerArr != nullptr);
+    REQUIRE (mixerArr->size() > 1);
+    auto* fxObj = new juce::DynamicObject();
+    fxObj->setProperty ("type", "mrVocalStudio");
+    fxObj->setProperty ("pluginState", "LEGACY_OPAQUE_RACK_STATE_EXPORT");
+    fxObj->setProperty ("bypassed", false);
+    auto* paramsObj = new juce::DynamicObject();
+    paramsObj->setProperty ("macroWarmth", 40.0);
+    fxObj->setProperty ("params", juce::var (paramsObj));
+    juce::Array<juce::var> fxList;
+    fxList.add (juce::var (fxObj));
+    (*mixerArr)[1].getDynamicObject()->setProperty ("effects", fxList);
+
+    model::Project legacy;
+    REQUIRE (app::projectFromJson (juce::JSON::toString (root), legacy).ok());
+    const auto warnings = app::retiredEffectWarnings (legacy);
+    REQUIRE (warnings.size() == 1);
+    CHECK (warnings[0].find ("Mr. Vocal Studio (legacy built-in, unavailable)") != std::string::npos);
+
+    app::ExportOptions opts;
+    opts.fromBeat = 0.0;
+    opts.toBeat = 2.0;
+    opts.tail = app::TailMode::cut;
+    opts.tailSeconds = 0.0;
+    opts.sampleRate = sr;
+    opts.bitDepth = 32;
+
+    const auto cleanWav = tmp.dir.getChildFile ("clean.wav");
+    const auto legacyWav = tmp.dir.getChildFile ("legacy.wav");
+    const auto cleanRes = app::exportSong (clean, cleanWav, opts);
+    const auto legacyRes = app::exportSong (legacy, legacyWav, opts);
+    REQUIRE (cleanRes.result.ok());
+    REQUIRE (legacyRes.result.ok());
+    CHECK (cleanRes.warnings.empty());
+    REQUIRE (legacyRes.warnings.size() == 1);
+    CHECK (legacyRes.warnings[0].find ("Mr. Vocal Studio (legacy built-in, unavailable)") != std::string::npos);
+
+    // Dry pass-through: rendered audio is bit-identical to the dry project.
+    const auto a = readBack (cleanWav);
+    const auto b = readBack (legacyWav);
+    REQUIRE (a.audio.getNumSamples() == b.audio.getNumSamples());
+    float maxDiff = 0.0f;
+    for (int i = 0; i < a.audio.getNumSamples(); ++i)
+        maxDiff = std::max (maxDiff, std::fabs (a.audio.getSample (0, i) - b.audio.getSample (0, i)));
+    CHECK (maxDiff == 0.0f);
+}

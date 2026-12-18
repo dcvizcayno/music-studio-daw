@@ -475,3 +475,54 @@ TEST_CASE ("EffectPicker geometry stays bounded across 720p/1080p/4K, scaling fa
         CHECK (calls == 0);
     }
 }
+
+TEST_CASE ("EffectPicker omits retired built-in Mr. Vocal Studio while preserving external VST3 with the same name",
+           "[effectPicker][retired]")
+{
+    const juce::ScopedJuceInitialiser_GUI juce;
+
+    // Built-in search must never include retired Mr. Vocal Studio, while other vocal effects stay present.
+    const auto builtInVocal = EffectPicker::matching ("vocal");
+    bool sawPitchTune = false;
+    bool sawVocalRider = false;
+    for (const auto t : builtInVocal)
+    {
+        CHECK (std::string (dsp::toString (t)) != "mrVocalStudio");
+        CHECK (std::string (dsp::displayName (t)) != "Mr. Vocal Studio");
+        if (t == dsp::EffectType::mrAutoPitch) sawPitchTune = true;
+        if (t == dsp::EffectType::mrVocalRider) sawVocalRider = true;
+    }
+    CHECK (sawPitchTune);
+    CHECK (sawVocalRider);
+    CHECK (EffectPicker::matching ("Mr. Vocal Studio").empty());
+    CHECK (EffectPicker::matching ("mrVocalStudio").empty());
+
+    // An installed external VST3 named "Mr. Vocal Studio" MUST remain 100% discoverable and selectable.
+    engine::PluginCatalog cat;
+    engine::PluginEntry ext;
+    ext.path = "/mock/vst3/Mr. Vocal Studio.vst3";
+    ext.name = "Mr. Vocal Studio";
+    ext.vendor = "Danyel OZ";
+    ext.format = "VST3";
+    ext.stableId = "vst3:com.danyeloz.mrvocalstudio";
+    ext.isInstrument = false;
+    ext.outcome = engine::ProbeOutcome::ok;
+    ext.presentOnDisk = true;
+    cat.put (ext);
+
+    engine::PluginPolicy policy;
+    EffectPicker::Choice chosen;
+    LaunchedPicker launched (1280, 720, { 480, 640, 88, 20 },
+                             [&] (EffectPicker::Choice c) { chosen = c; },
+                             &cat, &policy);
+    launched.picker->setQuery ("Mr. Vocal Studio");
+    REQUIRE (launched.picker->resultCount() == 1);
+    const auto* item = launched.picker->itemAt (0);
+    REQUIRE (item != nullptr);
+    CHECK_FALSE (item->builtIn.has_value());
+    CHECK (item->plugin.name == "Mr. Vocal Studio");
+    CHECK (item->plugin.format == "VST3");
+    REQUIRE (launched.picker->activateSelection());
+    CHECK_FALSE (chosen.builtIn.has_value());
+    CHECK (chosen.pluginPath == ext.path);
+}

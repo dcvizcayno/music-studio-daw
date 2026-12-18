@@ -587,6 +587,14 @@ namespace ms::app
         return out;
     }
 
+    std::vector<std::string> retiredEffectWarnings (const model::Project& project)
+    {
+        std::vector<std::string> out;
+        for (const auto& slot : project.retiredNativeEffectSlots())
+            out.push_back (slot + " is inactive (dry pass-through); rendered audio may differ.");
+        return out;
+    }
+
     ExportResult exportSong (const model::Project& original, const juce::File& target, const ExportOptions& o,
                              const std::function<bool (float)>& progress)
     {
@@ -601,6 +609,7 @@ namespace ms::app
         const auto stemSong = o.masterEffectsOnStems ? original : withoutMasterEffects (original);
 
         ExportResult out;
+        out.warnings = retiredEffectWarnings (song);
         if (o.sampleRate < 8000.0 || o.sampleRate > 192000.0)
         {
             out.result = core::Result::failure ("Unsupported sample rate.");

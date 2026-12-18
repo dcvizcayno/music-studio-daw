@@ -500,12 +500,16 @@ namespace ms::app
             drawCard (g, card.toFloat(), colour::line, size::radius);
             auto inner = card.reduced (space::md, space::sm);
             const auto type = dsp::effectTypeFromString (step.effect);
-            g.setColour (step.bypassed ? colour::textFaint : colour::accent);
+            const auto* retired = model::retiredNativeEffectDisplayName (step.effect);
+            g.setColour (retired != nullptr ? colour::warning : step.bypassed ? colour::textFaint : colour::accent);
             g.setFont (font (type::caption, Weight::semibold));
             g.drawText (juce::String (i + 1) + "  " + (step.label.empty() ? juce::String ("Step") : utf8 (step.label)).toUpperCase(), inner.removeFromTop (16), juce::Justification::centredLeft, true);
-            g.setColour (step.bypassed ? colour::textDim : colour::text);
+            g.setColour ((retired != nullptr || step.bypassed) ? colour::textDim : colour::text);
             g.setFont (font (type::body, Weight::medium));
-            g.drawText (juce::String (type ? dsp::displayName (*type) : step.effect.c_str()) + (step.bypassed ? " (off until you need it)" : ""),
+            const juce::String effectLabel = type ? juce::String (dsp::displayName (*type))
+                                           : retired != nullptr ? juce::String (retired)
+                                                                : juce::String (step.effect.c_str());
+            g.drawText (effectLabel + (step.bypassed ? " (off until you need it)" : ""),
                         inner.removeFromTop (20), juce::Justification::centredLeft, true);
             g.setColour (colour::textDim);
             g.setFont (font (type::caption));

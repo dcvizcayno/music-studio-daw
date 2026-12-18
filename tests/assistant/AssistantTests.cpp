@@ -1055,3 +1055,51 @@ TEST_CASE ("The co-producer reads and writes lyrics (ADR-0076)", "[assistant][ly
     CHECK (p.lyrics.size() == 1);
     CHECK_FALSE (SongTools::run (p, "set_lyrics", json (R"({"text": "no place"})")).ok);
 }
+
+TEST_CASE ("Assistant retires native Mr. Vocal Studio tools and blocks creation while preserving other vocal effects",
+           "[assistant][retired]")
+{
+    for (const auto& s : SongTools::specs())
+    {
+        CHECK (s.name != "inspect_vocal_studio");
+        CHECK (s.name != "propose_vocal_studio_edit");
+        if (s.name == "add_effect")
+            CHECK_FALSE (s.description.contains ("mrVocalStudio"));
+    }
+
+    model::Project p;
+    p.mixer.resize (2);
+    p.mixer[1].name = "Lead Vocal";
+
+    for (const char* retired : { "mrVocalStudio", "mr_vocal_studio", "native:mr_vocal_studio" })
+    {
+        const auto res = SongTools::run (p, "add_effect",
+                                         juce::JSON::parse (juce::String ("{\"channel\": 1, \"type\": \"") + retired + "\"}"));
+        CHECK_FALSE (res.ok);
+    }
+    CHECK (p.mixer[1].effects.empty());
+
+    // Calling retired tool names fails cleanly.
+    CHECK_FALSE (SongTools::run (p, "inspect_vocal_studio", json (R"({"effect_id": 1})")).ok);
+    CHECK_FALSE (SongTools::run (p, "propose_vocal_studio_edit", json (R"({"effect_id": 1})")).ok);
+
+    // Other vocal effects remain creatable via assistant.
+    CHECK (SongTools::run (p, "add_effect", json (R"({"channel": 1, "type": "mrAutoPitch"})")).ok);
+    CHECK (SongTools::run (p, "add_effect", json (R"({"channel": 1, "type": "mrVocalRider"})")).ok);
+    CHECK (SongTools::run (p, "add_effect", json (R"({"channel": 1, "type": "mrSoother"})")).ok);
+
+    // Legacy retired placeholder on a channel is reported honestly by get_song and refuses param edits.
+    model::Effect legacy;
+    legacy.id = p.newId();
+    legacy.type = "mrVocalStudio";
+    legacy.pluginState = model::SharedBlob ("OPAQUE_LEGACY_STATE");
+    p.mixer[1].effects.push_back (legacy);
+
+    const auto songRes = SongTools::run (p, "get_song", json (R"({})"));
+    REQUIRE (songRes.ok);
+    const auto editRes = SongTools::run (p, "set_effect",
+                                         juce::JSON::parse ("{\"effect_id\": " + juce::String (static_cast<juce::int64> (legacy.id))
+                                                            + ", \"params\": {\"macroWarmth\": 50}}"));
+    CHECK_FALSE (editRes.ok);
+    CHECK (p.findEffect (legacy.id)->pluginState.str() == "OPAQUE_LEGACY_STATE");
+}

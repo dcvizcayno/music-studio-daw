@@ -55,7 +55,7 @@ namespace ms::dsp::mrAutoPitch
             return out;
         }
 
-        void voiceRangeBounds (int rangeChoice, double& minHz, double& maxHz) noexcept
+        void legacyVoiceRangeBounds (int rangeChoice, double& minHz, double& maxHz) noexcept
         {
             switch (rangeChoice)
             {
@@ -240,8 +240,9 @@ namespace ms::dsp::mrAutoPitch
             void prepare (double sr, int) override
             {
                 sampleRate = (std::isfinite (sr) && sr >= 22050.0) ? sr : 48000.0;
-                // Vocal fundamental tracking down to 65 Hz (C2) -> compact 2048-smp window @ 48 kHz
-                detector.prepare (sampleRate, 65.0);
+                // Vocal fundamental tracking down to 62 Hz (B1/Bass) -> compact 2048-smp window @ 48 kHz
+                // Preserves bit-exact frameSize/halfWindow/fftSize/boundMaxLag for all legacy >= 65 Hz bounds.
+                detector.prepare (sampleRate, 62.0);
                 const int win = detector.windowSize();
                 analysisFrame.assign (static_cast<size_t> (win), 0.0f);
 
@@ -280,6 +281,8 @@ namespace ms::dsp::mrAutoPitch
                 voicedState = false;
                 lastConfidence = 0.0f;
                 lastDetectedMidi = -1.0f;
+                lastDetectedHz = 0.0f;
+                lastRefHz = 440.0f;
                 prevHopMidi = -1.0;
                 slowBaselineMidi = -1.0;
                 sustainHoldSec = 0.0;
@@ -344,6 +347,7 @@ namespace ms::dsp::mrAutoPitch
                 const float voicingGate   = std::clamp (param (voicingGateIndex), 0.2f, 0.9f);
                 const double refHz        = std::clamp (static_cast<double> (param (refHzIndex)), 430.0, 450.0);
                 const int voiceRange      = std::clamp (static_cast<int> (std::lround (param (voiceRangeIndex))), 0, 3);
+                const int vocalProfile    = std::clamp (static_cast<int> (std::lround (param (vocalProfileIndex))), 0, 7);
                 const float sustainRel    = std::clamp (param (sustainReleaseIndex), 0.0f, 1.0f);
                 const float vibratoKeep     = std::clamp (param (vibratoKeepIndex), 0.0f, 1.0f);
                 const float outputDb        = std::clamp (param (outputDbIndex), -12.0f, 12.0f);
@@ -351,8 +355,10 @@ namespace ms::dsp::mrAutoPitch
                 const float formantShiftSt  = std::clamp (param (formantShiftIndex), -6.0f, 6.0f);
                 const float targetOutGain   = std::fabs (outputDb) < 1.0e-4f ? 1.0f : std::pow (10.0f, outputDb / 20.0f);
 
+                lastRefHz = static_cast<float> (refHz);
+
                 double minHz = 65.0, maxHz = 1400.0;
-                voiceRangeBounds (voiceRange, minHz, maxHz);
+                vocalRangeBoundsHz (voiceRange, vocalProfile, minHz, maxHz);
 
                 const int winLen = static_cast<int> (analysisFrame.size());
                 const double hopSec = static_cast<double> (analysisHopSamples) / sampleRate;
@@ -425,6 +431,7 @@ namespace ms::dsp::mrAutoPitch
                                                             : 0.0;
                             prevHopMidi = midiFloat;
                             lastDetectedMidi = static_cast<float> (midiFloat);
+                            lastDetectedHz = static_cast<float> (refHz * std::pow (2.0, (midiFloat - 69.0) / 12.0));
                             voicedState = true;
 
                             // Separate slow drift baseline (~180 ms LPF) from faster periodic vibrato (4..8.5 Hz).
@@ -608,6 +615,8 @@ namespace ms::dsp::mrAutoPitch
                         else
                         {
                             voicedState = false;
+                            lastDetectedMidi = -1.0f;
+                            lastDetectedHz = 0.0f;
                             wantedShiftCents = 0.0f;
                             sustainHoldSec = 0.0;
                             slideExtraMs = 0.0f;
@@ -682,16 +691,28 @@ namespace ms::dsp::mrAutoPitch
             [[nodiscard]] Telemetry telemetry() const noexcept
             {
                 Telemetry t;
-                t.voiced            = tVoiced.load (std::memory_order_relaxed);
-                t.followingSongKey  = tFollowSong.load (std::memory_order_relaxed);
-                t.songKeyAssigned   = tSongAssigned.load (std::memory_order_relaxed);
-                t.multiVoiceWarning = tMultiWarn.load (std::memory_order_relaxed);
-                t.confidence        = tConf.load (std::memory_order_relaxed);
-                t.detectedMidi      = tDetMidi.load (std::memory_order_relaxed);
-                t.targetMidi        = tTgtMidi.load (std::memory_order_relaxed);
-                t.appliedCents      = tApplied.load (std::memory_order_relaxed);
-                t.vibratoScore      = tVibScore.load (std::memory_order_relaxed);
-                t.effectiveMask     = tEffMask.load (std::memory_order_relaxed);
+                // Lock-free coherent read across the double-buffered atomic snapshot slots.
+                for (int attempt = 0; attempt < 4; ++attempt)
+                {
+                    const std::uint64_t seqBefore = telemetrySeq.load (std::memory_order_acquire);
+                    const auto& slot = telemetrySlots[static_cast<size_t> (seqBefore & 1u)];
+                    t.voiced            = slot.voiced.load (std::memory_order_relaxed);
+                    t.followingSongKey  = slot.followSong.load (std::memory_order_relaxed);
+                    t.songKeyAssigned   = slot.songAssigned.load (std::memory_order_relaxed);
+                    t.multiVoiceWarning = slot.multiWarn.load (std::memory_order_relaxed);
+                    t.confidence        = slot.conf.load (std::memory_order_relaxed);
+                    t.detectedMidi      = slot.detMidi.load (std::memory_order_relaxed);
+                    t.detectedHz        = slot.detHz.load (std::memory_order_relaxed);
+                    t.refHz             = slot.refHz.load (std::memory_order_relaxed);
+                    t.targetMidi        = slot.tgtMidi.load (std::memory_order_relaxed);
+                    t.appliedCents      = slot.applied.load (std::memory_order_relaxed);
+                    t.vibratoScore      = slot.vibScore.load (std::memory_order_relaxed);
+                    t.effectiveMask     = slot.effMask.load (std::memory_order_relaxed);
+                    t.sequence          = seqBefore;
+                    const std::uint64_t seqAfter = telemetrySeq.load (std::memory_order_acquire);
+                    if (seqBefore == seqAfter)
+                        break;
+                }
 
                 const int total = traceTotal.load (std::memory_order_relaxed);
                 const int w = traceWrite.load (std::memory_order_relaxed);
@@ -718,6 +739,22 @@ namespace ms::dsp::mrAutoPitch
                 std::atomic<float> tgtMidi { -1.0f };
             };
 
+            struct AtomicTelemetrySlot
+            {
+                std::atomic<bool>          voiced       { false };
+                std::atomic<bool>          followSong   { true };
+                std::atomic<bool>          songAssigned { false };
+                std::atomic<bool>          multiWarn    { false };
+                std::atomic<float>         conf         { 0.0f };
+                std::atomic<float>         detMidi      { -1.0f };
+                std::atomic<float>         detHz        { 0.0f };
+                std::atomic<float>         refHz        { 440.0f };
+                std::atomic<int>           tgtMidi      { -1 };
+                std::atomic<float>         applied      { 0.0f };
+                std::atomic<float>         vibScore     { 0.0f };
+                std::atomic<std::uint16_t> effMask      { 0x0FFFu };
+            };
+
             void pushTrace (bool voiced, float inMidi, float tgtMidi) noexcept
             {
                 const int w = traceWrite.load (std::memory_order_relaxed);
@@ -733,16 +770,21 @@ namespace ms::dsp::mrAutoPitch
 
             void publishTelemetry (bool followSong, bool songAssigned, std::uint16_t effMask) noexcept
             {
-                tVoiced.store (voicedState, std::memory_order_relaxed);
-                tFollowSong.store (followSong, std::memory_order_relaxed);
-                tSongAssigned.store (songAssigned, std::memory_order_relaxed);
-                tMultiWarn.store (multiVoiceFrames >= 18, std::memory_order_relaxed);
-                tConf.store (lastConfidence, std::memory_order_relaxed);
-                tDetMidi.store (voicedState ? lastDetectedMidi : -1.0f, std::memory_order_relaxed);
-                tTgtMidi.store (voicedState ? lastTargetMidi : -1, std::memory_order_relaxed);
-                tApplied.store (currentShiftCents, std::memory_order_relaxed);
-                tVibScore.store (vibratoScore, std::memory_order_relaxed);
-                tEffMask.store (effMask, std::memory_order_relaxed);
+                const std::uint64_t nextSeq = telemetrySeq.load (std::memory_order_relaxed) + 1u;
+                auto& slot = telemetrySlots[static_cast<size_t> (nextSeq & 1u)];
+                slot.voiced.store (voicedState, std::memory_order_relaxed);
+                slot.followSong.store (followSong, std::memory_order_relaxed);
+                slot.songAssigned.store (songAssigned, std::memory_order_relaxed);
+                slot.multiWarn.store (multiVoiceFrames >= 18, std::memory_order_relaxed);
+                slot.conf.store (lastConfidence, std::memory_order_relaxed);
+                slot.detMidi.store (voicedState ? lastDetectedMidi : -1.0f, std::memory_order_relaxed);
+                slot.detHz.store (voicedState ? lastDetectedHz : 0.0f, std::memory_order_relaxed);
+                slot.refHz.store (lastRefHz, std::memory_order_relaxed);
+                slot.tgtMidi.store (voicedState ? lastTargetMidi : -1, std::memory_order_relaxed);
+                slot.applied.store (currentShiftCents, std::memory_order_relaxed);
+                slot.vibScore.store (vibratoScore, std::memory_order_relaxed);
+                slot.effMask.store (effMask, std::memory_order_relaxed);
+                telemetrySeq.store (nextSeq, std::memory_order_release);
             }
 
             double sampleRate = 48000.0;
@@ -769,6 +811,8 @@ namespace ms::dsp::mrAutoPitch
             bool voicedState = false;
             float lastConfidence = 0.0f;
             float lastDetectedMidi = -1.0f;
+            float lastDetectedHz = 0.0f;
+            float lastRefHz = 440.0f;
 
             double prevHopMidi = -1.0;
             double slowBaselineMidi = -1.0;
@@ -784,21 +828,28 @@ namespace ms::dsp::mrAutoPitch
 
             std::atomic<std::uint32_t> linkedKeyPacked { packLinkedSongKey (false, 0, 0, 0x0FFFu) };
 
-            std::atomic<bool>          tVoiced       { false };
-            std::atomic<bool>          tFollowSong   { true };
-            std::atomic<bool>          tSongAssigned { false };
-            std::atomic<bool>          tMultiWarn    { false };
-            std::atomic<float>         tConf         { 0.0f };
-            std::atomic<float>         tDetMidi      { -1.0f };
-            std::atomic<int>           tTgtMidi      { -1 };
-            std::atomic<float>         tApplied      { 0.0f };
-            std::atomic<float>         tVibScore     { 0.0f };
-            std::atomic<std::uint16_t> tEffMask      { 0x0FFFu };
+            std::array<AtomicTelemetrySlot, 2> telemetrySlots;
+            std::atomic<std::uint64_t> telemetrySeq { 0 };
 
             std::array<AtomicTraceSlot, traceCapacity> traceRing;
             std::atomic<int> traceWrite { 0 };
             std::atomic<int> traceTotal { 0 };
         };
+    }
+
+    void vocalRangeBoundsHz (int voiceRangeChoice, int vocalProfileChoice, double& minHz, double& maxHz) noexcept
+    {
+        switch (vocalProfileChoice)
+        {
+            case 1:  minHz = 62.0;  maxHz = 360.0;  return;  // Bass
+            case 2:  minHz = 78.0;  maxHz = 450.0;  return;  // Baritone
+            case 3:  minHz = 98.0;  maxHz = 590.0;  return;  // Tenor
+            case 4:  minHz = 146.0; maxHz = 740.0;  return;  // Alto
+            case 5:  minHz = 165.0; maxHz = 990.0;  return;  // Mezzo Soprano
+            case 6:  minHz = 196.0; maxHz = 1400.0; return;  // Soprano
+            case 7:  minHz = 62.0;  maxHz = 1600.0; return;  // Generic
+            default: legacyVoiceRangeBounds (voiceRangeChoice, minHz, maxHz); return; // 0 = Legacy
+        }
     }
 
     std::uint16_t scaleMask (int keyRoot, int scaleChoice) noexcept
@@ -835,6 +886,17 @@ namespace ms::dsp::mrAutoPitch
         return false;
     }
 
+    bool isCharacterPresetParamId (std::string_view id) noexcept
+    {
+        return id == "retuneMs"
+            || id == "strength"
+            || id == "tolerance"
+            || id == "smooth"
+            || id == "voicingGate"
+            || id == "sustainRelease"
+            || id == "vibratoKeep";
+    }
+
     const std::vector<ParamSpec>& specs()
     {
         static const std::vector<ParamSpec> list {
@@ -864,7 +926,8 @@ namespace ms::dsp::mrAutoPitch
             ParamSpec { "vibratoKeep",    "Vibrato Keep",    "%",  0.0f,   1.0f,   0.85f, false, false },
             ParamSpec { "outputDb",       "Output Trim",     "dB", -12.0f, 12.0f,  0.0f, false, false },
             ParamSpec { "formantPreserve","Formant Keep",    "",   0.0f,   1.0f,   1.0f, false, true  },
-            ParamSpec { "formantShift",   "Formant Shift",   "st", -6.0f,  6.0f,   0.0f, false, false }
+            ParamSpec { "formantShift",   "Formant Shift",   "st", -6.0f,  6.0f,   0.0f, false, false },
+            ParamSpec { "vocalProfile",   "Vocal Range",     "",   0.0f,   7.0f,   0.0f, false, false, "Legacy|Bass|Baritone|Tenor|Alto|Mezzo Soprano|Soprano|Generic" }
         };
         return list;
     }

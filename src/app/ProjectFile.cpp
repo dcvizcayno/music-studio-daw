@@ -75,6 +75,62 @@ namespace ms::app
             return valid ? text : std::string();
         }
 
+        /** Retired built-in effect opaque state: preserved verbatim up to 64 MB so legacy projects
+            never lose rack/state bytes on save-as and reopen. */
+        std::string retiredOpaqueState (const var& v)
+        {
+            if (! v.isString())
+                return {};
+            auto text = str (v);
+            constexpr size_t maxChars = 64u * 1024 * 1024;
+            return text.size() <= maxChars ? text : std::string();
+        }
+
+        bool isKnownEffectField (const std::string& key) noexcept
+        {
+            return key == "type" || key == "plugin" || key == "pluginState" || key == "bypassed"
+                || key == "window" || key == "windowScale" || key == "irPathA" || key == "irPathB"
+                || key == "sidechain" || key == "params";
+        }
+
+        void loadUnknownEffectFields (const var& ev, std::map<std::string, std::string>& out)
+        {
+            auto* dyn = ev.getDynamicObject();
+            if (dyn == nullptr)
+                return;
+            constexpr int maxUnknownKeys = 64;
+            constexpr size_t maxFieldBytes = 1024u * 1024u;
+            int kept = 0;
+            for (const auto& prop : dyn->getProperties())
+            {
+                const auto key = prop.name.toString().toStdString();
+                if (key.empty() || isKnownEffectField (key))
+                    continue;
+                if (++kept > maxUnknownKeys)
+                    break;
+                auto wrapper = obj();
+                set (wrapper, "v", prop.value);
+                const auto encoded = juce::JSON::toString (wrapper, true).toStdString();
+                if (encoded.size() <= maxFieldBytes)
+                    out[key] = encoded;
+            }
+        }
+
+        void writeUnknownEffectFields (var& eo, const std::map<std::string, std::string>& fields)
+        {
+            for (const auto& [key, encoded] : fields)
+            {
+                if (key.empty() || isKnownEffectField (key))
+                    continue;
+                var wrapper;
+                if (juce::JSON::parse (juce::String::fromUTF8 (encoded.c_str()), wrapper).wasOk()
+                    && wrapper.isObject() && wrapper.hasProperty ("v"))
+                {
+                    set (eo, key.c_str(), wrapper["v"]);
+                }
+            }
+        }
+
         double num (const var& v, double fallback) { return v.isVoid() ? fallback : static_cast<double> (v); }
         bool flag (const var& v, bool fallback) { return v.isVoid() ? fallback : static_cast<bool> (v); }
 
@@ -149,6 +205,7 @@ namespace ms::app
                 for (const auto& [id, value] : e.params)
                     set (params, id.c_str(), value);
                 set (eo, "params", params);
+                writeUnknownEffectFields (eo, e.unknownFieldsJson);
                 effects.add (eo);
             }
             set (o, "effects", effects);
@@ -259,7 +316,9 @@ namespace ms::app
                         continue;
                     e.pluginPath = str (ev["plugin"]);
                     if (ev.hasProperty ("pluginState"))
-                        e.pluginState = e.isPlugin() ? pluginState (ev["pluginState"]) : builtInState (ev["pluginState"]);
+                        e.pluginState = e.isPlugin() ? pluginState (ev["pluginState"])
+                                      : e.isRetiredNative() ? retiredOpaqueState (ev["pluginState"])
+                                                            : builtInState (ev["pluginState"]);
                     e.bypassed = flag (ev["bypassed"], false);
                     if (const auto* at = ev["window"].getArray(); at != nullptr && at->size() == 2 && isNumber ((*at)[0]) && isNumber ((*at)[1]))
                     {
@@ -276,6 +335,7 @@ namespace ms::app
                     e.irPathB = str (ev["irPathB"]);
                     e.sidechain = routing ? static_cast<int> (num (ev["sidechain"], -1.0)) : -1;
                     loadEffectParams (ev["params"], e.params);
+                    loadUnknownEffectFields (ev, e.unknownFieldsJson);
                     // Safety (ADR-0141): Mr Denoise noise-only audition and live learn capture always reset OFF on session reopen.
                     if (e.type == "mrDenoise")
                     {
@@ -650,6 +710,7 @@ namespace ms::app
                             for (const auto& [pid, pvalue] : e.params)
                                 set (params, pid.c_str(), pvalue);
                             set (eo, "params", params);
+                            writeUnknownEffectFields (eo, e.unknownFieldsJson);
                             clipFx.add (eo);
                         }
                         set (cv, "effects", clipFx);
@@ -1535,7 +1596,9 @@ namespace ms::app
                                 continue;
                             e.pluginPath = str (ev["plugin"]);
                             if (ev.hasProperty ("pluginState"))
-                                e.pluginState = e.isPlugin() ? pluginState (ev["pluginState"]) : builtInState (ev["pluginState"]);
+                                e.pluginState = e.isPlugin() ? pluginState (ev["pluginState"])
+                                              : e.isRetiredNative() ? retiredOpaqueState (ev["pluginState"])
+                                                                    : builtInState (ev["pluginState"]);
                             e.bypassed = flag (ev["bypassed"], false);
                             if (ev.hasProperty ("windowScale") && isNumber (ev["windowScale"]))
                             {
@@ -1546,6 +1609,7 @@ namespace ms::app
                             e.irPathA = str (ev["irPathA"]);
                             e.irPathB = str (ev["irPathB"]);
                             loadEffectParams (ev["params"], e.params);
+                            loadUnknownEffectFields (ev, e.unknownFieldsJson);
                             c.effects.push_back (std::move (e));
                         }
                         if (cv.hasProperty ("fxTailSeconds"))

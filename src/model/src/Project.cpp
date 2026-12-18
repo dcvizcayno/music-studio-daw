@@ -251,8 +251,20 @@ namespace ms::model
         return nullptr;
     }
 
+    bool isRetiredNativeEffectType (std::string_view type) noexcept
+    {
+        return type == "mrVocalStudio" || type == "mr_vocal_studio" || type == "native:mr_vocal_studio";
+    }
+
+    const char* retiredNativeEffectDisplayName (std::string_view type) noexcept
+    {
+        return isRetiredNativeEffectType (type) ? "Mr. Vocal Studio (legacy built-in, unavailable)" : nullptr;
+    }
+
     Id Project::addEffect (int channel, std::string type, std::string pluginPath)
     {
+        if (pluginPath.empty() && isRetiredNativeEffectType (type))
+            return invalidId;
         if (channel < 0 || channel >= static_cast<int> (mixer.size()))
             return invalidId;
         auto& m = mixer[static_cast<size_t> (channel)];
@@ -271,6 +283,8 @@ namespace ms::model
 
     Id Project::addClipEffect (Id clipId, std::string type, std::string pluginPath)
     {
+        if (pluginPath.empty() && isRetiredNativeEffectType (type))
+            return invalidId;
         auto* clip = findClip (clipId);
         if (clip == nullptr || clip->kind != ClipKind::audio)
             return invalidId;
@@ -285,6 +299,46 @@ namespace ms::model
         clip->effects.push_back (std::move (e));
         changed();
         return clip->effects.back().id;
+    }
+
+    std::vector<std::string> Project::retiredNativeEffectSlots() const
+    {
+        std::vector<std::string> out;
+        for (size_t c = 0; c < mixer.size(); ++c)
+        {
+            const auto& ch = mixer[c];
+            const std::string chName = ch.name.empty() ? (c == 0 ? "Master" : ("Ch " + std::to_string (c))) : ch.name;
+            for (size_t i = 0; i < ch.effects.size(); ++i)
+            {
+                const auto& fx = ch.effects[i];
+                if (! fx.isRetiredNative())
+                    continue;
+                const auto* label = retiredNativeEffectDisplayName (fx.type);
+                out.push_back (chName + " slot " + std::to_string (i + 1) + ": "
+                               + (label != nullptr ? std::string (label) : fx.type)
+                               + (fx.bypassed ? " [saved bypassed]" : ""));
+            }
+        }
+        for (const auto& track : tracks)
+        {
+            const std::string trName = track.name.empty() ? "Audio track" : track.name;
+            for (const auto& clip : track.clips)
+            {
+                if (clip.kind != ClipKind::audio)
+                    continue;
+                for (size_t i = 0; i < clip.effects.size(); ++i)
+                {
+                    const auto& fx = clip.effects[i];
+                    if (! fx.isRetiredNative())
+                        continue;
+                    const auto* label = retiredNativeEffectDisplayName (fx.type);
+                    out.push_back (trName + " clip FX slot " + std::to_string (i + 1) + ": "
+                                   + (label != nullptr ? std::string (label) : fx.type)
+                                   + (fx.bypassed ? " [saved bypassed]" : ""));
+                }
+            }
+        }
+        return out;
     }
 
     bool Project::removeClipEffect (Id clipId, Id effectId)

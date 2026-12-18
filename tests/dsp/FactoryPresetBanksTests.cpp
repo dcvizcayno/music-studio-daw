@@ -4,7 +4,6 @@
 #include <ms/dsp/BuiltInPresets.h>
 #include <ms/dsp/Effects.h>
 #include <ms/dsp/MrFabPi.h>
-#include <ms/dsp/MrVocalStudio.h>
 #include <ms/dsp/StudioEq.h>
 #include <ms/dsp/StudioEqPresets.h>
 
@@ -331,8 +330,8 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
             REQUIRE (allGlobalIds.insert (p.id).second);
     }
 
-    REQUIRE (allEffectTypes.size() == 48);
-    REQUIRE (effectsWithPresets == 48);
+    REQUIRE (allEffectTypes.size() == 47);
+    REQUIRE (effectsWithPresets == 47);
 
     // 14 new banks contribute exactly 380 presets (230 + 115 + 35).
     size_t newBanksTotal = 0;
@@ -341,10 +340,10 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
     for (const auto& b : batch3Banks()) newBanksTotal += builtInPresets (b.type).size();
     REQUIRE (newBanksTotal == 380);
 
-    // 48/48 built-in effects covered: 895 shared (853 + 42 Mr Lovendor) + 23 Studio EQ = 918 total.
-    REQUIRE (sharedTotal == 895);
-    REQUIRE (sharedTotal + studioEq::presets().size() == 918);
-    REQUIRE (allGlobalIds.size() == 918);
+    // 47/47 built-in effects covered: 784 shared (895 - 111 retired Mr. Vocal Studio) + 23 Studio EQ = 807 total.
+    REQUIRE (sharedTotal == 784);
+    REQUIRE (sharedTotal + studioEq::presets().size() == 807);
+    REQUIRE (allGlobalIds.size() == 807);
 }
 
 TEST_CASE ("Mr Britie factory preset bank (41 presets) meets all invariants, ASCII hygiene, and DSP equivalence", "[dsp][presets][factoryBanks][britie]")
@@ -1025,72 +1024,45 @@ TEST_CASE ("Mr. Soother factory preset bank (44 presets) follows the section 7 r
     }
 }
 
-TEST_CASE ("Mr. Vocal Studio factory preset bank (111 presets) meets all invariants, 30 outer param specs, ASCII hygiene and instrument safety",
-           "[dsp][presets][factoryBanks][vocalstudio]")
+TEST_CASE ("Built-in Mr. Vocal Studio is retired from active effects and factory presets while other vocal effects stay intact",
+           "[dsp][presets][factoryBanks][retired]")
 {
-    const auto& specs = paramSpecs (EffectType::mrVocalStudio);
-    REQUIRE (specs.size() == 30);
-    const auto& bank = builtInPresets (EffectType::mrVocalStudio);
-    REQUIRE (bank.size() == 111);
+    CHECK (allEffectTypes.size() == 47);
+    CHECK_FALSE (effectTypeFromString ("mrVocalStudio").has_value());
+    CHECK_FALSE (effectTypeFromString ("mr_vocal_studio").has_value());
+    CHECK_FALSE (effectTypeFromString ("native:mr_vocal_studio").has_value());
 
-    std::map<std::string, size_t> groups;
-    for (const auto& p : bank)
-        ++groups[p.group];
-    REQUIRE (groups.size() >= 10);
+    CHECK (isRetiredNativeEffectId ("mrVocalStudio"));
+    CHECK (isRetiredNativeEffectId ("mr_vocal_studio"));
+    CHECK (isRetiredNativeEffectId ("native:mr_vocal_studio"));
+    // Never match display names or external plugin types as retired native IDs.
+    CHECK_FALSE (isRetiredNativeEffectId ("Mr. Vocal Studio"));
+    CHECK_FALSE (isRetiredNativeEffectId ("Mr Vocal Studio"));
+    CHECK_FALSE (isRetiredNativeEffectId ("plugin"));
+    CHECK_FALSE (isRetiredNativeEffectId ("mrAutoPitch"));
+    CHECK_FALSE (isRetiredNativeEffectId ("mrVocalRider"));
+    CHECK_FALSE (isRetiredNativeEffectId ("mrSoother"));
 
-    const std::vector<BankExpectation> vsBank { { EffectType::mrVocalStudio, 111, groups, true } };
-    verifyBanks (vsBank);
-    verifyRecallAndDspEquivalence (vsBank);
+    CHECK (std::string (retiredNativeEffectLabel ("mrVocalStudio")) == "Mr. Vocal Studio (legacy built-in, unavailable)");
+    CHECK (retiredNativeEffectLabel ("Mr. Vocal Studio") == nullptr);
 
-    auto isPureAscii = [] (const std::string& s) -> bool
+    // No retired native Mr. Vocal Studio factory presets remain in the DAW bank.
+    CHECK (findBuiltInPreset ("mrVocalStudioInit") == nullptr);
+    CHECK (findBuiltInPreset ("mrVocalStudioV01") == nullptr);
+    CHECK (findBuiltInPreset ("mrVocalStudioV83") == nullptr);
+    CHECK (findBuiltInPreset ("mrVocalStudioI01") == nullptr);
+
+    // Stable numeric enum values of remaining effects (including mrLovendor = 47) are preserved.
+    CHECK (static_cast<int> (EffectType::mrSoother) == 45);
+    CHECK (static_cast<int> (EffectType::mrLovendor) == 47);
+
+    // Other vocal effects remain active and registered.
+    for (const auto type : { EffectType::mrAutoPitch, EffectType::mrVocalRider, EffectType::mrSoother, EffectType::deEsser })
     {
-        for (const unsigned char c : s)
-            if (c < 0x20 || c > 0x7E)
-                return false;
-        return true;
-    };
-
-    bool sawInit = false;
-    int vocalCount = 0;
-    int instCount = 0;
-    std::set<std::string> ids, names;
-    for (const auto& p : bank)
-    {
-        INFO (p.id << " / " << p.name);
-        CHECK (ids.insert (p.id).second);
-        CHECK (names.insert (p.name).second);
-        CHECK (isPureAscii (p.id));
-        CHECK (isPureAscii (p.name));
-        CHECK (isPureAscii (p.group));
-        CHECK (isPureAscii (p.description));
-        CHECK (p.pairWith.empty());
-        CHECK_FALSE (p.sendDb.has_value());
-        CHECK (p.feedsInto.empty());
-
-        const auto vals = valuesFor (EffectType::mrVocalStudio, p);
-        REQUIRE (vals.size() == 30);
-
-        if (p.id == "mrVocalStudioInit")
-        {
-            sawInit = true;
-            for (size_t i = 0; i < specs.size(); ++i)
-                CHECK (vals[i] == Approx (specs[i].defaultValue).margin (1.0e-5f));
-        }
-        else if (p.id.rfind ("mrVocalStudioV", 0) == 0)
-        {
-            ++vocalCount;
-        }
-        else if (p.id.rfind ("mrVocalStudioI", 0) == 0)
-        {
-            ++instCount;
-            CHECK (vals[static_cast<size_t> (mrVocalStudio::macroTuneIndex)] == Approx (0.0f));
-            CHECK (vals[static_cast<size_t> (mrVocalStudio::breathAttenDbIndex)] == Approx (0.0f));
-        }
+        CHECK (std::find (allEffectTypes.begin(), allEffectTypes.end(), type) != allEffectTypes.end());
+        CHECK (createEffect (type) != nullptr);
+        CHECK_FALSE (builtInPresets (type).empty());
     }
-    CHECK (sawInit);
-    CHECK (vocalCount == 98);
-    CHECK (instCount == 12);
-    CHECK (findBuiltInPreset ("mrVocalStudioV83") != nullptr); // Small Bar Performance
 }
 
 TEST_CASE ("Mr Lovendor factory preset bank (42 presets) meets all invariants, group breakdown, ASCII hygiene and DSP equivalence",

@@ -313,18 +313,39 @@ namespace ms::app
                                         });
         };
 
-        if (const auto skipped = studio.skippedThirdPartySlots(); ! skipped.isEmpty())
+        const auto retired = studio.retiredEffectSlots();
+        const auto skipped = studio.skippedThirdPartySlots();
+        if (! retired.isEmpty() || ! skipped.isEmpty())
         {
-            juce::String msg = "This song has " + juce::String (skipped.size())
-                               + " third-party plugin slot(s) currently skipped or bypassed:\n\n";
-            for (int i = 0; i < std::min (6, skipped.size()); ++i)
-                msg << "  - " << skipped[i] << "\n";
-            if (skipped.size() > 6)
-                msg << "  - ... and " << (skipped.size() - 6) << " more\n";
-            msg << "\nExporting now will render those slots dry (their saved settings stay intact in the song). Export anyway?";
+            juce::String msg;
+            if (! retired.isEmpty())
+            {
+                msg << "This song contains " << retired.size()
+                    << " inactive legacy built-in effect slot(s):\n\n";
+                for (int i = 0; i < std::min (6, retired.size()); ++i)
+                    msg << "  - " << retired[i] << "\n";
+                if (retired.size() > 6)
+                    msg << "  - ... and " << (retired.size() - 6) << " more\n";
+                if (! skipped.isEmpty())
+                    msg << "\n";
+            }
+            if (! skipped.isEmpty())
+            {
+                msg << "This song has " << skipped.size()
+                    << " third-party plugin slot(s) currently skipped or bypassed:\n\n";
+                for (int i = 0; i < std::min (6, skipped.size()); ++i)
+                    msg << "  - " << skipped[i] << "\n";
+                if (skipped.size() > 6)
+                    msg << "  - ... and " << (skipped.size() - 6) << " more\n";
+            }
+            msg << "\nExporting now will render those slots dry and audio may differ (their saved settings stay intact in the song). Export anyway?";
+            const juce::String title = ! retired.isEmpty()
+                                           ? (! skipped.isEmpty() ? "Inactive legacy effects and skipped plugins"
+                                                                  : "Inactive legacy built-in effects")
+                                           : "Skipped third-party plugins";
             juce::AlertWindow::showAsync (juce::MessageBoxOptions::makeOptionsOkCancel (
                                               juce::MessageBoxIconType::WarningIcon,
-                                              "Skipped third-party plugins", msg, "Export anyway", "Cancel", this),
+                                              title, msg, "Export anyway", "Cancel", this),
                                           [launchChooser] (int r) { if (r == 1) launchChooser(); });
             return;
         }

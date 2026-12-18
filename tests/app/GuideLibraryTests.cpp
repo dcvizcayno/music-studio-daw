@@ -346,56 +346,16 @@ TEST_CASE ("The Mr Soother guide parses cleanly with all eight walkthrough steps
     CHECK (app::guides::find ("mastering") != nullptr);
 }
 
-TEST_CASE ("The Mr Vocal Studio guide parses cleanly with all ten walkthrough steps and no raw parameter ids", "[guides][vocalstudio]")
+TEST_CASE ("The retired Mr. Vocal Studio guide is no longer bundled in the DAW guide library", "[guides][retired]")
 {
     CHECK (app::guides::builtIn().size() == 35);
     CHECK (app::guides::builtInFiles().size() == 35);
-    const auto* g = app::guides::find ("mr-vocal-studio");
-    REQUIRE (g != nullptr);
-    CHECK (g->id == "mr-vocal-studio");
-    CHECK_FALSE (g->title.empty());
-    CHECK_FALSE (g->summary.empty());
-    REQUIRE (g->steps.size() == 10);
-    std::set<std::string> stepIds;
-    const auto plainAscii = [] (const std::string& text)
-    {
-        for (const unsigned char c : text)
-            if (c >= 0x7F || (c < 0x20 && c != '\n'))
-                return false;
-        return true;
-    };
-    CHECK (plainAscii (g->title));
-    CHECK (plainAscii (g->summary));
-    for (const auto& s : g->steps)
-    {
-        INFO (s.id);
-        CHECK_FALSE (s.id.empty());
-        CHECK (stepIds.insert (s.id).second);
-        CHECK_FALSE (s.title.empty());
-        CHECK_FALSE (s.body.empty());
-        CHECK (s.check == "manual");
-        CHECK (model::guides::isKnownCheck (s.check));
-        CHECK (app::guides::isKnownView (s.showMe));
-        CHECK (s.showMe == "mixer");
-        CHECK (s.actions.empty());
-        CHECK (plainAscii (s.title));
-        CHECK (plainAscii (s.body));
-        CHECK (s.body.size() <= 550);
-        // User-visible text never leaks a raw parameter id or a stored setting key.
-        for (const char* leaked : { "inputTrimDb", "outputTrimDb", "ceilingEnabled", "ceilingDb", "trackingMode",
-                                    "analyzerMix", "matchStrength", "levelMatchAudition", "voiceRegister",
-                                    "followSongKey", "manualKey", "manualScale", "stabilizerStrength",
-                                    "stabilizerSpeed", "breathAttenDb", "breathSens", "swellAmount",
-                                    "stutterRate", "mrVocalStudio" })
-            CHECK (s.body.find (leaked) == std::string::npos);
-    }
-    // The older guides are still there.
+    CHECK (app::guides::find ("mr-vocal-studio") == nullptr);
+    // The other vocal and effect guides remain bundled and intact.
     CHECK (app::guides::find ("mr-soother") != nullptr);
+    CHECK (app::guides::find ("mr-vocal-rider") != nullptr);
+    CHECK (app::guides::find ("mr-vocal-pitchtune") != nullptr);
     CHECK (app::guides::find ("mr-fab-pi") != nullptr);
-    CHECK (app::guides::find ("mr-boss") != nullptr);
-    CHECK (app::guides::find ("mr-machinist") != nullptr);
-    CHECK (app::guides::find ("mr-britie") != nullptr);
-    CHECK (app::guides::find ("mastering") != nullptr);
 }
 
 TEST_CASE ("The Mr Lovendor guide parses cleanly with all eight walkthrough steps and no raw parameter ids", "[guides][lovendor]")
@@ -448,7 +408,6 @@ TEST_CASE ("The Mr Lovendor guide parses cleanly with all eight walkthrough step
     CHECK (sawVocalWf);
     CHECK (sawKickBassWf);
     CHECK (sawGuitarPianoWf);
-    CHECK (app::guides::find ("mr-vocal-studio") != nullptr);
     CHECK (app::guides::find ("mr-machinist") != nullptr);
 }
 
@@ -1477,5 +1436,55 @@ TEST_CASE ("The Mr Spectral Delay guide parses cleanly with all six walkthrough 
     CHECK (sawOverallGain);
     CHECK (sawCrossovers);
     CHECK (app::guides::find ("mr-tone-eq") != nullptr);
+    CHECK (app::guides::find ("mastering") != nullptr);
+}
+
+TEST_CASE ("The Mr Vocal PitchTune guide parses cleanly with all six walkthrough steps and no raw parameter ids", "[guides][mrAutoPitch]")
+{
+    CHECK (app::guides::builtIn().size() == 35);
+    CHECK (app::guides::builtInFiles().size() == 35);
+    const auto* g = app::guides::find ("mr-vocal-pitchtune");
+    REQUIRE (g != nullptr);
+    CHECK (g->id == "mr-vocal-pitchtune");
+    CHECK_FALSE (g->title.empty());
+    CHECK_FALSE (g->summary.empty());
+    REQUIRE (g->steps.size() == 6);
+
+    std::set<std::string> stepIds;
+    const auto plainAscii = [] (const std::string& text)
+    {
+        for (const unsigned char c : text)
+            if (c >= 0x7F || (c < 0x20 && c != '\n'))
+                return false;
+        return true;
+    };
+    CHECK (plainAscii (g->title));
+    CHECK (plainAscii (g->summary));
+    bool sawKeyboard = false, sawMeter = false, sawNoteEditor = false;
+    for (const auto& s : g->steps)
+    {
+        INFO (s.id);
+        CHECK_FALSE (s.id.empty());
+        CHECK (stepIds.insert (s.id).second);
+        CHECK_FALSE (s.title.empty());
+        CHECK_FALSE (s.body.empty());
+        CHECK (s.check == "manual");
+        CHECK (model::guides::isKnownCheck (s.check));
+        CHECK (app::guides::isKnownView (s.showMe));
+        CHECK (s.showMe == "mixer");
+        CHECK (s.actions.empty());
+        CHECK (plainAscii (s.title));
+        CHECK (plainAscii (s.body));
+        CHECK (s.body.size() <= 700);
+        if (s.body.find ("37 keys") != std::string::npos) sawKeyboard = true;
+        if (s.body.find ("+/-100 cent") != std::string::npos) sawMeter = true;
+        if (s.body.find ("Open Note Editor") != std::string::npos) sawNoteEditor = true;
+        for (const char* leaked : { "vocalProfile", "voiceRange", "retuneMs", "followSongKey", "mrAutoPitch" })
+            CHECK (s.body.find (leaked) == std::string::npos);
+    }
+    CHECK (sawKeyboard);
+    CHECK (sawMeter);
+    CHECK (sawNoteEditor);
+    CHECK (app::guides::find ("mr-tuner") != nullptr);
     CHECK (app::guides::find ("mastering") != nullptr);
 }

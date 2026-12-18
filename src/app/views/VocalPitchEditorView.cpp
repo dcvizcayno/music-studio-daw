@@ -1,14 +1,20 @@
 #include "VocalPitchEditorView.h"
 
+#include "EffectEditor.h"
 #include "../AudioEdit.h"
 #include "../SetupSettings.h"
+#include "../Theme.h"
+#include "../ui/TablerIcons.h"
 
 #include <ms/dsp/MrAutoPitch.h>
 #include <ms/model/Scales.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdlib>
 #include <iomanip>
+#include <numbers>
 #include <sstream>
 
 namespace ms::app
@@ -17,17 +23,93 @@ namespace ms::app
 
     namespace
     {
-        constexpr int kHeaderH = 48;
-        constexpr int kToolbarH = 36;
-        constexpr int kBottomH = 42;
-        constexpr int kInspectorW = 264;
-        constexpr int kPianoW = 64;
-        constexpr int kRulerH = 22;
-
-        juce::String middot()
+        struct KnobSpec
         {
-            return juce::String (" ") + juce::String::charToString (0x00b7) + " ";
+            const char* label;
+            const char* scope;
+            const char* unit;
+            double lo;
+            double hi;
+            double step;
+            double def;
+            int decimals;
+            bool bipolar;
+            bool trimRole;
+        };
+
+        constexpr std::array<KnobSpec, 8> kKnobSpecs {{
+            { "Pitch Center", "Note", "ct", -1200.0, 1200.0, 1.0,   0.0, 0, true,  false },
+            { "Drift",        "Note", "%",      0.0,  100.0, 1.0,   0.0, 0, false, false },
+            { "Vibrato",      "Note", "%",      0.0,  200.0, 1.0, 100.0, 0, false, false },
+            { "Note Gain",    "Note", "dB",   -24.0,   12.0, 0.5,   0.0, 1, true,  false },
+            { "Formant",      "Note", "st",    -6.0,    6.0, 0.1,   0.0, 1, true,  false },
+            { "Add Vibrato",  "Note", "ct",     0.0,   60.0, 1.0,   0.0, 0, false, false },
+            { "Sibilance",    "Clip", "dB",   -24.0,    6.0, 0.5,   0.0, 1, true,  true  },
+            { "Breath",       "Clip", "dB",   -24.0,    6.0, 0.5,   0.0, 1, true,  true  }
+        }};
+
+        constexpr std::array<const char*, 6> kToolLabels { "Select", "Pitch", "Time", "Curve", "Split", "Hand" };
+        constexpr std::array<float, 6> kToolWidths { 64.0f, 55.0f, 53.0f, 61.0f, 50.0f, 59.0f };
+        constexpr std::array<const char*, 3> kAuditionLabels { "Original", "Edited", "Edited + Live" };
+        constexpr std::array<float, 3> kAuditionWidths { 78.0f, 69.0f, 112.0f };
+
+        [[nodiscard]] juce::String utf8Middot()  { return juce::String::fromUTF8 ("\xC2\xB7"); }
+        [[nodiscard]] juce::String utf8EnDash()  { return juce::String::fromUTF8 ("\xE2\x80\x93"); }
+        [[nodiscard]] juce::String utf8Minus()   { return juce::String::fromUTF8 ("\xE2\x88\x92"); }
+        [[nodiscard]] juce::String utf8Sharp()   { return juce::String::fromUTF8 ("\xE2\x99\xAF"); }
+        [[nodiscard]] juce::String utf8LeftAng() { return juce::String::fromUTF8 ("\xE2\x80\xB9"); }
+        [[nodiscard]] juce::String utf8PlayTri() { return juce::String::fromUTF8 ("\xE2\x96\xB6"); }
+        [[nodiscard]] juce::String utf8Ellip()   { return juce::String::fromUTF8 ("\xE2\x80\xA6"); }
+
+        // Token-derived surface & pitch-sheet palette (zero hardcoded hex or colour constants)
+        [[nodiscard]] juce::Colour cChassis() noexcept { return colour::panel; }
+        [[nodiscard]] juce::Colour cCard() noexcept    { return colour::raised; }
+        [[nodiscard]] juce::Colour cPlot() noexcept    { return colour::canvas; }
+        [[nodiscard]] juce::Colour cControl() noexcept { return colour::control; }
+        [[nodiscard]] juce::Colour cHair() noexcept    { return colour::raised.interpolatedWith (colour::text, 0.19f); }
+        [[nodiscard]] juce::Colour cStroke() noexcept  { return colour::raised.interpolatedWith (colour::text, 0.27f); }
+
+        [[nodiscard]] juce::Colour cAqua() noexcept
+        {
+            const auto& lk = currentLook();
+            return lk.dark ? colour::success.interpolatedWith (colour::band4, 0.25f)
+                           : colour::success.darker (0.25f);
         }
+
+        [[nodiscard]] juce::Colour cGold() noexcept
+        {
+            const auto& lk = currentLook();
+            return lk.dark ? colour::warning.interpolatedWith (colour::text, 0.18f)
+                           : colour::warning.darker (0.20f);
+        }
+
+        [[nodiscard]] juce::Colour bestInkOn (juce::Colour bg) noexcept
+        {
+            const auto& lk = currentLook();
+            const bool lightBg = bg.getPerceivedBrightness() > 0.52f;
+            if (lightBg)
+                return lk.dark ? colour::canvas : colour::text;
+            return lk.dark ? colour::text : colour::onAccent;
+        }
+
+        // Light neutral pitch-sheet colours derived purely from invariant pianoWhite/pianoBlack + semantic tokens
+        [[nodiscard]] juce::Colour sheetWhiteLane() noexcept { return colour::pianoWhite.brighter (0.42f); }
+        [[nodiscard]] juce::Colour sheetBlackLane() noexcept { return colour::pianoWhite.brighter (0.18f); }
+        [[nodiscard]] juce::Colour sheetRulerWhite() noexcept { return colour::pianoWhite.brighter (0.28f); }
+        [[nodiscard]] juce::Colour sheetRulerBlack() noexcept { return colour::pianoWhite.darker (0.04f); }
+        [[nodiscard]] juce::Colour sheetInk() noexcept       { return colour::pianoBlack.withAlpha (0.76f); }
+        [[nodiscard]] juce::Colour sheetGridLine() noexcept  { return colour::pianoBlack.withAlpha (0.14f); }
+        [[nodiscard]] juce::Colour sheetOctaveLine() noexcept{ return colour::pianoBlack.withAlpha (0.26f); }
+        [[nodiscard]] juce::Colour sheetRedTrace() noexcept  { return colour::danger.interpolatedWith (colour::pianoBlack, 0.44f); }
+        [[nodiscard]] juce::Colour sheetGhostTrace() noexcept{ return colour::pianoBlack.withAlpha (0.48f); }
+        [[nodiscard]] juce::Colour sheetBlobEdge() noexcept  { return colour::danger.interpolatedWith (colour::warning, 0.25f).darker (0.25f); }
+        [[nodiscard]] juce::Colour sheetBlobMid() noexcept   { return colour::warning.interpolatedWith (colour::danger, 0.30f); }
+        [[nodiscard]] juce::Colour sheetBlobCore() noexcept  { return colour::meterMid.interpolatedWith (colour::pianoWhite.brighter (0.5f), 0.62f); }
+        [[nodiscard]] juce::Colour sheetSelEdge() noexcept   { return colour::record.interpolatedWith (colour::band1, 0.28f).darker (0.46f); }
+        [[nodiscard]] juce::Colour sheetSelMid() noexcept    { return colour::record.interpolatedWith (colour::band7, 0.12f).darker (0.12f); }
+        [[nodiscard]] juce::Colour sheetSelCore() noexcept   { return colour::record.interpolatedWith (colour::warning, 0.30f); }
+        [[nodiscard]] juce::Colour sheetSelGold() noexcept   { return colour::meterMid.brighter (0.35f); }
+        [[nodiscard]] juce::Colour sheetPlayhead() noexcept  { return colour::solo.darker (0.42f); }
 
         double effStartOf (const model::PitchTuneNote& n) noexcept
         {
@@ -39,6 +121,12 @@ namespace ms::app
             return n.targetEndSec >= 0.0 ? n.targetEndSec : n.endSec;
         }
 
+        bool isBlackPitchClass (int pc) noexcept
+        {
+            const int m = ((pc % 12) + 12) % 12;
+            return m == 1 || m == 3 || m == 6 || m == 8 || m == 10;
+        }
+
         std::uint64_t fnv1a64 (const std::string& s) noexcept
         {
             std::uint64_t h = 1469598103934665603ull;
@@ -47,12 +135,14 @@ namespace ms::app
             return h;
         }
 
-        juce::File cacheFileFor (const juce::File& sourceFile, int algoVersion)
+        juce::File cacheFileFor (const juce::File& sourceFile, int algoVersion, double refHz)
         {
+            const int refKey = static_cast<int> (std::lround (refHz * 100.0));
             const auto key = sourceFile.getFullPathName().toStdString()
                              + "|" + std::to_string (sourceFile.getSize())
                              + "|" + std::to_string (sourceFile.getLastModificationTime().toMilliseconds())
-                             + "|v" + std::to_string (algoVersion);
+                             + "|v" + std::to_string (algoVersion)
+                             + "|r" + std::to_string (refKey);
             std::ostringstream hex;
             hex << std::hex << std::setw (16) << std::setfill ('0') << fnv1a64 (key);
             return Studio::pitchAnalysisCacheFolder().getChildFile (juce::String (hex.str()) + ".json");
@@ -155,7 +245,8 @@ namespace ms::app
             {
                 for (const auto& nv : *narr)
                 {
-                    if (! nv.isObject()) continue;
+                    if (! nv.isObject())
+                        continue;
                     dsp::VocalAnalyzedNote n;
                     n.id = static_cast<std::uint64_t> (static_cast<juce::int64> (nv["id"]));
                     n.startSec = static_cast<double> (nv["startSec"]);
@@ -183,32 +274,6 @@ namespace ms::app
             return true;
         }
 
-        class PitchTuneWindow final : public juce::DocumentWindow
-        {
-        public:
-            PitchTuneWindow (const juce::String& title, std::unique_ptr<VocalPitchEditorView> content)
-                : DocumentWindow (title, colour::panel, DocumentWindow::allButtons)
-            {
-                setUsingNativeTitleBar (true);
-                setContentOwned (content.release(), true);
-                setResizable (true, true);
-                setResizeLimits (VocalPitchEditorView::minWidth, VocalPitchEditorView::minHeight, 2600, 1600);
-                centreWindowOnActiveMonitor (*this);
-                setVisible (true);
-                toFront (true);
-            }
-
-            void closeButtonPressed() override { VocalPitchEditorView::closeWindow(); }
-        };
-
-        std::unique_ptr<PitchTuneWindow> activeWindow;
-
-        bool isBlackKey (int pc) noexcept
-        {
-            const int m = ((pc % 12) + 12) % 12;
-            return m == 1 || m == 3 || m == 6 || m == 8 || m == 10;
-        }
-
         std::vector<float> mixBufferToMono (const juce::AudioBuffer<float>& buf)
         {
             const int n = buf.getNumSamples();
@@ -224,9 +289,729 @@ namespace ms::app
                 std::copy (ch0, ch0 + n, mono.begin());
             return mono;
         }
+
+        juce::Point<float> polarPoint (float cx, float cy, float radius, double angleDeg) noexcept
+        {
+            const double rad = angleDeg * (std::numbers::pi / 180.0);
+            return { cx + radius * static_cast<float> (std::sin (rad)),
+                     cy - radius * static_cast<float> (std::cos (rad)) };
+        }
+
+        juce::String formatTimeAxisLabel (double sec)
+        {
+            const double rounded = std::round (sec * 100.0) / 100.0;
+            if (std::abs (rounded - std::round (rounded)) < 0.005)
+                return juce::String (static_cast<int> (std::lround (rounded))) + " s";
+            if (std::abs (rounded * 10.0 - std::round (rounded * 10.0)) < 0.05)
+                return juce::String (rounded, 1) + " s";
+            return juce::String (rounded, 2) + " s";
+        }
+
+        bool parseNumericEntry (const juce::String& raw, double lo, double hi, double step, double& outVal)
+        {
+            auto s = raw.trim().toLowerCase();
+            s = s.replace (utf8Minus(), "-");
+            s = s.replace ("ct", "").replace ("db", "").replace ("st", "").replace ("%", "").replace ("+", "").trim();
+            if (s.isEmpty())
+                return false;
+            char* endPtr = nullptr;
+            const std::string utf = s.toStdString();
+            const double v = std::strtod (utf.c_str(), &endPtr);
+            if (endPtr == utf.c_str() || ! std::isfinite (v))
+                return false;
+            while (*endPtr == ' ' || *endPtr == '\t')
+                ++endPtr;
+            if (*endPtr != '\0')
+                return false;
+            const double clamped = std::clamp (v, lo, hi);
+            outVal = std::round (clamped / step) * step;
+            return true;
+        }
+
+        class PitchTuneWindow final : public juce::DocumentWindow
+        {
+        public:
+            PitchTuneWindow (const juce::String& title, std::unique_ptr<VocalPitchEditorView> content)
+                : DocumentWindow (title, colour::panel, DocumentWindow::allButtons),
+                  contentView (content.get())
+            {
+                setUsingNativeTitleBar (true);
+                setContentOwned (content.release(), true);
+                setResizable (true, true);
+                setResizeLimits (VocalPitchEditorView::minWidth, VocalPitchEditorView::minHeight, 2600, 1600);
+                // Demote topmost on open EffectWindows while standalone editor is active
+                // (never sets global alwaysOnTop on the editor window itself).
+                EffectEditor::setTopmostSuppressedForStandaloneEditor (true);
+                centreWindowOnActiveMonitor (*this);
+                setVisible (true);
+                toFront (true);
+            }
+
+            ~PitchTuneWindow() override
+            {
+                EffectEditor::setTopmostSuppressedForStandaloneEditor (false);
+            }
+
+            void closeButtonPressed() override { VocalPitchEditorView::closeWindow(); }
+
+            VocalPitchEditorView* view() const noexcept { return contentView; }
+
+        private:
+            VocalPitchEditorView* contentView = nullptr;
+        };
+
+        std::unique_ptr<PitchTuneWindow> activeWindow;
     }
 
-    // -----------------------------------------------------------------------------------------
+    // =========================================================================
+    // ActionHitButton: crisp v5.1 rounded pill button with focus & keyboard
+    // =========================================================================
+    struct VocalPitchEditorView::ActionHitButton final : public juce::Component, public juce::SettableTooltipClient
+    {
+        ActionHitButton (const juce::String& lbl, const juce::String& tip)
+            : label (lbl)
+        {
+            setWantsKeyboardFocus (true);
+            setTitle (lbl);
+            setDescription (tip);
+            setTooltip (tip);
+            setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        }
+
+        void setLabel (const juce::String& t)
+        {
+            if (label != t) { label = t; setTitle (t); repaint(); }
+        }
+
+        void setActiveState (bool on)
+        {
+            if (active != on) { active = on; repaint(); }
+        }
+
+        void setActionEnabled (bool en)
+        {
+            if (enabledFlag != en)
+            {
+                enabledFlag = en;
+                setWantsKeyboardFocus (en);
+                setMouseCursor (en ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+                repaint();
+            }
+        }
+
+        void setFontScale (float s) noexcept { fontScale = s; }
+
+        void paint (juce::Graphics& g) override
+        {
+            const auto r = getLocalBounds().toFloat().reduced (0.5f);
+            const float rad = std::clamp (6.0f * fontScale, 3.0f, 8.0f);
+            const juce::Colour fill = active ? colour::accent
+                                             : (hovered && enabledFlag ? cControl().brighter (0.08f) : cControl());
+            const juce::Colour border = active ? colour::accent
+                                               : (hovered && enabledFlag ? colour::accent.withAlpha (0.75f) : cHair());
+            const float alpha = enabledFlag ? 1.0f : 0.42f;
+            g.setColour (fill.withMultipliedAlpha (alpha));
+            g.fillRoundedRectangle (r, rad);
+            g.setColour (border.withMultipliedAlpha (alpha));
+            g.drawRoundedRectangle (r, rad, 1.0f);
+
+            if (hasKeyboardFocus (false) && enabledFlag)
+            {
+                g.setColour (colour::accent);
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, 1.6f);
+            }
+
+            g.setColour ((active ? bestInkOn (colour::accent) : colour::text).withMultipliedAlpha (alpha));
+            g.setFont (font (std::clamp (12.0f * fontScale, 8.0f, 18.0f), Weight::semibold));
+            g.drawFittedText (label, getLocalBounds().reduced (3, 0), juce::Justification::centred, 1, 0.72f);
+        }
+
+        void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+        void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
+        void focusGained (FocusChangeType) override { repaint(); }
+        void focusLost (FocusChangeType) override { repaint(); }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (! enabledFlag || e.mods.isPopupMenu())
+                return;
+            grabKeyboardFocus();
+            if (onClick)
+                onClick();
+        }
+
+        bool keyPressed (const juce::KeyPress& k) override
+        {
+            if (! enabledFlag)
+                return false;
+            if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+            {
+                if (onClick)
+                    onClick();
+                return true;
+            }
+            return false;
+        }
+
+        juce::String label;
+        std::function<void()> onClick;
+        bool active = false;
+        bool enabledFlag = true;
+        bool hovered = false;
+        float fontScale = 1.0f;
+    };
+
+    // =========================================================================
+    // RotaryKnobControl: machined v5.1 rotary dial + clickable value pill
+    // (replaces ALL horizontal linear sliders in VocalPitchEditorView)
+    // =========================================================================
+    struct VocalPitchEditorView::RotaryKnobControl final : public juce::Component, public juce::SettableTooltipClient
+    {
+        RotaryKnobControl (VocalPitchEditorView& o, int idx)
+            : owner (o), knobIdx (idx), spec (kKnobSpecs[static_cast<size_t> (idx)])
+        {
+            setWantsKeyboardFocus (true);
+            setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+            updateAccessibility();
+        }
+
+        void setDisplayValue (double v, bool enabledState)
+        {
+            const bool changed = (std::abs (currentVal - v) > 1.0e-4) || (knobEnabled != enabledState);
+            currentVal = std::clamp (v, spec.lo, spec.hi);
+            knobEnabled = enabledState;
+            setWantsKeyboardFocus (enabledState);
+            setMouseCursor (enabledState ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor);
+            if (changed)
+            {
+                updateAccessibility();
+                repaint();
+            }
+        }
+
+        void setScale (float s) noexcept { uiScale = s; }
+
+        void updateAccessibility()
+        {
+            const auto valStr = owner.formatKnobValue (knobIdx, currentVal);
+            setTitle (juce::String (spec.label) + " (" + spec.scope + ")");
+            setDescription (juce::String (spec.label) + ": " + valStr + ", scope " + spec.scope
+                            + ", range " + juce::String (spec.lo, spec.decimals) + " to " + juce::String (spec.hi, spec.decimals)
+                            + " " + spec.unit + ". Drag vertically, Shift for precision, wheel/arrows to step, click readout to type, double-click to reset.");
+            setTooltip (juce::String (spec.label) + " (" + spec.scope + "): " + valStr
+                        + " - drag vertically, click value to type, double-click to reset");
+        }
+
+        [[nodiscard]] juce::Rectangle<float> valueBoxRect() const noexcept
+        {
+            const float s = uiScale;
+            const float cx = getWidth() * 0.5f;
+            const float bw = std::min (static_cast<float> (getWidth()) - 6.0f * s, 78.0f * s);
+            const float bh = 23.0f * s;
+            return { cx - bw * 0.5f, static_cast<float> (getHeight()) - bh - 4.0f * s, bw, bh };
+        }
+
+        void openInlineEditor()
+        {
+            if (! knobEnabled)
+                return;
+            if (inlineEditor == nullptr)
+            {
+                inlineEditor = std::make_unique<juce::TextEditor>();
+                inlineEditor->setMultiLine (false);
+                inlineEditor->setReturnKeyStartsNewLine (false);
+                inlineEditor->setJustification (juce::Justification::centred);
+                inlineEditor->setBorder (juce::BorderSize<int> (0));
+                inlineEditor->onReturnKey = [this]
+                {
+                    const auto txt = inlineEditor->getText();
+                    dismissEditor();
+                    (void) owner.commitKnobText (knobIdx, txt);
+                };
+                inlineEditor->onEscapeKey = [this] { dismissEditor(); };
+                inlineEditor->onFocusLost = [this]
+                {
+                    if (inlineEditor != nullptr && inlineEditor->isVisible())
+                    {
+                        const auto txt = inlineEditor->getText();
+                        dismissEditor();
+                        (void) owner.commitKnobText (knobIdx, txt);
+                    }
+                };
+                addChildComponent (*inlineEditor);
+            }
+            inlineEditor->setFont (monoFont (std::clamp (12.0f * uiScale, 8.0f, 18.0f)));
+            inlineEditor->setColour (juce::TextEditor::backgroundColourId, cPlot());
+            inlineEditor->setColour (juce::TextEditor::textColourId, colour::text);
+            inlineEditor->setColour (juce::TextEditor::outlineColourId, colour::accent);
+            inlineEditor->setColour (juce::TextEditor::focusedOutlineColourId, colour::accent);
+            inlineEditor->setBounds (valueBoxRect().toNearestInt().reduced (1));
+            inlineEditor->setText (juce::String (currentVal, spec.decimals), false);
+            inlineEditor->setVisible (true);
+            inlineEditor->grabKeyboardFocus();
+            inlineEditor->selectAll();
+            repaint();
+        }
+
+        void dismissEditor()
+        {
+            if (inlineEditor != nullptr)
+                inlineEditor->setVisible (false);
+            repaint();
+        }
+
+        [[nodiscard]] bool isEditingText() const noexcept
+        {
+            return inlineEditor != nullptr && inlineEditor->isVisible();
+        }
+
+        void resized() override
+        {
+            if (inlineEditor != nullptr)
+                inlineEditor->setBounds (valueBoxRect().toNearestInt().reduced (1));
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            const float s = uiScale;
+            const float cx = getWidth() * 0.5f;
+            const float labelY = 4.0f * s;
+            const float knobCy = 57.0f * s;
+            const float rFace = 22.0f * s;
+            const float rArc = 27.0f * s;
+            const float rTickIn = 31.0f * s;
+            const float rTickOut = 33.2f * s;
+            const float alpha = knobEnabled ? 1.0f : 0.45f;
+
+            const juce::Colour accentCol = ! knobEnabled ? colour::textDim
+                                         : spec.trimRole ? cGold()
+                                         : (knobIdx % 3 == 1 ? cAqua() : colour::accent);
+
+            // Title label
+            g.setColour (colour::text.withMultipliedAlpha (alpha));
+            g.setFont (font (std::clamp (12.2f * s, 8.0f, 18.0f), Weight::semibold));
+            g.drawFittedText (spec.label,
+                              juce::Rectangle<int> (0, juce::roundToInt (labelY), getWidth(), juce::roundToInt (18.0f * s)),
+                              juce::Justification::centred, 1, 0.72f);
+
+            // 13 radial scale ticks (-135..+135 deg)
+            g.setColour (cStroke().withMultipliedAlpha (alpha));
+            for (int t = 0; t <= 12; ++t)
+            {
+                const double ang = -135.0 + 22.5 * static_cast<double> (t);
+                const auto p0 = polarPoint (cx, knobCy, rTickIn, ang);
+                const auto p1 = polarPoint (cx, knobCy, rTickOut, ang);
+                g.drawLine (p0.x, p0.y, p1.x, p1.y, std::max (0.9f, 1.25f * s));
+            }
+
+            // Drop shadow
+            g.setColour (colour::canvas.withAlpha (0.55f * alpha));
+            g.fillEllipse (cx - rFace * 1.08f, knobCy - rFace * 0.90f, rFace * 2.16f, rFace * 2.16f);
+
+            // Track arc (-135..+135 deg)
+            constexpr float degToRad = static_cast<float> (std::numbers::pi / 180.0);
+            juce::Path track;
+            track.addCentredArc (cx, knobCy, rArc, rArc, 0.0f, -135.0f * degToRad, 135.0f * degToRad, true);
+            g.setColour (cPlot().withMultipliedAlpha (alpha));
+            g.strokePath (track, juce::PathStrokeType (std::max (2.0f, 5.2f * s), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.setColour (colour::lineStrong.withMultipliedAlpha (alpha));
+            g.strokePath (track, juce::PathStrokeType (std::max (1.5f, 3.2f * s), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+            // Active value arc
+            const double valAngleDeg = spec.bipolar
+                                           ? (currentVal < 0.0 ? 135.0 * (currentVal / std::max (1.0e-6, -spec.lo))
+                                                               : 135.0 * (currentVal / std::max (1.0e-6, spec.hi)))
+                                           : (-135.0 + 270.0 * (currentVal - spec.lo) / std::max (1.0e-6, spec.hi - spec.lo));
+            const double startDeg = spec.bipolar ? 0.0 : -135.0;
+            if (std::abs (valAngleDeg - startDeg) > 0.5)
+            {
+                juce::Path activeArc;
+                activeArc.addCentredArc (cx, knobCy, rArc, rArc, 0.0f,
+                                         static_cast<float> (std::min (startDeg, valAngleDeg)) * degToRad,
+                                         static_cast<float> (std::max (startDeg, valAngleDeg)) * degToRad, true);
+                g.setColour (accentCol.withMultipliedAlpha (alpha));
+                g.strokePath (activeArc, juce::PathStrokeType (std::max (1.6f, 3.4f * s), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+
+            // Machined bevel & face
+            {
+                juce::ColourGradient bevel (colour::controlHover.brighter (0.28f), cx, knobCy - rFace,
+                                            colour::canvas.darker (0.25f), cx, knobCy + rFace, false);
+                g.setGradientFill (bevel);
+                g.fillEllipse (cx - rFace, knobCy - rFace, rFace * 2.0f, rFace * 2.0f);
+                g.setColour (colour::canvas.withAlpha (0.85f));
+                g.drawEllipse (cx - rFace, knobCy - rFace, rFace * 2.0f, rFace * 2.0f, 1.0f);
+
+                const float rInner = rFace - std::max (1.5f, 2.0f * s);
+                juce::ColourGradient face (colour::controlHover.brighter (0.14f), cx - rInner * 0.2f, knobCy - rInner * 0.4f,
+                                           colour::control.darker (0.25f), cx, knobCy + rInner, true);
+                g.setGradientFill (face);
+                g.fillEllipse (cx - rInner, knobCy - rInner, rInner * 2.0f, rInner * 2.0f);
+            }
+
+            // Pointer line + glowing arc bead
+            const auto pIn = polarPoint (cx, knobCy, 10.5f * s, valAngleDeg);
+            const auto pOut = polarPoint (cx, knobCy, 18.0f * s, valAngleDeg);
+            g.setColour (colour::text.withMultipliedAlpha (alpha));
+            g.drawLine (pIn.x, pIn.y, pOut.x, pOut.y, std::max (1.5f, 2.4f * s));
+
+            const auto bead = polarPoint (cx, knobCy, rArc, valAngleDeg);
+            const float beadR = std::max (2.0f, 3.0f * s);
+            g.setColour (accentCol.withMultipliedAlpha (alpha));
+            g.fillEllipse (bead.x - beadR, bead.y - beadR, beadR * 2.0f, beadR * 2.0f);
+            g.setColour (cPlot());
+            g.drawEllipse (bead.x - beadR, bead.y - beadR, beadR * 2.0f, beadR * 2.0f, 0.9f);
+
+            // Monospace value pill
+            const auto vb = valueBoxRect();
+            g.setColour (cPlot().withMultipliedAlpha (alpha));
+            g.fillRoundedRectangle (vb, std::clamp (5.0f * s, 3.0f, 7.0f));
+            g.setColour ((hovered && knobEnabled ? colour::accent : cHair()).withMultipliedAlpha (alpha));
+            g.drawRoundedRectangle (vb, std::clamp (5.0f * s, 3.0f, 7.0f), 1.0f);
+
+            if (! isEditingText())
+            {
+                g.setColour (accentCol.withMultipliedAlpha (alpha));
+                g.setFont (monoFont (std::clamp (12.0f * s, 8.0f, 17.0f)));
+                const auto txt = knobEnabled ? owner.formatKnobValue (knobIdx, currentVal) : juce::String ("--");
+                g.drawFittedText (txt, vb.toNearestInt().reduced (3, 0), juce::Justification::centred, 1, 0.72f);
+            }
+
+            if (hasKeyboardFocus (true) && knobEnabled)
+            {
+                g.setColour (colour::accent);
+                g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1.0f), 6.0f, 1.5f);
+            }
+        }
+
+        void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+        void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
+        void focusGained (FocusChangeType) override { repaint(); }
+        void focusLost (FocusChangeType) override { repaint(); }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (! knobEnabled || e.mods.isPopupMenu())
+                return;
+            grabKeyboardFocus();
+            if (valueBoxRect().contains (e.position))
+            {
+                openInlineEditor();
+                return;
+            }
+            dragging = true;
+            dragRecorded = false;
+            dragStartY = e.position.y;
+            dragStartVal = currentVal;
+        }
+
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            if (! dragging || ! knobEnabled)
+                return;
+            const float dy = (dragStartY - e.position.y) / std::max (0.35f, uiScale);
+            if (! dragRecorded && std::abs (dy) < 2.0f)
+                return;
+            if (! dragRecorded)
+            {
+                owner.pushUndoSnapshot();
+                dragRecorded = true;
+            }
+            const double span = spec.hi - spec.lo;
+            const double rate = e.mods.isShiftDown() ? (spec.step * 0.25) : (span / 165.0);
+            const double next = std::clamp (std::round ((dragStartVal + static_cast<double> (dy) * rate) / spec.step) * spec.step,
+                                            spec.lo, spec.hi);
+            owner.setKnobValueByIndex (knobIdx, next, false, false);
+        }
+
+        void mouseUp (const juce::MouseEvent&) override
+        {
+            if (dragging)
+            {
+                dragging = false;
+                if (dragRecorded)
+                {
+                    dragRecorded = false;
+                    owner.scheduleRenderFromDraft();
+                }
+            }
+        }
+
+        void mouseDoubleClick (const juce::MouseEvent& e) override
+        {
+            if (! knobEnabled || valueBoxRect().contains (e.position))
+                return;
+            owner.setKnobValueByIndex (knobIdx, spec.def, true, true);
+        }
+
+        void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
+        {
+            if (! knobEnabled || std::abs (wheel.deltaY) < 1.0e-4f)
+                return;
+            const double dir = wheel.deltaY > 0.0f ? 1.0 : -1.0;
+            const double mult = e.mods.isShiftDown() ? 1.0 : (spec.hi - spec.lo > 200.0 ? 10.0 : 1.0);
+            owner.setKnobValueByIndex (knobIdx, currentVal + dir * spec.step * mult, true, true);
+        }
+
+        bool keyPressed (const juce::KeyPress& k) override
+        {
+            if (! knobEnabled)
+                return false;
+            if (k == juce::KeyPress::returnKey)
+            {
+                openInlineEditor();
+                return true;
+            }
+            if (k == juce::KeyPress::upKey || k == juce::KeyPress::rightKey
+                || k == juce::KeyPress::downKey || k == juce::KeyPress::leftKey)
+            {
+                const double dir = (k == juce::KeyPress::upKey || k == juce::KeyPress::rightKey) ? 1.0 : -1.0;
+                const double mult = k.getModifiers().isShiftDown() ? 1.0 : (spec.hi - spec.lo > 200.0 ? 10.0 : 1.0);
+                owner.setKnobValueByIndex (knobIdx, currentVal + dir * spec.step * mult, true, true);
+                return true;
+            }
+            return false;
+        }
+
+        VocalPitchEditorView& owner;
+        int knobIdx = 0;
+        KnobSpec spec;
+        double currentVal = 0.0;
+        bool knobEnabled = true;
+        bool hovered = false;
+        bool dragging = false;
+        bool dragRecorded = false;
+        float dragStartY = 0.0f;
+        double dragStartVal = 0.0;
+        float uiScale = 1.0f;
+        std::unique_ptr<juce::TextEditor> inlineEditor;
+    };
+
+    // =========================================================================
+    // MoreOverlay: owner-contained non-modal menu (zero native DialogWindow)
+    // =========================================================================
+    struct VocalPitchEditorView::MoreOverlay final : public juce::Component
+    {
+        explicit MoreOverlay (VocalPitchEditorView& o) : owner (o)
+        {
+            setWantsKeyboardFocus (true);
+            setInterceptsMouseClicks (true, true);
+        }
+
+        struct Row { juce::String label; bool enabled; std::function<void()> action; };
+
+        void rebuildRows()
+        {
+            rows.clear();
+            const auto* sel = owner.selectedNote();
+            const bool unlocked = sel != nullptr && ! sel->locked;
+            const bool hasNotes = owner.noteCount() > 0;
+            int ch = -1;
+            const auto liveId = owner.resolveLinkedLiveEffect (&ch);
+
+            rows.push_back ({ "Clear Pitch Curve", unlocked && ! sel->curveAnchors.empty(),
+                              [this] { owner.clearSelectedCurve(); } });
+            rows.push_back ({ juce::String ("Formant Preservation: ") + (sel != nullptr && ! sel->formantPreserve ? "Off" : "On"),
+                              unlocked,
+                              [this] { owner.toggleSelectedFormantPreserve(); } });
+            rows.push_back ({ "Audio to MIDI: Create MIDI Track", hasNotes,
+                              [this] { owner.exportAudioToMidi (false, false); } });
+            rows.push_back ({ "Audio to MIDI: Create MIDI Track (+/-2 st Bend)", hasNotes,
+                              [this] { owner.exportAudioToMidi (false, true); } });
+            rows.push_back ({ "Audio to MIDI: Export .mid File...", hasNotes,
+                              [this] { owner.exportAudioToMidi (true, true); } });
+            rows.push_back ({ "Harmony Builder...", hasNotes && owner.studio.onOpenVocalHarmonyBuilder != nullptr,
+                              [this]
+                              {
+                                  if (owner.studio.onOpenVocalHarmonyBuilder)
+                                      owner.studio.onOpenVocalHarmonyBuilder (owner.clipId);
+                              } });
+            rows.push_back ({ "Revert Clip to Original Take", true,
+                              [this] { owner.revertToOriginal(); } });
+            if (liveId == model::invalidId && ch >= 0)
+            {
+                rows.push_back ({ "+ Add Live PitchTune Insert on Track", true,
+                                  [this] { owner.addLiveInsertToTrackChannel(); } });
+            }
+            if (owner.suggestedKey.valid)
+            {
+                const model::scale::SongKey sk {
+                    owner.suggestedKey.tonic,
+                    owner.suggestedKey.modeIndex == 1 ? model::scale::Mode::minor : model::scale::Mode::major
+                };
+                const auto cur = owner.studio.songKey();
+                const bool matches = cur.has_value() && *cur == sk;
+                rows.push_back ({ (matches ? juce::String ("Detected Key Matches: ") : juce::String ("Apply Detected Key to Song Info: "))
+                                  + juce::String::fromUTF8 (model::scale::songKeyName (sk).c_str()),
+                                  ! matches,
+                                  [this] { owner.applySuggestedKeyToSongInfo(); } });
+            }
+            rows.push_back ({ "Previous Note", hasNotes && owner.selectedNoteIdx > 0,
+                              [this] { owner.selectNote (owner.selectedNoteIdx - 1); } });
+            rows.push_back ({ "Next Note", hasNotes && owner.selectedNoteIdx + 1 < owner.noteCount(),
+                              [this] { owner.selectNote (owner.selectedNoteIdx + 1); } });
+            repaint();
+        }
+
+        [[nodiscard]] juce::Rectangle<int> cardBounds() const
+        {
+            const int w = std::min (getWidth() - 24, 340);
+            const int h = std::min (getHeight() - 24, 46 + static_cast<int> (rows.size()) * 28 + 12);
+            return getLocalBounds().withSizeKeepingCentre (w, h);
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            g.fillAll (colour::canvas.withAlpha (0.58f));
+            const auto card = cardBounds();
+            g.setColour (cCard());
+            g.fillRoundedRectangle (card.toFloat(), 10.0f);
+            g.setColour (cStroke());
+            g.drawRoundedRectangle (card.toFloat(), 10.0f, 1.2f);
+
+            auto hdr = card.withHeight (38).reduced (12, 0);
+            g.setColour (colour::text);
+            g.setFont (font (14.0f, Weight::semibold));
+            const auto ctx = owner.resolveKeyContext();
+            g.drawFittedText ("Note Editor " + utf8Middot() + " " + ctx.badgeText, hdr.withTrimmedRight (28), juce::Justification::centredLeft, 1);
+            g.setColour (colour::textDim);
+            g.drawText ("X", hdr.removeFromRight (24), juce::Justification::centred);
+            g.setColour (cHair());
+            g.drawHorizontalLine (card.getY() + 38, static_cast<float> (card.getX() + 10), static_cast<float> (card.getRight() - 10));
+
+            int y = card.getY() + 44;
+            for (int i = 0; i < static_cast<int> (rows.size()); ++i)
+            {
+                const auto& r = rows[static_cast<size_t> (i)];
+                const juce::Rectangle<int> rr (card.getX() + 10, y, card.getWidth() - 20, 26);
+                if (i == hoverIdx && r.enabled)
+                {
+                    g.setColour (colour::accentSoft);
+                    g.fillRoundedRectangle (rr.toFloat(), 5.0f);
+                }
+                g.setColour (r.enabled ? colour::text : colour::textFaint);
+                g.setFont (font (12.0f, Weight::medium));
+                g.drawFittedText (r.label, rr.reduced (8, 0), juce::Justification::centredLeft, 1, 0.8f);
+                y += 28;
+            }
+        }
+
+        void mouseMove (const juce::MouseEvent& e) override
+        {
+            const auto card = cardBounds();
+            const int relY = e.y - (card.getY() + 44);
+            const int idx = (card.contains (e.getPosition()) && relY >= 0) ? (relY / 28) : -1;
+            const int next = (idx >= 0 && idx < static_cast<int> (rows.size())) ? idx : -1;
+            if (next != hoverIdx) { hoverIdx = next; repaint(); }
+        }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            const auto card = cardBounds();
+            if (! card.contains (e.getPosition()))
+            {
+                owner.setMoreOverlayOpen (false);
+                return;
+            }
+            if (e.y < card.getY() + 38 && e.x > card.getRight() - 36)
+            {
+                owner.setMoreOverlayOpen (false);
+                return;
+            }
+            const int relY = e.y - (card.getY() + 44);
+            const int idx = relY >= 0 ? (relY / 28) : -1;
+            if (idx >= 0 && idx < static_cast<int> (rows.size()) && rows[static_cast<size_t> (idx)].enabled)
+            {
+                auto fn = rows[static_cast<size_t> (idx)].action;
+                owner.setMoreOverlayOpen (false);
+                if (fn)
+                    fn();
+            }
+        }
+
+        bool keyPressed (const juce::KeyPress& k) override
+        {
+            if (k == juce::KeyPress::escapeKey)
+            {
+                owner.setMoreOverlayOpen (false);
+                return true;
+            }
+            return false;
+        }
+
+        VocalPitchEditorView& owner;
+        std::vector<Row> rows;
+        int hoverIdx = -1;
+    };
+
+    // =========================================================================
+    // ControlsOverlay: standalone Controls - 8 drawer
+    // =========================================================================
+    struct VocalPitchEditorView::ControlsOverlay final : public juce::Component
+    {
+        explicit ControlsOverlay (VocalPitchEditorView& o) : owner (o)
+        {
+            setWantsKeyboardFocus (true);
+            setInterceptsMouseClicks (true, true);
+        }
+
+        [[nodiscard]] juce::Rectangle<int> cardBounds() const
+        {
+            return getLocalBounds().withSizeKeepingCentre (std::min (getWidth() - 24, 380),
+                                                           std::min (getHeight() - 24, 290));
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            g.fillAll (colour::canvas.withAlpha (0.58f));
+            const auto card = cardBounds();
+            g.setColour (cCard());
+            g.fillRoundedRectangle (card.toFloat(), 10.0f);
+            g.setColour (cStroke());
+            g.drawRoundedRectangle (card.toFloat(), 10.0f, 1.2f);
+            auto hdr = card.withHeight (38).reduced (12, 0);
+            g.setColour (colour::text);
+            g.setFont (font (14.0f, Weight::semibold));
+            g.drawText ("Note Editor Controls (8)", hdr.withTrimmedRight (28), juce::Justification::centredLeft);
+            g.setColour (colour::textDim);
+            g.drawText ("X", hdr.removeFromRight (24), juce::Justification::centred);
+            g.setColour (cHair());
+            g.drawHorizontalLine (card.getY() + 38, static_cast<float> (card.getX() + 10), static_cast<float> (card.getRight() - 10));
+
+            int y = card.getY() + 46;
+            for (int i = 0; i < 8; ++i)
+            {
+                const auto& sp = kKnobSpecs[static_cast<size_t> (i)];
+                const juce::Rectangle<int> row (card.getX() + 14, y, card.getWidth() - 28, 26);
+                g.setColour (colour::text);
+                g.setFont (font (12.0f, Weight::medium));
+                g.drawText (juce::String (sp.label) + " (" + sp.scope + ")", row.withTrimmedRight (90), juce::Justification::centredLeft);
+                g.setColour (colour::accent);
+                g.setFont (monoFont (12.0f));
+                g.drawText (owner.formatKnobValue (i, owner.knobValueByIndex (i)), row.withLeft (row.getRight() - 90), juce::Justification::centredRight);
+                y += 28;
+            }
+        }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            const auto card = cardBounds();
+            if (! card.contains (e.getPosition()) || (e.y < card.getY() + 38 && e.x > card.getRight() - 36))
+                setVisible (false);
+        }
+
+        bool keyPressed (const juce::KeyPress& k) override
+        {
+            if (k == juce::KeyPress::escapeKey) { setVisible (false); return true; }
+            return false;
+        }
+
+        VocalPitchEditorView& owner;
+    };
+
+    // =========================================================================
+    // Standalone Window Static Route (clip-only entry)
+    // =========================================================================
     void VocalPitchEditorView::open (Studio& studio, model::Id clipId, model::Id preferredLiveEffectId,
                                      const juce::Component* anchor,
                                      std::function<void (model::Id effectId)> onOpenLive)
@@ -254,31 +1039,39 @@ namespace ms::app
             return;
         }
 
-        if (clip->takeGroup != model::invalidId)
+        // If an open Live window exists for preferredLiveEffectId, prefer hosting inside that peer.
+        if (preferredLiveEffectId != model::invalidId
+            && EffectEditor::openVocalPitchEditorInLiveWindow (preferredLiveEffectId, targetClipId))
+            return;
+
+        // If standalone window is already open for the SAME clip, raise & focus with state intact.
+        if (activeWindow != nullptr && activeWindow->view() != nullptr
+            && activeWindow->view()->targetClipId() == targetClipId)
         {
-            const auto opts = juce::MessageBoxOptions()
-                                  .withIconType (juce::MessageBoxIconType::QuestionIcon)
-                                  .withTitle ("Comped Vocal Clip")
-                                  .withMessage ("This clip belongs to a take comp. Create an independent reversible copy on a new track so Mr Vocal PitchTune can edit it safely without altering your takes?")
-                                  .withButton ("Create Independent Copy")
-                                  .withButton ("Cancel");
-            juce::AlertWindow::showAsync (opts, [&studio, targetClipId, preferredLiveEffectId, anchor, onOpenLive] (int choice)
-            {
-                if (choice != 1)
-                    return;
-                const auto detachedId = studio.detachCompClipForPitchTune (targetClipId);
-                if (detachedId != model::invalidId)
-                    VocalPitchEditorView::open (studio, detachedId, preferredLiveEffectId, anchor, onOpenLive);
-            });
+            if (activeWindow->isMinimised())
+                activeWindow->setMinimised (false);
+            activeWindow->setVisible (true);
+            activeWindow->toFront (true);
+            activeWindow->view()->reactivateForSameClip();
             return;
         }
 
+        if (clip->takeGroup != model::invalidId)
+        {
+            const auto detachedId = studio.detachCompClipForPitchTune (targetClipId);
+            if (detachedId == model::invalidId)
+                return;
+            targetClipId = detachedId;
+        }
+
         closeWindow();
-        auto view = std::make_unique<VocalPitchEditorView> (studio, targetClipId, preferredLiveEffectId);
+        auto view = std::make_unique<VocalPitchEditorView> (studio, targetClipId, preferredLiveEffectId, false);
         view->onOpenLiveEffect = std::move (onOpenLive);
         activeWindow = std::make_unique<PitchTuneWindow> ("Mr Vocal PitchTune - Note Editor", std::move (view));
         if (anchor != nullptr)
             centreWindowOnActiveMonitor (*activeWindow, anchor);
+        if (activeWindow != nullptr && activeWindow->view() != nullptr)
+            activeWindow->view()->focusPitchSheet();
     }
 
     void VocalPitchEditorView::closeWindow()
@@ -286,177 +1079,167 @@ namespace ms::app
         activeWindow.reset();
     }
 
-    // -----------------------------------------------------------------------------------------
-    VocalPitchEditorView::VocalPitchEditorView (Studio& s, model::Id cId, model::Id liveFxId)
-        : studio (s), clipId (cId), preferredLiveId (liveFxId), songGenAtOpen (s.songGeneration())
+    bool VocalPitchEditorView::isStandaloneWindowOpen() noexcept
     {
-        setSize (defaultWidth, defaultHeight);
+        return activeWindow != nullptr && activeWindow->isVisible();
+    }
+
+    VocalPitchEditorView* VocalPitchEditorView::activeStandaloneView() noexcept
+    {
+        return activeWindow != nullptr ? activeWindow->view() : nullptr;
+    }
+
+    // =========================================================================
+    // Pure Time Tick Selector (>= 65 logical px spacing)
+    // =========================================================================
+    double VocalPitchEditorView::chooseSparseTimeStep (double spanSec, float logicalWidthPx) noexcept
+    {
+        static constexpr std::array<double, 14> kSteps {
+            0.05, 0.1, 0.2, 0.25, 0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 10.0, 15.0, 30.0, 60.0
+        };
+        const double safeSpan = std::max (0.05, spanSec);
+        const double maxTicks = std::max (1.0, static_cast<double> (logicalWidthPx) / 68.0);
+        const double minStep = safeSpan / maxTicks;
+        for (double s : kSteps)
+            if (s >= minStep)
+                return s;
+        return 60.0;
+    }
+
+    const char* VocalPitchEditorView::knobLabel (int knobIdx) noexcept
+    {
+        if (knobIdx < 0 || knobIdx >= static_cast<int> (kKnobSpecs.size()))
+            return "";
+        return kKnobSpecs[static_cast<size_t> (knobIdx)].label;
+    }
+
+    const char* VocalPitchEditorView::knobScopeLabel (int knobIdx) noexcept
+    {
+        if (knobIdx < 0 || knobIdx >= static_cast<int> (kKnobSpecs.size()))
+            return "";
+        return kKnobSpecs[static_cast<size_t> (knobIdx)].scope;
+    }
+
+    // =========================================================================
+    // Construction & Destruction
+    // =========================================================================
+    VocalPitchEditorView::VocalPitchEditorView (Studio& s, model::Id cId, model::Id liveFxId, bool embedded)
+        : studio (s), clipId (cId), preferredLiveId (liveFxId),
+          songGenAtOpen (s.songGeneration()), embeddedMode (embedded)
+    {
+        setOpaque (true);
         setWantsKeyboardFocus (true);
 
-        auto configureBtn = [this] (juce::TextButton& b, const juce::String& tip, std::function<void()> fn)
-        {
-            b.setTooltip (tip);
-            b.setWantsKeyboardFocus (false);
-            b.onClick = std::move (fn);
-            addAndMakeVisible (b);
-        };
+        liveBackBtn = std::make_unique<ActionHitButton> (utf8LeftAng() + "  Live", "Return to Live mode (Esc)");
+        liveBackBtn->onClick = [this] { triggerReturnToLive(); };
+        addAndMakeVisible (*liveBackBtn);
 
-        configureBtn (liveTabBtn, "Switch to real-time Live Mode on the linked channel insert", [this]
+        for (int i = 0; i < 6; ++i)
         {
-            const auto fxId = resolveLinkedLiveEffect();
-            if (fxId != model::invalidId && onOpenLiveEffect)
-                onOpenLiveEffect (fxId);
-            else if (fxId == model::invalidId)
-                studio.setMessage ("No Mr Vocal PitchTune Live insert on this channel yet — click '+ Add Live' to insert one.");
-        });
-        configureBtn (editorTabBtn, "Note Editor Mode (active)", [] {});
-        editorTabBtn.setToggleState (true, juce::dontSendNotification);
+            toolBtns[static_cast<size_t> (i)] = std::make_unique<ActionHitButton> (
+                kToolLabels[static_cast<size_t> (i)],
+                juce::String (kToolLabels[static_cast<size_t> (i)]) + " tool");
+            toolBtns[static_cast<size_t> (i)]->onClick = [this, i] { setTool (static_cast<Tool> (i)); };
+            addAndMakeVisible (*toolBtns[static_cast<size_t> (i)]);
+        }
 
-        configureBtn (analyzeBtn, "Analyze (or re-analyze) the raw vocal recording", [this]
+        fitBtn = std::make_unique<ActionHitButton> ("Fit", "Fit entire vocal phrase into view");
+        fitBtn->onClick = [this] { fitFullPhrase(); };
+        addAndMakeVisible (*fitBtn);
+
+        detailBtn = std::make_unique<ActionHitButton> ("Detail", "Zoom in to ~2.35 s detail view around selection");
+        detailBtn->onClick = [this] { zoomToDetail(); };
+        addAndMakeVisible (*detailBtn);
+
+        zoomOutBtn = std::make_unique<ActionHitButton> (utf8Minus(), "Zoom out time axis");
+        zoomOutBtn->onClick = [this] { zoomByFactor (1.6); };
+        addAndMakeVisible (*zoomOutBtn);
+
+        zoomInBtn = std::make_unique<ActionHitButton> ("+", "Zoom in time axis");
+        zoomInBtn->onClick = [this] { zoomByFactor (1.0 / 1.6); };
+        addAndMakeVisible (*zoomInBtn);
+
+        analyzeBtn = std::make_unique<ActionHitButton> ("Analyze", "Analyze (or re-analyze) the immutable raw vocal recording");
+        analyzeBtn->onClick = [this]
         {
             if (analyzing.load()) cancelWorkers();
             else                  startAnalysis (true);
-        });
-        configureBtn (addLiveBtn, "Explicitly insert Mr Vocal PitchTune Live on this track's mixer channel", [this]
-        {
-            addLiveInsertToTrackChannel();
-        });
-
-        auto setTool = [this] (Tool t)
-        {
-            activeTool = t;
-            selectToolBtn.setToggleState (t == Tool::select, juce::dontSendNotification);
-            splitToolBtn.setToggleState (t == Tool::split, juce::dontSendNotification);
-            curveToolBtn.setToggleState (t == Tool::curve, juce::dontSendNotification);
-            lockToolBtn.setToggleState (t == Tool::protect, juce::dontSendNotification);
-            repaint();
         };
-        configureBtn (selectToolBtn, "Select/move note pitch (drag middle; Shift fine cents) or timing (drag left/right edges)", [setTool] { setTool (Tool::select); });
-        configureBtn (splitToolBtn, "Click inside a note blob to split it into two independent notes", [setTool] { setTool (Tool::split); });
-        configureBtn (curveToolBtn, "Click inside a note blob to draw custom pitch curve anchors", [setTool] { setTool (Tool::curve); });
-        configureBtn (lockToolBtn, "Click a note blob to protect/lock it from snapping or bulk edits", [setTool] { setTool (Tool::protect); });
-        setTool (Tool::select);
+        addAndMakeVisible (*analyzeBtn);
 
-        configureBtn (snapBtn, "Snap unlocked notes to the active Song Info / Manual scale", [this] { snapNotesToCurrentScale (selectedNoteIdx >= 0); });
-        configureBtn (joinBtn, "Join the selected note with the next note", [this] { joinSelectedWithNext(); });
-        configureBtn (resetNoteBtn, "Reset selected note pitch, timing, gain and formant edits", [this] { resetSelectedNote(); });
-        configureBtn (audioToMidiBtn, "Convert analyzed vocal notes into a MIDI track or export a .mid file (Stage C4)", [this] { showAudioToMidiMenu(); });
-        configureBtn (harmonyBtn, "Open Harmony Builder to generate editable MIDI guides and backing vocal tracks (F03)", [this]
-        {
-            if (studio.onOpenVocalHarmonyBuilder)
-                studio.onOpenVocalHarmonyBuilder (clipId);
-        });
-        configureBtn (revertBtn, "Revert entire clip back to the untouched original vocal recording", [this] { revertToOriginal(); });
+        snapBtn = std::make_unique<ActionHitButton> ("Snap", "Snap selected unlocked note to active scale");
+        snapBtn->onClick = [this] { snapSelectedToScale (selectedNoteIdx >= 0); };
+        addAndMakeVisible (*snapBtn);
 
-        auto setupNoteSlider = [this] (juce::Slider& sl, double lo, double hi, double step, double def)
-        {
-            sl.setSliderStyle (juce::Slider::LinearHorizontal);
-            sl.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-            sl.setRange (lo, hi, step);
-            sl.setDoubleClickReturnValue (true, def);
-            sl.setWantsKeyboardFocus (false);
-            sl.onValueChange = [this]
-            {
-                if (selectedNoteIdx < 0 || selectedNoteIdx >= static_cast<int> (draftNotes.size()))
-                    return;
-                auto& n = draftNotes[static_cast<size_t> (selectedNoteIdx)];
-                if (n.locked)
-                    return;
-                n.centerOffsetCents = static_cast<float> (centerSlider.getValue());
-                n.driftCorrection = static_cast<float> (driftSlider.getValue() / 100.0);
-                n.vibratoScale = static_cast<float> (vibratoSlider.getValue() / 100.0);
-                n.gainDb = static_cast<float> (gainSlider.getValue());
-                n.formantShiftSt = static_cast<float> (formantSlider.getValue());
-                n.addedVibratoCents = static_cast<float> (addVibSlider.getValue());
-                refreshHeaderAndInspector();
-                repaint();
-            };
-            sl.onDragEnd = [this] { scheduleRenderFromDraft(); };
-            addAndMakeVisible (sl);
-        };
-        setupNoteSlider (centerSlider, -1200.0, 1200.0, 1.0, 0.0);
-        setupNoteSlider (driftSlider, 0.0, 100.0, 1.0, 0.0);
-        setupNoteSlider (vibratoSlider, 0.0, 200.0, 1.0, 100.0);
-        setupNoteSlider (gainSlider, -24.0, 12.0, 0.5, 0.0);
-        setupNoteSlider (formantSlider, -6.0, 6.0, 0.1, 0.0);
-        setupNoteSlider (addVibSlider, 0.0, 60.0, 1.0, 0.0);
+        joinBtn = std::make_unique<ActionHitButton> ("Join", "Join selected note with the next unlocked note");
+        joinBtn->onClick = [this] { (void) joinSelectedWithNext(); };
+        addAndMakeVisible (*joinBtn);
 
-        auto setupGlobalTrim = [this] (juce::Slider& sl, float& target)
-        {
-            sl.setSliderStyle (juce::Slider::LinearHorizontal);
-            sl.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-            sl.setRange (-24.0, 6.0, 0.5);
-            sl.setDoubleClickReturnValue (true, 0.0);
-            sl.setWantsKeyboardFocus (false);
-            sl.onValueChange = [this, &sl, &target]
-            {
-                target = static_cast<float> (sl.getValue());
-                refreshHeaderAndInspector();
-                repaint();
-            };
-            sl.onDragEnd = [this] { scheduleRenderFromDraft(); };
-            addAndMakeVisible (sl);
-        };
-        setupGlobalTrim (sibilanceSlider, draftSibilanceTrimDb);
-        setupGlobalTrim (breathSlider, draftBreathTrimDb);
+        protectBtn = std::make_unique<ActionHitButton> ("Protect", "Protect selected note from destructive changes");
+        protectBtn->onClick = [this] { toggleProtectSelected(); };
+        addAndMakeVisible (*protectBtn);
 
-        for (auto* lbl : { &centerValLabel, &driftValLabel, &vibratoValLabel, &gainValLabel,
-                           &formantValLabel, &addVibValLabel, &sibilanceValLabel, &breathValLabel })
+        resetBtn = std::make_unique<ActionHitButton> ("Reset", "Reset selected note pitch, timing, formant, and gain edits");
+        resetBtn->onClick = [this] { resetSelectedNote(); };
+        addAndMakeVisible (*resetBtn);
+
+        moreBtn = std::make_unique<ActionHitButton> ("More" + utf8Ellip(), "More Note Editor actions (Curve, Formant, Audio to MIDI, Harmony, Revert)");
+        moreBtn->onClick = [this] { setMoreOverlayOpen (! isMoreOverlayOpen()); };
+        addAndMakeVisible (*moreBtn);
+
+        for (int i = 0; i < 3; ++i)
         {
-            lbl->setFont (monoFont (type::caption));
-            lbl->setColour (juce::Label::textColourId, colour::text);
-            lbl->setJustificationType (juce::Justification::centredRight);
-            addAndMakeVisible (*lbl);
+            auditionBtns[static_cast<size_t> (i)] = std::make_unique<ActionHitButton> (
+                kAuditionLabels[static_cast<size_t> (i)],
+                juce::String ("Audition mode: ") + kAuditionLabels[static_cast<size_t> (i)]);
+            auditionBtns[static_cast<size_t> (i)]->onClick = [this, i] { applyAuditionMode (static_cast<AuditionMode> (i)); };
+            addAndMakeVisible (*auditionBtns[static_cast<size_t> (i)]);
         }
 
-        configureBtn (snapOneBtn, "Snap this note to the nearest scale pitch", [this] { snapNotesToCurrentScale (true); });
-        configureBtn (lockNoteBtn, "Protect this note from edits and scale snaps", [this]
-        {
-            if (selectedNoteIdx >= 0 && selectedNoteIdx < static_cast<int> (draftNotes.size()))
-            {
-                auto& n = draftNotes[static_cast<size_t> (selectedNoteIdx)];
-                n.locked = ! n.locked;
-                refreshHeaderAndInspector();
-                scheduleRenderFromDraft();
-                repaint();
-            }
-        });
-        configureBtn (formantKeepBtn, "Preserve natural vocal-tract formants when shifting this note (Stage C3)", [this]
-        {
-            if (selectedNoteIdx >= 0 && selectedNoteIdx < static_cast<int> (draftNotes.size()))
-            {
-                auto& n = draftNotes[static_cast<size_t> (selectedNoteIdx)];
-                if (! n.locked)
-                {
-                    n.formantPreserve = ! n.formantPreserve;
-                    refreshHeaderAndInspector();
-                    scheduleRenderFromDraft();
-                    repaint();
-                }
-            }
-        });
-        configureBtn (clearCurveBtn, "Remove manual pitch curve anchors and return to parametric controls", [this]
-        {
-            if (selectedNoteIdx >= 0 && selectedNoteIdx < static_cast<int> (draftNotes.size()))
-            {
-                draftNotes[static_cast<size_t> (selectedNoteIdx)].curveAnchors.clear();
-                refreshHeaderAndInspector();
-                scheduleRenderFromDraft();
-                repaint();
-            }
-        });
+        playBtn = std::make_unique<ActionHitButton> (utf8PlayTri() + "  Play", "Play or pause transport (Space)");
+        playBtn->onClick = [this] { studio.togglePlay(); };
+        addAndMakeVisible (*playBtn);
 
-        configureBtn (playBtn, "Play or stop transport (Space)", [this] { studio.togglePlay(); });
-        configureBtn (audOrigBtn, "Audition untouched raw vocal recording (Live insert bypassed)", [this] { applyAuditionMode (AuditionMode::original); });
-        configureBtn (audEditedBtn, "Audition Note Editor changes alone (Live insert bypassed)", [this] { applyAuditionMode (AuditionMode::edited); });
-        configureBtn (audHybridBtn, "Audition Note Editor changes feeding into the Live PitchTune insert", [this] { applyAuditionMode (AuditionMode::editedPlusLive); });
-        configureBtn (suggestKeyBtn, "Non-destructive vocal key suggestion — click to confirm and set Song Info -> Key (Stage C5)", [this]
+        for (int i = 0; i < 8; ++i)
         {
-            applySuggestedKeyToSongInfo();
-        });
-        suggestKeyBtn.setVisible (false);
+            knobs[static_cast<size_t> (i)] = std::make_unique<RotaryKnobControl> (*this, i);
+            addAndMakeVisible (*knobs[static_cast<size_t> (i)]);
+        }
+
+        if (! embeddedMode)
+        {
+            standaloneControlsBtn = std::make_unique<ActionHitButton> ("Controls " + utf8Middot() + " 8", "Inspect all 8 Note Editor controls");
+            standaloneControlsBtn->onClick = [this]
+            {
+                if (controlsOverlay != nullptr)
+                {
+                    controlsOverlay->setVisible (! controlsOverlay->isVisible());
+                    if (controlsOverlay->isVisible())
+                        controlsOverlay->toFront (true);
+                }
+            };
+            addAndMakeVisible (*standaloneControlsBtn);
+
+            standaloneUndoBtn = std::make_unique<ActionHitButton> ("Undo", "Undo Note Editor change (Ctrl+Z)");
+            standaloneUndoBtn->onClick = [this] { (void) undoDraft(); };
+            addAndMakeVisible (*standaloneUndoBtn);
+
+            standaloneRedoBtn = std::make_unique<ActionHitButton> ("Redo", "Redo Note Editor change (Ctrl+Shift+Z)");
+            standaloneRedoBtn->onClick = [this] { (void) redoDraft(); };
+            addAndMakeVisible (*standaloneRedoBtn);
+
+            controlsOverlay = std::make_unique<ControlsOverlay> (*this);
+            addChildComponent (*controlsOverlay);
+        }
+
+        moreOverlay = std::make_unique<MoreOverlay> (*this);
+        addChildComponent (*moreOverlay);
 
         studio.addListener (this);
+        if (embeddedMode)
+            setSize (bodyWidth, bodyHeight);
+        else
+            setSize (defaultWidth, defaultHeight);
         syncFromClip();
         startAnalysis (false);
         startTimerHz (24);
@@ -471,7 +1254,92 @@ namespace ms::app
         studio.removeListener (this);
     }
 
-    // -----------------------------------------------------------------------------------------
+    // =========================================================================
+    // Coordinate System & Geometry Helpers
+    // =========================================================================
+    float VocalPitchEditorView::layoutScale() const noexcept
+    {
+        const float baseW = static_cast<float> (embeddedMode ? bodyWidth : defaultWidth);
+        const float baseH = static_cast<float> (embeddedMode ? bodyHeight : defaultHeight);
+        return std::max (0.35f, std::min (static_cast<float> (getWidth()) / baseW,
+                                          static_cast<float> (getHeight()) / baseH));
+    }
+
+    float VocalPitchEditorView::layoutOriginX() const noexcept
+    {
+        const float s = layoutScale();
+        const float baseW = static_cast<float> (embeddedMode ? bodyWidth : defaultWidth);
+        return (static_cast<float> (getWidth()) - baseW * s) * 0.5f;
+    }
+
+    float VocalPitchEditorView::layoutOriginY() const noexcept
+    {
+        const float s = layoutScale();
+        const float baseH = static_cast<float> (embeddedMode ? bodyHeight : defaultHeight);
+        return (static_cast<float> (getHeight()) - baseH * s) * 0.5f;
+    }
+
+    juce::Rectangle<float> VocalPitchEditorView::logicalToLocal (float lx, float ly, float lw, float lh) const noexcept
+    {
+        const float s = layoutScale();
+        const float ox = layoutOriginX();
+        const float oy = layoutOriginY();
+        const float yOff = embeddedMode ? 58.0f : 0.0f;
+        return { ox + lx * s, oy + (ly - yOff) * s, lw * s, lh * s };
+    }
+
+    VocalPitchEditorView::GridTransform VocalPitchEditorView::computeGridTransform() const noexcept
+    {
+        GridTransform gt;
+        gt.sheet = logicalToLocal (16.0f, 127.0f, 928.0f, 316.0f);
+        gt.ruler = logicalToLocal (16.0f, 127.0f, 928.0f, 21.0f);
+        gt.piano = logicalToLocal (16.0f, 148.0f, 40.0f, 295.0f);
+        gt.plot  = logicalToLocal (56.0f, 148.0f, 888.0f, 295.0f);
+
+        const double refHz = resolveLinkedRefHz();
+        gt.refShiftSemis = 12.0 * std::log2 (std::clamp (refHz, 430.0, 450.0) / 440.0);
+        gt.startSec = viewStartSec;
+        gt.spanSec = std::max (0.15, viewSpanSec);
+
+        // Fit voiced extents inside visible time span with 2 lanes of padding above & below
+        const double endSec = gt.startSec + gt.spanSec;
+        float minM = 127.0f;
+        float maxM = 0.0f;
+        bool anyVisible = false;
+        for (const auto& n : draftNotes)
+        {
+            if (effEndOf (n) >= gt.startSec && effStartOf (n) <= endSec)
+            {
+                const float em = n.origMidiCenter + n.centerOffsetCents * 0.01f - static_cast<float> (gt.refShiftSemis);
+                minM = std::min (minM, em);
+                maxM = std::max (maxM, em);
+                anyVisible = true;
+            }
+        }
+        int lo = anyVisible ? (static_cast<int> (std::floor (minM)) - 2) : 54;
+        int hi = anyVisible ? (static_cast<int> (std::ceil (maxM)) + 2) : 74;
+        lo = std::clamp (lo, 24, 96);
+        hi = std::clamp (hi, lo + 4, 108);
+
+        const int minRows = detailZoomActive ? 9 : 18;
+        const int cnt = std::max (hi - lo + 1, minRows);
+        gt.hiMidi = std::clamp (static_cast<int> (std::ceil (0.5 * static_cast<double> (hi + lo + cnt - 1))), lo + cnt - 1, 108);
+        gt.numRows = cnt;
+        gt.rowH = gt.plot.getHeight() / static_cast<float> (std::max (1, cnt));
+        return gt;
+    }
+
+    const VocalPitchEditorView::GridTransform& VocalPitchEditorView::activeTransform() const noexcept
+    {
+        if (dragMode != DragMode::none && dragMode != DragMode::pan)
+            return frozenTransform;
+        cachedTransform = computeGridTransform();
+        return cachedTransform;
+    }
+
+    // =========================================================================
+    // Model / Song / RefHz Resolution
+    // =========================================================================
     const model::Clip* VocalPitchEditorView::findClip (const model::Track** ownerTrackOut) const
     {
         for (const auto& t : studio.project().tracks)
@@ -510,19 +1378,25 @@ namespace ms::app
         return model::invalidId;
     }
 
+    double VocalPitchEditorView::resolveLinkedRefHz() const noexcept
+    {
+        const auto liveId = resolveLinkedLiveEffect();
+        if (liveId == model::invalidId)
+            return 440.0;
+        if (const auto* fx = studio.project().findEffect (liveId))
+        {
+            if (const auto it = fx->params.find ("refHz"); it != fx->params.end())
+                return std::clamp (static_cast<double> (it->second), 430.0, 450.0);
+        }
+        return 440.0;
+    }
+
     VocalPitchEditorView::KeyContext VocalPitchEditorView::resolveKeyContext() const
     {
         KeyContext ctx;
         const auto songKey = studio.songKey();
         const auto liveId = resolveLinkedLiveEffect();
-        const model::Effect* liveFx = nullptr;
-        if (liveId != model::invalidId)
-        {
-            for (const auto& ch : studio.project().mixer)
-                for (const auto& fx : ch.effects)
-                    if (fx.id == liveId)
-                        liveFx = &fx;
-        }
+        const model::Effect* liveFx = liveId != model::invalidId ? studio.project().findEffect (liveId) : nullptr;
 
         const bool follow = liveFx == nullptr
                                 ? true
@@ -537,13 +1411,13 @@ namespace ms::app
             {
                 ctx.tonic = songKey->tonic;
                 ctx.spellingKey = *songKey;
-                ctx.badgeText = "Song Info" + middot() + juce::String::fromUTF8 (model::scale::songKeyName (*songKey).c_str());
+                ctx.badgeText = juce::String::fromUTF8 (model::scale::songKeyName (*songKey).c_str());
             }
             else
             {
                 ctx.tonic = 0;
                 ctx.spellingKey = { 0, model::scale::Mode::major };
-                ctx.badgeText = "No song key" + middot() + "Chromatic";
+                ctx.badgeText = "Chromatic";
             }
             return ctx;
         }
@@ -565,11 +1439,8 @@ namespace ms::app
         {
             std::uint16_t m = 0;
             for (int pc = 0; pc < 12; ++pc)
-            {
-                const std::string id = "note" + std::to_string (pc);
-                if (paramVal (id.c_str(), 1.0f) >= 0.5f)
+                if (paramVal (("note" + std::to_string (pc)).c_str(), 1.0f) >= 0.5f)
                     m |= static_cast<std::uint16_t> (1u << pc);
-            }
             ctx.mask = m != 0u ? m : 0x0FFFu;
         }
         else
@@ -577,37 +1448,50 @@ namespace ms::app
             ctx.mask = dsp::mrAutoPitch::scaleMask (keyRoot, scaleChoice);
         }
 
-        static constexpr const char* scaleLabels[] { "Chromatic", "Major", "Minor", "Pent Major", "Pent Minor", "Custom", "Harmonic Minor" };
+        static constexpr const char* scaleLabels[] {
+            "Chromatic", "Major", "Minor", "Pent Major", "Pent Minor", "Custom", "Harmonic Minor"
+        };
         const auto rootName = juce::String::fromUTF8 (model::scale::pitchClassName (keyRoot, ctx.spellingKey).c_str());
-        ctx.badgeText = "Manual" + middot() + rootName + " " + scaleLabels[scaleChoice];
+        ctx.badgeText = rootName + " " + scaleLabels[scaleChoice];
         return ctx;
     }
 
-    juce::String VocalPitchEditorView::formatMidiPitch (float midi, model::scale::SongKey spellingKey) const
+    juce::String VocalPitchEditorView::spellPitch (float midi, model::scale::SongKey spellingKey, bool includeOctave) const
     {
         if (midi < 0.0f)
             return "--";
         const int nearest = juce::roundToInt (midi);
         const int pc = ((nearest % 12) + 12) % 12;
-        const int octave = (nearest / 12) - 1;
-        const int cents = juce::roundToInt ((midi - static_cast<float> (nearest)) * 100.0f);
-        auto name = juce::String::fromUTF8 (model::scale::pitchClassName (pc, spellingKey).c_str()) + juce::String (octave);
-        if (cents != 0)
-            name << " (" << (cents > 0 ? "+" : "") << juce::String (cents) << " ct)";
-        return name;
+        const int octave = static_cast<int> (std::floor (static_cast<double> (nearest) / 12.0)) - 1;
+        auto name = juce::String::fromUTF8 (model::scale::pitchClassName (pc, spellingKey).c_str());
+        name = name.replace ("#", utf8Sharp());
+        return includeOctave ? (name + juce::String (octave)) : name;
     }
 
     juce::File VocalPitchEditorView::rawSourceFile() const
     {
         const auto* clip = findClip();
         if (clip == nullptr)
-            return {};
+            return juce::File();
         const auto& path = (clip->pitchEdit && ! clip->pitchEdit->sourceFile.empty())
                                ? clip->pitchEdit->sourceFile
                                : clip->audioFile;
         return juce::File (juce::String::fromUTF8 (path.c_str()));
     }
 
+    double VocalPitchEditorView::clipDurationSec() const noexcept
+    {
+        if (analysis.durationSec > 0.05)
+            return analysis.durationSec;
+        double maxEnd = 4.0;
+        for (const auto& n : draftNotes)
+            maxEnd = std::max (maxEnd, effEndOf (n) + 0.15);
+        return maxEnd;
+    }
+
+    // =========================================================================
+    // Sync, Lifecycle, Undo/Redo, Tools, Zoom
+    // =========================================================================
     void VocalPitchEditorView::syncFromClip()
     {
         const auto* clip = findClip();
@@ -623,28 +1507,176 @@ namespace ms::app
         }
         if (selectedNoteIdx >= static_cast<int> (draftNotes.size()))
             selectedNoteIdx = draftNotes.empty() ? -1 : 0;
-        refreshHeaderAndInspector();
+        refreshControls();
+    }
+
+    void VocalPitchEditorView::reactivateForSameClip()
+    {
+        applyAuditionMode (auditionMode);
+        refreshControls();
+        focusPitchSheet();
+        repaint();
+    }
+
+    void VocalPitchEditorView::suspendAudition()
+    {
+        studio.clearPitchTuneAudition();
     }
 
     void VocalPitchEditorView::projectChanged()
     {
         if (studio.songGeneration() != songGenAtOpen || findClip() == nullptr)
         {
-            closeWindow();
+            if (embeddedMode)
+            {
+                if (onRequestReturnToLive)
+                    onRequestReturnToLive (false);
+            }
+            else
+            {
+                closeWindow();
+            }
             return;
         }
-        refreshHeaderAndInspector();
+        refreshControls();
         repaint();
     }
 
     void VocalPitchEditorView::timerCallback()
     {
-        playBtn.setButtonText (studio.isPlaying() ? "Stop" : "Play");
-        analyzeBtn.setButtonText (analyzing.load() ? "Cancel" : "Analyze");
+        playBtn->setLabel (studio.isPlaying() ? "Pause" : (utf8PlayTri() + "  Play"));
+        playBtn->setActiveState (studio.isPlaying());
+        analyzeBtn->setLabel (analyzing.load() ? "Cancel" : "Analyze");
         if (studio.isPlaying() || analyzing.load() || rendering.load())
             repaint();
     }
 
+    void VocalPitchEditorView::setTool (Tool t)
+    {
+        activeTool = t;
+        refreshControls();
+        repaint();
+    }
+
+    void VocalPitchEditorView::fitFullPhrase()
+    {
+        detailZoomActive = false;
+        viewStartSec = 0.0;
+        viewSpanSec = std::max (0.5, clipDurationSec());
+        refreshControls();
+        repaint();
+    }
+
+    void VocalPitchEditorView::zoomToDetail()
+    {
+        const double dur = std::max (0.5, clipDurationSec());
+        const double targetSpan = std::min (dur, 2.35);
+        double centerSec = dur * 0.5;
+        if (const auto* n = selectedNote())
+            centerSec = 0.5 * (effStartOf (*n) + effEndOf (*n));
+        viewSpanSec = targetSpan;
+        viewStartSec = std::clamp (centerSec - 0.5 * viewSpanSec, 0.0, std::max (0.0, dur - viewSpanSec));
+        detailZoomActive = (viewSpanSec < dur - 0.05);
+        refreshControls();
+        repaint();
+    }
+
+    void VocalPitchEditorView::zoomByFactor (double multiplier, std::optional<double> anchorSec)
+    {
+        const double dur = std::max (0.5, clipDurationSec());
+        const double oldSpan = std::max (0.2, viewSpanSec);
+        const double newSpan = std::clamp (oldSpan * multiplier, std::min (dur, 0.4), dur);
+        const double anchor = anchorSec.has_value() ? *anchorSec : (viewStartSec + 0.5 * oldSpan);
+        const double rel = (anchor - viewStartSec) / oldSpan;
+        viewSpanSec = newSpan;
+        viewStartSec = std::clamp (anchor - rel * newSpan, 0.0, std::max (0.0, dur - newSpan));
+        detailZoomActive = (viewSpanSec < dur - 0.05);
+        refreshControls();
+        repaint();
+    }
+
+    bool VocalPitchEditorView::isDetailZoomed() const noexcept
+    {
+        return detailZoomActive;
+    }
+
+    void VocalPitchEditorView::selectNote (int idx)
+    {
+        if (draftNotes.empty() || idx < 0)
+            selectedNoteIdx = -1;
+        else
+            selectedNoteIdx = std::clamp (idx, 0, static_cast<int> (draftNotes.size()) - 1);
+        if (const auto* n = selectedNote(); n != nullptr && detailZoomActive)
+        {
+            const double dur = std::max (0.5, clipDurationSec());
+            const double mid = 0.5 * (effStartOf (*n) + effEndOf (*n));
+            if (mid < viewStartSec || mid > viewStartSec + viewSpanSec)
+                viewStartSec = std::clamp (mid - 0.5 * viewSpanSec, 0.0, std::max (0.0, dur - viewSpanSec));
+        }
+        refreshControls();
+        repaint();
+    }
+
+    const model::PitchTuneNote* VocalPitchEditorView::selectedNote() const noexcept
+    {
+        if (selectedNoteIdx < 0 || selectedNoteIdx >= static_cast<int> (draftNotes.size()))
+            return nullptr;
+        return &draftNotes[static_cast<size_t> (selectedNoteIdx)];
+    }
+
+    void VocalPitchEditorView::pushUndoSnapshot()
+    {
+        draftUndoStack.push_back ({ draftNotes, draftProtectedSpans, draftSibilanceTrimDb, draftBreathTrimDb, selectedNoteIdx });
+        if (draftUndoStack.size() > 50)
+            draftUndoStack.erase (draftUndoStack.begin());
+        draftRedoStack.clear();
+        if (onEditorStateChanged)
+            onEditorStateChanged();
+    }
+
+    bool VocalPitchEditorView::undoDraft()
+    {
+        if (draftUndoStack.empty())
+            return false;
+        draftRedoStack.push_back ({ draftNotes, draftProtectedSpans, draftSibilanceTrimDb, draftBreathTrimDb, selectedNoteIdx });
+        auto snap = std::move (draftUndoStack.back());
+        draftUndoStack.pop_back();
+        draftNotes = std::move (snap.notes);
+        draftProtectedSpans = std::move (snap.protectedSpans);
+        draftSibilanceTrimDb = snap.sibilanceTrimDb;
+        draftBreathTrimDb = snap.breathTrimDb;
+        selectedNoteIdx = std::clamp (snap.selectedIdx, -1, static_cast<int> (draftNotes.size()) - 1);
+        refreshControls();
+        scheduleRenderFromDraft();
+        if (onEditorStateChanged)
+            onEditorStateChanged();
+        repaint();
+        return true;
+    }
+
+    bool VocalPitchEditorView::redoDraft()
+    {
+        if (draftRedoStack.empty())
+            return false;
+        draftUndoStack.push_back ({ draftNotes, draftProtectedSpans, draftSibilanceTrimDb, draftBreathTrimDb, selectedNoteIdx });
+        auto snap = std::move (draftRedoStack.back());
+        draftRedoStack.pop_back();
+        draftNotes = std::move (snap.notes);
+        draftProtectedSpans = std::move (snap.protectedSpans);
+        draftSibilanceTrimDb = snap.sibilanceTrimDb;
+        draftBreathTrimDb = snap.breathTrimDb;
+        selectedNoteIdx = std::clamp (snap.selectedIdx, -1, static_cast<int> (draftNotes.size()) - 1);
+        refreshControls();
+        scheduleRenderFromDraft();
+        if (onEditorStateChanged)
+            onEditorStateChanged();
+        repaint();
+        return true;
+    }
+
+    // =========================================================================
+    // Analysis & Background Rendering
+    // =========================================================================
     void VocalPitchEditorView::cancelWorkers()
     {
         cancelFlag->store (true, std::memory_order_release);
@@ -665,7 +1697,8 @@ namespace ms::app
         if (! readAudioFile (src, buf, sr).ok())
             return;
         const auto mono = mixBufferToMono (buf);
-        analysis = dsp::analyzeVocalMono (mono.data(), static_cast<int> (mono.size()), sr, 440.0);
+        const double refHz = resolveLinkedRefHz();
+        analysis = dsp::analyzeVocalMono (mono.data(), static_cast<int> (mono.size()), sr, refHz);
         suggestedKey = dsp::suggestVocalKey (analysis);
         if (draftNotes.empty())
         {
@@ -681,17 +1714,11 @@ namespace ms::app
             }
             draftProtectedSpans = analysis.protectedSpans;
         }
-        viewStartSec = 0.0;
-        viewSpanSec = std::max (1.0, analysis.durationSec);
-        if (! draftNotes.empty())
-        {
-            float sum = 0.0f;
-            for (const auto& n : draftNotes) sum += n.origMidiCenter;
-            viewTopMidi = std::clamp (sum / static_cast<float> (draftNotes.size()) + 0.5f * viewSpanSemis, 48.0f, 100.0f);
-            selectedNoteIdx = 0;
-        }
-        statusLabelText = "Ready" + middot() + juce::String (static_cast<int> (draftNotes.size())) + " notes";
-        refreshHeaderAndInspector();
+        if (! draftNotes.empty() && selectedNoteIdx < 0)
+            selectedNoteIdx = std::min (static_cast<int> (draftNotes.size()) - 1, 0);
+        fitFullPhrase();
+        statusLabelText = "Ready " + utf8Middot() + " " + juce::String (static_cast<int> (draftNotes.size())) + " notes";
+        refreshControls();
         repaint();
     }
 
@@ -713,16 +1740,19 @@ namespace ms::app
 
         auto alive = aliveFlag;
         auto cancel = cancelFlag;
-        const auto cacheFile = cacheFileFor (src, 2);
+        const double refHz = resolveLinkedRefHz();
+        const auto cacheFile = cacheFileFor (src, 2, refHz);
+        const auto expectedClipId = clipId;
+        const auto expectedSourcePath = src.getFullPathName().toStdString();
 
         struct AnalyzeThread final : public juce::Thread
         {
-            AnalyzeThread (std::function<void()> fn) : Thread ("PitchTuneAnalyze"), work (std::move (fn)) {}
+            explicit AnalyzeThread (std::function<void()> fn) : Thread ("PitchTuneAnalyze"), work (std::move (fn)) {}
             void run() override { work(); }
             std::function<void()> work;
         };
 
-        workerThread = std::make_unique<AnalyzeThread> ([this, alive, cancel, src, cacheFile, forceRecompute]
+        workerThread = std::make_unique<AnalyzeThread> ([this, alive, cancel, src, cacheFile, refHz, forceRecompute, expectedClipId, expectedSourcePath]
         {
             dsp::VocalAnalysisResult res;
             bool loadedFromCache = false;
@@ -737,27 +1767,33 @@ namespace ms::app
                 if (readRes.ok() && ! cancel->load (std::memory_order_relaxed))
                 {
                     const auto mono = mixBufferToMono (buf);
-                    res = dsp::analyzeVocalMono (mono.data(), static_cast<int> (mono.size()), sr, 440.0, 0.0, 0.0, cancel.get());
+                    res = dsp::analyzeVocalMono (mono.data(), static_cast<int> (mono.size()), sr, refHz, 0.0, 0.0, cancel.get());
                     if (! res.cancelled && ! res.frames.empty())
                         (void) saveAnalysisCache (cacheFile, res);
                 }
             }
 
-            juce::MessageManager::callAsync ([this, alive, cancel, res = std::move (res), loadedFromCache]() mutable
+            juce::MessageManager::callAsync ([this, alive, cancel, res = std::move (res), loadedFromCache, forceRecompute, expectedClipId, expectedSourcePath]() mutable
             {
                 if (! alive->load (std::memory_order_acquire))
                     return;
                 analyzing.store (false);
+                // Reject stale analysis results if clip or source changed while worker ran
+                if (clipId != expectedClipId || rawSourceFile().getFullPathName().toStdString() != expectedSourcePath)
+                    return;
                 if (res.cancelled || cancel->load (std::memory_order_relaxed))
                 {
                     statusLabelText = "Analysis cancelled";
                     repaint();
                     return;
                 }
+                if (forceRecompute && ! draftNotes.empty())
+                    pushUndoSnapshot();
                 analysis = std::move (res);
                 suggestedKey = dsp::suggestVocalKey (analysis);
-                if (draftNotes.empty())
+                if (forceRecompute || draftNotes.empty())
                 {
+                    draftNotes.clear();
                     for (const auto& an : analysis.notes)
                     {
                         model::PitchTuneNote n;
@@ -770,19 +1806,12 @@ namespace ms::app
                     }
                     draftProtectedSpans = analysis.protectedSpans;
                 }
-                viewStartSec = 0.0;
-                viewSpanSec = std::max (1.0, analysis.durationSec);
-                if (! draftNotes.empty())
-                {
-                    float sum = 0.0f;
-                    for (const auto& n : draftNotes) sum += n.origMidiCenter;
-                    viewTopMidi = std::clamp (sum / static_cast<float> (draftNotes.size()) + 0.5f * viewSpanSemis, 48.0f, 100.0f);
-                    if (selectedNoteIdx < 0)
-                        selectedNoteIdx = 0;
-                }
-                statusLabelText = (loadedFromCache ? "Cached" : "Analyzed")
-                                  + middot() + juce::String (static_cast<int> (draftNotes.size())) + " notes";
-                refreshHeaderAndInspector();
+                if (! draftNotes.empty() && (selectedNoteIdx < 0 || selectedNoteIdx >= static_cast<int> (draftNotes.size())))
+                    selectedNoteIdx = 0;
+                fitFullPhrase();
+                statusLabelText = (loadedFromCache ? juce::String ("Cached") : juce::String ("Analyzed"))
+                                  + " " + utf8Middot() + " " + juce::String (static_cast<int> (draftNotes.size())) + " notes";
+                refreshControls();
                 applyAuditionMode (auditionMode);
                 repaint();
             });
@@ -831,7 +1860,7 @@ namespace ms::app
 
         struct RenderThread final : public juce::Thread
         {
-            RenderThread (std::function<void()> fn) : Thread ("PitchTuneRender"), work (std::move (fn)) {}
+            explicit RenderThread (std::function<void()> fn) : Thread ("PitchTuneRender"), work (std::move (fn)) {}
             void run() override { work(); }
             std::function<void()> work;
         };
@@ -910,12 +1939,14 @@ namespace ms::app
         workerThread->startThread (juce::Thread::Priority::normal);
     }
 
+    // =========================================================================
+    // Audition & Note Actions
+    // =========================================================================
     void VocalPitchEditorView::applyAuditionMode (AuditionMode mode)
     {
         auditionMode = mode;
-        audOrigBtn.setToggleState (mode == AuditionMode::original, juce::dontSendNotification);
-        audEditedBtn.setToggleState (mode == AuditionMode::edited, juce::dontSendNotification);
-        audHybridBtn.setToggleState (mode == AuditionMode::editedPlusLive, juce::dontSendNotification);
+        for (int i = 0; i < 3; ++i)
+            auditionBtns[static_cast<size_t> (i)]->setActiveState (static_cast<int> (mode) == i);
 
         const auto* clip = findClip();
         if (clip == nullptr)
@@ -944,10 +1975,25 @@ namespace ms::app
         repaint();
     }
 
-    void VocalPitchEditorView::snapNotesToCurrentScale (bool selectedOnly)
+    void VocalPitchEditorView::snapSelectedToScale (bool selectedOnly)
     {
         const auto ctx = resolveKeyContext();
         bool changedAny = false;
+        for (size_t i = 0; i < draftNotes.size(); ++i)
+        {
+            if (selectedOnly && static_cast<int> (i) != selectedNoteIdx)
+                continue;
+            const auto& n = draftNotes[i];
+            if (! n.locked)
+            {
+                changedAny = true;
+                break;
+            }
+        }
+        if (! changedAny)
+            return;
+
+        pushUndoSnapshot();
         for (size_t i = 0; i < draftNotes.size(); ++i)
         {
             if (selectedOnly && static_cast<int> (i) != selectedNoteIdx)
@@ -958,30 +2004,91 @@ namespace ms::app
             const float currentMidi = n.origMidiCenter + n.centerOffsetCents / 100.0f;
             const float delta = dsp::nearestScaleOffsetCents (currentMidi, ctx.mask);
             n.centerOffsetCents = std::clamp (n.centerOffsetCents + delta, -1200.0f, 1200.0f);
-            changedAny = true;
         }
-        if (changedAny)
-        {
-            refreshHeaderAndInspector();
-            scheduleRenderFromDraft();
-            repaint();
-        }
+        refreshControls();
+        scheduleRenderFromDraft();
+        repaint();
     }
 
-    void VocalPitchEditorView::joinSelectedWithNext()
+    bool VocalPitchEditorView::splitNoteAt (int noteIdx, double splitT)
+    {
+        if (noteIdx < 0 || noteIdx >= static_cast<int> (draftNotes.size()))
+            return false;
+        auto& n = draftNotes[static_cast<size_t> (noteIdx)];
+        if (n.locked)
+            return false;
+        const double eStart = effStartOf (n);
+        const double eEnd = effEndOf (n);
+        if (splitT <= eStart + 0.035 || splitT >= eEnd - 0.035)
+            return false;
+
+        pushUndoSnapshot();
+        auto& target = draftNotes[static_cast<size_t> (noteIdx)];
+        const double frac = (splitT - eStart) / std::max (1.0e-5, eEnd - eStart);
+        const double srcSplit = target.startSec + (target.endSec - target.startSec) * frac;
+
+        model::PitchTuneNote right = target;
+        model::Id maxId = 0;
+        for (const auto& item : draftNotes)
+            maxId = std::max (maxId, item.id);
+        right.id = maxId + 1;
+        right.startSec = srcSplit;
+        right.targetStartSec = target.targetStartSec >= 0.0 ? splitT : -1.0;
+        target.endSec = srcSplit;
+        target.targetEndSec = target.targetEndSec >= 0.0 ? splitT : -1.0;
+
+        // Partition curve anchors cleanly across the split boundary
+        std::vector<std::pair<double, float>> leftCurves, rightCurves;
+        for (const auto& pt : target.curveAnchors)
+        {
+            if (pt.first <= srcSplit) leftCurves.push_back (pt);
+            else                      rightCurves.push_back (pt);
+        }
+        target.curveAnchors = std::move (leftCurves);
+        right.curveAnchors = std::move (rightCurves);
+
+        draftNotes.insert (draftNotes.begin() + (noteIdx + 1), std::move (right));
+        selectedNoteIdx = noteIdx + 1;
+        refreshControls();
+        scheduleRenderFromDraft();
+        repaint();
+        return true;
+    }
+
+    bool VocalPitchEditorView::joinSelectedWithNext()
     {
         if (selectedNoteIdx < 0 || selectedNoteIdx + 1 >= static_cast<int> (draftNotes.size()))
-            return;
+            return false;
+        if (draftNotes[static_cast<size_t> (selectedNoteIdx)].locked
+            || draftNotes[static_cast<size_t> (selectedNoteIdx + 1)].locked)
+            return false;
+
+        pushUndoSnapshot();
         auto& a = draftNotes[static_cast<size_t> (selectedNoteIdx)];
         const auto& b = draftNotes[static_cast<size_t> (selectedNoteIdx + 1)];
-        if (a.locked || b.locked)
-            return;
         a.endSec = b.endSec;
         if (b.targetEndSec >= 0.0)
             a.targetEndSec = b.targetEndSec;
+        else if (a.targetEndSec >= 0.0)
+            a.targetEndSec = b.endSec;
         a.curveAnchors.insert (a.curveAnchors.end(), b.curveAnchors.begin(), b.curveAnchors.end());
+        std::sort (a.curveAnchors.begin(), a.curveAnchors.end(),
+                   [] (const auto& p1, const auto& p2) { return p1.first < p2.first; });
         draftNotes.erase (draftNotes.begin() + (selectedNoteIdx + 1));
-        refreshHeaderAndInspector();
+        refreshControls();
+        scheduleRenderFromDraft();
+        repaint();
+        return true;
+    }
+
+    void VocalPitchEditorView::toggleProtectSelected()
+    {
+        if (selectedNoteIdx < 0 || selectedNoteIdx >= static_cast<int> (draftNotes.size()))
+            return;
+        pushUndoSnapshot();
+        auto& n = draftNotes[static_cast<size_t> (selectedNoteIdx)];
+        n.locked = ! n.locked;
+        refreshControls();
         scheduleRenderFromDraft();
         repaint();
     }
@@ -991,10 +2098,12 @@ namespace ms::app
         if (selectedNoteIdx < 0 || selectedNoteIdx >= static_cast<int> (draftNotes.size()))
             return;
         auto& n = draftNotes[static_cast<size_t> (selectedNoteIdx)];
+        if (n.locked)
+            return;
+        pushUndoSnapshot();
         n.centerOffsetCents = 0.0f;
         n.driftCorrection = 0.0f;
         n.vibratoScale = 1.0f;
-        n.locked = false;
         n.curveAnchors.clear();
         n.targetStartSec = -1.0;
         n.targetEndSec = -1.0;
@@ -1002,7 +2111,35 @@ namespace ms::app
         n.formantPreserve = true;
         n.formantShiftSt = 0.0f;
         n.addedVibratoCents = 0.0f;
-        refreshHeaderAndInspector();
+        refreshControls();
+        scheduleRenderFromDraft();
+        repaint();
+    }
+
+    void VocalPitchEditorView::clearSelectedCurve()
+    {
+        if (selectedNoteIdx < 0 || selectedNoteIdx >= static_cast<int> (draftNotes.size()))
+            return;
+        auto& n = draftNotes[static_cast<size_t> (selectedNoteIdx)];
+        if (n.locked || n.curveAnchors.empty())
+            return;
+        pushUndoSnapshot();
+        n.curveAnchors.clear();
+        refreshControls();
+        scheduleRenderFromDraft();
+        repaint();
+    }
+
+    void VocalPitchEditorView::toggleSelectedFormantPreserve()
+    {
+        if (selectedNoteIdx < 0 || selectedNoteIdx >= static_cast<int> (draftNotes.size()))
+            return;
+        auto& n = draftNotes[static_cast<size_t> (selectedNoteIdx)];
+        if (n.locked)
+            return;
+        pushUndoSnapshot();
+        n.formantPreserve = ! n.formantPreserve;
+        refreshControls();
         scheduleRenderFromDraft();
         repaint();
     }
@@ -1010,6 +2147,7 @@ namespace ms::app
     void VocalPitchEditorView::revertToOriginal()
     {
         cancelWorkers();
+        pushUndoSnapshot();
         for (auto& n : draftNotes)
         {
             n.centerOffsetCents = 0.0f;
@@ -1028,7 +2166,7 @@ namespace ms::app
         draftBreathTrimDb = 0.0f;
         (void) studio.revertClipPitchTune (clipId);
         statusLabelText = "Reverted to original vocal take";
-        refreshHeaderAndInspector();
+        refreshControls();
         repaint();
     }
 
@@ -1041,47 +2179,36 @@ namespace ms::app
         const auto fxId = studio.project().addEffect (ch, "mrAutoPitch");
         studio.changed();
         preferredLiveId = fxId;
-        refreshHeaderAndInspector();
+        refreshControls();
         applyAuditionMode (auditionMode);
         repaint();
     }
 
-    void VocalPitchEditorView::showAudioToMidiMenu()
+    void VocalPitchEditorView::exportAudioToMidi (bool toFile, bool includeBend)
     {
         if (draftNotes.empty())
         {
             studio.setMessage ("Analyze the vocal clip before converting Audio to MIDI.");
             return;
         }
-        juce::PopupMenu m;
-        m.addItem (1, "Create MIDI track (notes)");
-        m.addItem (2, "Create MIDI track (with +/-2 st pitch bend)");
-        m.addSeparator();
-        m.addItem (3, "Export .mid file...");
-        m.addItem (4, "Export .mid file (with +/-2 st pitch bend)...");
-        juce::Component::SafePointer<VocalPitchEditorView> safe (this);
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (audioToMidiBtn), [safe] (int r)
+        if (! toFile)
         {
-            if (safe == nullptr || r == 0)
+            (void) studio.exportPitchTuneToMidiPattern (clipId, draftNotes, includeBend);
+            return;
+        }
+        juce::Component::SafePointer<VocalPitchEditorView> safe (this);
+        midiFileChooser = std::make_unique<juce::FileChooser> (
+            "Export Vocal Audio to MIDI",
+            studio.recordingsFolder().getChildFile ("vocal_melody.mid"),
+            "*.mid");
+        midiFileChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+                                      [safe, includeBend] (const juce::FileChooser& fc)
+        {
+            if (safe == nullptr)
                 return;
-            if (r == 1 || r == 2)
-            {
-                (void) safe->studio.exportPitchTuneToMidiPattern (safe->clipId, safe->draftNotes, r == 2);
-                return;
-            }
-            const bool bend = (r == 4);
-            safe->midiFileChooser = std::make_unique<juce::FileChooser> (
-                "Export Vocal Audio to MIDI",
-                safe->studio.recordingsFolder().getChildFile ("vocal_melody.mid"),
-                "*.mid");
-            safe->midiFileChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                                                [safe, bend] (const juce::FileChooser& fc)
-            {
-                if (safe == nullptr) return;
-                const auto f = fc.getResult();
-                if (f != juce::File())
-                    (void) safe->studio.exportPitchTuneToMidiFile (safe->clipId, safe->draftNotes, f.withFileExtension (".mid"), bend);
-            });
+            const auto f = fc.getResult();
+            if (f != juce::File())
+                (void) safe->studio.exportPitchTuneToMidiFile (safe->clipId, safe->draftNotes, f.withFileExtension (".mid"), includeBend);
         });
     }
 
@@ -1095,733 +2222,1063 @@ namespace ms::app
         };
         studio.setSongKey (sk);
         statusLabelText = "Applied " + juce::String::fromUTF8 (model::scale::songKeyName (sk).c_str()) + " to Song Info";
-        refreshHeaderAndInspector();
+        refreshControls();
         repaint();
     }
 
-    void VocalPitchEditorView::refreshHeaderAndInspector()
+    void VocalPitchEditorView::triggerReturnToLive()
     {
-        int ch = -1;
-        const auto liveId = resolveLinkedLiveEffect (&ch);
-        addLiveBtn.setVisible (liveId == model::invalidId && ch >= 0);
-
-        const bool hasSel = selectedNoteIdx >= 0 && selectedNoteIdx < static_cast<int> (draftNotes.size());
-        const bool unlocked = hasSel && ! draftNotes[static_cast<size_t> (selectedNoteIdx)].locked;
-
-        for (auto* sl : { &centerSlider, &driftSlider, &vibratoSlider, &gainSlider, &formantSlider, &addVibSlider })
-            sl->setEnabled (unlocked);
-        snapOneBtn.setEnabled (unlocked);
-        formantKeepBtn.setEnabled (unlocked);
-        lockNoteBtn.setEnabled (hasSel);
-        resetNoteBtn.setEnabled (hasSel);
-        joinBtn.setEnabled (hasSel && selectedNoteIdx + 1 < static_cast<int> (draftNotes.size()));
-        audioToMidiBtn.setEnabled (! draftNotes.empty());
-
-        if (hasSel)
+        if (embeddedMode)
         {
-            const auto& n = draftNotes[static_cast<size_t> (selectedNoteIdx)];
-            centerSlider.setValue (n.centerOffsetCents, juce::dontSendNotification);
-            driftSlider.setValue (n.driftCorrection * 100.0f, juce::dontSendNotification);
-            vibratoSlider.setValue (n.vibratoScale * 100.0f, juce::dontSendNotification);
-            gainSlider.setValue (n.gainDb, juce::dontSendNotification);
-            formantSlider.setValue (n.formantShiftSt, juce::dontSendNotification);
-            addVibSlider.setValue (n.addedVibratoCents, juce::dontSendNotification);
-
-            centerValLabel.setText ((n.centerOffsetCents >= 0.0f ? "+" : "") + juce::String (juce::roundToInt (n.centerOffsetCents)) + " ct", juce::dontSendNotification);
-            driftValLabel.setText (juce::String (juce::roundToInt (n.driftCorrection * 100.0f)) + "%", juce::dontSendNotification);
-            vibratoValLabel.setText (juce::String (juce::roundToInt (n.vibratoScale * 100.0f)) + "%", juce::dontSendNotification);
-            gainValLabel.setText ((n.gainDb > 0.05f ? "+" : "") + juce::String (n.gainDb, 1) + " dB", juce::dontSendNotification);
-            formantValLabel.setText ((n.formantShiftSt > 0.05f ? "+" : "") + juce::String (n.formantShiftSt, 1) + " st", juce::dontSendNotification);
-            addVibValLabel.setText (juce::String (juce::roundToInt (n.addedVibratoCents)) + " ct", juce::dontSendNotification);
-
-            lockNoteBtn.setButtonText (n.locked ? "Unlock" : "Protect");
-            formantKeepBtn.setToggleState (n.formantPreserve, juce::dontSendNotification);
-            formantKeepBtn.setButtonText (n.formantPreserve ? "Formant ON" : "Formant OFF");
-            clearCurveBtn.setEnabled (unlocked && ! n.curveAnchors.empty());
+            if (onRequestReturnToLive)
+                onRequestReturnToLive (true);
+            return;
         }
-        else
-        {
-            for (auto* lbl : { &centerValLabel, &driftValLabel, &vibratoValLabel, &gainValLabel, &formantValLabel, &addVibValLabel })
-                lbl->setText ("--", juce::dontSendNotification);
-            clearCurveBtn.setEnabled (false);
-        }
+        const auto fxId = resolveLinkedLiveEffect();
+        auto cb = onOpenLiveEffect;
+        closeWindow();
+        if (fxId != model::invalidId && cb)
+            cb (fxId);
+        else if (fxId == model::invalidId)
+            studio.setMessage ("No Mr Vocal PitchTune Live insert on this channel yet.");
+    }
 
-        sibilanceSlider.setValue (draftSibilanceTrimDb, juce::dontSendNotification);
-        breathSlider.setValue (draftBreathTrimDb, juce::dontSendNotification);
-        sibilanceValLabel.setText ((draftSibilanceTrimDb > 0.05f ? "+" : "") + juce::String (draftSibilanceTrimDb, 1) + " dB", juce::dontSendNotification);
-        breathValLabel.setText ((draftBreathTrimDb > 0.05f ? "+" : "") + juce::String (draftBreathTrimDb, 1) + " dB", juce::dontSendNotification);
-
-        // Stage C5 non-destructive key suggestion button (only shown when valid and different or unset)
-        if (suggestedKey.valid)
+    // =========================================================================
+    // Rotary Knob Value Get/Set/Format/Commit
+    // =========================================================================
+    double VocalPitchEditorView::knobValueByIndex (int knobIdx) const noexcept
+    {
+        if (knobIdx == 6) return static_cast<double> (draftSibilanceTrimDb);
+        if (knobIdx == 7) return static_cast<double> (draftBreathTrimDb);
+        const auto* n = selectedNote();
+        if (n == nullptr)
+            return knobIdx >= 0 && knobIdx < 8 ? kKnobSpecs[static_cast<size_t> (knobIdx)].def : 0.0;
+        switch (knobIdx)
         {
-            const model::scale::SongKey sk {
-                suggestedKey.tonic,
-                suggestedKey.modeIndex == 1 ? model::scale::Mode::minor : model::scale::Mode::major
-            };
-            const auto cur = studio.songKey();
-            const bool matches = cur.has_value() && *cur == sk;
-            suggestKeyBtn.setVisible (true);
-            suggestKeyBtn.setEnabled (! matches);
-            suggestKeyBtn.setButtonText (matches
-                                             ? ("Key matches: " + juce::String::fromUTF8 (model::scale::songKeyName (sk).c_str()))
-                                             : ("Detected: " + juce::String::fromUTF8 (model::scale::songKeyName (sk).c_str()) + "  Apply"));
-        }
-        else
-        {
-            suggestKeyBtn.setVisible (false);
+            case 0: return static_cast<double> (n->centerOffsetCents);
+            case 1: return static_cast<double> (n->driftCorrection * 100.0f);
+            case 2: return static_cast<double> (n->vibratoScale * 100.0f);
+            case 3: return static_cast<double> (n->gainDb);
+            case 4: return static_cast<double> (n->formantShiftSt);
+            case 5: return static_cast<double> (n->addedVibratoCents);
+            default: return 0.0;
         }
     }
 
-    // -----------------------------------------------------------------------------------------
-    juce::Rectangle<int> VocalPitchEditorView::headerArea() const { return getLocalBounds().removeFromTop (kHeaderH); }
-    juce::Rectangle<int> VocalPitchEditorView::toolbarArea() const { return getLocalBounds().withTrimmedTop (kHeaderH).removeFromTop (kToolbarH); }
-    juce::Rectangle<int> VocalPitchEditorView::bottomBarArea() const { return getLocalBounds().removeFromBottom (kBottomH); }
-    juce::Rectangle<int> VocalPitchEditorView::inspectorArea() const
+    bool VocalPitchEditorView::setKnobValueByIndex (int knobIdx, double value, bool recordUndo, bool triggerRender)
     {
-        return getLocalBounds().withTrimmedTop (kHeaderH + kToolbarH).withTrimmedBottom (kBottomH).removeFromRight (kInspectorW);
-    }
-    juce::Rectangle<int> VocalPitchEditorView::pianoRulerArea() const
-    {
-        return getLocalBounds().withTrimmedTop (kHeaderH + kToolbarH + kRulerH).withTrimmedBottom (kBottomH).removeFromLeft (kPianoW);
-    }
-    juce::Rectangle<int> VocalPitchEditorView::timeRulerArea() const
-    {
-        return getLocalBounds().withTrimmedTop (kHeaderH + kToolbarH).withTrimmedBottom (kBottomH)
-                               .withTrimmedLeft (kPianoW).withTrimmedRight (kInspectorW).removeFromTop (kRulerH);
-    }
-    juce::Rectangle<int> VocalPitchEditorView::gridArea() const
-    {
-        return getLocalBounds().withTrimmedTop (kHeaderH + kToolbarH + kRulerH).withTrimmedBottom (kBottomH)
-                               .withTrimmedLeft (kPianoW).withTrimmedRight (kInspectorW);
-    }
+        if (knobIdx < 0 || knobIdx >= 8 || ! std::isfinite (value))
+            return false;
+        const auto& sp = kKnobSpecs[static_cast<size_t> (knobIdx)];
+        const double clamped = std::clamp (std::round (value / sp.step) * sp.step, sp.lo, sp.hi);
 
-    float VocalPitchEditorView::secToX (double sec) const noexcept
-    {
-        const auto g = gridArea();
-        return static_cast<float> (g.getX()) + static_cast<float> ((sec - viewStartSec) / std::max (0.05, viewSpanSec)) * static_cast<float> (g.getWidth());
-    }
-
-    double VocalPitchEditorView::xToSec (float x) const noexcept
-    {
-        const auto g = gridArea();
-        const double u = static_cast<double> (x - static_cast<float> (g.getX())) / static_cast<double> (std::max (1, g.getWidth()));
-        return std::max (0.0, viewStartSec + u * viewSpanSec);
-    }
-
-    float VocalPitchEditorView::midiToY (float midi) const noexcept
-    {
-        const auto g = gridArea();
-        return static_cast<float> (g.getY()) + ((viewTopMidi - midi) / std::max (4.0f, viewSpanSemis)) * static_cast<float> (g.getHeight());
-    }
-
-    float VocalPitchEditorView::yToMidi (float y) const noexcept
-    {
-        const auto g = gridArea();
-        return viewTopMidi - ((y - static_cast<float> (g.getY())) / static_cast<float> (std::max (1, g.getHeight()))) * viewSpanSemis;
-    }
-
-    int VocalPitchEditorView::hitTestNote (juce::Point<float> pos, DragMode* edgeOut) const noexcept
-    {
-        const float rowH = std::max (12.0f, static_cast<float> (gridArea().getHeight()) / std::max (4.0f, viewSpanSemis));
-        for (int i = 0; i < static_cast<int> (draftNotes.size()); ++i)
+        if (knobIdx >= 6)
         {
-            const auto& n = draftNotes[static_cast<size_t> (i)];
-            const float x0 = secToX (effStartOf (n));
-            const float x1 = std::max (x0 + 10.0f, secToX (effEndOf (n)));
-            const float yc = midiToY (n.origMidiCenter + n.centerOffsetCents / 100.0f);
-            if (pos.x >= x0 - 3.0f && pos.x <= x1 + 3.0f && std::abs (pos.y - yc) <= rowH * 0.65f)
+            if (recordUndo) pushUndoSnapshot();
+            if (knobIdx == 6) draftSibilanceTrimDb = static_cast<float> (clamped);
+            else              draftBreathTrimDb = static_cast<float> (clamped);
+            refreshControls();
+            if (triggerRender) scheduleRenderFromDraft();
+            repaint();
+            return true;
+        }
+
+        if (selectedNoteIdx < 0 || selectedNoteIdx >= static_cast<int> (draftNotes.size()))
+            return false;
+        auto& n = draftNotes[static_cast<size_t> (selectedNoteIdx)];
+        if (n.locked)
+            return false;
+        if (recordUndo) pushUndoSnapshot();
+        auto& target = draftNotes[static_cast<size_t> (selectedNoteIdx)];
+        switch (knobIdx)
+        {
+            case 0: target.centerOffsetCents = static_cast<float> (clamped); break;
+            case 1: target.driftCorrection   = static_cast<float> (clamped / 100.0); break;
+            case 2: target.vibratoScale      = static_cast<float> (clamped / 100.0); break;
+            case 3: target.gainDb            = static_cast<float> (clamped); break;
+            case 4: target.formantShiftSt    = static_cast<float> (clamped); break;
+            case 5: target.addedVibratoCents = static_cast<float> (clamped); break;
+            default: break;
+        }
+        refreshControls();
+        if (triggerRender) scheduleRenderFromDraft();
+        repaint();
+        return true;
+    }
+
+    juce::String VocalPitchEditorView::formatKnobValue (int knobIdx, double value) const
+    {
+        if (knobIdx < 0 || knobIdx >= 8)
+            return "--";
+        const auto& sp = kKnobSpecs[static_cast<size_t> (knobIdx)];
+        const double v = std::abs (value) < 0.04 ? 0.0 : value;
+        juce::String prefix = (sp.bipolar && v > 0.0) ? "+" : "";
+        juce::String numStr = juce::String (v, sp.decimals);
+        if (std::string (sp.unit) == "%")
+            return prefix + numStr + "%";
+        return prefix + numStr + " " + sp.unit;
+    }
+
+    bool VocalPitchEditorView::commitKnobText (int knobIdx, const juce::String& text)
+    {
+        if (knobIdx < 0 || knobIdx >= 8)
+            return false;
+        const auto& sp = kKnobSpecs[static_cast<size_t> (knobIdx)];
+        double parsed = sp.def;
+        if (! parseNumericEntry (text, sp.lo, sp.hi, sp.step, parsed))
+            return false;
+        return setKnobValueByIndex (knobIdx, parsed, true, true);
+    }
+
+    void VocalPitchEditorView::setMoreOverlayOpen (bool open)
+    {
+        if (moreOverlay == nullptr)
+            return;
+        if (open)
+            moreOverlay->rebuildRows();
+        moreOverlay->setVisible (open);
+        if (open)
+        {
+            moreOverlay->toFront (true);
+            moreOverlay->grabKeyboardFocus();
+        }
+        repaint();
+    }
+
+    bool VocalPitchEditorView::isMoreOverlayOpen() const noexcept
+    {
+        return moreOverlay != nullptr && moreOverlay->isVisible();
+    }
+
+    bool VocalPitchEditorView::handleEscapeKey()
+    {
+        // 1) Active drag gesture cancels first
+        if (dragMode != DragMode::none)
+        {
+            if (dragMode != DragMode::pan && dragNoteIdx >= 0 && dragNoteIdx < static_cast<int> (draftNotes.size()))
+                draftNotes[static_cast<size_t> (dragNoteIdx)] = dragOrigNote;
+            if (dragMode == DragMode::pan)
+                viewStartSec = dragOrigViewStart;
+            dragMode = DragMode::none;
+            dragNoteIdx = -1;
+            dragMoved = false;
+            refreshControls();
+            repaint();
+            return true;
+        }
+        // 2) Active inline knob text editor dismisses next
+        for (auto& k : knobs)
+            if (k != nullptr && k->isEditingText())
             {
-                if (edgeOut != nullptr)
-                {
-                    const float edgeZone = std::min (8.0f, (x1 - x0) * 0.25f);
-                    if (pos.x <= x0 + edgeZone)      *edgeOut = DragMode::leftEdge;
-                    else if (pos.x >= x1 - edgeZone) *edgeOut = DragMode::rightEdge;
-                    else                             *edgeOut = DragMode::pitch;
-                }
-                return i;
+                k->dismissEditor();
+                return true;
             }
+        // 3) Owner-contained overlays dismiss next
+        if (isMoreOverlayOpen())
+        {
+            setMoreOverlayOpen (false);
+            return true;
         }
-        if (edgeOut != nullptr) *edgeOut = DragMode::none;
-        return -1;
+        if (controlsOverlay != nullptr && controlsOverlay->isVisible())
+        {
+            controlsOverlay->setVisible (false);
+            return true;
+        }
+        // 4) Otherwise return to Live
+        triggerReturnToLive();
+        return true;
     }
 
-    // -----------------------------------------------------------------------------------------
+    void VocalPitchEditorView::focusPitchSheet()
+    {
+        grabKeyboardFocus();
+    }
+
+    void VocalPitchEditorView::refreshControls()
+    {
+        for (int i = 0; i < 6; ++i)
+            toolBtns[static_cast<size_t> (i)]->setActiveState (static_cast<int> (activeTool) == i);
+
+        fitBtn->setActiveState (! detailZoomActive);
+        detailBtn->setActiveState (detailZoomActive);
+
+        const auto* sel = selectedNote();
+        const bool hasSel = (sel != nullptr);
+        const bool unlocked = (sel != nullptr && ! sel->locked);
+
+        snapBtn->setActionEnabled (unlocked || (! hasSel && ! draftNotes.empty()));
+        joinBtn->setActionEnabled (unlocked && selectedNoteIdx + 1 < static_cast<int> (draftNotes.size())
+                                   && ! draftNotes[static_cast<size_t> (selectedNoteIdx + 1)].locked);
+        protectBtn->setActionEnabled (hasSel);
+        protectBtn->setActiveState (hasSel && sel->locked);
+        resetBtn->setActionEnabled (unlocked);
+
+        for (int i = 0; i < 3; ++i)
+            auditionBtns[static_cast<size_t> (i)]->setActiveState (static_cast<int> (auditionMode) == i);
+
+        for (int i = 0; i < 6; ++i)
+            knobs[static_cast<size_t> (i)]->setDisplayValue (knobValueByIndex (i), unlocked);
+        knobs[6]->setDisplayValue (draftSibilanceTrimDb, true);
+        knobs[7]->setDisplayValue (draftBreathTrimDb, true);
+
+        if (standaloneUndoBtn != nullptr) standaloneUndoBtn->setActionEnabled (canUndoDraft());
+        if (standaloneRedoBtn != nullptr) standaloneRedoBtn->setActionEnabled (canRedoDraft());
+    }
+
+    // =========================================================================
+    // Resized & Layout
+    // =========================================================================
     void VocalPitchEditorView::resized()
     {
-        auto h = headerArea().reduced (space::md, 9);
-        h.removeFromLeft (185);
-        liveTabBtn.setBounds (h.removeFromLeft (60));
-        h.removeFromLeft (4);
-        editorTabBtn.setBounds (h.removeFromLeft (92));
-        analyzeBtn.setBounds (h.removeFromRight (82));
-        h.removeFromRight (6);
-        addLiveBtn.setBounds (h.removeFromRight (84));
-
-        auto tb = toolbarArea().reduced (space::md, 5);
-        selectToolBtn.setBounds (tb.removeFromLeft (62)); tb.removeFromLeft (4);
-        splitToolBtn.setBounds (tb.removeFromLeft (54));  tb.removeFromLeft (4);
-        curveToolBtn.setBounds (tb.removeFromLeft (58));  tb.removeFromLeft (4);
-        lockToolBtn.setBounds (tb.removeFromLeft (66));   tb.removeFromLeft (14);
-        snapBtn.setBounds (tb.removeFromLeft (100));      tb.removeFromLeft (4);
-        joinBtn.setBounds (tb.removeFromLeft (50));       tb.removeFromLeft (4);
-        resetNoteBtn.setBounds (tb.removeFromLeft (82));  tb.removeFromLeft (8);
-        audioToMidiBtn.setBounds (tb.removeFromLeft (104)); tb.removeFromLeft (4);
-        harmonyBtn.setBounds (tb.removeFromLeft (126));
-        revertBtn.setBounds (tb.removeFromRight (112));
-
-        auto insp = inspectorArea().reduced (space::md, space::sm);
-        insp.removeFromTop (64); // selected note summary header
-
-        auto placeRow = [&] (juce::Slider& sl, juce::Label& val)
+        const float s = layoutScale();
+        auto place = [&] (ActionHitButton& b, float x, float y, float w, float h)
         {
-            auto r = insp.removeFromTop (15);
-            val.setBounds (r.removeFromRight (62));
-            sl.setBounds (insp.removeFromTop (18));
-            insp.removeFromTop (6);
+            b.setFontScale (s);
+            b.setBounds (logicalToLocal (x, y, w, h).toNearestInt());
         };
-        placeRow (centerSlider, centerValLabel);
-        placeRow (driftSlider, driftValLabel);
-        placeRow (vibratoSlider, vibratoValLabel);
-        placeRow (gainSlider, gainValLabel);
-        placeRow (formantSlider, formantValLabel);
-        placeRow (addVibSlider, addVibValLabel);
 
-        auto btnRow1 = insp.removeFromTop (24);
-        snapOneBtn.setBounds (btnRow1.removeFromLeft (btnRow1.getWidth() / 2 - 3));
-        btnRow1.removeFromLeft (6);
-        lockNoteBtn.setBounds (btnRow1);
-        insp.removeFromTop (5);
+        // Tools row (y = 69..127)
+        place (*liveBackBtn, 23.0f, 80.0f, 71.0f, 34.0f);
+        float tx = 226.0f;
+        for (int i = 0; i < 6; ++i)
+        {
+            place (*toolBtns[static_cast<size_t> (i)], tx, 81.0f, kToolWidths[static_cast<size_t> (i)], 32.0f);
+            tx += kToolWidths[static_cast<size_t> (i)] + 4.0f;
+        }
+        place (*fitBtn,     610.0f, 81.0f, 60.0f, 32.0f);
+        place (*detailBtn,  675.0f, 81.0f, 66.0f, 32.0f);
+        place (*zoomOutBtn, 746.0f, 81.0f, 34.0f, 32.0f);
+        place (*zoomInBtn,  784.0f, 81.0f, 34.0f, 32.0f);
+        place (*analyzeBtn, 837.0f, 81.0f, 98.0f, 32.0f);
 
-        auto btnRow2 = insp.removeFromTop (24);
-        formantKeepBtn.setBounds (btnRow2.removeFromLeft (btnRow2.getWidth() / 2 - 3));
-        btnRow2.removeFromLeft (6);
-        clearCurveBtn.setBounds (btnRow2);
+        // Selection strip (y = 443..489)
+        place (*snapBtn,    184.0f, 452.0f, 66.0f, 28.0f);
+        place (*joinBtn,    255.0f, 452.0f, 50.0f, 28.0f);
+        place (*protectBtn, 310.0f, 452.0f, 72.0f, 28.0f);
+        place (*resetBtn,   387.0f, 452.0f, 62.0f, 28.0f);
+        place (*moreBtn,    454.0f, 452.0f, 64.0f, 28.0f);
 
-        // Vocal Polish global trims section near bottom of inspector
-        insp.removeFromTop (18);
-        placeRow (sibilanceSlider, sibilanceValLabel);
-        placeRow (breathSlider, breathValLabel);
+        float mx = 546.0f;
+        for (int i = 0; i < 3; ++i)
+        {
+            place (*auditionBtns[static_cast<size_t> (i)], mx, 452.0f, kAuditionWidths[static_cast<size_t> (i)], 28.0f);
+            mx += kAuditionWidths[static_cast<size_t> (i)] + 4.0f;
+        }
+        place (*playBtn, 826.0f, 452.0f, 109.0f, 28.0f);
 
-        auto bot = bottomBarArea().reduced (space::md, 7);
-        playBtn.setBounds (bot.removeFromLeft (64));
-        bot.removeFromLeft (12);
-        audOrigBtn.setBounds (bot.removeFromLeft (74));   bot.removeFromLeft (4);
-        audEditedBtn.setBounds (bot.removeFromLeft (70)); bot.removeFromLeft (4);
-        audHybridBtn.setBounds (bot.removeFromLeft (100));
-        bot.removeFromLeft (16);
-        suggestKeyBtn.setBounds (bot.removeFromLeft (210));
+        // 8 Rotary knobs (y = 499..629)
+        for (int i = 0; i < 8; ++i)
+        {
+            const float cx = 24.0f + (static_cast<float> (i) + 0.5f) * (912.0f / 8.0f);
+            knobs[static_cast<size_t> (i)]->setScale (s);
+            knobs[static_cast<size_t> (i)]->setBounds (logicalToLocal (cx - 52.0f, 503.0f, 104.0f, 122.0f).toNearestInt());
+        }
+
+        if (! embeddedMode)
+        {
+            if (standaloneControlsBtn != nullptr) place (*standaloneControlsBtn, 12.0f, 648.0f, 118.0f, 25.0f);
+            if (standaloneUndoBtn != nullptr)     place (*standaloneUndoBtn,    556.0f, 648.0f,  46.0f, 25.0f);
+            if (standaloneRedoBtn != nullptr)     place (*standaloneRedoBtn,    606.0f, 648.0f,  46.0f, 25.0f);
+            if (controlsOverlay != nullptr)       controlsOverlay->setBounds (getLocalBounds());
+        }
+
+        if (moreOverlay != nullptr)
+            moreOverlay->setBounds (getLocalBounds());
     }
 
-    void VocalPitchEditorView::paint (juce::Graphics& g)
+    // =========================================================================
+    // Pitch Evaluation & Organic Envelope Rendering
+    // =========================================================================
+    float VocalPitchEditorView::evaluateEditedMidiAt (const model::PitchTuneNote& n, double sourceSec, float rawMidi) const noexcept
     {
-        g.fillAll (colour::canvas);
+        if (n.locked)
+            return rawMidi;
+
+        if (! n.curveAnchors.empty())
+        {
+            // Piecewise-linear interpolation across curve anchors inside the note
+            if (sourceSec <= n.curveAnchors.front().first)
+                return n.curveAnchors.front().second;
+            if (sourceSec >= n.curveAnchors.back().first)
+                return n.curveAnchors.back().second;
+            for (size_t k = 1; k < n.curveAnchors.size(); ++k)
+            {
+                if (sourceSec <= n.curveAnchors[k].first)
+                {
+                    const double t0 = n.curveAnchors[k - 1].first;
+                    const double t1 = n.curveAnchors[k].first;
+                    const double u = (sourceSec - t0) / std::max (1.0e-5, t1 - t0);
+                    return static_cast<float> (n.curveAnchors[k - 1].second + u * (n.curveAnchors[k].second - n.curveAnchors[k - 1].second));
+                }
+            }
+        }
+
+        const double dur = std::max (0.02, n.endSec - n.startSec);
+        const double u = std::clamp ((sourceSec - n.startSec) / dur, 0.0, 1.0);
+        const float dev = rawMidi - n.origMidiCenter;
+        // Blend between flattened slow drift and preserved/scaled vibrato
+        const float modDev = dev * (1.0f - 0.55f * n.driftCorrection) * n.vibratoScale;
+        const float addVib = n.addedVibratoCents * 0.01f
+                             * static_cast<float> (std::sin (2.0 * std::numbers::pi * static_cast<double> (n.addedVibratoHz) * (u * dur)));
+        return n.origMidiCenter + n.centerOffsetCents * 0.01f + modDev + addVib;
+    }
+
+    void VocalPitchEditorView::drawPitchSheet (juce::Graphics& g, float s) const
+    {
+        const auto& gt = activeTransform();
         const auto ctx = resolveKeyContext();
-        const model::Track* owner = nullptr;
-        const auto* clip = findClip (&owner);
-        int linkedCh = -1;
-        const auto liveId = resolveLinkedLiveEffect (&linkedCh);
+        const bool isDetail = detailZoomActive;
 
-        // Header bar
-        const auto hdr = headerArea();
-        g.setColour (colour::panel);
-        g.fillRect (hdr);
-        g.setColour (colour::hairline);
-        g.fillRect (hdr.getX(), hdr.getBottom() - 1, hdr.getWidth(), 1);
+        // 1) Clean light neutral pitch sheet background
+        g.setColour (sheetWhiteLane());
+        g.fillRoundedRectangle (gt.sheet, std::clamp (4.0f * s, 2.0f, 6.0f));
 
-        g.setColour (colour::text);
-        g.setFont (font (type::body, Weight::semibold));
-        g.drawText ("Mr Vocal PitchTune", hdr.withWidth (185).reduced (space::md, 0), juce::Justification::centredLeft, true);
-
-        auto badgeArea = hdr.withTrimmedLeft (360).withTrimmedRight (190).reduced (4, 10);
-        auto keyPill = badgeArea.removeFromLeft (std::min (220, badgeArea.getWidth()));
-        g.setColour (ctx.followingSongKey ? colour::accentSoft : colour::raised);
-        g.fillRoundedRectangle (keyPill.toFloat(), 5.0f);
-        g.setColour (ctx.followingSongKey ? colour::accent : colour::line);
-        g.drawRoundedRectangle (keyPill.toFloat(), 5.0f, 1.0f);
-        g.setColour (colour::text);
-        g.setFont (font (type::caption, Weight::semibold));
-        g.drawText (ctx.badgeText, keyPill.reduced (8, 0), juce::Justification::centredLeft, true);
-
-        badgeArea.removeFromLeft (10);
-        const juce::String linkText = liveId != model::invalidId
-                                          ? ("Linked: Ch " + juce::String (linkedCh) + " Live")
-                                          : ("No Live insert" + (owner != nullptr ? middot() + juce::String::fromUTF8 (owner->name.c_str()) : juce::String()));
-        g.setColour (colour::textDim);
-        g.setFont (font (type::caption));
-        g.drawText (linkText, badgeArea, juce::Justification::centredLeft, true);
-
-        // Toolbar separator
-        const auto tb = toolbarArea();
-        g.setColour (colour::panel);
-        g.fillRect (tb);
-        g.setColour (colour::hairline);
-        g.fillRect (tb.getX(), tb.getBottom() - 1, tb.getWidth(), 1);
-
-        const auto piano = pianoRulerArea();
-        const auto ruler = timeRulerArea();
-        const auto grid = gridArea();
-
-        g.setColour (colour::panel);
-        g.fillRect (ruler);
-        g.fillRect (piano);
-        g.setColour (colour::hairline);
-        g.fillRect (ruler.getX(), ruler.getBottom() - 1, ruler.getWidth(), 1);
-
-        const int midiHi = static_cast<int> (std::ceil (viewTopMidi));
-        const int midiLo = static_cast<int> (std::floor (viewTopMidi - viewSpanSemis));
-        const float rowH = static_cast<float> (grid.getHeight()) / std::max (4.0f, viewSpanSemis);
-
-        g.saveState();
-        g.reduceClipRegion (grid);
-        g.setColour (colour::raised);
-        g.fillRect (grid);
-
-        for (int m = midiLo; m <= midiHi; ++m)
+        // 2) Alternating off-white semitone lanes + slim left pitch ruler (zero neon lane highlights)
+        for (int row = 0; row < gt.numRows; ++row)
         {
-            const int pc = ((m % 12) + 12) % 12;
-            const bool allowed = (ctx.mask & static_cast<std::uint16_t> (1u << pc)) != 0u;
-            const bool isTonic = ctx.songKeyAssigned && pc == ctx.tonic;
-            const float yCenter = midiToY (static_cast<float> (m));
-            const juce::Rectangle<float> row (static_cast<float> (grid.getX()), yCenter - 0.5f * rowH,
-                                              static_cast<float> (grid.getWidth()), rowH);
-            if (isTonic)
+            const int midi = gt.hiMidi - row;
+            const float y = gt.plot.getY() + static_cast<float> (row) * gt.rowH;
+            const bool black = isBlackPitchClass (midi % 12);
+
+            g.setColour (black ? sheetBlackLane() : sheetWhiteLane());
+            g.fillRect (gt.plot.getX(), y, gt.plot.getWidth(), gt.rowH + 0.35f);
+
+            g.setColour (black ? sheetRulerBlack() : sheetRulerWhite());
+            g.fillRect (gt.piano.getX(), y, gt.piano.getWidth(), gt.rowH + 0.35f);
+
+            // Pitch ruler note label
+            const int skip = gt.rowH >= 11.5f * s ? 1 : std::max (1, static_cast<int> (std::ceil (11.5f * s / std::max (1.0f, gt.rowH))));
+            if (skip == 1 || ((midi % skip) == 0))
             {
-                g.setColour (colour::accentSoft.withAlpha (0.55f));
-                g.fillRect (row);
+                g.setColour (sheetInk());
+                g.setFont (font (std::clamp (std::min (11.0f * s, gt.rowH * 0.72f), 7.0f, 15.0f), Weight::semibold));
+                g.drawFittedText (spellPitch (static_cast<float> (midi), ctx.spellingKey, true),
+                                  juce::Rectangle<int> (juce::roundToInt (gt.piano.getX()), juce::roundToInt (y),
+                                                        juce::roundToInt (gt.piano.getWidth()), std::max (1, juce::roundToInt (gt.rowH))),
+                                  juce::Justification::centred, 1, 0.75f);
             }
-            else if (! allowed)
+
+            if ((midi % 12) == 0)
             {
-                g.setColour (colour::canvas.withAlpha (0.45f));
-                g.fillRect (row);
+                g.setColour (sheetOctaveLine());
+                g.drawHorizontalLine (juce::roundToInt (y + gt.rowH), gt.sheet.getX(), gt.sheet.getRight());
             }
-            else if (isBlackKey (pc))
-            {
-                g.setColour (colour::panel.withAlpha (0.35f));
-                g.fillRect (row);
-            }
-            g.setColour (colour::hairline.withAlpha (0.45f));
-            g.fillRect (row.getX(), row.getBottom(), row.getWidth(), 1.0f);
         }
 
-        // Protected unvoiced consonant / breath spans
-        for (const auto& sp : draftProtectedSpans)
+        // 3) Top time ruler bar + sparse human-readable vertical grid ticks (>= 65 logical px apart)
+        g.setColour (sheetRulerWhite());
+        g.fillRect (gt.ruler);
+
+        const double step = chooseSparseTimeStep (gt.spanSec, 888.0f);
+        const double firstTick = std::ceil (gt.startSec / step) * step;
+        const double endSec = gt.startSec + gt.spanSec;
+        g.setFont (font (std::clamp (10.5f * s, 7.5f, 15.0f), Weight::semibold));
+        for (double t = firstTick; t < endSec - 1.0e-5; t += step)
         {
-            const float x0 = secToX (sp.first);
-            const float x1 = secToX (sp.second);
-            if (x1 < static_cast<float> (grid.getX()) || x0 > static_cast<float> (grid.getRight()))
+            const float x = gt.secToX (t);
+            if (x < gt.plot.getX() - 0.5f || x > gt.plot.getRight() + 0.5f)
                 continue;
-            const juce::Rectangle<float> pr (x0, static_cast<float> (grid.getY()),
-                                             std::max (2.0f, x1 - x0), static_cast<float> (grid.getHeight()));
-            g.setColour (colour::textDim.withAlpha (0.09f));
-            g.fillRect (pr);
-            g.setColour (colour::textDim.withAlpha (0.28f));
-            g.drawRect (pr, 1.0f);
-        }
-
-        // Original analyzed pitch contour (dashed muted trace)
-        if (analysis.frames.size() >= 2)
-        {
-            juce::Path origPath;
-            bool penDown = false;
-            for (const auto& f : analysis.frames)
+            g.setColour (sheetGridLine());
+            g.drawVerticalLine (juce::roundToInt (x), gt.ruler.getY() + 1.0f, gt.sheet.getBottom());
+            if (x < gt.plot.getRight() - 42.0f * s)
             {
-                if (! f.voiced || f.midi < 0.0f) { penDown = false; continue; }
-                const float x = secToX (f.timeSec);
-                const float y = midiToY (f.midi);
-                if (! penDown) { origPath.startNewSubPath (x, y); penDown = true; }
-                else           { origPath.lineTo (x, y); }
+                g.setColour (sheetInk());
+                g.drawText (formatTimeAxisLabel (t),
+                            juce::Rectangle<float> (x + 4.0f * s, gt.ruler.getY(), 58.0f * s, gt.ruler.getHeight()),
+                            juce::Justification::centredLeft, false);
             }
-            juce::Path dashed;
-            const float dashLen[2] { 4.0f, 3.0f };
-            juce::PathStrokeType (1.25f).createDashedStroke (dashed, origPath, dashLen, 2);
-            g.setColour (colour::textDim.withAlpha (0.55f));
-            g.fillPath (dashed);
         }
 
-        // Editable note blobs + timing handles + curve anchors
+        // Ruler border lines
+        g.setColour (sheetOctaveLine());
+        g.drawVerticalLine (juce::roundToInt (gt.plot.getX()), gt.sheet.getY(), gt.sheet.getBottom());
+        g.drawHorizontalLine (juce::roundToInt (gt.plot.getY()), gt.sheet.getX(), gt.sheet.getRight());
+
+        // 4) Clipped plot: organic voiced note envelopes, contours, original ghost, and playhead
+        g.saveState();
+        g.reduceClipRegion (gt.plot.toNearestInt());
+
+        auto sampleFrameAt = [this] (double srcSec, float fallbackMidi, float fallbackRmsDb, float& outMidi, float& outNormAmp)
+        {
+            outMidi = fallbackMidi;
+            float rmsDb = fallbackRmsDb;
+            if (! analysis.frames.empty())
+            {
+                const auto it = std::lower_bound (analysis.frames.begin(), analysis.frames.end(), srcSec,
+                                                  [] (const dsp::VocalPitchFrame& f, double t) { return f.timeSec < t; });
+                const dsp::VocalPitchFrame* best = nullptr;
+                if (it != analysis.frames.end() && it->voiced && it->midi > 0.0f && std::abs (it->timeSec - srcSec) < 0.03)
+                    best = &(*it);
+                else if (it != analysis.frames.begin())
+                {
+                    const auto prev = std::prev (it);
+                    if (prev->voiced && prev->midi > 0.0f && std::abs (prev->timeSec - srcSec) < 0.03)
+                        best = &(*prev);
+                }
+                if (best != nullptr)
+                {
+                    outMidi = best->midi;
+                    rmsDb = best->rmsDb;
+                }
+            }
+            // Smooth visual envelope amplitude 0.20..1.0 from RMS dBFS
+            outNormAmp = std::clamp ((rmsDb + 46.0f) / 36.0f, 0.22f, 1.0f);
+        };
+
+        bool hasPrevNote = false;
+        double prevNoteEnd = 0.0;
+        juce::Point<float> prevTraceEnd;
+
         for (int i = 0; i < static_cast<int> (draftNotes.size()); ++i)
         {
             const auto& n = draftNotes[static_cast<size_t> (i)];
             const double eStart = effStartOf (n);
             const double eEnd = effEndOf (n);
-            const float x0 = secToX (eStart);
-            const float x1 = std::max (x0 + 8.0f, secToX (eEnd));
-            const float editedMidi = n.origMidiCenter + n.centerOffsetCents / 100.0f;
-            const float yc = midiToY (editedMidi);
-            const float h = std::clamp (rowH * 0.88f, 12.0f, 28.0f);
-            const juce::Rectangle<float> blob (x0, yc - 0.5f * h, x1 - x0, h);
+            if (eEnd < gt.startSec || eStart > endSec)
+                continue;
 
-            // Show subtle ghost outline of original timing when stretched (Stage C1)
-            if (std::abs (eStart - n.startSec) > 0.004 || std::abs (eEnd - n.endSec) > 0.004)
+            const float x0 = gt.secToX (eStart);
+            const float x1 = std::max (x0 + 6.0f * s, gt.secToX (eEnd));
+            const float w = x1 - x0;
+            const bool sel = (i == selectedNoteIdx);
+
+            const int samples = std::clamp (static_cast<int> (std::ceil (w / std::max (1.5f, 2.0f * s))), 12, 240);
+            std::vector<juce::Point<float>> upper (static_cast<size_t> (samples + 1));
+            std::vector<juce::Point<float>> lower (static_cast<size_t> (samples + 1));
+            std::vector<juce::Point<float>> editedPts (static_cast<size_t> (samples + 1));
+            std::vector<juce::Point<float>> origPts (static_cast<size_t> (samples + 1));
+
+            const float yCenter = gt.midiToY (n.origMidiCenter + n.centerOffsetCents * 0.01f);
+            float minEnvY = yCenter;
+            float maxEnvY = yCenter;
+
+            for (int k = 0; k <= samples; ++k)
             {
-                const float ox0 = secToX (n.startSec);
-                const float ox1 = std::max (ox0 + 4.0f, secToX (n.endSec));
-                g.setColour (colour::textFaint.withAlpha (0.45f));
-                g.drawRoundedRectangle (ox0, yc - 0.5f * h, ox1 - ox0, h, 4.0f, 1.0f);
+                const double u = static_cast<double> (k) / static_cast<double> (samples);
+                const double srcSec = n.startSec + (n.endSec - n.startSec) * u;
+                const float px = x0 + static_cast<float> (u) * w;
+
+                float rawM = n.origMidiCenter;
+                float normAmp = 0.65f;
+                sampleFrameAt (srcSec, n.origMidiCenter, n.rmsDb, rawM, normAmp);
+
+                const float editedM = evaluateEditedMidiAt (n, srcSec, rawM);
+                const float yEdit = gt.midiToY (editedM);
+                const float yOrig = gt.midiToY (rawM);
+
+                // Smooth organic envelope thickness modulated by local amplitude and tapered ends
+                const float taper = static_cast<float> (std::pow (std::max (0.0, std::sin (std::numbers::pi * u)), 0.22));
+                const float ripple = 1.0f + 0.14f * std::sin (static_cast<float> (u) * 14.0f + n.origMidiCenter);
+                const float halfH = (0.10f + normAmp * (isDetail ? 0.68f : 0.44f)) * taper * ripple * gt.rowH;
+                const float envCy = 0.65f * yCenter + 0.35f * yEdit;
+
+                upper[static_cast<size_t> (k)] = { px, envCy - halfH };
+                lower[static_cast<size_t> (k)] = { px, envCy + halfH };
+                editedPts[static_cast<size_t> (k)] = { px, yEdit };
+                origPts[static_cast<size_t> (k)] = { px, yOrig };
+                minEnvY = std::min (minEnvY, envCy - halfH);
+                maxEnvY = std::max (maxEnvY, envCy + halfH);
             }
 
-            const bool selected = (i == selectedNoteIdx);
-            const auto baseCol = n.locked ? colour::textDim : (selected ? colour::accent : colour::success);
-            g.setColour (baseCol.withAlpha (selected ? 0.34f : 0.22f));
-            g.fillRoundedRectangle (blob, 5.0f);
-            g.setColour (baseCol.withAlpha (selected ? 0.95f : 0.75f));
-            g.drawRoundedRectangle (blob, 5.0f, selected ? 1.8f : 1.1f);
-
-            // Left/right timing grip indicators on selected unlocked note
-            if (selected && ! n.locked && blob.getWidth() >= 22.0f)
+            // Connect voiced trace between immediately adjacent notes only (< 90 ms gap)
+            if (hasPrevNote && (eStart - prevNoteEnd) >= -0.01 && (eStart - prevNoteEnd) < 0.09)
             {
-                g.setColour (colour::text.withAlpha (0.65f));
-                g.fillRect (blob.getX() + 2.5f, blob.getY() + 4.0f, 1.5f, blob.getHeight() - 8.0f);
-                g.fillRect (blob.getRight() - 4.0f, blob.getY() + 4.0f, 1.5f, blob.getHeight() - 8.0f);
+                g.setColour (sheetRedTrace());
+                g.drawLine (prevTraceEnd.x, prevTraceEnd.y, editedPts.front().x, editedPts.front().y, std::max (0.9f, 1.15f * s));
+            }
+            hasPrevNote = true;
+            prevNoteEnd = eEnd;
+            prevTraceEnd = editedPts.back();
+
+            // Build organic note envelope polygon
+            juce::Path blobPath;
+            blobPath.startNewSubPath (upper.front());
+            for (size_t k = 1; k < upper.size(); ++k)
+                blobPath.lineTo (upper[k]);
+            for (int k = static_cast<int> (lower.size()) - 1; k >= 0; --k)
+                blobPath.lineTo (lower[static_cast<size_t> (k)]);
+            blobPath.closeSubPath();
+
+            const float bodyAlpha = (isDetail || sel) ? 0.96f : 0.44f;
+            juce::ColourGradient grad (sel ? sheetSelEdge() : sheetBlobEdge(), x0, minEnvY,
+                                       sel ? sheetSelEdge() : sheetBlobEdge(), x0, std::max (minEnvY + 2.0f, maxEnvY), false);
+            grad.addColour (0.20, sel ? sheetSelMid() : sheetBlobMid());
+            grad.addColour (0.50, sel ? sheetSelCore() : sheetBlobCore());
+            grad.addColour (0.80, sel ? sheetSelMid() : sheetBlobMid());
+            grad.multiplyOpacity (bodyAlpha);
+            g.setGradientFill (grad);
+            g.fillPath (blobPath);
+
+            g.setColour ((sel ? sheetSelEdge() : sheetBlobEdge()).withAlpha (isDetail || sel ? 0.92f : 0.58f));
+            g.strokePath (blobPath, juce::PathStrokeType (std::max (0.7f, (isDetail ? 1.15f : 0.75f) * s)));
+
+            // Dashed original pitch ghost when pitch/drift/vibrato/curve was modified
+            const bool pitchModified = std::abs (n.centerOffsetCents) > 0.5f
+                                       || n.driftCorrection > 0.01f
+                                       || std::abs (n.vibratoScale - 1.0f) > 0.01f
+                                       || ! n.curveAnchors.empty();
+            if (pitchModified)
+            {
+                juce::Path origPath;
+                origPath.startNewSubPath (origPts.front());
+                for (size_t k = 1; k < origPts.size(); ++k)
+                    origPath.lineTo (origPts[k]);
+                juce::Path dashed;
+                const float dashLens[2] { 3.5f * s, 3.0f * s };
+                juce::PathStrokeType (std::max (0.9f, 1.15f * s)).createDashedStroke (dashed, origPath, dashLens, 2);
+                g.setColour (sheetGhostTrace());
+                g.fillPath (dashed);
             }
 
-            g.setColour (colour::text.withAlpha (0.85f));
-            g.drawLine (blob.getX() + 5.0f, yc, blob.getRight() - 5.0f, yc, 1.3f);
+            // Fine edited fundamental pitch contour
+            juce::Path tracePath;
+            tracePath.startNewSubPath (editedPts.front());
+            for (size_t k = 1; k < editedPts.size(); ++k)
+                tracePath.lineTo (editedPts[k]);
+            g.setColour (sel ? sheetSelEdge().darker (0.25f) : sheetRedTrace());
+            g.strokePath (tracePath, juce::PathStrokeType (std::max (1.0f, (isDetail ? 1.9f : 1.35f) * s),
+                                                           juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-            if (! n.curveAnchors.empty())
+            // Fine gold edited contour & edge timing handles on selected Detail note
+            if (sel && isDetail)
             {
-                juce::Path cp;
-                for (size_t k = 0; k < n.curveAnchors.size(); ++k)
+                g.setColour (sheetSelGold());
+                g.strokePath (tracePath, juce::PathStrokeType (std::max (0.9f, 1.15f * s),
+                                                               juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                if (! n.locked && w >= 20.0f * s)
                 {
-                    const float ax = secToX (n.curveAnchors[k].first);
-                    const float ay = midiToY (n.curveAnchors[k].second);
-                    if (k == 0) cp.startNewSubPath (ax, ay);
-                    else        cp.lineTo (ax, ay);
-                }
-                g.setColour (colour::warning);
-                g.strokePath (cp, juce::PathStrokeType (1.8f));
-                for (const auto& a : n.curveAnchors)
-                {
-                    const float ax = secToX (a.first);
-                    const float ay = midiToY (a.second);
-                    g.setColour (colour::warning);
-                    g.fillEllipse (ax - 3.5f, ay - 3.5f, 7.0f, 7.0f);
+                    for (float hx : { x0, x1 })
+                    {
+                        const juce::Rectangle<float> hRect (hx - 2.2f * s, yCenter - 5.5f * s, 4.4f * s, 11.0f * s);
+                        g.setColour (sheetWhiteLane());
+                        g.fillRoundedRectangle (hRect, 2.0f * s);
+                        g.setColour (sheetSelEdge());
+                        g.drawRoundedRectangle (hRect, 2.0f * s, std::max (0.9f, 1.1f * s));
+                    }
                 }
             }
 
-            if (blob.getWidth() >= 38.0f)
+            // Protected note lock marker
+            if (n.locked)
             {
-                g.setColour (colour::text);
-                g.setFont (monoFont (type::caption));
-                const int nearest = juce::roundToInt (editedMidi);
-                auto lbl = juce::String::fromUTF8 (model::scale::pitchClassName (((nearest % 12) + 12) % 12, ctx.spellingKey).c_str())
-                           + juce::String ((nearest / 12) - 1);
-                if (std::abs (n.gainDb) >= 0.5f)
-                    lbl << " " << (n.gainDb > 0.0f ? "+" : "") << juce::String (juce::roundToInt (n.gainDb)) << "dB";
-                if (n.locked)
-                    lbl << " [L]";
-                g.drawText (lbl, blob.reduced (7.0f, 0.0f), juce::Justification::centredLeft, true);
+                const juce::Rectangle<float> lockBadge (x0 + 2.0f * s, yCenter - 4.0f * s, 8.0f * s, 8.0f * s);
+                g.setColour (colour::band3.darker (0.25f));
+                g.fillRoundedRectangle (lockBadge, 2.0f * s);
+                g.setColour (sheetWhiteLane());
+                g.drawRoundedRectangle (lockBadge, 2.0f * s, 1.0f);
             }
         }
 
-        // Playhead line
-        if (clip != nullptr)
+        // Playhead line + triangle marker
+        if (const auto* clip = findClip())
         {
             const double songSec = studio.project().secondsAt (studio.playhead());
             const double clipStartSec = studio.project().secondsAt (clip->startBeat);
             const double fileSec = clip->audioOffsetSeconds + (songSec - clipStartSec);
-            const float px = secToX (fileSec);
-            if (px >= static_cast<float> (grid.getX()) && px <= static_cast<float> (grid.getRight()))
+            const float px = gt.secToX (fileSec);
+            if (px >= gt.plot.getX() && px <= gt.plot.getRight())
             {
-                g.setColour (colour::accent);
-                g.fillRect (px, static_cast<float> (grid.getY()), 1.5f, static_cast<float> (grid.getHeight()));
+                g.setColour (sheetPlayhead());
+                g.drawLine (px, gt.plot.getY(), px, gt.plot.getBottom(), std::max (1.2f, 1.5f * s));
+                juce::Path tri;
+                tri.startNewSubPath (px - 5.0f * s, gt.plot.getY());
+                tri.lineTo (px + 5.0f * s, gt.plot.getY());
+                tri.lineTo (px, gt.plot.getY() + 7.0f * s);
+                tri.closeSubPath();
+                g.fillPath (tri);
             }
         }
         g.restoreState();
 
-        // Time ruler
-        g.setFont (monoFont (type::caption));
-        const double stepSec = viewSpanSec > 8.0 ? 1.0 : (viewSpanSec > 3.0 ? 0.5 : 0.25);
-        for (double t = std::ceil (viewStartSec / stepSec) * stepSec; t <= viewStartSec + viewSpanSec; t += stepSec)
-        {
-            const float x = secToX (t);
-            if (x < static_cast<float> (ruler.getX()) || x > static_cast<float> (ruler.getRight()))
-                continue;
-            g.setColour (colour::gridBar);
-            g.fillRect (x, static_cast<float> (ruler.getBottom() - 6), 1.0f, 6.0f);
-            g.setColour (colour::textFaint);
-            g.drawText (juce::String (t, 2) + "s", juce::Rectangle<float> (x + 3.0f, static_cast<float> (ruler.getY()), 52.0f, static_cast<float> (ruler.getHeight())),
-                        juce::Justification::centredLeft);
-        }
-
-        // Piano ruler
-        g.saveState();
-        g.reduceClipRegion (piano);
-        for (int m = midiLo; m <= midiHi; ++m)
-        {
-            const int pc = ((m % 12) + 12) % 12;
-            const bool allowed = (ctx.mask & static_cast<std::uint16_t> (1u << pc)) != 0u;
-            const bool isTonic = ctx.songKeyAssigned && pc == ctx.tonic;
-            const float yCenter = midiToY (static_cast<float> (m));
-            const juce::Rectangle<float> keyR (static_cast<float> (piano.getX()), yCenter - 0.5f * rowH,
-                                               static_cast<float> (piano.getWidth() - 1), rowH);
-            g.setColour (isBlackKey (pc) ? colour::canvas : colour::raised);
-            g.fillRect (keyR);
-            if (isTonic)
-            {
-                g.setColour (colour::accent);
-                g.fillRect (keyR.withWidth (4.0f));
-            }
-            else if (allowed)
-            {
-                g.setColour (colour::success.withAlpha (0.65f));
-                g.fillRect (keyR.withWidth (2.5f));
-            }
-            g.setColour (colour::hairline);
-            g.fillRect (keyR.getX(), keyR.getBottom(), keyR.getWidth(), 1.0f);
-            if (rowH >= 11.0f)
-            {
-                g.setColour (allowed ? colour::text : colour::textFaint);
-                g.setFont (monoFont (type::caption));
-                const auto name = juce::String::fromUTF8 (model::scale::pitchClassName (pc, ctx.spellingKey).c_str()) + juce::String ((m / 12) - 1);
-                g.drawText (name, keyR.reduced (8.0f, 0.0f), juce::Justification::centredLeft, true);
-            }
-        }
-        g.restoreState();
-
-        // Right inspector panel
-        const auto insp = inspectorArea();
-        g.setColour (colour::panel);
-        g.fillRect (insp);
-        g.setColour (colour::hairline);
-        g.fillRect (insp.getX(), insp.getY(), 1, insp.getHeight());
-
-        auto ir = insp.reduced (space::md, space::sm);
-        g.setColour (colour::text);
-        g.setFont (font (type::label, Weight::semibold));
-        if (selectedNoteIdx >= 0 && selectedNoteIdx < static_cast<int> (draftNotes.size()))
-        {
-            const auto& n = draftNotes[static_cast<size_t> (selectedNoteIdx)];
-            const float edited = n.origMidiCenter + n.centerOffsetCents / 100.0f;
-            g.drawText ("Selected Note", ir.removeFromTop (16), juce::Justification::centredLeft);
-            g.setFont (monoFont (type::label));
-            g.setColour (colour::accent);
-            g.drawText (formatMidiPitch (edited, ctx.spellingKey), ir.removeFromTop (18), juce::Justification::centredLeft);
-            g.setFont (font (type::caption));
-            g.setColour (colour::textDim);
-            g.drawText ("Orig: " + formatMidiPitch (n.origMidiCenter, ctx.spellingKey), ir.removeFromTop (14), juce::Justification::centredLeft);
-            g.drawText (juce::String (effStartOf (n), 2) + "s - " + juce::String (effEndOf (n), 2) + "s"
-                        + (n.locked ? "  (Protected)" : ""), ir.removeFromTop (14), juce::Justification::centredLeft);
-        }
-        else
-        {
-            g.drawText ("No Note Selected", ir.removeFromTop (18), juce::Justification::centredLeft);
-            g.setFont (font (type::caption));
-            g.setColour (colour::textDim);
-            g.drawFittedText ("Click a vocal note blob to tune pitch, timing edges, gain, drift, vibrato, and formants.",
-                              ir.removeFromTop (44), juce::Justification::topLeft, 3);
-        }
-
-        // Inspector slider labels matching resized()
-        auto lblArea = insp.reduced (space::md, space::sm);
-        lblArea.removeFromTop (64);
-        g.setFont (font (type::caption, Weight::medium));
-        g.setColour (colour::textDim);
-        for (const char* name : { "Pitch Center", "Drift Straighten", "Vibrato Scale",
-                                  "Note Gain", "Formant Shift", "Add Vibrato" })
-        {
-            g.drawText (name, lblArea.removeFromTop (15), juce::Justification::centredLeft);
-            lblArea.removeFromTop (24);
-        }
-        lblArea.removeFromTop (53); // two button rows
-
-        g.setColour (colour::hairline);
-        g.fillRect (lblArea.getX(), lblArea.getY() + 2, lblArea.getWidth(), 1);
-        g.setColour (colour::text);
-        g.setFont (font (type::caption, Weight::semibold));
-        g.drawText ("VOCAL POLISH (CONSONANTS & BREATHS)", lblArea.removeFromTop (18).withTrimmedTop (4), juce::Justification::centredLeft);
-        g.setFont (font (type::caption, Weight::medium));
-        g.setColour (colour::textDim);
-        for (const char* name : { "Sibilance Trim", "Breath Trim" })
-        {
-            g.drawText (name, lblArea.removeFromTop (15), juce::Justification::centredLeft);
-            lblArea.removeFromTop (24);
-        }
-
-        // Provenance footer inside inspector
-        const auto srcName = rawSourceFile().getFileName();
-        g.setColour (colour::textFaint);
-        g.setFont (font (type::caption));
-        g.drawFittedText ("Source: " + (srcName.isNotEmpty() ? srcName : juce::String ("(none)"))
-                          + "  (original preserved)",
-                          insp.reduced (space::md, space::sm).removeFromBottom (18), juce::Justification::bottomLeft, 1);
-
-        // Bottom hybrid audition bar
-        const auto bot = bottomBarArea();
-        g.setColour (colour::panel);
-        g.fillRect (bot);
-        g.setColour (colour::hairline);
-        g.fillRect (bot.getX(), bot.getY(), bot.getWidth(), 1);
-        g.setColour (colour::textDim);
-        g.setFont (monoFont (type::caption));
-        g.drawText (statusLabelText, bot.reduced (space::md, 0).removeFromRight (280), juce::Justification::centredRight, true);
+        // Crisp outer sheet frame
+        g.setColour (cHair());
+        g.drawRoundedRectangle (gt.sheet, std::clamp (4.0f * s, 2.0f, 6.0f), 1.0f);
     }
 
-    // -----------------------------------------------------------------------------------------
-    void VocalPitchEditorView::mouseMove (const juce::MouseEvent& e)
+    void VocalPitchEditorView::drawStandaloneChrome (juce::Graphics& g, float s) const
     {
-        if (activeTool == Tool::select && gridArea().contains (e.getPosition()))
+        // Header (0, 0, 960 x 58)
+        const auto hdr = logicalToLocal (0.0f, 0.0f, 960.0f, 58.0f);
+        g.setColour (cCard());
+        g.fillRect (hdr);
+        g.setColour (cHair());
+        g.drawHorizontalLine (juce::roundToInt (hdr.getBottom()), hdr.getX(), hdr.getRight());
+
+        // Identity badge
+        const auto badge = logicalToLocal (14.0f, 11.0f, 37.0f, 37.0f);
+        g.setColour (cCard().interpolatedWith (colour::accent, 0.14f));
+        g.fillRoundedRectangle (badge, 8.0f * s);
+        g.setColour (cCard().interpolatedWith (colour::accent, 0.36f));
+        g.drawRoundedRectangle (badge, 8.0f * s, 1.0f);
+        tabler::draw (g, tabler::Icon::waveform, badge.reduced (7.0f * s), colour::accent, 1.8f);
+
+        g.setColour (colour::text);
+        g.setFont (font (std::clamp (18.5f * s, 11.0f, 26.0f), Weight::semibold));
+        g.drawFittedText ("Mr Vocal PitchTune", logicalToLocal (61.0f, 8.0f, 240.0f, 24.0f).toNearestInt(), juce::Justification::centredLeft, 1);
+        g.setColour (colour::textDim);
+        g.setFont (font (std::clamp (11.0f * s, 8.0f, 16.0f)));
+        const auto ctx = resolveKeyContext();
+        g.drawFittedText ("Note Editor " + utf8Middot() + " " + ctx.badgeText,
+                          logicalToLocal (61.0f, 32.0f, 320.0f, 18.0f).toNearestInt(), juce::Justification::centredLeft, 1);
+
+        // Status readout on right of standalone header
+        g.setColour (colour::textDim);
+        g.setFont (monoFont (std::clamp (11.0f * s, 8.0f, 15.0f)));
+        g.drawFittedText (statusLabelText, logicalToLocal (620.0f, 16.0f, 324.0f, 24.0f).toNearestInt(), juce::Justification::centredRight, 1);
+
+        // Footer bar (y = 639..680)
+        const auto ftr = logicalToLocal (12.0f, 639.0f, 936.0f, 41.0f);
+        g.setColour (cHair());
+        g.drawHorizontalLine (juce::roundToInt (ftr.getY()), ftr.getX(), ftr.getRight());
+
+        g.setColour (colour::textDim);
+        g.setFont (font (std::clamp (11.5f * s, 8.0f, 16.0f), Weight::medium));
+        g.drawFittedText (currentLook().name, logicalToLocal (390.0f, 648.0f, 160.0f, 24.0f).toNearestInt(), juce::Justification::centredLeft, 1);
+
+        const auto statusPill = logicalToLocal (662.0f, 646.0f, 144.0f, 28.0f);
+        g.setColour (cPlot());
+        g.fillRoundedRectangle (statusPill, 5.0f * s);
+        g.setColour (cHair());
+        g.drawRoundedRectangle (statusPill, 5.0f * s, 1.0f);
+        g.setColour (cAqua());
+        g.setFont (font (std::clamp (12.0f * s, 8.0f, 16.0f), Weight::semibold));
+        g.drawFittedText ("Note Editor", statusPill.toNearestInt(), juce::Justification::centred, 1);
+    }
+
+    void VocalPitchEditorView::paint (juce::Graphics& g)
+    {
+        g.fillAll (cChassis());
+        const float s = layoutScale();
+
+        if (! embeddedMode)
+            drawStandaloneChrome (g, s);
+
+        // Tools card (12, 69, 936 x 58)
+        const auto toolsCard = logicalToLocal (12.0f, 69.0f, 936.0f, 58.0f);
+        g.setColour (cCard());
+        g.fillRoundedRectangle (toolsCard, std::clamp (10.0f * s, 4.0f, 14.0f));
+        g.setColour (cHair());
+        g.drawRoundedRectangle (toolsCard, std::clamp (10.0f * s, 4.0f, 14.0f), 1.0f);
+
+        g.setColour (colour::text);
+        g.setFont (font (std::clamp (16.0f * s, 10.0f, 22.0f), Weight::semibold));
+        g.drawFittedText ("Note Editor", logicalToLocal (105.0f, 80.0f, 104.0f, 34.0f).toNearestInt(), juce::Justification::centredLeft, 1);
+
+        const auto sep = logicalToLocal (215.0f, 83.0f, 1.0f, 28.0f);
+        g.setColour (cHair());
+        g.drawVerticalLine (juce::roundToInt (sep.getX()), sep.getY(), sep.getBottom());
+
+        // Light neutral pitch sheet (16, 127, 928 x 316)
+        drawPitchSheet (g, s);
+
+        // Selection strip (14, 443, 932 x 46)
+        const auto selCard = logicalToLocal (14.0f, 443.0f, 932.0f, 46.0f);
+        g.setColour (cCard());
+        g.fillRoundedRectangle (selCard, std::clamp (6.0f * s, 3.0f, 9.0f));
+        g.setColour (cHair());
+        g.drawRoundedRectangle (selCard, std::clamp (6.0f * s, 3.0f, 9.0f), 1.0f);
+
+        const auto ctx = resolveKeyContext();
+        juce::String selSummary = "No selection";
+        if (const auto* n = selectedNote())
         {
-            DragMode edge = DragMode::none;
-            const int hit = hitTestNote (e.position, &edge);
-            if (hit >= 0 && ! draftNotes[static_cast<size_t> (hit)].locked
-                && (edge == DragMode::leftEdge || edge == DragMode::rightEdge))
+            const float editedMidi = n->origMidiCenter + n->centerOffsetCents * 0.01f;
+            selSummary = spellPitch (editedMidi, ctx.spellingKey, true)
+                         + "  " + utf8Middot() + "  "
+                         + juce::String (effStartOf (*n), 2) + " " + utf8EnDash() + " " + juce::String (effEndOf (*n), 2) + " s";
+        }
+        g.setColour (colour::text);
+        g.setFont (font (std::clamp (12.3f * s, 8.0f, 17.0f), Weight::semibold));
+        g.drawFittedText (selSummary, logicalToLocal (24.0f, 450.0f, 154.0f, 32.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.72f);
+
+        // Knobs deck card (12, 499, 936 x 130)
+        const auto knobsCard = logicalToLocal (12.0f, 499.0f, 936.0f, 130.0f);
+        g.setColour (cCard());
+        g.fillRoundedRectangle (knobsCard, std::clamp (10.0f * s, 4.0f, 14.0f));
+        g.setColour (cHair());
+        g.drawRoundedRectangle (knobsCard, std::clamp (10.0f * s, 4.0f, 14.0f), 1.0f);
+
+        // Hairline divider separating 6 Note knobs from 2 Clip-global trims
+        const float trimDivX = 24.0f + 6.0f * (912.0f / 8.0f);
+        const auto divRect = logicalToLocal (trimDivX, 511.0f, 1.0f, 106.0f);
+        g.setColour (cHair());
+        g.drawVerticalLine (juce::roundToInt (divRect.getX()), divRect.getY(), divRect.getBottom());
+    }
+
+    // =========================================================================
+    // Pointer Hit Testing & Direct Manipulation (Frozen Transform During Drag)
+    // =========================================================================
+    int VocalPitchEditorView::hitTestNote (juce::Point<float> pos, DragMode* edgeOut) const noexcept
+    {
+        const auto& gt = activeTransform();
+        if (! gt.plot.contains (pos))
+        {
+            if (edgeOut != nullptr) *edgeOut = DragMode::none;
+            return -1;
+        }
+        const float tolY = std::max (9.0f, gt.rowH * 1.35f);
+        int bestIdx = -1;
+        float bestDist = tolY + 1.0f;
+        for (int i = 0; i < static_cast<int> (draftNotes.size()); ++i)
+        {
+            const auto& n = draftNotes[static_cast<size_t> (i)];
+            const float x0 = gt.secToX (effStartOf (n));
+            const float x1 = std::max (x0 + 8.0f, gt.secToX (effEndOf (n)));
+            if (pos.x < x0 - 3.0f || pos.x > x1 + 3.0f)
+                continue;
+            const float yc = gt.midiToY (n.origMidiCenter + n.centerOffsetCents * 0.01f);
+            const float dy = std::abs (pos.y - yc);
+            if (dy < bestDist)
             {
-                setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
-                return;
+                bestDist = dy;
+                bestIdx = i;
             }
         }
-        setMouseCursor (juce::MouseCursor::NormalCursor);
+        if (bestIdx >= 0 && edgeOut != nullptr)
+        {
+            const auto& n = draftNotes[static_cast<size_t> (bestIdx)];
+            const float x0 = gt.secToX (effStartOf (n));
+            const float x1 = std::max (x0 + 8.0f, gt.secToX (effEndOf (n)));
+            const float edgeZone = std::min (9.0f, (x1 - x0) * 0.23f);
+            if (pos.x <= x0 + edgeZone)      *edgeOut = DragMode::leftEdge;
+            else if (pos.x >= x1 - edgeZone) *edgeOut = DragMode::rightEdge;
+            else                             *edgeOut = DragMode::pitch;
+        }
+        else if (edgeOut != nullptr)
+        {
+            *edgeOut = DragMode::none;
+        }
+        return bestIdx;
+    }
+
+    void VocalPitchEditorView::seekPlayheadToFileSec (double fileSec)
+    {
+        const auto* clip = findClip();
+        if (clip == nullptr)
+            return;
+        const double clipStartSec = studio.project().secondsAt (clip->startBeat);
+        const double targetSongSec = std::max (0.0, clipStartSec + (fileSec - clip->audioOffsetSeconds));
+        const double targetBeat = studio.project().beatAt (targetSongSec);
+        studio.setPlayhead (targetBeat);
+        repaint();
+    }
+
+    void VocalPitchEditorView::mouseMove (const juce::MouseEvent& e)
+    {
+        const auto& gt = activeTransform();
+        if (! gt.sheet.contains (e.position))
+        {
+            setMouseCursor (juce::MouseCursor::NormalCursor);
+            return;
+        }
+        if (activeTool == Tool::hand)
+        {
+            setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+            return;
+        }
+        if (activeTool == Tool::curve || activeTool == Tool::split)
+        {
+            setMouseCursor (juce::MouseCursor::CrosshairCursor);
+            return;
+        }
+        if (activeTool == Tool::pitch)
+        {
+            setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+            return;
+        }
+        if (activeTool == Tool::time)
+        {
+            setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+            return;
+        }
+        DragMode edge = DragMode::none;
+        const int hit = hitTestNote (e.position, &edge);
+        if (hit >= 0 && ! draftNotes[static_cast<size_t> (hit)].locked && detailZoomActive
+            && (edge == DragMode::leftEdge || edge == DragMode::rightEdge))
+        {
+            setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+            return;
+        }
+        setMouseCursor (hit >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
     }
 
     void VocalPitchEditorView::mouseDown (const juce::MouseEvent& e)
     {
-        if (! gridArea().contains (e.getPosition()))
+        grabKeyboardFocus();
+        const auto& gt = computeGridTransform();
+        if (! gt.sheet.contains (e.position))
             return;
+
+        if (e.mods.isPopupMenu())
+        {
+            const int hit = hitTestNote (e.position, nullptr);
+            if (hit >= 0)
+                selectNote (hit);
+            setMoreOverlayOpen (true);
+            return;
+        }
+
+        if (activeTool == Tool::hand)
+        {
+            dragMode = DragMode::pan;
+            dragStartPos = e.position;
+            dragStartSec = gt.xToSec (e.position.x);
+            dragOrigViewStart = viewStartSec;
+            dragMoved = false;
+            return;
+        }
+
+        if (gt.ruler.contains (e.position))
+        {
+            seekPlayheadToFileSec (gt.xToSec (e.position.x));
+            return;
+        }
 
         DragMode edge = DragMode::none;
         const int hit = hitTestNote (e.position, &edge);
-        selectedNoteIdx = hit;
-        refreshHeaderAndInspector();
-
         if (hit < 0)
         {
+            seekPlayheadToFileSec (gt.xToSec (e.position.x));
+            return;
+        }
+
+        selectedNoteIdx = hit;
+        refreshControls();
+        auto& n = draftNotes[static_cast<size_t> (hit)];
+        if (n.locked)
+        {
+            studio.setMessage ("This note is protected. Click Protect to unlock it.");
             repaint();
             return;
         }
 
-        auto& n = draftNotes[static_cast<size_t> (hit)];
-        if (activeTool == Tool::protect)
+        if (activeTool == Tool::split)
         {
-            n.locked = ! n.locked;
-            refreshHeaderAndInspector();
-            scheduleRenderFromDraft();
-            repaint();
+            (void) splitNoteAt (hit, gt.xToSec (e.position.x));
             return;
         }
-        if (activeTool == Tool::split && ! n.locked)
+
+        // Freeze projection transform for the entire drag gesture so extreme pitch drags never shift the canvas
+        frozenTransform = gt;
+        dragNoteIdx = hit;
+        dragStartPos = e.position;
+        dragStartSec = frozenTransform.xToSec (e.position.x);
+        dragOrigNote = n;
+        dragMoved = false;
+        dragHasLastCurvePt = false;
+
+        if (activeTool == Tool::curve)
         {
-            const double splitT = xToSec (e.position.x);
-            if (splitT > effStartOf (n) + 0.03 && splitT < effEndOf (n) - 0.03)
-            {
-                model::PitchTuneNote right = n;
-                right.id = static_cast<model::Id> (draftNotes.size() + 100);
-                right.startSec = splitT;
-                right.targetStartSec = -1.0;
-                n.endSec = splitT;
-                n.targetEndSec = -1.0;
-                draftNotes.insert (draftNotes.begin() + (hit + 1), std::move (right));
-                refreshHeaderAndInspector();
-                scheduleRenderFromDraft();
-                repaint();
-            }
-            return;
+            dragMode = DragMode::curve;
+            pushUndoSnapshot();
+            dragMoved = true;
+            mouseDrag (e);
         }
-        if (activeTool == Tool::curve && ! n.locked)
+        else if (activeTool == Tool::time)
         {
-            const double t = std::clamp (xToSec (e.position.x), effStartOf (n), effEndOf (n));
-            const float targetMidi = std::clamp (yToMidi (e.position.y), 24.0f, 108.0f);
-            n.curveAnchors.emplace_back (t, targetMidi);
-            std::sort (n.curveAnchors.begin(), n.curveAnchors.end(),
-                       [] (const auto& a, const auto& b) { return a.first < b.first; });
-            refreshHeaderAndInspector();
-            scheduleRenderFromDraft();
-            repaint();
-            return;
+            if (edge == DragMode::leftEdge)       dragMode = DragMode::leftEdge;
+            else if (edge == DragMode::rightEdge) dragMode = DragMode::rightEdge;
+            else                                  dragMode = DragMode::moveTime;
         }
-        if (activeTool == Tool::select && ! n.locked)
+        else if (activeTool == Tool::select && detailZoomActive && (edge == DragMode::leftEdge || edge == DragMode::rightEdge))
         {
             dragMode = edge;
-            dragNoteIdx = hit;
-            dragStartY = e.position.y;
-            dragOrigCenterCents = n.centerOffsetCents;
-            dragOrigStartSec = effStartOf (n);
-            dragOrigEndSec = effEndOf (n);
+        }
+        else
+        {
+            dragMode = DragMode::pitch;
         }
         repaint();
     }
 
     void VocalPitchEditorView::mouseDrag (const juce::MouseEvent& e)
     {
-        if (dragMode == DragMode::none || dragNoteIdx < 0 || dragNoteIdx >= static_cast<int> (draftNotes.size()))
+        if (dragMode == DragMode::none)
+            return;
+
+        if (dragMode == DragMode::pan)
+        {
+            const auto gt = computeGridTransform();
+            const double dur = std::max (0.5, clipDurationSec());
+            const double dxSec = static_cast<double> (e.position.x - dragStartPos.x)
+                                 / static_cast<double> (std::max (1.0f, gt.plot.getWidth())) * viewSpanSec;
+            viewStartSec = std::clamp (dragOrigViewStart - dxSec, 0.0, std::max (0.0, dur - viewSpanSec));
+            dragMoved = true;
+            repaint();
+            return;
+        }
+
+        if (dragNoteIdx < 0 || dragNoteIdx >= static_cast<int> (draftNotes.size()))
             return;
         auto& n = draftNotes[static_cast<size_t> (dragNoteIdx)];
         if (n.locked)
             return;
 
+        if (! dragMoved && dragMode != DragMode::curve)
+        {
+            if (e.position.getDistanceFrom (dragStartPos) < 2.0f)
+                return;
+            pushUndoSnapshot();
+            dragMoved = true;
+        }
+
+        const auto& gt = frozenTransform;
+        const double prevEnd = dragNoteIdx > 0 ? (effEndOf (draftNotes[static_cast<size_t> (dragNoteIdx - 1)]) + 0.005) : 0.0;
+        const double nextStart = (dragNoteIdx + 1 < static_cast<int> (draftNotes.size()))
+                                     ? (effStartOf (draftNotes[static_cast<size_t> (dragNoteIdx + 1)]) - 0.005)
+                                     : std::max (effEndOf (dragOrigNote), clipDurationSec());
+
         if (dragMode == DragMode::pitch)
         {
-            const float rowH = std::max (4.0f, static_cast<float> (gridArea().getHeight()) / std::max (4.0f, viewSpanSemis));
-            const float deltaSemis = (dragStartY - e.position.y) / rowH;
-            float cents = dragOrigCenterCents + deltaSemis * 100.0f;
-            if (! e.mods.isShiftDown())
-            {
-                const float target = std::round (n.origMidiCenter + cents / 100.0f);
-                cents = (target - n.origMidiCenter) * 100.0f;
-            }
-            n.centerOffsetCents = std::clamp (cents, -1200.0f, 1200.0f);
+            const float dy = dragStartPos.y - e.position.y;
+            const float scaleMult = e.mods.isShiftDown() ? 0.1f : 1.0f;
+            float cents = dragOrigNote.centerOffsetCents + (dy / std::max (2.0f, gt.rowH)) * 100.0f * scaleMult;
+            if (e.mods.isAltDown())
+                cents = std::round (cents / 100.0f) * 100.0f;
+            n.centerOffsetCents = std::clamp (std::round (cents), -1200.0f, 1200.0f);
         }
         else if (dragMode == DragMode::leftEdge)
         {
-            const double minBound = dragNoteIdx > 0 ? (effEndOf (draftNotes[static_cast<size_t> (dragNoteIdx - 1)]) + 0.01) : 0.0;
-            const double maxBound = effEndOf (n) - 0.035;
-            n.targetStartSec = std::clamp (xToSec (e.position.x), minBound, std::max (minBound, maxBound));
+            const double dt = gt.xToSec (e.position.x) - dragStartSec;
+            const double origStart = effStartOf (dragOrigNote);
+            const double curEnd = effEndOf (n);
+            n.targetStartSec = std::clamp (origStart + dt, prevEnd, std::max (prevEnd, curEnd - 0.035));
         }
         else if (dragMode == DragMode::rightEdge)
         {
-            const double minBound = effStartOf (n) + 0.035;
-            const double maxBound = (dragNoteIdx + 1 < static_cast<int> (draftNotes.size()))
-                                        ? (effStartOf (draftNotes[static_cast<size_t> (dragNoteIdx + 1)]) - 0.01)
-                                        : std::max (minBound, analysis.durationSec);
-            n.targetEndSec = std::clamp (xToSec (e.position.x), minBound, std::max (minBound, maxBound));
+            const double dt = gt.xToSec (e.position.x) - dragStartSec;
+            const double origEnd = effEndOf (dragOrigNote);
+            const double curStart = effStartOf (n);
+            n.targetEndSec = std::clamp (origEnd + dt, curStart + 0.035, std::max (curStart + 0.035, nextStart));
+        }
+        else if (dragMode == DragMode::moveTime)
+        {
+            const double dt = gt.xToSec (e.position.x) - dragStartSec;
+            const double origStart = effStartOf (dragOrigNote);
+            const double origEnd = effEndOf (dragOrigNote);
+            const double clampedDt = std::clamp (dt, prevEnd - origStart, nextStart - origEnd);
+            n.targetStartSec = origStart + clampedDt;
+            n.targetEndSec = origEnd + clampedDt;
+        }
+        else if (dragMode == DragMode::curve)
+        {
+            const double eStart = effStartOf (n);
+            const double eEnd = effEndOf (n);
+            const double effT = std::clamp (gt.xToSec (e.position.x), eStart, eEnd);
+            const double frac = (effT - eStart) / std::max (1.0e-5, eEnd - eStart);
+            const double srcT = n.startSec + (n.endSec - n.startSec) * frac;
+            const float targetMidi = std::clamp (gt.yToMidi (e.position.y), 24.0f, 108.0f);
+
+            auto upsertAnchor = [&] (double tVal, float mVal)
+            {
+                for (auto& pt : n.curveAnchors)
+                {
+                    if (std::abs (pt.first - tVal) < 0.012)
+                    {
+                        pt.second = mVal;
+                        return;
+                    }
+                }
+                n.curveAnchors.emplace_back (tVal, mVal);
+            };
+
+            // Interpolate intermediate points across fast pointer movement so drawn curves have no gaps
+            if (dragHasLastCurvePt && std::abs (srcT - dragLastCurveTime) > 0.015)
+            {
+                const int steps = std::clamp (static_cast<int> (std::ceil (std::abs (srcT - dragLastCurveTime) / 0.012)), 2, 48);
+                for (int sIdx = 1; sIdx < steps; ++sIdx)
+                {
+                    const double a = static_cast<double> (sIdx) / static_cast<double> (steps);
+                    upsertAnchor (dragLastCurveTime + (srcT - dragLastCurveTime) * a,
+                                  dragLastCurveMidi + (targetMidi - dragLastCurveMidi) * static_cast<float> (a));
+                }
+            }
+            upsertAnchor (srcT, targetMidi);
+            std::sort (n.curveAnchors.begin(), n.curveAnchors.end(),
+                       [] (const auto& p1, const auto& p2) { return p1.first < p2.first; });
+            dragHasLastCurvePt = true;
+            dragLastCurveTime = srcT;
+            dragLastCurveMidi = targetMidi;
         }
 
-        refreshHeaderAndInspector();
+        refreshControls();
         repaint();
     }
 
     void VocalPitchEditorView::mouseUp (const juce::MouseEvent&)
     {
-        if (dragMode != DragMode::none)
-        {
-            dragMode = DragMode::none;
-            dragNoteIdx = -1;
+        if (dragMode == DragMode::none)
+            return;
+        const bool wasEdit = (dragMode != DragMode::pan) && dragMoved;
+        dragMode = DragMode::none;
+        dragNoteIdx = -1;
+        dragMoved = false;
+        dragHasLastCurvePt = false;
+        if (wasEdit)
             scheduleRenderFromDraft();
+        repaint();
+    }
+
+    void VocalPitchEditorView::mouseDoubleClick (const juce::MouseEvent& e)
+    {
+        if (activeTool == Tool::split || activeTool == Tool::curve)
+            return;
+        const auto& gt = computeGridTransform();
+        if (! gt.plot.contains (e.position))
+            return;
+        const int hit = hitTestNote (e.position, nullptr);
+        if (hit >= 0)
+        {
+            selectedNoteIdx = hit;
+            zoomToDetail();
+        }
+        else
+        {
+            fitFullPhrase();
         }
     }
 
     void VocalPitchEditorView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
     {
-        if (e.mods.isCtrlDown() || e.mods.isCommandDown())
-        {
-            const double factor = wheel.deltaY > 0.0f ? 0.85 : 1.18;
-            viewSpanSec = std::clamp (viewSpanSec * factor, 0.25, std::max (1.0, analysis.durationSec * 1.5));
-        }
-        else
-        {
-            viewTopMidi = std::clamp (viewTopMidi + wheel.deltaY * 6.0f, 36.0f, 108.0f);
-        }
-        repaint();
+        const auto& gt = computeGridTransform();
+        if (! gt.sheet.contains (e.position) || std::abs (wheel.deltaY) < 1.0e-4f)
+            return;
+        const double anchor = gt.xToSec (e.position.x);
+        zoomByFactor (wheel.deltaY > 0.0f ? 0.80 : 1.25, anchor);
     }
 
     bool VocalPitchEditorView::keyPressed (const juce::KeyPress& k)
     {
+        if (k == juce::KeyPress::escapeKey)
+            return handleEscapeKey();
+
+        if (k.getModifiers().isCommandDown() && (k.getKeyCode() == 'Z' || k.getKeyCode() == 'z'))
+        {
+            if (k.getModifiers().isShiftDown()) (void) redoDraft();
+            else                                (void) undoDraft();
+            return true;
+        }
+
         if (k == juce::KeyPress::spaceKey)
         {
             studio.togglePlay();
             return true;
         }
-        if (selectedNoteIdx >= 0 && selectedNoteIdx < static_cast<int> (draftNotes.size()))
+
+        if (k == juce::KeyPress::leftKey || k == juce::KeyPress::rightKey)
         {
-            auto& n = draftNotes[static_cast<size_t> (selectedNoteIdx)];
-            if (! n.locked && (k == juce::KeyPress::upKey || k == juce::KeyPress::downKey))
+            if (! draftNotes.empty())
+                selectNote (selectedNoteIdx + (k == juce::KeyPress::leftKey ? -1 : 1));
+            return true;
+        }
+
+        if (k == juce::KeyPress::upKey || k == juce::KeyPress::downKey)
+        {
+            if (const auto* n = selectedNote(); n != nullptr && ! n->locked)
             {
-                const float step = k.getModifiers().isShiftDown() ? 10.0f : 100.0f;
-                const float dir = k == juce::KeyPress::upKey ? 1.0f : -1.0f;
-                n.centerOffsetCents = std::clamp (n.centerOffsetCents + dir * step, -1200.0f, 1200.0f);
-                refreshHeaderAndInspector();
-                scheduleRenderFromDraft();
-                repaint();
+                const double step = k.getModifiers().isShiftDown() ? 1.0 : 100.0;
+                const double dir = (k == juce::KeyPress::upKey) ? 1.0 : -1.0;
+                (void) setKnobValueByIndex (0, static_cast<double> (n->centerOffsetCents) + dir * step, true, true);
                 return true;
             }
         }

@@ -225,7 +225,10 @@ namespace ms::app::automation
                 if (e == nullptr)
                     return ch + "  (effect removed)";
                 const auto type = dsp::effectTypeFromString (e->type);
-                const juce::String fx = type ? juce::String (dsp::displayName (*type)) : juce::String ("Plugin");
+                const auto* retired = model::retiredNativeEffectDisplayName (e->type);
+                const juce::String fx = type ? juce::String (dsp::displayName (*type))
+                                      : retired != nullptr ? juce::String (retired)
+                                                           : juce::String ("Plugin");
                 return ch + "  " + fx + " " + (s != nullptr ? juce::String (s->name).toLowerCase() : juce::String (l.param));
             }
         }
