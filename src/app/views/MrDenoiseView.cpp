@@ -2275,7 +2275,7 @@ namespace ms::app
         const auto deletedName = currentPresetLabel();
         (void) currentUserPresetFile.deleteFile();
         currentPresetIsUser = false;
-        currentUserPresetFile = {};
+        currentUserPresetFile = juce::File();
         if (chrome != nullptr)
             chrome->refreshFromModel();
         updateUserPresetDeleteState();
@@ -2285,7 +2285,7 @@ namespace ms::app
     void MrDenoiseView::updateUserPresetDeleteState()
     {
         currentPresetIsUser = false;
-        currentUserPresetFile = {};
+        currentUserPresetFile = juce::File();
         if (chrome != nullptr)
         {
             const auto curLabel = chrome->currentPresetLabel();
