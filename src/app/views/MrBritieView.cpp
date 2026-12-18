@@ -1027,12 +1027,6 @@ namespace ms::app
 
         void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
         {
-            // Keep wheel events away from unfocused controls so scrolling never tweaks knobs.
-            if (! hasKeyboardFocus (true))
-            {
-                juce::Component::mouseWheelMove (e, w);
-                return;
-            }
             if (std::fabs (w.deltaY) < 1.0e-4f)
                 return;
             const float dir = w.deltaY > 0.0f ? 1.0f : -1.0f;

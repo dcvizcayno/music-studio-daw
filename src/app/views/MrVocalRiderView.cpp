@@ -2983,6 +2983,26 @@ namespace ms::app
         }
     }
 
+    void MrVocalRiderView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+    {
+        if (std::abs (w.deltaY) < 1.0e-4f)
+            return;
+        const auto pt = e.position;
+        const float step = (e.mods.isShiftDown() ? 0.1f : 0.5f) * (w.deltaY > 0.0f ? 1.0f : -1.0f);
+        if (outputFaderRect.contains (pt))
+        {
+            const float cur = readParam (dsp::vocalRider::outputDbIndex);
+            writeParam (dsp::vocalRider::outputDbIndex, std::clamp (cur + step, -12.0f, 12.0f), true);
+            return;
+        }
+        if (riderFaderRect.contains (pt) && isManualRiderEditable())
+        {
+            const float cur = readParam (dsp::vocalRider::rideGainIndex);
+            writeParam (dsp::vocalRider::rideGainIndex, std::clamp (cur + step, -12.0f, 12.0f), true);
+            return;
+        }
+    }
+
     bool MrVocalRiderView::keyPressed (const juce::KeyPress& k)
     {
         if (k == juce::KeyPress::F1Key)

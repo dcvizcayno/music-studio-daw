@@ -572,7 +572,7 @@ namespace ms::app
 
         void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
         {
-            if (! hasKeyboardFocus (false) || std::abs (wheel.deltaY) < 1.0e-4f)
+            if (std::abs (wheel.deltaY) < 1.0e-4f)
                 return;
             const float step = paramStep (paramIndex, e.mods.isShiftDown());
             const float cur = owner.cachedParams[static_cast<size_t> (paramIndex)];
