@@ -701,6 +701,12 @@ namespace ms::dsp::studioEq
                 dryPos = 0;
                 outputGlide.reset();
                 resStage.reset();
+                livePeakL.store (0.0f, std::memory_order_relaxed);
+                livePeakR.store (0.0f, std::memory_order_relaxed);
+                liveDynGainDb.store (0.0f, std::memory_order_relaxed);
+                liveHitWeight.store (0.0f, std::memory_order_relaxed);
+                liveResMaxCutDb.store (0.0f, std::memory_order_relaxed);
+                liveActive.store (false, std::memory_order_relaxed);
             }
 
             int latencySamples() const noexcept override
@@ -715,8 +721,31 @@ namespace ms::dsp::studioEq
                 updateDesign();
                 for (int start = 0; start < n; start += chunk)
                     processChunk (l + start, r + start, std::min (chunk, n - start));
-                const float gr = settings.resEnabled ? std::min (dynamicGain, resStage.currentMaxCutDb()) : dynamicGain;
+                const float resCut = settings.resEnabled ? resStage.currentMaxCutDb() : 0.0f;
+                const float gr = settings.resEnabled ? std::min (dynamicGain, resCut) : dynamicGain;
                 reduction.store (gr, std::memory_order_relaxed);
+
+                // Lock-free read-only post-output peak & telemetry capture (never alters audio samples)
+                float pkL = 0.0f;
+                float pkR = 0.0f;
+                for (int i = 0; i < n; ++i)
+                {
+                    pkL = std::max (pkL, std::fabs (l[i]));
+                    pkR = std::max (pkR, std::fabs (r[i]));
+                }
+                auto atomicMaxStore = [] (std::atomic<float>& slot, float v) noexcept
+                {
+                    float cur = slot.load (std::memory_order_relaxed);
+                    while (v > cur && ! slot.compare_exchange_weak (cur, v, std::memory_order_relaxed, std::memory_order_relaxed))
+                    {
+                    }
+                };
+                atomicMaxStore (livePeakL, pkL);
+                atomicMaxStore (livePeakR, pkR);
+                liveDynGainDb.store (dynamicGain, std::memory_order_relaxed);
+                liveHitWeight.store (hitSmooth, std::memory_order_relaxed);
+                liveResMaxCutDb.store (resCut, std::memory_order_relaxed);
+                liveActive.store (true, std::memory_order_release);
             }
 
         private:
@@ -1074,9 +1103,22 @@ namespace ms::dsp::studioEq
                 return count;
             }
 
+            void copyLiveTelemetry (LiveTelemetry& dest) const noexcept
+            {
+                dest.outputPeakLinearL = livePeakL.exchange (0.0f, std::memory_order_relaxed);
+                dest.outputPeakLinearR = livePeakR.exchange (0.0f, std::memory_order_relaxed);
+                dest.dynamicGainDb = liveDynGainDb.load (std::memory_order_relaxed);
+                dest.hitWeight = liveHitWeight.load (std::memory_order_relaxed);
+                dest.resMaxCutDb = liveResMaxCutDb.load (std::memory_order_relaxed);
+                dest.active = liveActive.load (std::memory_order_acquire);
+            }
+
         private:
             std::array<std::atomic<float>, inputHistory> input {};
             std::atomic<int> inputWrite { 0 }, inputFilled { 0 };
+            mutable std::atomic<float> livePeakL { 0.0f }, livePeakR { 0.0f };
+            std::atomic<float> liveDynGainDb { 0.0f }, liveHitWeight { 0.0f }, liveResMaxCutDb { 0.0f };
+            std::atomic<bool> liveActive { false };
         };
     }
 
@@ -1268,5 +1310,14 @@ namespace ms::dsp::studioEq
     {
         const auto* eq = dynamic_cast<const StudioEqEffect*> (&fx);
         return eq != nullptr && destDb != nullptr && count > 0 ? eq->copyResonanceCurve (destDb, count) : 0;
+    }
+
+    bool readLiveTelemetry (const Effect& fx, LiveTelemetry& dest) noexcept
+    {
+        const auto* eq = dynamic_cast<const StudioEqEffect*> (&fx);
+        if (eq == nullptr)
+            return false;
+        eq->copyLiveTelemetry (dest);
+        return true;
     }
 }

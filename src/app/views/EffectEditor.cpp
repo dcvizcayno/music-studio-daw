@@ -25731,13 +25731,7 @@ namespace ms::app
             };
         };
         if (*type == dsp::EffectType::studioEq)
-        {
-            content = std::make_unique<StudioEqView> (studio, effectId);
-            content->setSize (StudioEqView::defaultWidth, StudioEqView::defaultHeight);
-            resizeSpec.resizable = true;
-            resizeSpec.minWidth = StudioEqView::minWidth;
-            resizeSpec.minHeight = StudioEqView::minHeight;
-        }
+            makeScalable (std::make_unique<StudioEqView> (studio, effectId));
         else if (*type == dsp::EffectType::eq)
             makeScalable (std::make_unique<MrEqView> (studio, effectId));
         else if (*type == dsp::EffectType::mrToneEq)
@@ -25803,13 +25797,7 @@ namespace ms::app
         else if (*type == dsp::EffectType::mrVocalRider)
             makeScalable (std::make_unique<MrVocalRiderView> (studio, effectId));
         else if (*type == dsp::EffectType::mrSpectralDelay)
-        {
-            content = std::make_unique<MrSpectralDelayView> (studio, effectId);
-            content->setSize (MrSpectralDelayView::defaultWidth, MrSpectralDelayView::defaultHeight);
-            resizeSpec.resizable = true;
-            resizeSpec.minWidth = MrSpectralDelayView::minWidth;
-            resizeSpec.minHeight = MrSpectralDelayView::minHeight;
-        }
+            makeScalable (std::make_unique<MrSpectralDelayView> (studio, effectId));
         else if (*type == dsp::EffectType::mrGranular)
         {
             content = std::make_unique<MrGranularView> (studio, effectId);

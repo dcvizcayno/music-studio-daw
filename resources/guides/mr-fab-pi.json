@@ -1,72 +1,72 @@
 {
   "id": "mr-fab-pi",
   "title": "Mr. Fab-pi: 24-band mastering and spectral equalizer",
-  "summary": "A 24-band mastering equalizer with dynamic and spectral dynamics, three phase modes, Mid/Side and immersive routing, EQ Match and a resizable canvas. Eight short walkthroughs from first bands to presets.",
+  "summary": "A 24-band mastering equalizer with translucent numbered band curves, a docked band inspector below the plot, dynamic and spectral dynamics, three phase modes, Mid/Side and immersive placement, EQ Match and 50 to 200 percent resizing.",
   "topic": "mixing",
   "steps": [
     {
       "id": "overview",
-      "title": "What Mr. Fab-pi does and the Mastering Canvas",
-      "body": "Mr. Fab-pi is a 24-band mastering and spectral equalizer. Click the canvas to add a band, then drag it to set frequency and gain. Each band has one of 10 shapes: Bell, Low Shelf, High Shelf, Low Cut, High Cut, Notch, Band Pass, Tilt Shelf, Flat Tilt and All Pass. Cut and shelf slopes are fractional from 0 to 96 dB/oct, plus a Brickwall option. Choose a gain range of 3, 6, 12 or 30 dB for finer control. Double-click a value to type it: 1k for a frequency, A4 for a note, or C#3+13 for a note plus cents.",
+      "title": "The v5.1 Graph and Docked Band Inspector",
+      "body": "Mr. Fab-pi keeps the full EQ graph visible while you edit any of 24 bands. Translucent colored shapes show each band's contribution and the gold Sum curve shows their combined response. Double-click empty plot space or press + Band in the graph toolbar to add a Bell band, then drag horizontally for frequency and vertically for gain. Cut and notch handles stay anchored at 0 dB and shelves anchor at half-gain while the docked inspector below the graph always displays the exact input value. Scroll over a node for Q, hold Shift for fine moves or slope, or click a dial value readout to type values such as 440, 2.5k, A4 or C#3+13. Use the Band < and > arrows, Tab, or the band counter list to select coincident or overlapping nodes. Double-click a node or click Band N to open all 18 settings.",
       "showMe": "mixer",
       "check": "manual",
-      "hint": "Start with a gentle Bell and a Low Cut, then widen the gain range only when you need it."
+      "hint": "Start with a gentle Bell and a Low Cut, then change the display range (+/-3, +/-6, +/-12, +/-30 dB) in the graph toolbar only when needed."
     },
     {
       "id": "processing-modes",
       "title": "Zero Latency, Natural Phase and Linear Phase",
-      "body": "Three processing modes trade latency for phase behaviour. Zero Latency adds 0 samples and behaves like a classic analog-style curve. Natural Phase adds 16 samples and keeps phase shifts gentle. Linear Phase keeps every frequency in time and offers five resolutions: Low 3072, Medium 5120, High 9216, Very High 17408 and Max 66560 samples at 44.1 kHz. Higher resolution gives tighter low-end detail but more delay. Mr. Fab-pi reports its latency to your host so tracks stay aligned (PDC). Dynamic and Spectral bands work in Linear Phase up to High.",
+      "body": "Use the Phase selector in the processing strip below the inspector to switch between Zero Latency (0 samples), Natural Phase (16 samples) and Linear Phase with five resolutions: Low (3072), Medium (5120), High (9216), Very High (17408) and Maximum (66560 samples at 44.1 kHz). Live latency is shown in the Phase menu and tooltip, and reported to the host for delay compensation (PDC). Dynamic and Spectral bands run in Linear Phase up to High; in Very High and Maximum the graph flags that dynamics are suspended without erasing your stored settings.",
       "showMe": "mixer",
       "check": "manual",
-      "hint": "Use Zero Latency while tracking and Linear Phase for the final master."
+      "hint": "Use Zero Latency while tracking and Linear Phase Medium or High for mastering."
     },
     {
       "id": "dynamic-spectral",
-      "title": "Dynamic EQ and Spectral Dynamics",
-      "body": "Turn a band into a Dynamic EQ band to make its gain follow the signal. Threshold can be Auto or Manual, with Attack and Release controls. The detector listens to the Band itself, a Free range you choose, or an External sidechain from another track. Spectral Dynamics works per frequency bin with linear phase, so it can tame a resonance without touching the rest. Density sets how many bins react, and a 3 dB/oct Tilt rebalances the response across the spectrum. Start with small amounts and compare with Bypass.",
+      "title": "Dynamic Range, Trigger and Spectral Dynamics",
+      "body": "Turn the Dyn range dial in the docked inspector to add signed dynamic cut or boost; a dashed second boundary on the graph previews the available excursion while live telemetry tracks movement. Click Trig to switch between Band and Free detector triggers, and click Thr to open the owner-contained Dynamics & Spectral panel for Auto or Manual threshold, Attack, Release, Detector Low/High frequencies, Spectral Density and 3 dB/oct Spectral Tilt. Toggle Spectral for per-bin linear-phase resonance control or Ext SC to key from an external sidechain; missing sidechain signals are flagged cleanly on the graph.",
       "showMe": "mixer",
       "check": "manual",
-      "hint": "Try an External sidechain to duck a bass band under the kick."
+      "hint": "Use Ext SC with a negative Dyn range to duck bass under the kick without changing static tone."
     },
     {
       "id": "ms-character-immersive",
-      "title": "Mid/Side, Character and immersive routing",
-      "body": "Every band can act on Stereo, Left, Right, Mid or Side. Mastering tip: lift the air on Side only, or cut mud on Mid. Character offers Clean for transparent results, Subtle for a hint of analog colour and Warm for a richer, rounder tone. For surround and immersive projects, bands can target individual speakers up to 9.1.6, so you can shape the height channels apart from the bed. Use the band target menu to choose where each band acts.",
+      "title": "Channel Placement, Split and Character",
+      "body": "Choose a band's channel placement in the docked inspector: Stereo, Left, Right, Mid, Side or surround/immersive speaker groups (All, Center, L/R, Lss/Rss, Lsr/Rsr, LFE, Heights) up to 9.1.6. Click Split to duplicate a band into complementary Left/Right or Mid/Side pairs (rejected cleanly when all 24 slots are full). When mixed placements are active, click the Sum legend in the graph toolbar to cycle which channel's combined gold response is inspected without falsely summing unrelated Mid and Side curves. Pick Clean, Subtle or Warm in the processing strip for analog character.",
       "showMe": "mixer",
       "check": "manual",
-      "hint": "Compare Clean and Warm at matched loudness."
+      "hint": "Split a shelf into Mid and Side to lift air on Side while keeping the vocal center untouched."
     },
     {
       "id": "sketch-grab-piano",
-      "title": "EQ Sketch, Spectrum Grab, Piano and Solo",
-      "body": "EQ Sketch lets you draw a curve with the mouse and turns it into bands. Spectrum Grab lets you click a peak in the analyzer to create a band right on it. The Piano Display shows notes from A0 to C8 under the curve, so you can set a band by pitch. Intelligent Band Solo lets you hear only the range a band is affecting, which makes it easy to find a harsh or boomy spot before you cut it.",
+      "title": "EQ Sketch, Grab, Piano and Keyboard Access",
+      "body": "The graph toolbar provides EQ Sketch, Grab, Piano and + Band. In EQ Sketch, drag left to right above the analyzer, backtrack to erase the tail, press Escape to cancel, or release to fit bands in one undo step. Grab freezes the spectrum and flags peaks so clicking or dragging creates a corrective bell. Piano overlays notes along the bottom of the graph and snaps drags to pitch (hold Alt to bypass snap). Outside text entry, use Arrow keys (Shift for fine) to nudge frequency and gain, Tab / Shift+Tab to step bands, S to toggle exclusive Solo, Return for full band settings, Delete to remove the selected band, F1 for Help and Escape to close overlays or exit Full Screen.",
       "showMe": "mixer",
       "check": "manual",
-      "hint": "Solo a band, sweep it until the problem jumps out, then cut."
+      "hint": "Press S to solo a band and sweep with Left/Right arrow keys to isolate a harsh resonance."
     },
     {
       "id": "analyzer-instances-match",
-      "title": "Analyzer, Instance List, Collisions and EQ Match",
-      "body": "The spectrum analyzer can show Pre, Post or Sidechain signal, with 1024 to 8192 points and a Freeze button. Collision detection highlights where another track fights your band. Open the Instance List to see every Mr. Fab-pi in the project and jump between them. EQ Match captures a reference spectrum and builds a matching curve, so you can nudge a track toward a reference master. Review the generated bands by ear and trim them.",
+      "title": "Pre/Post/SC Analyzer, Instances and EQ Match",
+      "body": "Toggle Pre (translucent gray mist), Post (pale mint trace), SC (dashed peach trace) and Hold directly in the graph toolbar, and right-click them or open the display range menu for FFT Resolution (1024 to 8192) and Tilt (0 to 9 dB/oct). Hold freezes spectrum updates while controls and separate segmented L/R output meters keep running. Open Instances in the processing strip to inspect every Mr. Fab-pi in the session with masking collision highlights. Open EQ Match to learn input and reference spectra, preview proposed match bands on the graph before committing, and cancel cleanly at any time.",
       "showMe": "mixer",
       "check": "manual",
-      "hint": "Use Freeze to compare a problem moment with a calm one."
+      "hint": "Preview EQ Match curves before committing so you can verify the correction against your ears."
     },
     {
       "id": "output-ab-learn",
-      "title": "Output, A/B, Undo/Redo and MIDI Learn",
-      "body": "Output options sit beside the canvas. Gain Scale scales every band gain at once, Auto Gain keeps the loudness steady, Phase Invert flips polarity, and Output Pan works in L/R or M/S. Bypass is click-free, and your settings are kept. The A and B buttons hold two complete setups, with a Copy button to duplicate one into the other. Undo and Redo step through your edits. Use MIDI Learn on a control to map it to a hardware knob or fader.",
+      "title": "Output, Header A/B, Active, MIDI Learn and All Controls",
+      "body": "The Output menu in the processing strip holds Gain Scale (0 to 200 percent), Output Gain, Auto Gain, Phase Invert, Gain-Q Interaction, L/R or M/S Output Pan and Channel Layout. The v5.1 header provides preset search, previous/next arrows, Restore (reloads the current preset without resetting to Init), A/B compare banks with directional A->B / B->A copy, and a click-free Active toggle. Click MIDI Learn in the processing strip, then click a band or dial and move a hardware CC (hold Shift to follow the active band). Click All controls or Controls 454 in the footer to open every parameter inside the editor.",
       "showMe": "mixer",
       "check": "manual",
-      "hint": "Match levels with Auto Gain before judging A against B."
+      "hint": "Use Restore to undo tweaks to the current preset, and Init in the footer to clear to a flat canvas."
     },
     {
       "id": "resize-and-presets",
-      "title": "Resizing and the 24 factory presets",
-      "body": "Drag the handle at the bottom right to resize from 50% to 200%, or double-click it to return to 100%. Open the Size menu and choose Set Current Size as Default to use this size for future windows. Full Screen fills the display for detailed work. Mr. Fab-pi ships with 24 factory presets: 6 for mastering, 6 for vocals, 4 for drums, 2 for bass, 3 for guitars, 2 for keys and 1 default. Load one close to your source, then adjust by ear and save your own versions as user presets.",
+      "title": "Footer, Looks, Resizing and Factory/User Presets",
+      "body": "The footer exposes Controls 454, Init, Save, Delete (enabled only for saved user presets with confirmation; the 24 factory presets remain protected), Help, the active Look selector across all 14 built-in and custom JSON Looks (keeping the EQ plot dark in light Looks), Undo/Redo, Peak readout, Zoom menu and the bottom-right resize grip. Drag the corner handle or pick 50 to 200 percent from Zoom, double-click the grip to reset to 100 percent, or use Full Screen (Escape restores the prior window bounds). Both the expanded 960 x 646 and original 960 x 508 host heights are supported seamlessly.",
       "showMe": "mixer",
       "check": "manual",
-      "hint": "Start from the closest preset and change only one band at a time."
+      "hint": "Start from the closest factory preset, save your custom curve, and use A/B to compare at matched level."
     }
   ]
 }
