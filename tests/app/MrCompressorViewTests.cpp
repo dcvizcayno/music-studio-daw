@@ -5,6 +5,7 @@
 #include <Theme.h>
 #include <ThemeManager.h>
 #include <ui/LookAndFeel.h>
+#include <views/EffectEditor.h>
 #include <views/MrCompressorView.h>
 
 #include <ms/dsp/BuiltInPresets.h>
@@ -770,5 +771,90 @@ TEST_CASE ("Mr Compressor v5.1 native editor interactions, A/B isolation, versio
 
     applyLook ("studio-night");
     lnf.applyTokens();
+    juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+}
+
+TEST_CASE ("Hover mouse wheel adjusts knobs without requiring prior click-to-focus", "[ui][v51][hover-wheel]")
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    StudioLookAndFeel lnf;
+    juce::LookAndFeel::setDefaultLookAndFeel (&lnf);
+
+    auto sendUnfocusedWheel = [] (juce::Component& root, const std::function<bool()>& changedFn) -> bool
+    {
+        juce::MouseWheelDetails wheelUp {};
+        wheelUp.deltaY = 0.5f;
+        juce::MouseWheelDetails wheelDown {};
+        wheelDown.deltaY = -0.5f;
+
+        std::function<bool (juce::Component&)> walk = [&] (juce::Component& c) -> bool
+        {
+            if (&c != &root && ! c.isVisible())
+                return false;
+            auto tryWheelOn = [&] (juce::Component& target) -> bool
+            {
+                const auto centre = target.getLocalBounds().getCentre().toFloat();
+                juce::MouseEvent ev (juce::Desktop::getInstance().getMainMouseSource(),
+                                     centre, juce::ModifierKeys(), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                     &target, &target, juce::Time::getCurrentTime(), centre, juce::Time::getCurrentTime(), 0, false);
+                target.mouseWheelMove (ev, wheelUp);
+                if (changedFn())
+                    return true;
+                target.mouseWheelMove (ev, wheelDown);
+                return changedFn();
+            };
+            if (auto* sl = dynamic_cast<juce::Slider*> (&c))
+            {
+                if (sl->isScrollWheelEnabled() && tryWheelOn (*sl))
+                    return true;
+            }
+            else if (&c != &root && c.getWantsKeyboardFocus() && c.getWidth() >= 20 && c.getHeight() >= 20)
+            {
+                if (tryWheelOn (c))
+                    return true;
+            }
+            for (int i = 0; i < c.getNumChildComponents(); ++i)
+                if (auto* ch = c.getChildComponent (i))
+                    if (walk (*ch))
+                        return true;
+            return false;
+        };
+        return walk (root);
+    };
+
+    // 1. MrCompressorView: unfocused dial responds immediately to mouse wheel on hover
+    {
+        Studio studio;
+        auto& song = studio.project();
+        const auto fxId = song.addEffect (0, "compressor");
+        studio.changed();
+        MrCompressorView view (studio, fxId);
+        view.setLookAndFeel (&lnf);
+        view.setVisible (true);
+        view.setSize (MrCompressorView::baseWidth, MrCompressorView::baseHeight);
+        const auto before = song.findEffect (fxId)->params;
+        CHECK_FALSE (view.hasKeyboardFocus (true));
+        CHECK (sendUnfocusedWheel (view, [&] { return song.findEffect (fxId)->params != before; }));
+        view.setLookAndFeel (nullptr);
+    }
+
+    // 2. EffectEditor-hosted plugins previously focus-gated or wheel-disabled
+    for (const char* fxType : { "saturator", "pitchShift", "delay", "chorus", "spaceReverb", "deEsser", "phaser" })
+    {
+        INFO ("EffectType=" << fxType);
+        Studio studio;
+        auto& song = studio.project();
+        const auto fxId = song.addEffect (0, fxType);
+        studio.changed();
+        ms::app::EffectEditor ed (studio, fxId);
+        ed.setLookAndFeel (&lnf);
+        ed.setVisible (true);
+        ed.setSize (960, 508);
+        const auto before = song.findEffect (fxId)->params;
+        CHECK_FALSE (ed.hasKeyboardFocus (true));
+        CHECK (sendUnfocusedWheel (ed, [&] { return song.findEffect (fxId)->params != before; }));
+        ed.setLookAndFeel (nullptr);
+    }
+
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
 }

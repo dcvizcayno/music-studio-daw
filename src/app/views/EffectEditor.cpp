@@ -7621,9 +7621,7 @@ namespace ms::app
 
             void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
             {
-                if (e.eventComponent == nullptr || ! e.eventComponent->hasKeyboardFocus (false))
-                    return; // Respect focus before wheel editing
-                if (std::abs (w.deltaY) < 1.0e-4f)
+                if (e.eventComponent == nullptr || std::abs (w.deltaY) < 1.0e-4f)
                     return;
                 const int dir = w.deltaY > 0.0f ? 1 : -1;
                 presenter.stepParamByKey (slot, dir, e.mods.isShiftDown());
@@ -9429,7 +9427,7 @@ namespace ms::app
 
             void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
             {
-                if (! hasKeyboardFocus (true) || std::abs (wheel.deltaY) < 1.0e-4f)
+                if (std::abs (wheel.deltaY) < 1.0e-4f)
                     return;
                 const float step = spaceKeyStep (dsp::space::decayIndex, e.mods.isShiftDown());
                 const float dir = wheel.deltaY > 0.0f ? 1.0f : -1.0f;
@@ -9818,7 +9816,7 @@ namespace ms::app
 
             void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
             {
-                if (! hasKeyboardFocus (true) || std::abs (wheel.deltaY) < 1.0e-4f)
+                if (std::abs (wheel.deltaY) < 1.0e-4f)
                     return;
                 const float step = spaceKeyStep (paramIdx, e.mods.isShiftDown());
                 const float dir = wheel.deltaY > 0.0f ? 1.0f : -1.0f;
@@ -12291,7 +12289,7 @@ namespace ms::app
 
             void mouseWheelMove (const juce::MouseEvent& ev, const juce::MouseWheelDetails& wheel) override
             {
-                if (! hasKeyboardFocus (false) || std::abs (wheel.deltaY) < 1.0e-4f)
+                if (std::abs (wheel.deltaY) < 1.0e-4f)
                     return;
                 const int dir = wheel.deltaY > 0.0f ? 1 : -1;
                 presenter.stepParamByKey (boundParamIndex(), dir, ev.mods.isShiftDown());
@@ -13683,9 +13681,7 @@ namespace ms::app
 
             void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
             {
-                if (e.eventComponent == nullptr || ! e.eventComponent->hasKeyboardFocus (false))
-                    return;
-                if (std::abs (w.deltaY) < 1.0e-4f)
+                if (e.eventComponent == nullptr || std::abs (w.deltaY) < 1.0e-4f)
                     return;
                 presenter.stepParamByKey (paramIdx, w.deltaY > 0.0f ? 1 : -1, e.mods.isShiftDown());
             }
@@ -13948,7 +13944,7 @@ namespace ms::app
 
             void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
             {
-                if (! hasKeyboardFocus (false) || std::abs (w.deltaY) < 1.0e-4f)
+                if (std::abs (w.deltaY) < 1.0e-4f)
                     return;
                 const bool up = (w.deltaY > 0.0f);
                 const float step = e.mods.isShiftDown() ? 0.001f : 0.01f;
@@ -16222,6 +16218,20 @@ namespace ms::app
                                                               presenter.owner.effectId, "mix", false);
                 }
                 presenter.resetParamToDefault (kPhaserMixIdx);
+            }
+
+            void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+            {
+                if (std::abs (w.deltaY) < 1.0e-4f)
+                    return;
+                const float step = e.mods.isShiftDown() ? 0.01f : 0.05f;
+                const float cur = std::clamp (presenter.paramValue (kPhaserMixIdx), 0.0f, 1.0f);
+                const float next = std::clamp (cur + (w.deltaY > 0.0f ? step : -step), 0.0f, 1.0f);
+                presenter.owner.studio.automationGesture (model::AutomationTarget::effectParam, presenter.owner.channel(),
+                                                          presenter.owner.effectId, "mix", true);
+                presenter.owner.edit ([next] (model::Effect& fx) { fx.params["mix"] = next; }, true);
+                presenter.owner.studio.automationGesture (model::AutomationTarget::effectParam, presenter.owner.channel(),
+                                                          presenter.owner.effectId, "mix", false);
             }
 
             bool keyPressed (const juce::KeyPress& k) override
@@ -19508,7 +19518,7 @@ namespace ms::app
                     auto* c = owner.cells[ds.paramIndex];
                     c->knob.setRotaryParameters (startRad, endRad, true);
                     c->knob.setMouseDragSensitivity (162);
-                    c->knob.setScrollWheelEnabled (false);
+                    c->knob.setScrollWheelEnabled (true);
                     c->knob.setWantsKeyboardFocus (true);
                     c->knob.getProperties().set ("satDialSlot", slot);
                     const float boxW = ds.dominant ? 156.0f : (ds.arcRadius * 2.0f + 26.0f);
@@ -22009,7 +22019,7 @@ namespace ms::app
                     auto* c = owner.cells[ds.paramIndex];
                     c->knob.setRotaryParameters (startRad, endRad, true);
                     c->knob.setMouseDragSensitivity (162);
-                    c->knob.setScrollWheelEnabled (false);
+                    c->knob.setScrollWheelEnabled (true);
                     c->knob.setWantsKeyboardFocus (true);
                     c->knob.getProperties().set ("psDialSlot", slot);
                     const float boxW = ds.arcRadius * 2.0f + 22.0f;
@@ -23505,7 +23515,7 @@ namespace ms::app
 
             void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
             {
-                if (! hasKeyboardFocus (false))
+                if (std::abs (wheel.deltaY) < 1.0e-4f)
                     return;
                 const auto& sp = dsp::paramSpecs (dsp::EffectType::deEsser)[static_cast<size_t> (paramIdx)];
                 const float step = (e.mods.isShiftDown() ? 0.01f : 0.05f) * (sp.max - sp.min);
@@ -23636,7 +23646,7 @@ namespace ms::app
 
             void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
             {
-                if (! hasKeyboardFocus (false))
+                if (std::abs (wheel.deltaY) < 1.0e-4f)
                     return;
                 const float step = e.mods.isShiftDown() ? 1.0f : 5.0f;
                 const float cur = presenter.paramValues[dsp::deEsser::amountIndex];

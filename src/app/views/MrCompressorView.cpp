@@ -990,7 +990,7 @@ namespace ms::app
 
         void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
         {
-            if (! dialInteractive || ! hasKeyboardFocus (false) || std::fabs (wheel.deltaY) < 1.0e-5f)
+            if (! dialInteractive || std::fabs (wheel.deltaY) < 1.0e-5f)
                 return;
             const double step = paramKeyboardStep (paramIndex, e.mods.isShiftDown()) * (wheel.deltaY > 0.0f ? 1.0 : -1.0);
             if (onDragStart) onDragStart();
