@@ -51,7 +51,6 @@
 #include "views/MrLovendorView.h"
 #include "views/MrFabPiView.h"
 #include "views/MrSootherView.h"
-#include "views/MrVocalStudioView.h"
 #include "views/MrGranularView.h"
 #include "views/MrSpectralDelayView.h"
 #include "views/MrVocalRiderView.h"
@@ -300,6 +299,8 @@ namespace ms::app
         studio.isPluginEditorOpen = [] (const juce::String& key) { return hasOpenPluginEditorForPath (key); };
         studio.onOpenVocalPitchEditor = [this] (model::Id cId, model::Id fxId)
         {
+            if (fxId != model::invalidId && EffectEditor::openVocalPitchEditorInLiveWindow (fxId, cId))
+                return;
             VocalPitchEditorView::open (studio, cId, fxId, this, [this] (model::Id liveId)
             {
                 EffectEditor::open (studio, liveId, mixer);
@@ -3188,91 +3189,6 @@ namespace ms::app
             }
 
             setLook (lookBeforeSoo, false);
-            song.mixer[1].effects = savedEffects;
-            studio.changed();
-        }
-
-        // Mr. Vocal Studio (ADR-0194): 6 workspaces, 14 v4 Looks showcase, 50%/75%/100%, Creative bank, bypassed, Help.
-        {
-            auto& song = studio.project();
-            const auto savedEffects = song.mixer[1].effects;
-            const auto vsId = song.addEffect (1, "mrVocalStudio");
-            if (auto* fx = studio.project().findEffect (vsId))
-            {
-                fx->params["macroWarmth"] = 28.0f;
-                fx->params["macroPresence"] = 34.0f;
-                fx->params["macroAir"] = 26.0f;
-                fx->params["macroComp"] = 38.0f;
-                fx->params["macroDeEsser"] = 24.0f;
-                fx->params["macroDrive"] = 14.0f;
-                fx->params["macroTune"] = 32.0f;
-                fx->params["macroWidth"] = 24.0f;
-                fx->params["macroSpace"] = 22.0f;
-                fx->params["macroPunch"] = 28.0f;
-                fx->params["macroMotion"] = 16.0f;
-                fx->params["macroMix"] = 100.0f;
-                fx->params["stabilizerStrength"] = 22.0f;
-                fx->params["breathAttenDb"] = 4.0f;
-                auto rs = dsp::mrVocalStudio::defaultRackState();
-                rs.activePresetId = "mrVocalStudioV83";
-                rs.children[2].bypassed = false;
-                rs.children[4].bypassed = false;
-                rs.children[5].bypassed = false;
-                rs.children[10].bypassed = false;
-                fx->pluginState = model::SharedBlob (dsp::mrVocalStudio::encodeState (rs));
-            }
-            auto shootVs = [&] (const juce::String& name, float scale, int ws, int bank, int slot)
-            {
-                MrVocalStudioView view (studio, vsId);
-                view.setReducedMotion (true);
-                view.setPreviewTelemetry (true);
-                view.setWorkspace (ws);
-                view.setMacroBank (bank);
-                view.selectRackSlot (slot);
-                view.setSize (juce::roundToInt (static_cast<float> (MrVocalStudioView::baseWidth) * scale),
-                              juce::roundToInt (static_cast<float> (MrVocalStudioView::baseHeight) * scale));
-                addAndMakeVisible (view);
-                view.setTopLeftPosition (24, 24);
-                view.toFront (false);
-                shoot (name);
-                removeChildComponent (&view);
-            };
-
-            const auto lookBeforeVs = currentLook().id;
-            setLook ("studio-night", false);
-            const char* wsNames[6] { "vocal-desk", "quick-mix", "signal-rack", "reference-match", "moments", "preset-library" };
-            for (int w = 0; w < 6; ++w)
-                shootVs (juce::String ("mr-vocal-studio-") + wsNames[w] + "-studio-night", 1.0f, w, 0, 4);
-
-            for (const char* lookId : { "porcelain", "paper-atelier-soft", "gallery-soft", "linen-soft",
-                                        "paper-atelier", "high-contrast", "sea-glass", "dusk-rose" })
-            {
-                setLook (lookId, false);
-                const int ws = (juce::String (lookId) == "porcelain") ? 2
-                             : (juce::String (lookId) == "dusk-rose") ? 5 : 0;
-                shootVs (juce::String ("mr-vocal-studio-100-") + lookId, 1.0f, ws, 0, 4);
-            }
-
-            setLook ("studio-night", false);
-            shootVs ("mr-vocal-studio-75-studio-night", 0.75f, 0, 0, 4);
-            shootVs ("mr-vocal-studio-50-compact-studio-night", 0.5f, 0, 0, 4);
-            shootVs ("mr-vocal-studio-creative-bank-studio-night", 1.0f, 0, 1, 4);
-
-            if (auto* fx = studio.project().findEffect (vsId))
-                fx->bypassed = true;
-            shootVs ("mr-vocal-studio-bypassed-studio-night", 1.0f, 0, 0, 4);
-            if (auto* fx = studio.project().findEffect (vsId))
-                fx->bypassed = false;
-
-            if (auto help = MrVocalStudioView::createHelpContent (740, 620))
-            {
-                addAndMakeVisible (*help);
-                help->setTopLeftPosition (24, 24);
-                shoot ("mr-vocal-studio-help-studio-night");
-                removeChildComponent (help.get());
-            }
-
-            setLook (lookBeforeVs, false);
             song.mixer[1].effects = savedEffects;
             studio.changed();
         }

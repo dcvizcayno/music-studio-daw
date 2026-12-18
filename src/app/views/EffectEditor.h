@@ -15,6 +15,8 @@
 
 namespace ms::app
 {
+    class MrAutoPitchView;
+
     /** Editor for one built-in effect: a knob per parameter, on/off, sidechain key and a
         gain-reduction meter for dynamics. Edits go through Studio, so they undo.
         Shown in its own window that stays above the app (ADR-0088). */
@@ -36,6 +38,15 @@ namespace ms::app
         static void closeAll();
         /** Effects whose window is open. */
         [[nodiscard]] static std::vector<model::Id> openEffects();
+        /** Opens (or reactivates) the foreground Note Editor layer inside an open Mr Vocal PitchTune
+            Live window for `effectId` so it stays in the same peer above Live. Returns false if no
+            Live window is open for `effectId` (caller should fall back to standalone clip-only mode). */
+        [[nodiscard]] static bool openVocalPitchEditorInLiveWindow (model::Id effectId, model::Id clipId);
+        /** Returns the live MrAutoPitchView hosted in an open EffectWindow for `effectId`, or nullptr. */
+        [[nodiscard]] static MrAutoPitchView* findOpenAutoPitchView (model::Id effectId);
+        /** Temporarily demotes/restores topmost flags on open EffectWindows while a standalone
+            clip-only PitchTune Note Editor window is active (never sets global topmost on the editor). */
+        static void setTopmostSuppressedForStandaloneEditor (bool suppress);
 
         /** A setting as the editor shows it ("90 Hz", "-2.5 dB", "45%"). */
         static juce::String formatValue (const dsp::ParamSpec&, double);

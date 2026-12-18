@@ -16,7 +16,6 @@
 #include "MrEqView.h"
 #include "MrFabPiView.h"
 #include "MrSootherView.h"
-#include "MrVocalStudioView.h"
 #include "MrComperoView.h"
 #include "MrCompressorView.h"
 #include "MrDenoiseView.h"
@@ -25659,6 +25658,18 @@ namespace ms::app
             return w;
         }
 
+        std::map<model::Id, bool>& savedTopmostStates()
+        {
+            static std::map<model::Id, bool> states;
+            return states;
+        }
+
+        bool& standaloneTopmostSuppressed()
+        {
+            static bool suppressed = false;
+            return suppressed;
+        }
+
         /** Takes a window out of the list and deletes it after the current callback. */
         void closeLater (model::Id id)
         {
@@ -25686,6 +25697,11 @@ namespace ms::app
         {
             const juce::File pluginFile (juce::String::fromUTF8 (e->pluginPath.c_str()));
             showPluginEditor (studio.player().effectPlugin (effectId), pluginFile.getFileNameWithoutExtension(), &studio, pluginFile.getFullPathName());
+            return;
+        }
+        if (e->isRetiredNative())
+        {
+            studio.setMessage ("Mr. Vocal Studio (legacy built-in, unavailable): slot is inactive (dry pass-through) with saved state preserved. Right-click the slot to replace or remove it.");
             return;
         }
         const auto type = dsp::effectTypeFromString (e->type);
@@ -25758,8 +25774,6 @@ namespace ms::app
             makeScalable (std::make_unique<MrFabPiView> (studio, effectId));
         else if (*type == dsp::EffectType::mrSoother)
             makeScalable (std::make_unique<MrSootherView> (studio, effectId));
-        else if (*type == dsp::EffectType::mrVocalStudio)
-            makeScalable (std::make_unique<MrVocalStudioView> (studio, effectId));
         else if (*type == dsp::EffectType::mrBritie)
             makeScalable (std::make_unique<MrBritieView> (studio, effectId));
         else if (*type == dsp::EffectType::mrDiodeCrush)
@@ -25846,6 +25860,7 @@ namespace ms::app
         }
         else
             centreWindowOnActiveMonitor (*window, &anchor, static_cast<int> (all.size()));
+        window->setAlwaysOnTop (! standaloneTopmostSuppressed());
         window->setVisible (true);
         window->toFront (true);
         all[effectId] = std::move (window);
@@ -25853,12 +25868,15 @@ namespace ms::app
 
     void EffectEditor::close (model::Id effectId)
     {
+        savedTopmostStates().erase (effectId);
         closeLater (effectId);
     }
 
     void EffectEditor::closeAll()
     {
         EffectPresetView::closeAll();
+        savedTopmostStates().clear();
+        standaloneTopmostSuppressed() = false;
         effectWindows().clear();
     }
 
@@ -25868,6 +25886,71 @@ namespace ms::app
         for (const auto& [id, w] : effectWindows())
             out.push_back (id);
         return out;
+    }
+
+    MrAutoPitchView* EffectEditor::findOpenAutoPitchView (model::Id effectId)
+    {
+        auto& all = effectWindows();
+        const auto it = all.find (effectId);
+        if (it == all.end() || it->second == nullptr)
+            return nullptr;
+        return dynamic_cast<MrAutoPitchView*> (it->second->getContentComponent());
+    }
+
+    bool EffectEditor::openVocalPitchEditorInLiveWindow (model::Id effectId, model::Id clipId)
+    {
+        auto& all = effectWindows();
+        const auto it = all.find (effectId);
+        if (it == all.end() || it->second == nullptr)
+            return false;
+        auto* win = it->second.get();
+        auto* liveView = dynamic_cast<MrAutoPitchView*> (win->getContentComponent());
+        if (liveView == nullptr)
+            return false;
+        if (win->isMinimised())
+            win->setMinimised (false);
+        win->setVisible (true);
+        win->toFront (true);
+        return liveView->openEmbeddedNoteEditor (clipId);
+    }
+
+    void EffectEditor::setTopmostSuppressedForStandaloneEditor (bool suppress)
+    {
+        auto& all = effectWindows();
+        auto& saved = savedTopmostStates();
+        if (suppress)
+        {
+            if (! standaloneTopmostSuppressed())
+            {
+                saved.clear();
+                for (const auto& [id, win] : all)
+                {
+                    if (win != nullptr)
+                    {
+                        saved[id] = win->isAlwaysOnTop();
+                        win->setAlwaysOnTop (false);
+                    }
+                }
+                standaloneTopmostSuppressed() = true;
+            }
+        }
+        else
+        {
+            if (standaloneTopmostSuppressed())
+            {
+                for (const auto& [id, win] : all)
+                {
+                    if (win != nullptr)
+                    {
+                        const auto sit = saved.find (id);
+                        const bool restoreTop = (sit != saved.end()) ? sit->second : true;
+                        win->setAlwaysOnTop (restoreTop);
+                    }
+                }
+                saved.clear();
+                standaloneTopmostSuppressed() = false;
+            }
+        }
     }
 
     model::Effect* EffectEditor::effect() { return studio.project().findEffect (effectId); }

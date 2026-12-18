@@ -36,12 +36,6 @@
           "preset": "mrSootherR01",
           "label": "Resonance control for harsh edges (optional)",
           "bypassed": true
-        },
-        {
-          "effect": "mrVocalStudio",
-          "preset": "mrVocalStudioV01",
-          "label": "All-in-one vocal studio rack (optional)",
-          "bypassed": true
         }
       ]
     },

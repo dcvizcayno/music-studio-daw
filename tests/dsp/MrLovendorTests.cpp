@@ -673,7 +673,7 @@ namespace
 // =================================================================================================
 TEST_CASE ("Mr Lovendor registry, 8-parameter contract, zero latency and non-sidechain", "[dsp][mrLovendor][lovendor][registry]")
 {
-    CHECK (allEffectTypes.size() == 48);
+    CHECK (allEffectTypes.size() == 47);
     CHECK (std::string (toString (EffectType::mrLovendor)) == "mrLovendor");
     CHECK (std::string (displayName (EffectType::mrLovendor)) == "Mr Lovendor");
     CHECK (std::string (describe (EffectType::mrLovendor))

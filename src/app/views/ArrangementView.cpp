@@ -4015,7 +4015,10 @@ namespace ms::app
                     for (const auto& fx : clip->effects)
                     {
                         const auto t = dsp::effectTypeFromString (fx.type);
-                        const juce::String name = t ? juce::String (dsp::displayName (*t)) : juce::String (fx.type);
+                        const auto* retired = model::retiredNativeEffectDisplayName (fx.type);
+                        const juce::String name = t ? juce::String (dsp::displayName (*t))
+                                                : retired != nullptr ? juce::String (retired)
+                                                                     : juce::String (fx.type);
                         juce::PopupMenu itemMenu;
                         const auto fxId = fx.id;
                         itemMenu.addItem ("Open editor...", [this, fxId] { EffectEditor::open (owner.studio, fxId, *this); });

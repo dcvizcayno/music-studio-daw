@@ -566,69 +566,128 @@ TEST_CASE ("Built-in signal chains expose optional bypassed Mr Soother hooks tha
     CHECK (user.chains[0].inserts[0].params.at ("b01_sens") == 3.0f);
 }
 
-TEST_CASE ("Built-in signal chains expose optional bypassed Mr Vocal Studio hook with zero 10-insert overflow", "[chains][vocalstudio]")
+TEST_CASE ("Built-in signal chains exclude retired Mr. Vocal Studio while legacy user chains preserve all three aliases losslessly", "[chains][retired]")
 {
     const auto& set = app::signalChains::builtIn();
-    const auto& specs = dsp::paramSpecs (dsp::EffectType::mrVocalStudio);
-    REQUIRE (specs.size() == 30);
 
-    // Zero 10-insert overflow across EVERY bus and EVERY chain!
+    // Built-in chains must have zero retired native Mr. Vocal Studio entries and zero 10-insert overflow.
     for (const auto& bus : set.buses)
     {
         INFO ("bus " << bus.id << " inserts=" << bus.inserts.size());
         CHECK (bus.inserts.size() <= static_cast<size_t> (model::MixerChannel::maxEffects));
+        for (const auto& step : bus.inserts)
+            CHECK_FALSE (dsp::isRetiredNativeEffectId (step.effect));
     }
     for (const auto& chain : set.chains)
     {
         INFO ("chain " << chain.role << " inserts=" << chain.inserts.size());
         CHECK (chain.inserts.size() <= static_cast<size_t> (model::MixerChannel::maxEffects));
+        for (const auto& step : chain.inserts)
+            CHECK_FALSE (dsp::isRetiredNativeEffectId (step.effect));
     }
 
-    std::vector<const model::chains::Step*> hooks;
-    for (const auto& bus : set.buses)
-        for (const auto& step : bus.inserts)
-            if (step.effect == "mrVocalStudio")
-                hooks.push_back (&step);
-    for (const auto& chain : set.chains)
-        for (const auto& step : chain.inserts)
-            if (step.effect == "mrVocalStudio")
-                hooks.push_back (&step);
-    REQUIRE (hooks.size() >= 1);
+    // Built-in chain JSON round-trips cleanly with zero problems.
+    model::chains::ChainSet cleanBack;
+    const auto cleanProblems = app::signalChains::parse (app::signalChains::toJson (set), cleanBack);
+    INFO (cleanProblems.joinIntoString ("\n"));
+    CHECK (cleanProblems.isEmpty());
 
-    for (const auto* step : hooks)
-    {
-        INFO (step->label);
-        CHECK (step->bypassed);
-        CHECK_FALSE (step->label.empty());
-        for (const auto& [k, v] : step->params)
+    // Legacy user signal chain with ALL THREE retired aliases, params, opaque pluginState, bypass flags,
+    // unknown custom fields, and neighboring active effects preserves slot order and data losslessly.
+    const juce::String legacyJson = R"({
+      "version": 1,
+      "buses": [
         {
-            const int idx = dsp::paramIndex (dsp::EffectType::mrVocalStudio, k);
-            REQUIRE (idx >= 0);
-            CHECK (std::isfinite (v));
-            CHECK (v >= specs[static_cast<size_t> (idx)].min);
-            CHECK (v <= specs[static_cast<size_t> (idx)].max);
+          "id": "vocals",
+          "name": "Vocals bus",
+          "inserts": [
+            { "effect": "eq", "label": "Pre EQ", "params": { "lowCut": 80 } },
+            { "effect": "mrVocalStudio", "preset": "mrVocalStudioV01", "label": "Legacy Rack 1", "bypassed": false,
+              "pluginState": "MVS_OPAQUE_STATE_V1:child0=mrSoother", "customTag": "keep-me",
+              "params": { "macroWarmth": 28.5, "macroMix": 100.0 } },
+            { "effect": "mr_vocal_studio", "label": "Legacy Rack 2", "bypassed": true,
+              "pluginState": "MVS_OPAQUE_STATE_V2", "params": { "inputTrimDb": -1.5 } },
+            { "effect": "native:mr_vocal_studio", "label": "Legacy Rack 3", "bypassed": false,
+              "params": { "outputTrimDb": 2.0 } },
+            { "effect": "mrSoother", "label": "Post Soother", "params": { "b01_sens": 2.5 } }
+          ]
         }
-    }
+      ],
+      "chains": [
+        {
+          "role": "leadVocal",
+          "bus": "vocals",
+          "inserts": [
+            { "effect": "mrAutoPitch", "label": "PitchTune", "params": {} },
+            { "effect": "mrVocalStudio", "plugin": "Mr. Vocal Studio", "label": "Old Lead Rack", "bypassed": false,
+              "params": { "macroPresence": 35.0 } },
+            { "effect": "mrVocalRider", "label": "Vocal Rider", "params": {} }
+          ]
+        }
+      ]
+    })";
 
-    // JSON round-trip preserves bypassed Mr Vocal Studio hook with zero problems
-    model::chains::ChainSet back;
-    const auto problems = app::signalChains::parse (app::signalChains::toJson (set), back);
-    INFO (problems.joinIntoString ("\n"));
-    CHECK (problems.isEmpty());
-    size_t backHooks = 0;
-    for (const auto& bus : back.buses)
-        for (const auto& step : bus.inserts)
-            if (step.effect == "mrVocalStudio")
-            {
-                ++backHooks;
-                CHECK (step.bypassed);
-            }
-    for (const auto& chain : back.chains)
-        for (const auto& step : chain.inserts)
-            if (step.effect == "mrVocalStudio")
-            {
-                ++backHooks;
-                CHECK (step.bypassed);
-            }
-    CHECK (backHooks == hooks.size());
+    model::chains::ChainSet legacy;
+    const auto legacyNotices = app::signalChains::parse (legacyJson, legacy);
+    REQUIRE (legacyNotices.size() == 4);
+    for (const auto& n : legacyNotices)
+        CHECK (n.contains ("Mr. Vocal Studio (legacy built-in, unavailable)"));
+
+    const auto* vBus = legacy.bus ("vocals");
+    REQUIRE (vBus != nullptr);
+    REQUIRE (vBus->inserts.size() == 5);
+    CHECK (vBus->inserts[0].effect == "eq");
+    CHECK (vBus->inserts[1].effect == "mrVocalStudio");
+    CHECK (vBus->inserts[1].preset == "mrVocalStudioV01");
+    CHECK_FALSE (vBus->inserts[1].bypassed);
+    CHECK (vBus->inserts[1].pluginState == "MVS_OPAQUE_STATE_V1:child0=mrSoother");
+    CHECK (vBus->inserts[1].params.at ("macroWarmth") == 28.5f);
+    CHECK (vBus->inserts[1].unknownFieldsJson.count ("customTag") == 1);
+    CHECK (vBus->inserts[2].effect == "mr_vocal_studio");
+    CHECK (vBus->inserts[2].bypassed);
+    CHECK (vBus->inserts[2].pluginState == "MVS_OPAQUE_STATE_V2");
+    CHECK (vBus->inserts[3].effect == "native:mr_vocal_studio");
+    CHECK (vBus->inserts[3].params.at ("outputTrimDb") == 2.0f);
+    CHECK (vBus->inserts[4].effect == "mrSoother");
+
+    // Round-trip save-as -> reload keeps every retired alias, param, opaque blob, bypass flag, unknown field, and slot order.
+    const auto roundTrippedJson = app::signalChains::toJson (legacy);
+    model::chains::ChainSet reloaded;
+    const auto reloadNotices = app::signalChains::parse (roundTrippedJson, reloaded);
+    CHECK (reloadNotices.size() == 4);
+    const auto* rBus = reloaded.bus ("vocals");
+    REQUIRE (rBus != nullptr);
+    REQUIRE (rBus->inserts.size() == 5);
+    CHECK (rBus->inserts[1].effect == "mrVocalStudio");
+    CHECK (rBus->inserts[1].preset == "mrVocalStudioV01");
+    CHECK (rBus->inserts[1].pluginState == "MVS_OPAQUE_STATE_V1:child0=mrSoother");
+    CHECK (rBus->inserts[1].params.at ("macroWarmth") == 28.5f);
+    CHECK (rBus->inserts[1].unknownFieldsJson.count ("customTag") == 1);
+    CHECK (rBus->inserts[2].effect == "mr_vocal_studio");
+    CHECK (rBus->inserts[2].bypassed);
+    CHECK (rBus->inserts[3].effect == "native:mr_vocal_studio");
+    CHECK (rBus->inserts[4].effect == "mrSoother");
+
+    // Applying a legacy chain must NEVER instantiate a native mrVocalStudio or auto-substitute an external VST3!
+    model::Project proj;
+    proj.mixer.resize (3);
+    proj.mixer[1].name = "Lead Vocal";
+    proj.mixer[1].role = "leadVocal";
+    const auto tr = proj.addTrack ("Lead Vocal", model::TrackKind::audio);
+    proj.findTrack (tr)->mixerChannel = 1;
+    bool finderCalledForMvs = false;
+    const auto report = model::chains::apply (proj, reloaded, { 1 }, { true, false }, [&] (const std::string& name) -> std::string
+    {
+        if (name == "Mr. Vocal Studio")
+        {
+            finderCalledForMvs = true;
+            return "/mock/plugins/Mr. Vocal Studio.vst3";
+        }
+        return {};
+    });
+    CHECK_FALSE (finderCalledForMvs);
+    REQUIRE (proj.mixer[1].effects.size() == 2);
+    CHECK (proj.mixer[1].effects[0].type == "mrAutoPitch");
+    CHECK (proj.mixer[1].effects[1].type == "mrVocalRider");
+    CHECK_FALSE (report.notices.empty());
 }

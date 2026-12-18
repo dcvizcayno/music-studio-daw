@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "Articulations.h"
@@ -251,6 +252,14 @@ namespace ms::model
     /** How an audio clip's fade ramps (ADR-0031). */
     enum class FadeShape { linear, fast, slow, sCurve };
 
+    /** True when `type` is a retired built-in native effect identifier (e.g. legacy Mr. Vocal Studio:
+        "mrVocalStudio", "mr_vocal_studio", "native:mr_vocal_studio"). Never matches display names or
+        external plug-in paths. */
+    [[nodiscard]] bool isRetiredNativeEffectType (std::string_view type) noexcept;
+
+    /** Mixer/UI display label for a retired built-in effect placeholder, or nullptr if not retired. */
+    [[nodiscard]] const char* retiredNativeEffectDisplayName (std::string_view type) noexcept;
+
     /** One insert effect on a mixer channel or audio clip: a built-in effect (type = its id,
         e.g. "compressor") or a hosted plugin (type = "plugin", pluginPath set). Parameters are
         stored by id so songs stay readable when an effect gains parameters. */
@@ -272,8 +281,11 @@ namespace ms::model
         float windowScale = 0.0f;
         /** Optional user cabinet WAV impulse response paths for Mr Amp User IR A/B (ADR-0159). */
         std::string irPathA, irPathB;
+        /** Preserved unknown JSON fields (key -> raw JSON text) for lossless legacy round-trips. */
+        std::map<std::string, std::string> unknownFieldsJson;
 
         [[nodiscard]] bool isPlugin() const noexcept { return type == "plugin"; }
+        [[nodiscard]] bool isRetiredNative() const noexcept { return ! isPlugin() && isRetiredNativeEffectType (type); }
     };
 
     struct Clip;
@@ -1208,12 +1220,14 @@ namespace ms::model
         [[nodiscard]] bool canRoute (int from, int to) const;
         /** Processing order, accepted connections and audibility (mute, solo-in-place). */
         [[nodiscard]] MixGraph mixGraph() const;
-        /** Adds an effect at the end of a channel's chain. invalidId if the chain is full. */
+        /** Adds an effect at the end of a channel's chain. invalidId if the chain is full or `type` is retired. */
         Id addEffect (int channel, std::string type, std::string pluginPath = {});
         /** Non-destructive Per-Item (Clip) FX (P2-2, ADR-0176): adds or removes an insert on an
-            audio clip. Returns invalidId if clip is missing, not audio, or chain is full. */
+            audio clip. Returns invalidId if clip is missing, not audio, retired, or chain is full. */
         Id addClipEffect (Id clipId, std::string type, std::string pluginPath = {});
         bool removeClipEffect (Id clipId, Id effectId);
+        /** Human-readable descriptions of any retired legacy built-in effect slots in this project. */
+        [[nodiscard]] std::vector<std::string> retiredNativeEffectSlots() const;
 
         // Non-destructive VCA masters (ADR-0128)
         Id addVca (std::string name, std::vector<int> channels = {});

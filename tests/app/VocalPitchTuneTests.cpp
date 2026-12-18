@@ -443,3 +443,37 @@ TEST_CASE ("VP19: Stage C4 Audio-to-MIDI Pattern, +/-2 st pitch bend reset, .mid
     REQUIRE (midFile.existsAsFile());
     REQUIRE (midFile.getSize() > 40);
 }
+
+TEST_CASE ("v5.1: Legacy 27-param project reloads with vocalProfile=Legacy (0) and preserves voiceRange; 28-param round-trips cleanly", "[pitchtune][v51]")
+{
+    model::Project legacy;
+    const auto tid = legacy.addTrack ("Vocal", model::TrackKind::audio);
+    const int ch = legacy.findTrack (tid)->mixerChannel;
+    const auto fxId = legacy.addEffect (ch, "mrAutoPitch");
+    auto* fx = legacy.findEffect (fxId);
+    REQUIRE (fx != nullptr);
+    fx->params["voiceRange"] = 2.0f;       // Legacy High (120..1250 Hz)
+    fx->params.erase ("vocalProfile");     // Absent in pre-v5.1 saved projects
+
+    const auto legacyJson = app::projectToJson (legacy);
+    model::Project loadedLegacy;
+    REQUIRE (app::projectFromJson (legacyJson, loadedLegacy).ok());
+    REQUIRE (loadedLegacy.mixer[static_cast<size_t> (ch)].effects.size() == 1);
+    const auto& reloadedLegacyFx = loadedLegacy.mixer[static_cast<size_t> (ch)].effects[0];
+    CHECK (reloadedLegacyFx.params.at ("voiceRange") == Approx (2.0f));
+    const auto vpIt = reloadedLegacyFx.params.find ("vocalProfile");
+    if (vpIt != reloadedLegacyFx.params.end())
+        CHECK (vpIt->second == Approx (0.0f));
+
+    // Selecting a v5.1 profile (e.g. Tenor = 3) round-trips cleanly alongside legacy voiceRange
+    fx->params["vocalProfile"] = 3.0f;
+    fx->params["refHz"] = 442.0f;
+    const auto v51Json = app::projectToJson (legacy);
+    model::Project loadedV51;
+    REQUIRE (app::projectFromJson (v51Json, loadedV51).ok());
+    REQUIRE (loadedV51.mixer[static_cast<size_t> (ch)].effects.size() == 1);
+    const auto& reloadedV51Fx = loadedV51.mixer[static_cast<size_t> (ch)].effects[0];
+    CHECK (reloadedV51Fx.params.at ("vocalProfile") == Approx (3.0f));
+    CHECK (reloadedV51Fx.params.at ("voiceRange") == Approx (2.0f));
+    CHECK (reloadedV51Fx.params.at ("refHz") == Approx (442.0f));
+}

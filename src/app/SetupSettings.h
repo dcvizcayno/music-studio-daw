@@ -59,7 +59,6 @@ namespace ms::app::setup
         inline constexpr const char* mrOssDefaultScale = "mrOssDefaultScale";               ///< default GUI scale 0.5..2.0 for new Mr OSS instances (ADR-0188)
         inline constexpr const char* mrMachinistDefaultScale = "mrMachinistDefaultScale";     ///< default GUI scale 0.5..2.0 for new Mr Machinist instances (ADR-0190)
         inline constexpr const char* mrSootherDefaultScale = "mrSootherDefaultScale";         ///< default GUI scale 0.5..2.0 for new Mr. Soother instances (ADR-0193)
-        inline constexpr const char* mrVocalStudioDefaultScale = "mrVocalStudioDefaultScale"; ///< default GUI scale 0.5..2.0 for new Mr. Vocal Studio instances (ADR-0194)
         inline constexpr const char* mrFabPiDefaultScale = "mrFabPiDefaultScale";             ///< default GUI scale 0.5..2.0 for new Mr. Fab-pi instances (ADR-0192)
     inline constexpr const char* mrBossDefaultScale = "mrBossDefaultScale";             ///< default GUI scale 0.5..2.0 for new Mr Boss instances (ADR-0191)
     inline constexpr const char* mrBritieDefaultScale = "mrBritieDefaultScale";         ///< default GUI scale 0.5..2.0 for new Mr Britie instances (ADR-0189)

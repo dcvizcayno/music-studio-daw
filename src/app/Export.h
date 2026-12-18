@@ -127,11 +127,16 @@ namespace ms::app
         core::Result result = core::Result::success();
         std::vector<juce::File> files;                    ///< the mix first, then stems
         std::vector<FileMetadataReport> metadataReports;  ///< per-file verified metadata read back from disk
+        std::vector<std::string> warnings;                ///< pre-render warnings (e.g. inactive retired built-in slots)
         bool metadataVerificationFailed = false;
         LoudnessReport report;
 
         [[nodiscard]] MetadataVerificationStatus overallMetadataStatus() const noexcept;
     };
+
+    /** Returns pre-render warning lines for any inactive retired built-in effect slots (e.g. legacy
+        Mr. Vocal Studio) in `project`. Empty when the project has no retired built-in slots. */
+    [[nodiscard]] std::vector<std::string> retiredEffectWarnings (const model::Project& project);
 
     /** Renders the song offline (in a private player, so playback is untouched) and writes it.
         Two passes when normalizing: one to measure, one to write. `progress` (0..1) is called

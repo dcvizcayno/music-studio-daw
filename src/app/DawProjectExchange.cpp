@@ -80,6 +80,8 @@ namespace ms::app::dawproject
                     ? ("Plugin: " + f.getFileName().toStdString())
                     : ("Plugin: " + fx.pluginPath);
             }
+            if (const auto* retired = model::retiredNativeEffectDisplayName (fx.type))
+                return std::string (retired);
             if (const auto t = dsp::effectTypeFromString (fx.type))
                 return std::string ("Built-in: ") + dsp::displayName (*t);
             return "Effect: " + fx.type;

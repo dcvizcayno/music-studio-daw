@@ -1,0 +1,56 @@
+{
+  "id": "mr-vocal-pitchtune",
+  "title": "Mr Vocal PitchTune: live vocal tuning and graphical note editing",
+  "summary": "Real-time vocal pitch correction with a 37-key target keyboard, graduated circular cent meter, seven vocal ranges, A4 reference calibration, and an integrated foreground Note Editor.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "live-key-and-keyboard",
+      "title": "Setting the key, scale, and 37-key target keyboard",
+      "body": "Turn Follow Song Info on to lock Key and Scale to the song timeline, or switch it off to pick a manual key and scale. Click any of the 37 keys across C2 to C5 to include or exclude pitch classes without changing Song Info. At least one pitch class always stays active, and you can press Reset Scale anytime to return to the active key.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Toggling any key mirrors that pitch class cleanly across the C2-C5 span in one undo step."
+    },
+    {
+      "id": "meter-range-and-a4",
+      "title": "Reading the circular meter, vocal range, and A4 reference",
+      "body": "The graduated +/-100 cent meter displays the locked target note, signed cent offset, and detected frequency from the same analysis snapshot. Press Hold to freeze a reading while audio runs. Pick from Bass, Baritone, Tenor, Alto, Mezzo Soprano, Soprano, or Generic to match the singer's register, and tune A4 from 430.00 to 450.00 Hz using minus, plus, Shift fine steps, or typed entry.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Beyond +/-100 cents the meter needle holds at the end stop while the numeric cent readout keeps the full offset."
+    },
+    {
+      "id": "live-rotary-controls",
+      "title": "Shaping correction speed, vibrato, and formant character",
+      "body": "Dial Retune Speed, Flex / Humanize, Strength, and Transition to move from natural intonation polish to hard modern tuning. Use Detune and Transpose for subtle thickening or octave layers, Balance Vibrato to preserve expressive pitch motion, and keep Formant Lock on with Formant Shift to avoid chipmunk or hollow timbre shifts.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Double-click any rotary knob to return it to its default, or hold Shift while dragging for fine control."
+    },
+    {
+      "id": "note-editor-fit-and-detail",
+      "title": "Opening the foreground Note Editor in Fit and Detail views",
+      "body": "Click Open Note Editor from Live view to open the non-destructive phrase editor right in front of the plugin window. Start in Fit view to see the whole vocal take on a clean light pitch sheet with sparse time markers, then switch to Detail or zoom in to inspect sculpted note envelopes, fine pitch contours, and the dashed original take ghost.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Press Escape or Back to Live to return while keeping your selection, zoom, and draft edits ready."
+    },
+    {
+      "id": "note-tools-and-knobs",
+      "title": "Editing pitch, timing, curves, and global trims",
+      "body": "Use Select, Pitch, Time, Curve, Split, and Hand tools to move notes, drag note edges, draw freehand contours, split syllables, or protect clean notes from snapping. The six Note knobs edit selected notes while Sibilance and Breath Trims stay available across the whole clip. Audition Original, Edited, or Edited + Live before returning.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Open More in the Selection bar for Audio to MIDI, Harmony Builder, Clear Curve, or Revert Original."
+    },
+    {
+      "id": "presets-ab-and-scaling",
+      "title": "Factory character presets, A/B comparison, and scaling",
+      "body": "Factory presets recall tuning character while keeping your chosen key, scale mask, vocal range, A4 reference, formant lock, and mix trims intact. Use A/B banks, directional copy, Restore, Undo/Redo, and Controls in the footer to inspect every parameter. Switch Looks via the palette button and scale cleanly from 50% to 200%.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Double-click the bottom-right resize grip to return the window to 100% scale."
+    }
+  ]
+}

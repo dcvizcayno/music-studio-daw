@@ -41,6 +41,13 @@ namespace ms::model::chains
         /** Adds one step; false when the channel is full. */
         bool addStep (Project& p, int channel, const Step& step, const PluginFinder& findPlugin, Report& report)
         {
+            if (step.isRetiredNative())
+            {
+                const auto* label = retiredNativeEffectDisplayName (step.effect);
+                addNotice (report, std::string (label != nullptr ? label : step.effect)
+                                   + " is retired and was not instantiated; replace manually if needed.");
+                return true;
+            }
             if (! step.plugin.empty())
             {
                 const auto path = findPlugin ? findPlugin (step.plugin) : std::string();
@@ -314,6 +321,11 @@ namespace ms::model::chains
                 s.effect = e.type;
                 s.params = e.params;
                 s.bypassed = e.bypassed;
+                if (e.isRetiredNative())
+                {
+                    s.pluginState = e.pluginState.str();
+                    s.unknownFieldsJson = e.unknownFieldsJson;
+                }
                 steps.push_back (std::move (s));
             }
         if (pluginsLeftOut != nullptr)

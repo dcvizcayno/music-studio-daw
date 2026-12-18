@@ -23,6 +23,8 @@ namespace ms::app
         {
             if (e.isPlugin())
                 return juce::File (juce::String::fromUTF8 (e.pluginPath.c_str())).getFileNameWithoutExtension();
+            if (const auto* retired = model::retiredNativeEffectDisplayName (e.type))
+                return juce::String (retired);
             if (const auto t = dsp::effectTypeFromString (e.type))
                 return dsp::displayName (*t);
             return juce::String::fromUTF8 (e.type.c_str());
@@ -323,8 +325,9 @@ namespace ms::app
                 continue;
             }
             const auto& e = m.effects[static_cast<size_t> (i)];
-            const bool running = ! e.bypassed && m.effectsOn;
-            g.setColour (running ? colour::success : colour::textFaint);
+            const bool retired = e.isRetiredNative();
+            const bool running = ! retired && ! e.bypassed && m.effectsOn;
+            g.setColour (retired ? colour::warning : running ? colour::success : colour::textFaint);
             g.fillEllipse (slot.getX() + 6.0f, slot.getCentreY() - 3.0f, 6.0f, 6.0f);
             g.setColour (running ? colour::text : colour::textFaint);
             g.setFont (font (type::caption, Weight::medium));
@@ -459,7 +462,55 @@ namespace ms::app
         const auto id = fx.id;
         const auto count = static_cast<int> (m->effects.size());
         juce::PopupMenu menu;
-        menu.addItem (fx.isPlugin() ? "Show plugin window" : "Edit...", [this, id] { EffectEditor::open (studio, id, *this); });
+        if (fx.isRetiredNative())
+        {
+            menu.addItem ("Mr. Vocal Studio (legacy built-in, unavailable)", false, false, nullptr);
+            menu.addItem ("Replace with effect or plugin...", [safe = juce::Component::SafePointer<FloatingStrip> (this), index, id]
+            {
+                if (safe == nullptr)
+                    return;
+                EffectPicker::open (*safe, safe->effectRow (index), [safe, id] (EffectPicker::Choice c)
+                {
+                    if (safe == nullptr)
+                        return;
+                    auto* mc = safe->mixerChannel();
+                    if (mc == nullptr)
+                        return;
+                    auto it = std::find_if (mc->effects.begin(), mc->effects.end(), [id] (const model::Effect& x) { return x.id == id; });
+                    if (it == mc->effects.end())
+                        return;
+                    if (! c.builtIn && c.pluginPath.isEmpty())
+                    {
+                        safe->studio.setMessage ("To replace with a plugin file, choose it in the mixer or browser.");
+                        return;
+                    }
+                    safe->studio.checkpoint();
+                    model::Effect replacement;
+                    replacement.id = safe->studio.project().newId();
+                    if (c.builtIn)
+                    {
+                        replacement.type = dsp::toString (*c.builtIn);
+                        if (replacement.type == "mrAutoPitch")
+                            replacement.params["followSongKey"] = 1.0f;
+                    }
+                    else
+                    {
+                        replacement.type = "plugin";
+                        replacement.pluginPath = c.pluginPath.toStdString();
+                    }
+                    const auto nextId = replacement.id;
+                    *it = std::move (replacement);
+                    safe->studio.project().pruneAutomation();
+                    safe->studio.changed();
+                    if (c.builtIn)
+                        EffectEditor::open (safe->studio, nextId, *safe);
+                }, &safe->studio.pluginCatalog(), &safe->studio.pluginPolicy());
+            });
+        }
+        else
+        {
+            menu.addItem (fx.isPlugin() ? "Show plugin window" : "Edit...", [this, id] { EffectEditor::open (studio, id, *this); });
+        }
         menu.addItem (fx.bypassed ? "Turn on" : "Bypass", [this, index] { edit ([index] (model::MixerChannel& mc) { auto& f = mc.effects[static_cast<size_t> (index)]; f.bypassed = ! f.bypassed; }); });
         menu.addItem ("Move up", index > 0, false, [this, index] { edit ([index] (model::MixerChannel& mc) { std::swap (mc.effects[static_cast<size_t> (index)], mc.effects[static_cast<size_t> (index - 1)]); }); });
         menu.addItem ("Move down", index < count - 1, false, [this, index] { edit ([index] (model::MixerChannel& mc) { std::swap (mc.effects[static_cast<size_t> (index)], mc.effects[static_cast<size_t> (index + 1)]); }); });

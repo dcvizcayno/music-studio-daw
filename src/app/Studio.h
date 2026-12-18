@@ -87,6 +87,10 @@ namespace ms::app
             quarantined, missing-on-disk, or Safe Recovery mode (for Export warnings & banners). */
         [[nodiscard]] juce::StringArray skippedThirdPartySlots() const;
 
+        /** Inactive retired built-in effect slots (e.g. legacy Mr. Vocal Studio) in the current song,
+            shown in load and pre-export warnings so the user knows audio may differ. */
+        [[nodiscard]] juce::StringArray retiredEffectSlots() const;
+
         /** Safe Song Recovery mode: when true, no third-party plugins are loaded while all
             built-in "Mr " effects remain active and all pluginState bytes stay untouched. */
         [[nodiscard]] bool isSafeModeThirdParty() const noexcept { return safeModeThirdParty; }

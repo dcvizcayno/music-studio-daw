@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 /** Mr Vocal PitchTune (evolved from B1 Mr AutoPitch, ADR-0140 / ADR-0150):
@@ -33,6 +34,11 @@ namespace ms::dsp::mrAutoPitch
     inline constexpr int outputDbIndex        = 24;  ///< Output trim: -12..+12 dB (default 0 dB)
     inline constexpr int formantPreserveIndex = 25;  ///< Toggle: 0 = Off, 1 = Preserve vocal formants (default 1, Stage C3)
     inline constexpr int formantShiftIndex    = 26;  ///< Manual formant shift: -6..+6 semitones (default 0 st, Stage C3)
+    inline constexpr int vocalProfileIndex    = 27;  ///< Choice: Legacy|Bass|Baritone|Tenor|Alto|Mezzo Soprano|Soprano|Generic (default 0 = Legacy)
+
+    /** Resolves effective detector search bounds in Hz for legacy `voiceRange` (0..3) and
+        v5.1 `vocalProfile` (0 = Legacy, 1..7 = Bass..Generic). */
+    void vocalRangeBoundsHz (int voiceRangeChoice, int vocalProfileChoice, double& minHz, double& maxHz) noexcept;
 
     /** 12-bit allowed pitch-class bitmask (bit 0 = C .. bit 11 = B) for a preset scale (0..4, 6). */
     [[nodiscard]] std::uint16_t scaleMask (int keyRoot, int scaleChoice) noexcept;
@@ -63,10 +69,13 @@ namespace ms::dsp::mrAutoPitch
         bool multiVoiceWarning = false;
         float confidence = 0.0f;
         float detectedMidi = -1.0f;    ///< continuous measured MIDI note (e.g. 69.30 for A4 +30 ct)
+        float detectedHz = 0.0f;       ///< continuous measured frequency in Hz (same tap as detectedMidi)
+        float refHz = 440.0f;          ///< A4 reference frequency active during measurement
         int targetMidi = -1;           ///< quantized allowed target MIDI note
         float appliedCents = 0.0f;     ///< active pitch shift applied in cents
         float vibratoScore = 0.0f;     ///< 0..1 detected periodic vibrato activity
         std::uint16_t effectiveMask = 0x0FFFu;
+        std::uint64_t sequence = 0;    ///< monotonic snapshot counter for coherent UI reads
         std::array<TraceSample, traceCapacity> trace {};
         int traceCount = 0;            ///< valid oldest-to-newest samples in `trace`
     };
@@ -79,6 +88,10 @@ namespace ms::dsp::mrAutoPitch
     /** Returns true if `paramId` belongs to the key/scale/reference group that character presets
         must preserve without overriding (followSongKey, key, scale, note0..note11, refHz). */
     [[nodiscard]] bool isKeyOrRefParamId (std::string_view paramId) noexcept;
+
+    /** Returns true if `paramId` is one of the 7 character preset parameters
+        (retuneMs, strength, tolerance, smooth, voicingGate, sustainRelease, vibratoKeep). */
+    [[nodiscard]] bool isCharacterPresetParamId (std::string_view paramId) noexcept;
 
     [[nodiscard]] const std::vector<ParamSpec>& specs();
     [[nodiscard]] std::unique_ptr<Effect> create();

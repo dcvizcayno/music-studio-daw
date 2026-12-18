@@ -23,8 +23,54 @@ namespace ms::app::signalChains
             return fallback;
         }
 
+        bool isKnownStepField (const std::string& key) noexcept
+        {
+            return key == "effect" || key == "label" || key == "plugin" || key == "bypassed"
+                || key == "preset" || key == "pluginState" || key == "params";
+        }
+
+        void loadUnknownStepFields (const juce::var& v, std::map<std::string, std::string>& out)
+        {
+            auto* dyn = v.getDynamicObject();
+            if (dyn == nullptr)
+                return;
+            constexpr int maxUnknownKeys = 64;
+            constexpr size_t maxFieldBytes = 1024u * 1024u;
+            int kept = 0;
+            for (const auto& prop : dyn->getProperties())
+            {
+                const auto key = prop.name.toString().toStdString();
+                if (key.empty() || isKnownStepField (key))
+                    continue;
+                if (++kept > maxUnknownKeys)
+                    break;
+                auto* wrapper = new juce::DynamicObject();
+                wrapper->setProperty ("v", prop.value);
+                const auto encoded = juce::JSON::toString (juce::var (wrapper), true).toStdString();
+                if (encoded.size() <= maxFieldBytes)
+                    out[key] = encoded;
+            }
+        }
+
+        void writeUnknownStepFields (juce::DynamicObject* o, const std::map<std::string, std::string>& fields)
+        {
+            if (o == nullptr)
+                return;
+            for (const auto& [key, encoded] : fields)
+            {
+                if (key.empty() || isKnownStepField (key))
+                    continue;
+                juce::var wrapper;
+                if (juce::JSON::parse (juce::String::fromUTF8 (encoded.c_str()), wrapper).wasOk()
+                    && wrapper.isObject() && wrapper.hasProperty ("v"))
+                {
+                    o->setProperty (juce::Identifier (key), wrapper["v"]);
+                }
+            }
+        }
+
         /** One insert; empty string on success, otherwise what is wrong. */
-        juce::String readStep (const juce::var& v, model::chains::Step& step)
+        juce::String readStep (const juce::var& v, model::chains::Step& step, juce::String* nonFatalNotice = nullptr)
         {
             if (! v.isObject())
                 return "an insert is not an object";
@@ -32,6 +78,42 @@ namespace ms::app::signalChains
             step.label = str (v["label"]).toStdString();
             step.plugin = str (v["plugin"]).toStdString();
             step.bypassed = static_cast<bool> (v["bypassed"]);
+            if (dsp::isRetiredNativeEffectId (step.effect))
+            {
+                step.preset = str (v["preset"]).toStdString();
+                if (v.hasProperty ("pluginState") && v["pluginState"].isString())
+                {
+                    auto state = str (v["pluginState"]).toStdString();
+                    constexpr size_t maxChars = 64u * 1024 * 1024;
+                    if (state.size() <= maxChars)
+                        step.pluginState = std::move (state);
+                }
+                if (auto* params = v["params"].getDynamicObject())
+                {
+                    constexpr int maxParamKeys = 1024;
+                    constexpr double maxMagnitude = 1.0e30;
+                    int seen = 0;
+                    for (const auto& p : params->getProperties())
+                    {
+                        if (++seen > maxParamKeys)
+                            break;
+                        if (! (p.value.isInt() || p.value.isInt64() || p.value.isDouble()))
+                            continue;
+                        const double d = static_cast<double> (p.value);
+                        if (! std::isfinite (d) || std::abs (d) > maxMagnitude)
+                            continue;
+                        step.params[p.name.toString().toStdString()] = static_cast<float> (d);
+                    }
+                }
+                loadUnknownStepFields (v, step.unknownFieldsJson);
+                if (nonFatalNotice != nullptr)
+                {
+                    const auto* label = dsp::retiredNativeEffectLabel (step.effect);
+                    *nonFatalNotice = juce::String (label != nullptr ? label : "Legacy built-in effect")
+                                    + " preserved as inactive placeholder";
+                }
+                return {};
+            }
             const auto type = dsp::effectTypeFromString (step.effect);
             if (! type)
                 return "unknown effect \"" + juce::String (step.effect) + "\"";
@@ -77,10 +159,15 @@ namespace ms::app::signalChains
                         break;
                     }
                     model::chains::Step step;
-                    if (const auto error = readStep (v, step); error.isNotEmpty())
+                    juce::String notice;
+                    if (const auto error = readStep (v, step, &notice); error.isNotEmpty())
                         problems.add (where + ": " + error + ", insert left out");
                     else
+                    {
+                        if (notice.isNotEmpty())
+                            problems.add (where + ": " + notice);
                         out.push_back (std::move (step));
+                    }
                 }
         }
     }
@@ -200,15 +287,27 @@ namespace ms::app::signalChains
                     o->setProperty ("label", juce::String::fromUTF8 (step.label.c_str()));
                 if (! step.plugin.empty())
                     o->setProperty ("plugin", juce::String::fromUTF8 (step.plugin.c_str()));
+                if (! step.preset.empty())
+                    o->setProperty ("preset", juce::String::fromUTF8 (step.preset.c_str()));
+                if (! step.pluginState.empty())
+                    o->setProperty ("pluginState", juce::String::fromUTF8 (step.pluginState.c_str()));
                 if (step.bypassed)
                     o->setProperty ("bypassed", true);
                 auto* params = new juce::DynamicObject();
                 // In the effect's own parameter order, so the file reads like the editor.
                 if (const auto type = dsp::effectTypeFromString (step.effect))
+                {
                     for (const auto& spec : dsp::paramSpecs (*type))
                         if (const auto it = step.params.find (spec.id); it != step.params.end())
                             params->setProperty (spec.id, std::round (static_cast<double> (it->second) * 1000.0) / 1000.0);
+                }
+                else if (dsp::isRetiredNativeEffectId (step.effect))
+                {
+                    for (const auto& [id, val] : step.params)
+                        params->setProperty (juce::Identifier (id), std::round (static_cast<double> (val) * 1000.0) / 1000.0);
+                }
                 o->setProperty ("params", juce::var (params));
+                writeUnknownStepFields (o, step.unknownFieldsJson);
                 list.add (juce::var (o));
             }
             return list;

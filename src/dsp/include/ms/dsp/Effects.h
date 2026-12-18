@@ -12,18 +12,22 @@ namespace ms::dsp
 {
     /** The built-in effects. The string ids (toString) are stored in song files: never rename one. */
     enum class EffectType { eq, compressor, gate, limiter, reverb, delay, chorus, saturator, filter, phaser, pitchShift, studioEq,
-                            deEsser, transientShaper, softClipper, fetCompressor, optoLeveler, spaceReverb, echoDelay, mrToneEq, mrTuner, mrUtility, mrGlue, mrMuComp, mrDiodeCrush, mrCompero, mrOss, mrMultiComp, mrDoubler, mrAutoPitch, mrDenoise, mrFlanger, mrTremolo, mrAmp, mrToneShaper, mrPoorManTec, mrSolidEq, mrTape, mrVocalRider, mrSpectralDelay, mrGranular, mrBritie, mrMachinist, mrBoss, mrFabPi, mrSoother, mrVocalStudio, mrLovendor };
+                            deEsser, transientShaper, softClipper, fetCompressor, optoLeveler, spaceReverb, echoDelay, mrToneEq, mrTuner, mrUtility, mrGlue, mrMuComp, mrDiodeCrush, mrCompero, mrOss, mrMultiComp, mrDoubler, mrAutoPitch, mrDenoise, mrFlanger, mrTremolo, mrAmp, mrToneShaper, mrPoorManTec, mrSolidEq, mrTape, mrVocalRider, mrSpectralDelay, mrGranular, mrBritie, mrMachinist, mrBoss, mrFabPi, mrSoother,
+                            /* 46 reserved: retired built-in mrVocalStudio */
+                            mrLovendor = 47 };
 
-    inline constexpr std::array<EffectType, 48> allEffectTypes {
+    inline constexpr std::array<EffectType, 47> allEffectTypes {
         EffectType::eq, EffectType::studioEq, EffectType::mrFabPi, EffectType::mrToneEq, EffectType::mrToneShaper, EffectType::mrPoorManTec, EffectType::mrSolidEq, EffectType::filter, EffectType::compressor, EffectType::fetCompressor,
         EffectType::optoLeveler, EffectType::mrGlue, EffectType::mrMuComp, EffectType::mrDiodeCrush, EffectType::mrCompero, EffectType::mrOss, EffectType::mrBritie, EffectType::mrMultiComp, EffectType::mrVocalRider, EffectType::gate, EffectType::limiter,
         EffectType::deEsser, EffectType::mrSoother, EffectType::transientShaper, EffectType::softClipper, EffectType::spaceReverb, EffectType::echoDelay, EffectType::reverb, EffectType::delay, EffectType::mrSpectralDelay, EffectType::mrGranular, EffectType::chorus, EffectType::mrDoubler, EffectType::mrFlanger, EffectType::mrTremolo, EffectType::phaser, EffectType::saturator, EffectType::mrTape, EffectType::mrMachinist, EffectType::mrBoss, EffectType::mrLovendor, EffectType::mrAmp,
-        EffectType::pitchShift, EffectType::mrAutoPitch, EffectType::mrVocalStudio, EffectType::mrDenoise, EffectType::mrTuner, EffectType::mrUtility };
+        EffectType::pitchShift, EffectType::mrAutoPitch, EffectType::mrDenoise, EffectType::mrTuner, EffectType::mrUtility };
 
     [[nodiscard]] const char* toString (EffectType) noexcept;            ///< stable id, e.g. "compressor"
     [[nodiscard]] const char* displayName (EffectType) noexcept;         ///< UI name, e.g. "Compressor"
     [[nodiscard]] const char* describe (EffectType) noexcept;            ///< one line for tooltips and the co-producer
     [[nodiscard]] std::optional<EffectType> effectTypeFromString (std::string_view) noexcept;
+    [[nodiscard]] bool isRetiredNativeEffectId (std::string_view) noexcept;  ///< retired built-in native ids recognized for legacy load only
+    [[nodiscard]] const char* retiredNativeEffectLabel (std::string_view) noexcept; ///< placeholder label for a retired built-in, or nullptr
     [[nodiscard]] bool supportsSidechain (EffectType) noexcept;          ///< the compressors, the gate, and Space and Echo (ducking key)
 
     struct ParamSpec

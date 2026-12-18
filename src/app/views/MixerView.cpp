@@ -452,15 +452,16 @@ namespace ms::app
                 else if (filled)
                 {
                     const auto& e = m.effects[static_cast<size_t> (i)];
-                    const bool running = ! e.bypassed && m.effectsOn;
-                    g.setColour (running ? colour::success : colour::textFaint);
+                    const bool retired = e.isRetiredNative();
+                    const bool running = ! retired && ! e.bypassed && m.effectsOn;
+                    g.setColour (retired ? colour::warning : running ? colour::success : colour::textFaint);
                     g.fillEllipse (slot.getX() + 5.0f, slot.getCentreY() - 2.5f, 5.0f, 5.0f);
                     g.setColour (running ? colour::text : colour::textFaint);
                     auto label = effectName (e);
                     if (e.sidechain > 0) label << " \xe2\x86\x90" << e.sidechain;   // "<-N": keyed by channel N
                     g.drawText (label, slot.withTrimmedLeft (14.0f).withTrimmedRight (4.0f), juce::Justification::centredLeft, true);
                     const auto gr = reduction[static_cast<size_t> (i)];
-                    if (gr < -0.3f && ! e.bypassed)
+                    if (! retired && gr < -0.3f && ! e.bypassed)
                     {
                         const auto w = (slot.getWidth() - 8.0f) * juce::jlimit (0.0f, 1.0f, -gr / 18.0f);
                         g.setColour (colour::warning);
@@ -617,6 +618,8 @@ namespace ms::app
         {
             if (e.isPlugin())
                 return juce::File (juce::String::fromUTF8 (e.pluginPath.c_str())).getFileNameWithoutExtension();
+            if (const auto* retired = model::retiredNativeEffectDisplayName (e.type))
+                return juce::String (retired);
             if (const auto t = dsp::effectTypeFromString (e.type))
                 return dsp::displayName (*t);
             return juce::String::fromUTF8 (e.type.c_str());
@@ -1173,7 +1176,19 @@ namespace ms::app
             const auto id = e.id;
             const auto count = static_cast<int> (m->effects.size());
             juce::PopupMenu menu;
-            menu.addItem (e.isPlugin() ? "Show plugin window" : "Edit...", [this, id] { EffectEditor::open (owner.studio, id, *this); });
+            if (e.isRetiredNative())
+            {
+                menu.addItem ("Mr. Vocal Studio (legacy built-in, unavailable)", false, false, nullptr);
+                menu.addItem ("Replace with effect or plugin...", [safe = juce::Component::SafePointer<Strip> (this), index]
+                {
+                    if (safe != nullptr)
+                        safe->openReplaceEffectPicker (index);
+                });
+            }
+            else
+            {
+                menu.addItem (e.isPlugin() ? "Show plugin window" : "Edit...", [this, id] { EffectEditor::open (owner.studio, id, *this); });
+            }
             menu.addItem (e.bypassed ? "Turn on" : "Bypass", [this, index] { editFlag ([index] (model::MixerChannel& mc) { auto& fx = mc.effects[static_cast<size_t> (index)]; fx.bypassed = ! fx.bypassed; }); });
             menu.addItem ("Move up", index > 0, false, [this, index] { editFlag ([index] (model::MixerChannel& mc) { std::swap (mc.effects[static_cast<size_t> (index)], mc.effects[static_cast<size_t> (index - 1)]); }); });
             menu.addItem ("Move down", index < count - 1, false, [this, index] { editFlag ([index] (model::MixerChannel& mc) { std::swap (mc.effects[static_cast<size_t> (index)], mc.effects[static_cast<size_t> (index + 1)]); }); });
@@ -1189,6 +1204,60 @@ namespace ms::app
                 owner.studio.changed();
             });
             return menu;
+        }
+
+        void openReplaceEffectPicker (int index)
+        {
+            const auto* m = mixerChannel();
+            if (m == nullptr || index < 0 || index >= static_cast<int> (m->effects.size()))
+                return;
+            const auto slotId = m->effects[static_cast<size_t> (index)].id;
+            EffectPicker::open (*this, fxSlot (index), [safe = juce::Component::SafePointer<Strip> (this), slotId] (EffectPicker::Choice c)
+            {
+                if (safe == nullptr)
+                    return;
+                if (c.builtIn)
+                    safe->replaceEffectSlot (slotId, dsp::toString (*c.builtIn), {});
+                else if (c.pluginPath.isNotEmpty())
+                    safe->replaceEffectSlot (slotId, "plugin", c.pluginPath);
+                else
+                    safe->chooseReplacementPlugin (slotId);
+            }, &owner.studio.pluginCatalog(), &owner.studio.pluginPolicy());
+        }
+
+        void chooseReplacementPlugin (model::Id slotId)
+        {
+            auto chooser = std::make_shared<juce::FileChooser> ("Choose a replacement effect plugin", juce::File(), "*.vst3;*.clap;*.component;*.lv2");
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                                      | juce::FileBrowserComponent::canSelectDirectories,
+                                  [safe = juce::Component::SafePointer<Strip> (this), chooser, slotId] (const juce::FileChooser& fc)
+                                  {
+                                      if (safe != nullptr && fc.getResult() != juce::File())
+                                          safe->replaceEffectSlot (slotId, "plugin", fc.getResult().getFullPathName());
+                                  });
+        }
+
+        void replaceEffectSlot (model::Id slotId, const std::string& nextType, const juce::String& pluginPath)
+        {
+            auto* m = mixerChannel();
+            if (m == nullptr)
+                return;
+            auto it = std::find_if (m->effects.begin(), m->effects.end(), [slotId] (const model::Effect& x) { return x.id == slotId; });
+            if (it == m->effects.end())
+                return;
+            owner.studio.checkpoint();
+            model::Effect replacement;
+            replacement.id = owner.studio.project().newId();
+            replacement.type = nextType;
+            replacement.pluginPath = pluginPath.toStdString();
+            if (replacement.type == "mrAutoPitch")
+                replacement.params["followSongKey"] = 1.0f;
+            const auto nextId = replacement.id;
+            *it = std::move (replacement);
+            owner.studio.project().pruneAutomation();
+            owner.studio.changed();
+            if (nextType != "plugin")
+                EffectEditor::open (owner.studio, nextId, *this);
         }
 
         void addBuiltIn (dsp::EffectType t)

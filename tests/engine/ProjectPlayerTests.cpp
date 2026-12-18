@@ -8,7 +8,7 @@
 #include <ms/dsp/MrBoss.h>
 #include <ms/dsp/MrFabPi.h>
 #include <ms/dsp/MrSoother.h>
-#include <ms/dsp/MrVocalStudio.h>
+#include <ms/engine/PluginRemoval.h>
 #include <ms/engine/ProjectPlayer.h>
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Routing.h>
@@ -5262,220 +5262,124 @@ TEST_CASE ("Mr Soother engine integration: exact PDC, bypass null, external key 
     folder.deleteRecursively();
 }
 
-TEST_CASE ("Mr Vocal Studio integrates with ProjectPlayer: PDC alignment, Tracking vs Mixing, bypass null, external sidechain to Mr. Soother child and offline export parity",
-           "[player][vocalstudio]")
+TEST_CASE ("Retired built-in Mr. Vocal Studio placeholder plays dry pass-through, reports load warnings, preserves saved state, and never filters external VST3",
+           "[player][retired]")
 {
     const juce::ScopedJuceInitialiser_GUI juce;
     const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                            .getChildFile ("ms-vocalstudio-player-" + juce::Uuid().toString());
+                            .getChildFile ("ms-retired-mvs-player-" + juce::Uuid().toString());
     REQUIRE (folder.createDirectory());
 
-    auto writeWav = [&] (const char* name, const std::vector<float>& mono)
+    constexpr double sr = 48000.0;
+    const int nFrames = static_cast<int> (sr * 0.5);
+    const auto wavFile = folder.getChildFile ("vocal.wav");
     {
-        const auto file = folder.getChildFile (name);
-        const int frames = static_cast<int> (mono.size());
-        juce::AudioBuffer<float> buf (2, frames);
-        for (int i = 0; i < frames; ++i)
+        juce::AudioBuffer<float> buf (2, nFrames);
+        for (int i = 0; i < nFrames; ++i)
         {
-            buf.setSample (0, i, mono[static_cast<size_t> (i)]);
-            buf.setSample (1, i, mono[static_cast<size_t> (i)]);
+            const float s = 0.25f * static_cast<float> (std::sin (2.0 * juce::MathConstants<double>::pi * 440.0 * static_cast<double> (i) / sr));
+            buf.setSample (0, i, s);
+            buf.setSample (1, i, s);
         }
-        std::unique_ptr<juce::OutputStream> stream = file.createOutputStream();
+        std::unique_ptr<juce::OutputStream> stream = wavFile.createOutputStream();
         REQUIRE (stream != nullptr);
         juce::WavAudioFormat fmt;
-        auto writer = fmt.createWriterFor (stream, juce::AudioFormatWriterOptions{}
-                                                       .withSampleRate (sr)
-                                                       .withNumChannels (2)
-                                                       .withBitsPerSample (32)
-                                                       .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+        std::unique_ptr<juce::AudioFormatWriter> writer (fmt.createWriterFor (stream.get(), sr, 2, 32, {}, 0));
         REQUIRE (writer != nullptr);
-        REQUIRE (writer->writeFromAudioSampleBuffer (buf, 0, frames));
-        return file.getFullPathName().toStdString();
-    };
-
-    auto sineVec = [] (double seconds, double freq, float amp, double from = 0.0, double to = -1.0)
-    {
-        std::vector<float> v (static_cast<size_t> (seconds * sr), 0.0f);
-        const size_t a = static_cast<size_t> (from * sr);
-        const size_t b = to < 0.0 ? v.size() : std::min (v.size(), static_cast<size_t> (to * sr));
-        for (size_t i = a; i < b; ++i)
-            v[i] = amp * std::sin (2.0f * juce::MathConstants<float>::pi * static_cast<float> (freq) * static_cast<float> (i) / static_cast<float> (sr));
-        return v;
-    };
-
-    std::vector<float> click (static_cast<size_t> (2.0 * sr), 0.0f);
-    const size_t clickAt = 4800;
-    click[clickAt] = 0.5f;
-    const auto clickWav = writeWav ("vs_click.wav", click);
-
-    std::vector<float> pad (static_cast<size_t> (3.0 * sr), 0.0f);
-    {
-        std::uint32_t s = 17u;
-        for (auto& x : pad)
-        {
-            s = s * 1664525u + 1013904223u;
-            x = 0.05f * (static_cast<float> (s >> 8) / 8388608.0f - 1.0f);
-        }
+        stream.release();
+        REQUIRE (writer->writeFromAudioSampleBuffer (buf, 0, nFrames));
     }
-    const auto padWav = writeWav ("vs_pad.wav", pad);
-    const auto keyWav = writeWav ("vs_key.wav", sineVec (3.0, 1400.0, 0.45f, 0.2, 2.5));
-    const auto toneWav = writeWav ("vs_tone.wav", sineVec (3.0, 260.0, 0.25f));
 
-    auto makeSong = [] ()
+    auto makeSong = [&] (bool withRetired, bool withPostUtility)
     {
-        model::Project song;
-        song.bpm = 120.0;
-        song.mixer.resize (3);
-        for (auto& ch : song.mixer)
-            ch.volume = 1.0f;
-        return song;
-    };
-
-    auto peakIdx = [] (const Render& r)
-    {
-        size_t best = 0;
-        float bestAbs = 0.0f;
-        for (size_t i = 0; i < r.left.size(); ++i)
-            if (std::fabs (r.left[i]) > bestAbs)
+        model::Project p;
+        p.bpm = 120.0;
+        p.loopEnabled = false;
+        p.mixer.resize (3);
+        p.mixer[0].volume = 1.0f;
+        p.mixer[1].volume = 1.0f;
+        p.mixer[1].name = "Lead Vocal";
+        const auto tr = p.addTrack ("Lead Vocal", model::TrackKind::audio);
+        p.findTrack (tr)->mixerChannel = 1;
+        p.addAudioClip (tr, wavFile.getFullPathName().toStdString(), 0.0, 1.0);
+        if (withRetired)
+        {
+            for (const char* alias : { "mrVocalStudio", "mr_vocal_studio", "native:mr_vocal_studio" })
             {
-                bestAbs = std::fabs (r.left[i]);
-                best = i;
+                model::Effect fx;
+                fx.id = p.newId();
+                fx.type = alias;
+                fx.pluginState = model::SharedBlob (std::string ("OPAQUE_") + alias);
+                fx.bypassed = (std::string (alias) == "mr_vocal_studio");
+                fx.params["macroWarmth"] = 35.0f;
+                p.mixer[1].effects.push_back (std::move (fx));
             }
-        return best;
+        }
+        if (withPostUtility)
+        {
+            const auto utilId = p.addEffect (1, "mrUtility");
+            REQUIRE (utilId != model::invalidId);
+            p.findEffect (utilId)->params["gain"] = -6.0f;
+        }
+        return p;
     };
 
-    // Helper: build a rack state with ONLY 03b mrSoother enabled (either depth=0 for unity PDC or ext sidechain)
-    auto makeSootherChildState = [] (float depth, float keyMode)
+    auto dry = makeSong (false, false);
+    auto legacy = makeSong (true, false);
+    auto legacyWithPost = makeSong (true, true);
+    auto cleanWithPost = makeSong (false, true);
+
+    engine::ProjectPlayer pDry, pLegacy, pLegacyPost, pCleanPost;
+    for (auto* pl : { &pDry, &pLegacy, &pLegacyPost, &pCleanPost })
+        pl->prepare (sr, 256);
+
+    pDry.setProject (dry);
+    pLegacy.setProject (legacy);
+    pLegacyPost.setProject (legacyWithPost);
+    pCleanPost.setProject (cleanWithPost);
+
+    // Load warnings must be reported for every retired placeholder slot, with zero native DSP instantiated.
+    const auto problems = pLegacy.problems();
+    REQUIRE (problems.size() == 3);
+    for (const auto& msg : problems)
+        CHECK (msg.find ("Mr. Vocal Studio (legacy built-in, unavailable)") != std::string::npos);
+    CHECK (pLegacy.channelLatencySamples (1) == 0);
+    for (const auto& fx : legacy.mixer[1].effects)
+        CHECK (pLegacy.builtInEffect (fx.id) == nullptr);
+
+    // Capturing plugin states must NEVER overwrite or clear retired pluginState or bypass flags.
+    (void) pLegacy.capturePluginStates (legacy);
+    CHECK (legacy.mixer[1].effects[0].pluginState.str() == "OPAQUE_mrVocalStudio");
+    CHECK_FALSE (legacy.mixer[1].effects[0].bypassed);
+    CHECK (legacy.mixer[1].effects[1].pluginState.str() == "OPAQUE_mr_vocal_studio");
+    CHECK (legacy.mixer[1].effects[1].bypassed);
+    CHECK (legacy.mixer[1].effects[2].pluginState.str() == "OPAQUE_native:mr_vocal_studio");
+
+    // Dry pass-through parity: retired slots alone match dry bit-for-bit, and following slots still process!
+    pDry.play();
+    pLegacy.play();
+    pLegacyPost.play();
+    pCleanPost.play();
+    const auto rDry = render (pDry, 32, 256);
+    const auto rLegacy = render (pLegacy, 32, 256);
+    const auto rLegacyPost = render (pLegacyPost, 32, 256);
+    const auto rCleanPost = render (pCleanPost, 32, 256);
+    REQUIRE (rDry.left.size() == rLegacy.left.size());
+    float maxDiffDry = 0.0f, maxDiffPost = 0.0f;
+    for (size_t i = 0; i < rDry.left.size(); ++i)
     {
-        auto tmp = dsp::createEffect (dsp::EffectType::mrVocalStudio);
-        REQUIRE (tmp != nullptr);
-        const auto st = dsp::mrVocalStudio::readRackState (*tmp);
-        std::string cid;
-        for (const auto& c : st.children)
-            if (c.effectType == "mrSoother")
-                cid = c.childId;
-        REQUIRE_FALSE (cid.empty());
-        REQUIRE (dsp::mrVocalStudio::setChildBypass (*tmp, cid, false));
-        REQUIRE (dsp::mrVocalStudio::setChildParam (*tmp, cid, "depth", depth));
-        REQUIRE (dsp::mrVocalStudio::setChildParam (*tmp, cid, "detail", 60.0f));
-        REQUIRE (dsp::mrVocalStudio::setChildParam (*tmp, cid, "maxCutDb", 10.0f));
-        REQUIRE (dsp::mrVocalStudio::setChildParam (*tmp, cid, "keyMode", keyMode));
-        REQUIRE (dsp::mrVocalStudio::setChildParam (*tmp, cid, "mode", 1.0f));
-        return tmp->saveState();
-    };
-
-    SECTION ("PDC aligns parallel channels in Mixing and drops to 0 in Tracking; host bypass nulls dry")
-    {
-        const auto sootherUnityState = makeSootherChildState (0.0f, 0.0f);
-        auto song = makeSong();
-        const auto t1 = song.addTrack ("Through", model::TrackKind::audio);
-        const auto t2 = song.addTrack ("Parallel", model::TrackKind::audio);
-        song.findTrack (t1)->mixerChannel = 1;
-        song.findTrack (t2)->mixerChannel = 2;
-        song.addAudioClip (t1, clickWav, 0.0, 4.0);
-        song.addAudioClip (t2, clickWav, 0.0, 4.0);
-        const auto fxId = song.addEffect (1, "mrVocalStudio");
-        REQUIRE (fxId != model::invalidId);
-        song.findEffect (fxId)->pluginState = sootherUnityState;
-
-        // Mixing mode: 1024-sample latency from active mrSoother child, parallel track aligned to exact sample
-        {
-            auto s1 = song; s1.mixer[2].muted = true;
-            auto s2 = song; s2.mixer[1].muted = true;
-            engine::ProjectPlayer p1, p2;
-            p1.prepare (sr, block); p1.setProject (s1);
-            p2.prepare (sr, block); p2.setProject (s2);
-            CHECK (p1.channelLatencySamples (1) == 1024);
-            CHECK (p1.outputLatencySamples() == 1024);
-            p1.play(); p2.play();
-            const auto r1 = render (p1, static_cast<int> (0.5 * sr / block));
-            const auto r2 = render (p2, static_cast<int> (0.5 * sr / block));
-            CHECK (peakIdx (r1) == peakIdx (r2));
-            CHECK (peakIdx (r1) == clickAt + 1024);
-        }
-
-        // Tracking mode: mrSoother switches to 0-sample low-latency path
-        {
-            auto trk = song;
-            trk.findEffect (fxId)->params["trackingMode"] = 1.0f;
-            engine::ProjectPlayer p;
-            p.prepare (sr, block);
-            p.setProject (trk);
-            CHECK (p.channelLatencySamples (1) == 0);
-            CHECK (p.outputLatencySamples() == 0);
-        }
-
-        // Host bypass: 0 latency, exact dry null
-        {
-            auto dry = makeSong();
-            const auto td = dry.addTrack ("Dry", model::TrackKind::audio);
-            dry.findTrack (td)->mixerChannel = 1;
-            dry.addAudioClip (td, toneWav, 0.0, 4.0);
-            engine::ProjectPlayer pDry;
-            pDry.prepare (sr, block); pDry.setProject (dry); pDry.play();
-            const auto rDry = render (pDry, static_cast<int> (1.0 * sr / block));
-
-            auto byp = dry;
-            const auto bid = byp.addEffect (1, "mrVocalStudio");
-            byp.findEffect (bid)->pluginState = sootherUnityState;
-            byp.findEffect (bid)->params["inputTrimDb"] = 6.0f;
-            byp.findEffect (bid)->bypassed = true;
-            engine::ProjectPlayer pByp;
-            pByp.prepare (sr, block); pByp.setProject (byp);
-            CHECK (pByp.channelLatencySamples (1) == 0);
-            pByp.play();
-            const auto rByp = render (pByp, static_cast<int> (1.0 * sr / block));
-            float worst = 0.0f;
-            for (size_t i = 0; i < rDry.left.size(); ++i)
-                worst = std::max (worst, std::fabs (rByp.left[i] - rDry.left[i]));
-            CHECK (worst < 1.0e-5f);
-        }
+        maxDiffDry = std::max (maxDiffDry, std::fabs (rDry.left[i] - rLegacy.left[i]));
+        maxDiffPost = std::max (maxDiffPost, std::fabs (rCleanPost.left[i] - rLegacyPost.left[i]));
     }
+    CHECK (maxDiffDry == 0.0f);
+    CHECK (maxDiffPost == 0.0f);
 
-    SECTION ("external sidechain passes through Mr Vocal Studio to nested Mr. Soother child and offline export matches live")
-    {
-        const auto extState = makeSootherChildState (90.0f, 1.0f);
-        auto song = makeSong();
-        song.mixer[2].muted = true; // key muted on master, still feeds sidechain tap
-        const auto tPad = song.addTrack ("Pad", model::TrackKind::audio);
-        const auto tKey = song.addTrack ("Key", model::TrackKind::audio);
-        song.findTrack (tPad)->mixerChannel = 1;
-        song.findTrack (tKey)->mixerChannel = 2;
-        song.addAudioClip (tPad, padWav, 0.0, 4.0);
-        song.addAudioClip (tKey, keyWav, 0.0, 4.0);
-        const auto fxId = song.addEffect (1, "mrVocalStudio");
-        REQUIRE (fxId != model::invalidId);
-        song.findEffect (fxId)->pluginState = extState;
-        song.findEffect (fxId)->sidechain = 2;
-
-        engine::ProjectPlayer live;
-        live.prepare (sr, 256);
-        live.setProject (song);
-        live.play();
-        const auto rLive = render (live, static_cast<int> (1.5 * sr / 256), 256);
-        REQUIRE (rLive.finite());
-        const auto* running = live.builtInEffect (fxId);
-        REQUIRE (running != nullptr);
-        const auto tel = dsp::mrVocalStudio::readTelemetry (*running);
-        CHECK (tel.sootherKeyStatus == dsp::mrSoother::KeyStatus::connectedActive);
-        CHECK (tel.sootherDeepestCutDb > 0.5f);
-
-        // Offline block size (4096) matches live (256)
-        engine::ProjectPlayer offline;
-        offline.prepare (sr, 4096);
-        offline.setProject (song);
-        offline.play();
-        const auto rOff = render (offline, static_cast<int> (1.5 * sr / 4096) + 1, 4096);
-        REQUIRE (rOff.finite());
-        float diff = 0.0f;
-        for (size_t i = 0; i < rLive.left.size(); ++i)
-            diff = std::max (diff, std::fabs (rOff.left[i] - rLive.left[i]));
-        CHECK (diff < 1.0e-4f);
-    }
+    // External VST3 named "Mr. Vocal Studio" is NEVER classified as a built-in identifier.
+    CHECK_FALSE (engine::isBuiltInPluginIdentifierOrPath ("Mr. Vocal Studio"));
+    CHECK_FALSE (engine::isBuiltInPluginIdentifierOrPath ("/mock/vst3/Mr. Vocal Studio.vst3"));
 
     folder.deleteRecursively();
 }
-
 TEST_CASE ("Mr Lovendor integrates with ProjectPlayer: 0-sample latency, host bypass ignores Master, automation and offline export parity",
            "[player][lovendor]")
 {

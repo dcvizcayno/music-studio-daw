@@ -24,8 +24,13 @@ namespace ms::model::chains
         std::string effect;
         std::string label;                     ///< what it does here ("Clean-up EQ")
         std::string plugin;                    ///< preferred plugin name, empty = built-in only
-        std::map<std::string, float> params;   ///< built-in parameter ids, already validated
+        std::map<std::string, float> params;   ///< built-in parameter ids, already validated (or preserved for retired steps)
         bool bypassed = false;                 ///< loaded switched off (an optional step)
+        std::string preset;                    ///< raw preset id preserved for retired legacy steps
+        std::string pluginState;               ///< opaque state preserved for retired legacy steps
+        std::map<std::string, std::string> unknownFieldsJson; ///< extra JSON fields preserved for lossless round-trip
+
+        [[nodiscard]] bool isRetiredNative() const noexcept { return isRetiredNativeEffectType (effect); }
     };
 
     struct ChainSend

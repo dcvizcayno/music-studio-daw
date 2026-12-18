@@ -10,7 +10,6 @@
 #include <ms/model/Scales.h>
 
 #include <ms/dsp/Effects.h>
-#include <ms/dsp/MrVocalStudio.h>
 
 #include <algorithm>
 #include <cmath>
@@ -203,6 +202,12 @@ namespace ms::assistant
             put (o, "type", utf8 (e.type));
             if (e.isPlugin())
                 put (o, "plugin", juce::File (utf8 (e.pluginPath)).getFileNameWithoutExtension());
+            else if (e.isRetiredNative())
+            {
+                const auto* label = model::retiredNativeEffectDisplayName (e.type);
+                put (o, "display_name", utf8 (label != nullptr ? label : e.type));
+                put (o, "status", "legacy_builtin_unavailable");
+            }
             else if (const auto type = dsp::effectTypeFromString (e.type))
             {
                 auto params = obj();
@@ -234,9 +239,6 @@ namespace ms::assistant
                     // Mr. Soother has 8 identical band blocks (b01_* .. b08_*): list the first, summarise the rest.
                     if (t == dsp::EffectType::mrSoother && id.length() > 4 && id[0] == 'b' && id[3] == '_' && id.substring (1, 3) != "01")
                         continue;
-                    // Mr. Vocal Studio has 12 percentage macros (macroWarmth..macroMix): summarise them compactly.
-                    if (t == dsp::EffectType::mrVocalStudio && id.startsWith ("macro") && id != "macroWarmth" && id != "macroMix")
-                        continue;
                     params.add (juce::String (sp.id) + " (" + (juce::String (sp.unit).isEmpty() ? juce::String() : juce::String (sp.unit) + " ")
                                 + juce::String (sp.min) + ".." + juce::String (sp.max) + ", default " + juce::String (sp.defaultValue)
                                 + (sp.choices != nullptr ? ", index of " + juce::String (sp.choices) : juce::String()) + ")");
@@ -245,8 +247,6 @@ namespace ms::assistant
                     params.add ("b02_*..b24_* (same 18 per-band parameters as b01_* for bands 2..24)");
                 if (t == dsp::EffectType::mrSoother)
                     params.add ("b02_*..b08_* (same 7 per-band parameters as b01_* for bands 2..8)");
-                if (t == dsp::EffectType::mrVocalStudio)
-                    params.add ("macroPresence/Air/Comp/DeEsser/Drive/Tune/Width/Space/Punch/Motion (% 0..100, default 0)");
                 lines.add (juce::String (dsp::toString (t)) + ": " + dsp::describe (t) + " Params: " + params.joinIntoString (", ") + ".");
             }
             return lines.joinIntoString ("\n");
@@ -260,6 +260,8 @@ namespace ms::assistant
             auto* object = params.getDynamicObject();
             if (object == nullptr)
                 return "'params' must be an object of parameter id to number";
+            if (e.isRetiredNative())
+                return "Mr. Vocal Studio (legacy built-in, unavailable) cannot be edited; replace or remove the slot instead";
             const auto type = dsp::effectTypeFromString (e.type);
             if (! type)
                 return "plugin effects have no parameters here; open the plugin window instead";
@@ -1387,136 +1389,6 @@ namespace ms::assistant
             return ToolResult::success (var ("ok"), "Removed automation for " + name);
         }
 
-        ToolResult inspectVocalStudio (model::Project& p, Args& a)
-        {
-            const auto id = a.id ("effect_id");
-            if (! a.ok()) return ToolResult::failure (a.error);
-            int ch = -1;
-            const model::Effect* fx = nullptr;
-            for (size_t c = 0; c < p.mixer.size(); ++c)
-                for (const auto& e : p.mixer[c].effects)
-                    if (e.id == *id) { ch = static_cast<int> (c); fx = &e; }
-            if (fx == nullptr)
-                return ToolResult::failure ("no effect with id " + juce::String (static_cast<juce::int64> (*id)));
-            if (dsp::effectTypeFromString (fx->type) != dsp::EffectType::mrVocalStudio)
-                return ToolResult::failure ("effect is not Mr. Vocal Studio");
-
-            dsp::mrVocalStudio::RackState rs = dsp::mrVocalStudio::defaultRackState();
-            const std::string blob = fx->pluginState.str();
-            if (! blob.empty())
-                (void) dsp::mrVocalStudio::decodeState (blob, rs);
-
-            auto root = obj();
-            put (root, "effect_id", idVar (fx->id));
-            put (root, "channel", ch);
-            put (root, "bypassed", fx->bypassed);
-            put (root, "active_preset", utf8 (rs.activePresetId));
-            put (root, "active_workspace", rs.activeWorkspace);
-            put (root, "active_macro_bank", rs.activeMacroBank);
-            auto outer = obj();
-            for (const auto& sp : dsp::mrVocalStudio::specs())
-            {
-                const auto it = fx->params.find (sp.id);
-                put (outer, sp.id, round2 (it != fx->params.end() ? it->second : sp.defaultValue));
-            }
-            put (root, "outer_params", outer);
-            juce::Array<var> stages;
-            for (const auto& c : rs.children)
-            {
-                auto co = obj();
-                put (co, "child_id", utf8 (c.childId));
-                put (co, "type", utf8 (c.effectType));
-                put (co, "bypassed", c.bypassed);
-                put (co, "macro_linked", c.macroLinked);
-                put (co, "locked", c.locked);
-                stages.add (co);
-            }
-            put (root, "stages", stages);
-            return ToolResult::success (root, "Inspected Mr. Vocal Studio on " + channelLabel (p, ch));
-        }
-
-        ToolResult proposeVocalStudioEdit (model::Project& p, Args& a)
-        {
-            const auto id = a.id ("effect_id");
-            const auto childId = a.text ("child_id", 64);
-            const auto childBypass = a.boolean ("child_bypass");
-            const auto reason = a.text ("reason", 200);
-            if (! a.ok()) return ToolResult::failure (a.error);
-
-            int ch = -1;
-            model::Effect* fx = nullptr;
-            for (size_t c = 0; c < p.mixer.size(); ++c)
-                for (auto& e : p.mixer[c].effects)
-                    if (e.id == *id) { ch = static_cast<int> (c); fx = &e; }
-            if (fx == nullptr)
-                return ToolResult::failure ("no effect with id " + juce::String (static_cast<juce::int64> (*id)));
-            if (dsp::effectTypeFromString (fx->type) != dsp::EffectType::mrVocalStudio)
-                return ToolResult::failure ("effect is not Mr. Vocal Studio");
-
-            juce::StringArray changes;
-            if (const auto err = applyParams (*fx, a.raw ("outer_params"), changes); err.isNotEmpty())
-                return ToolResult::failure (err);
-
-            if (childId || childBypass || ! a.raw ("child_params").isVoid())
-            {
-                if (! childId)
-                    return ToolResult::failure ("child_id is required when editing a rack stage");
-                dsp::mrVocalStudio::RackState rs = dsp::mrVocalStudio::defaultRackState();
-                const std::string blob = fx->pluginState.str();
-                if (! blob.empty())
-                    (void) dsp::mrVocalStudio::decodeState (blob, rs);
-                auto it = std::find_if (rs.children.begin(), rs.children.end(),
-                                        [&] (const auto& c) { return c.childId == childId->toStdString(); });
-                if (it == rs.children.end())
-                    return ToolResult::failure ("unknown stage child_id '" + *childId + "'");
-                if (it->locked)
-                    return ToolResult::failure ("stage '" + *childId + "' is locked by the user");
-                if (! dsp::mrVocalStudio::isAllowedChildType (it->effectType))
-                    return ToolResult::failure ("disallowed stage type");
-                if (childBypass)
-                {
-                    it->bypassed = *childBypass;
-                    changes.add (*childId + (*childBypass ? " bypassed" : " active"));
-                }
-                if (! a.raw ("child_params").isVoid())
-                {
-                    auto* cp = a.raw ("child_params").getDynamicObject();
-                    if (cp == nullptr)
-                        return ToolResult::failure ("child_params must be an object");
-                    const auto childEt = dsp::effectTypeFromString (it->effectType);
-                    for (const auto& prop : cp->getProperties())
-                    {
-                        const auto pid = prop.name.toString();
-                        if (! isNumber (prop.value))
-                            return ToolResult::failure ("'" + pid + "' must be a number");
-                        const float val = static_cast<float> (static_cast<double> (prop.value));
-                        if (! std::isfinite (val))
-                            return ToolResult::failure ("'" + pid + "' must be finite");
-                        if (childEt)
-                        {
-                            const int idx = dsp::paramIndex (*childEt, pid.toStdString());
-                            if (idx < 0)
-                                return ToolResult::failure ("unknown parameter '" + pid + "' for " + utf8 (it->effectType));
-                            const auto& sp = dsp::paramSpecs (*childEt)[static_cast<size_t> (idx)];
-                            if (val < sp.min || val > sp.max)
-                                return ToolResult::failure ("'" + pid + "' out of range");
-                        }
-                        it->params[pid.toStdString()] = val;
-                        changes.add (*childId + "." + pid + "=" + juce::String (val, 2));
-                    }
-                }
-                fx->pluginState = model::SharedBlob (dsp::mrVocalStudio::encodeState (rs));
-            }
-            if (changes.isEmpty())
-                return ToolResult::failure ("no vocal studio changes specified");
-            p.changed();
-            auto out = obj();
-            put (out, "status", "ok");
-            put (out, "changes", changes.joinIntoString (", "));
-            if (reason) put (out, "reason", *reason);
-            return ToolResult::success (out, "Mr. Vocal Studio on " + channelLabel (p, ch) + ": " + changes.joinIntoString (", "));
-        }
-
         // ---- analysis (ADR-0025)
         ToolResult analyzeNotes (model::Project& p, Args& a)
         {
@@ -2497,16 +2369,6 @@ namespace ms::assistant
                                   { "bypassed", prop ("boolean", "Bypass the effect.") },
                                   { "sidechain_channel", prop ("integer", "Channel that triggers it; 0 removes the sidechain.") } },
                                 { "effect_id" }) }, setEffect },
-                    { { "inspect_vocal_studio", "Read-only inspection of a Mr. Vocal Studio rack: outer params, macros, ordered internal stages and locks.",
-                        schema ({ { "effect_id", idProp ("Mr. Vocal Studio effect id.") } }, { "effect_id" }), false }, inspectVocalStudio },
-                    { { "propose_vocal_studio_edit", "Validated edit to a Mr. Vocal Studio rack: outer params/macros or an unlocked stage's bypass/params.",
-                        schema ({ { "effect_id", idProp ("Mr. Vocal Studio effect id.") },
-                                  { "outer_params", prop ("object", "Optional outer param/macro id to number.") },
-                                  { "child_id", prop ("string", "Optional stage child_id from inspect_vocal_studio.") },
-                                  { "child_bypass", prop ("boolean", "Optional stage bypass.") },
-                                  { "child_params", prop ("object", "Optional stage param id to number.") },
-                                  { "reason", prop ("string", "Short musical explanation.") } },
-                                { "effect_id" }) }, proposeVocalStudioEdit },
                     { { "add_automation", "Draw an automation curve for a mixer control over the song: channel volume (values in dB), pan (-1 left .. 1 right) or a built-in effect parameter (its own units, see get_song). Straight (or bent, with bend) between points, flat before the first and after the last. Replaces the points if the control already has a lane. Returns lane_id.",
                         schema ({ { "channel", prop ("integer", "Mixer channel, 0 = master.") },
                                   { "target", prop ("string", "volume, pan or effect.") },
