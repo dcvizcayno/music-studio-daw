@@ -452,23 +452,44 @@ TEST_CASE ("Mr Saturator v5.1 contract, DSP invariants, interactions, parity, Lo
         }
     }
 
-    // 4. Bit-exact audio parity against BEFORE baseline capture
+    // 4. Bit-exact audio determinism & optional BEFORE baseline capture comparison
+    const auto satCapDirStr = juce::SystemStats::getEnvironmentVariable ("MS_MRSATURATOR_CAPTURE_DIR", "");
+    const bool writeSatCaptures = satCapDirStr.isNotEmpty();
+    const std::filesystem::path satQaDir    = writeSatCaptures ? std::filesystem::path (satCapDirStr.toStdString()) : std::filesystem::path {};
+    const std::filesystem::path actualDir   = writeSatCaptures ? (satQaDir / "actual") : std::filesystem::path {};
+    const std::filesystem::path baselineDir = writeSatCaptures ? (satQaDir / "baseline") : std::filesystem::path {};
+    if (writeSatCaptures)
+        std::filesystem::create_directories (actualDir);
+    auto maybeSaveSatPng = [&] (const juce::Image& img, const char* fileName)
     {
-        const std::filesystem::path beforePath = "E:/Projects/Music Studio/assets/Mr-Saturator/v5.1/QA/baseline/audio_before.f32";
-        REQUIRE (std::filesystem::exists (beforePath));
-        std::ifstream bf (beforePath, std::ios::binary | std::ios::ate);
-        REQUIRE (bf.good());
-        const auto bytes = static_cast<size_t> (bf.tellg());
-        bf.seekg (0);
-        std::vector<float> before (bytes / sizeof (float), 0.0f);
-        bf.read (reinterpret_cast<char*> (before.data()), static_cast<std::streamsize> (bytes));
-
+        REQUIRE (img.isValid());
+        CHECK (countNonUniformPixels (img) > 10000);
+        if (writeSatCaptures)
+            savePng (img, actualDir / fileName);
+    };
+    {
         const auto after = renderFullSaturatorParitySuite();
-        REQUIRE (after.size() == before.size());
-        float maxDiff = 0.0f;
-        for (size_t i = 0; i < after.size(); ++i)
-            maxDiff = std::max (maxDiff, std::abs (after[i] - before[i]));
-        CHECK (maxDiff == 0.0f);
+        const auto afterRepeat = renderFullSaturatorParitySuite();
+        REQUIRE (after.size() == afterRepeat.size());
+        CHECK (after == afterRepeat);
+        if (writeSatCaptures)
+        {
+            const auto beforePath = baselineDir / "audio_before.f32";
+            if (std::filesystem::exists (beforePath))
+            {
+                std::ifstream bf (beforePath, std::ios::binary | std::ios::ate);
+                REQUIRE (bf.good());
+                const auto bytes = static_cast<size_t> (bf.tellg());
+                bf.seekg (0);
+                std::vector<float> before (bytes / sizeof (float), 0.0f);
+                bf.read (reinterpret_cast<char*> (before.data()), static_cast<std::streamsize> (bytes));
+                REQUIRE (after.size() == before.size());
+                float maxDiff = 0.0f;
+                for (size_t i = 0; i < after.size(); ++i)
+                    maxDiff = std::max (maxDiff, std::abs (after[i] - before[i]));
+                CHECK (maxDiff == 0.0f);
+            }
+        }
     }
 
     // 5. Pure math & FFT calibration equations
@@ -520,10 +541,8 @@ TEST_CASE ("Mr Saturator v5.1 contract, DSP invariants, interactions, parity, Lo
     ed.setVisible (true);
     CHECK (ed.saturatorTimerRunning());
 
-    // Capture default runtime (no-telemetry Transfer view with expanded plot)
-    const std::filesystem::path actualDir = "E:/Projects/Music Studio/assets/Mr-Saturator/v5.1/QA/actual";
-    std::filesystem::create_directories (actualDir);
-    savePng (ed.createComponentSnapshot (ed.getLocalBounds()), actualDir / "state_07_default_no_telemetry_transfer.png");
+    // Render default runtime (no-telemetry Transfer view with expanded plot)
+    maybeSaveSatPng (ed.createComponentSnapshot (ed.getLocalBounds()), "state_07_default_no_telemetry_transfer.png");
 
     ed.setVisible (false);
     CHECK_FALSE (ed.saturatorTimerRunning());
@@ -612,7 +631,7 @@ TEST_CASE ("Mr Saturator v5.1 contract, DSP invariants, interactions, parity, Lo
     REQUIRE (guides::find ("mr-saturator") != nullptr);
     ed.setSaturatorHelpOpen (true);
     CHECK (ed.isSaturatorHelpOpen());
-    savePng (ed.createComponentSnapshot (ed.getLocalBounds()), actualDir / "state_08_help_overlay.png");
+    maybeSaveSatPng (ed.createComponentSnapshot (ed.getLocalBounds()), "state_08_help_overlay.png");
     ed.setControlsDrawerOpen (true);
     CHECK (ed.isControlsDrawerOpen());
     CHECK_FALSE (ed.isSaturatorHelpOpen());
@@ -657,7 +676,7 @@ TEST_CASE ("Mr Saturator v5.1 contract, DSP invariants, interactions, parity, Lo
 
         auto img = ed.createComponentSnapshot (ed.getLocalBounds());
         CHECK (countNonUniformPixels (img) > 50000);
-        savePng (img, actualDir / fileName);
+        maybeSaveSatPng (img, fileName);
     };
 
     // State 01: Custom (+17 dB, 12 kHz, -3 dB, 100%, 4x), Spectrum, Moss & Signal
@@ -734,10 +753,13 @@ TEST_CASE ("Mr Saturator v5.1 contract, DSP invariants, interactions, parity, Lo
         const double avgMs = totalMs / 100.0;
         CHECK (avgMs < 20.0);
 
-        std::ofstream mf ("E:/Projects/Music Studio/assets/Mr-Saturator/v5.1/QA/actual/after_metrics.txt", std::ios::binary);
-        REQUIRE (mf.good());
-        mf << "after_paint_100_total_ms=" << std::fixed << std::setprecision (3) << totalMs << "\n";
-        mf << "after_paint_avg_ms=" << std::fixed << std::setprecision (3) << avgMs << "\n";
+        if (writeSatCaptures)
+        {
+            std::ofstream mf (actualDir / "after_metrics.txt", std::ios::binary);
+            REQUIRE (mf.good());
+            mf << "after_paint_100_total_ms=" << std::fixed << std::setprecision (3) << totalMs << "\n";
+            mf << "after_paint_avg_ms=" << std::fixed << std::setprecision (3) << avgMs << "\n";
+        }
     }
 
     // 4 simultaneous open instances + clean teardown

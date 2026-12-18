@@ -617,11 +617,21 @@ TEST_CASE ("Mr Delay v5.1 parameter contract, timing math, Tone response, preset
         CHECK (countNonUniformPixels (snap) > 10000);
     }
 
-    // 8. Capture all 6 SVG Reference States + extra QA frames
-    const std::filesystem::path qaDir ("E:/Projects/Music Studio/assets/Mr-Delay/v5.1/QA");
-    const std::filesystem::path actualDir = qaDir / "actual";
-    const std::filesystem::path baseDir   = qaDir / "baseline";
-    std::filesystem::create_directories (actualDir);
+    // 8. Render all 6 SVG Reference States + extra QA frames (write PNGs only when MS_MRDELAY_CAPTURE_DIR is set)
+    const auto capDirStr = juce::SystemStats::getEnvironmentVariable ("MS_MRDELAY_CAPTURE_DIR", "");
+    const bool writeCaptures = capDirStr.isNotEmpty();
+    const std::filesystem::path qaDir     = writeCaptures ? std::filesystem::path (capDirStr.toStdString()) : std::filesystem::path {};
+    const std::filesystem::path actualDir = writeCaptures ? (qaDir / "actual") : std::filesystem::path {};
+    const std::filesystem::path baseDir   = writeCaptures ? (qaDir / "baseline") : std::filesystem::path {};
+    if (writeCaptures)
+        std::filesystem::create_directories (actualDir);
+    auto maybeSavePng = [&] (const juce::Image& img, const char* fileName)
+    {
+        REQUIRE (img.isValid());
+        CHECK (countNonUniformPixels (img) > 4000);
+        if (writeCaptures)
+            savePng (img, actualDir / fileName);
+    };
 
     auto findPreset = [&] (const char* name) -> const dsp::BuiltInPreset&
     {
@@ -651,7 +661,7 @@ TEST_CASE ("Mr Delay v5.1 parameter contract, timing math, Tone response, preset
     studio.changed();
     ed.setSize (960, 508);
     ed.sendLookAndFeelChange();
-    savePng (ed.createComponentSnapshot (ed.getLocalBounds(), false), actualDir / "frame_01_default.png");
+    maybeSavePng (ed.createComponentSnapshot (ed.getLocalBounds(), false), "frame_01_default.png");
 
     // Measure AFTER UI paint CPU (100 full paints at 960x508)
     {
@@ -665,10 +675,13 @@ TEST_CASE ("Mr Delay v5.1 parameter contract, timing math, Tone response, preset
         const auto t1 = std::chrono::steady_clock::now();
         const double totalMs = std::chrono::duration<double, std::milli> (t1 - t0).count();
         const double perPaintMs = totalMs / 100.0;
-        std::ofstream cpuFile (actualDir / "cpu_after.txt");
-        cpuFile << std::fixed << std::setprecision (3)
-                << "after_100_paints_ms=" << totalMs << "\n"
-                << "after_per_paint_ms=" << perPaintMs << "\n";
+        if (writeCaptures)
+        {
+            std::ofstream cpuFile (actualDir / "cpu_after.txt");
+            cpuFile << std::fixed << std::setprecision (3)
+                    << "after_100_paints_ms=" << totalMs << "\n"
+                    << "after_per_paint_ms=" << perPaintMs << "\n";
+        }
         CHECK (perPaintMs < 25.0);
     }
 
@@ -676,7 +689,7 @@ TEST_CASE ("Mr Delay v5.1 parameter contract, timing math, Tone response, preset
     applyPresetToEffect (studio, delayId, findPreset ("Dotted Guitar"));
     ed.setDelayToneCompareMode (true);
     ed.sendLookAndFeelChange();
-    savePng (ed.createComponentSnapshot (ed.getLocalBounds(), false), actualDir / "frame_02_dotted_guitar.png");
+    maybeSavePng (ed.createComponentSnapshot (ed.getLocalBounds(), false), "frame_02_dotted_guitar.png");
 
     // Frame 03: Small Club Slap, Porcelain, 1 pass
     applyLook ("porcelain");
@@ -684,7 +697,7 @@ TEST_CASE ("Mr Delay v5.1 parameter contract, timing math, Tone response, preset
     applyPresetToEffect (studio, delayId, findPreset ("Small Club Slap"));
     ed.setDelayToneCompareMode (false);
     ed.sendLookAndFeelChange();
-    savePng (ed.createComponentSnapshot (ed.getLocalBounds(), false), actualDir / "frame_03_small_club_slap.png");
+    maybeSavePng (ed.createComponentSnapshot (ed.getLocalBounds(), false), "frame_03_small_club_slap.png");
 
     // Frame 04: Dub Fade, Studio Night, 90 BPM, 1/3/6
     applyLook ("studio-night");
@@ -694,7 +707,7 @@ TEST_CASE ("Mr Delay v5.1 parameter contract, timing math, Tone response, preset
     applyPresetToEffect (studio, delayId, findPreset ("Dub Fade"));
     ed.setDelayToneCompareMode (true);
     ed.sendLookAndFeelChange();
-    savePng (ed.createComponentSnapshot (ed.getLocalBounds(), false), actualDir / "frame_04_dub_fade.png");
+    maybeSavePng (ed.createComponentSnapshot (ed.getLocalBounds(), false), "frame_04_dub_fade.png");
 
     // Frame 05: Dotted Return, Ember, 125 BPM, 1/3/6
     applyLook ("ember");
@@ -704,7 +717,7 @@ TEST_CASE ("Mr Delay v5.1 parameter contract, timing math, Tone response, preset
     applyPresetToEffect (studio, delayId, findPreset ("Dotted Return"));
     ed.setDelayToneCompareMode (true);
     ed.sendLookAndFeelChange();
-    savePng (ed.createComponentSnapshot (ed.getLocalBounds(), false), actualDir / "frame_05_dotted_return.png");
+    maybeSavePng (ed.createComponentSnapshot (ed.getLocalBounds(), false), "frame_05_dotted_return.png");
 
     // Frame 06: Default, Moss & Signal, bypassed (fresh editor at Default so header shows Default)
     applyLook ("moss-signal");
@@ -724,7 +737,7 @@ TEST_CASE ("Mr Delay v5.1 parameter contract, timing math, Tone response, preset
         edDef.setDelayPreviewSampleRate (48000.0);
         edDef.setDelayToneCompareMode (true);
         edDef.sendLookAndFeelChange();
-        savePng (edDef.createComponentSnapshot (edDef.getLocalBounds(), false), actualDir / "frame_06_bypass.png");
+        maybeSavePng (edDef.createComponentSnapshot (edDef.getLocalBounds(), false), "frame_06_bypass.png");
 
         // Extra QA captures (clean Default state): High Contrast, 50% scale, Controls Drawer, Hover Probe, 44.1 kHz clamp, 0% feedback
         if (auto* e = studio.project().findEffect (delayId))
@@ -734,24 +747,24 @@ TEST_CASE ("Mr Delay v5.1 parameter contract, timing math, Tone response, preset
         applyLook ("high-contrast");
         lnf.applyTokens();
         edDef.sendLookAndFeelChange();
-        savePng (edDef.createComponentSnapshot (edDef.getLocalBounds(), false), actualDir / "extra_high_contrast.png");
+        maybeSavePng (edDef.createComponentSnapshot (edDef.getLocalBounds(), false), "extra_high_contrast.png");
 
         applyLook ("moss-signal");
         lnf.applyTokens();
         edDef.setSize (480, 254);
         edDef.sendLookAndFeelChange();
-        savePng (edDef.createComponentSnapshot (edDef.getLocalBounds(), false), actualDir / "extra_50pct.png");
+        maybeSavePng (edDef.createComponentSnapshot (edDef.getLocalBounds(), false), "extra_50pct.png");
         edDef.setSize (960, 508);
 
         edDef.setControlsDrawerOpen (true);
         edDef.sendLookAndFeelChange();
-        savePng (edDef.createComponentSnapshot (edDef.getLocalBounds(), false), actualDir / "extra_controls_drawer.png");
+        maybeSavePng (edDef.createComponentSnapshot (edDef.getLocalBounds(), false), "extra_controls_drawer.png");
         edDef.setControlsDrawerOpen (false);
 
         edDef.setDelayHoverRepeatIndex (1);
         edDef.setDelayHoverToneHz (2400.0);
         edDef.sendLookAndFeelChange();
-        savePng (edDef.createComponentSnapshot (edDef.getLocalBounds(), false), actualDir / "extra_hover_probe.png");
+        maybeSavePng (edDef.createComponentSnapshot (edDef.getLocalBounds(), false), "extra_hover_probe.png");
         edDef.setDelayHoverRepeatIndex (std::nullopt);
         edDef.setDelayHoverToneHz (std::nullopt);
 
@@ -760,7 +773,7 @@ TEST_CASE ("Mr Delay v5.1 parameter contract, timing math, Tone response, preset
         studio.changed();
         edDef.setDelayPreviewSampleRate (44100.0);
         edDef.sendLookAndFeelChange();
-        savePng (edDef.createComponentSnapshot (edDef.getLocalBounds(), false), actualDir / "extra_44k1_clamp.png");
+        maybeSavePng (edDef.createComponentSnapshot (edDef.getLocalBounds(), false), "extra_44k1_clamp.png");
         edDef.setDelayPreviewSampleRate (48000.0);
 
         if (auto* e = studio.project().findEffect (delayId))
@@ -770,7 +783,7 @@ TEST_CASE ("Mr Delay v5.1 parameter contract, timing math, Tone response, preset
         }
         studio.changed();
         edDef.sendLookAndFeelChange();
-        savePng (edDef.createComponentSnapshot (edDef.getLocalBounds(), false), actualDir / "extra_zero_feedback.png");
+        maybeSavePng (edDef.createComponentSnapshot (edDef.getLocalBounds(), false), "extra_zero_feedback.png");
         edDef.setLookAndFeel (nullptr);
     }
 
@@ -781,42 +794,46 @@ TEST_CASE ("Mr Delay v5.1 parameter contract, timing math, Tone response, preset
         MrEchoDelayView echoEd (studio, echoId);
         echoEd.setLookAndFeel (&lnf);
         echoEd.setSize (960, 508);
-        savePng (echoEd.createComponentSnapshot (echoEd.getLocalBounds()), actualDir / "after_echoDelay_960x508.png");
+        maybeSavePng (echoEd.createComponentSnapshot (echoEd.getLocalBounds()), "after_echoDelay_960x508.png");
         echoEd.setLookAndFeel (nullptr);
     }
     {
         MrSpectralDelayView specEd (studio, specId);
         specEd.setLookAndFeel (&lnf);
         specEd.setSize (960, 508);
-        savePng (specEd.createComponentSnapshot (specEd.getLocalBounds()), actualDir / "after_mrSpectralDelay_960x508.png");
+        maybeSavePng (specEd.createComponentSnapshot (specEd.getLocalBounds()), "after_mrSpectralDelay_960x508.png");
         specEd.setLookAndFeel (nullptr);
     }
-    if (std::filesystem::exists (baseDir / "before_echoDelay_960x508.png"))
+    if (writeCaptures && std::filesystem::exists (baseDir / "before_echoDelay_960x508.png"))
         CHECK (readAllBytes (actualDir / "after_echoDelay_960x508.png") == readAllBytes (baseDir / "before_echoDelay_960x508.png"));
-    if (std::filesystem::exists (baseDir / "before_mrSpectralDelay_960x508.png"))
+    if (writeCaptures && std::filesystem::exists (baseDir / "before_mrSpectralDelay_960x508.png"))
         CHECK (readAllBytes (actualDir / "after_mrSpectralDelay_960x508.png") == readAllBytes (baseDir / "before_mrSpectralDelay_960x508.png"));
 
     // 10. Bit-exact audio parity (maxDiff == 0.0)
     const auto audioAfter = buildFullDelayAudioMatrix();
+    CHECK_FALSE (audioAfter.empty());
+    if (writeCaptures)
     {
-        std::ofstream f (actualDir / "audio_after.f32", std::ios::binary | std::ios::trunc);
-        REQUIRE (f.good());
-        f.write (reinterpret_cast<const char*> (audioAfter.data()),
-                 static_cast<std::streamsize> (audioAfter.size() * sizeof (float)));
-    }
-    if (std::filesystem::exists (baseDir / "audio_before.f32"))
-    {
-        const auto beforeBytes = readAllBytes (baseDir / "audio_before.f32");
-        const auto afterBytes  = readAllBytes (actualDir / "audio_after.f32");
-        REQUIRE (beforeBytes.size() == afterBytes.size());
-        float maxDiff = 0.0f;
-        const size_t n = audioAfter.size();
-        std::vector<float> audioBefore (n);
-        std::memcpy (audioBefore.data(), beforeBytes.data(), beforeBytes.size());
-        for (size_t i = 0; i < n; ++i)
-            maxDiff = std::max (maxDiff, std::abs (audioBefore[i] - audioAfter[i]));
-        CHECK (maxDiff == 0.0f);
-        CHECK (beforeBytes == afterBytes);
+        {
+            std::ofstream f (actualDir / "audio_after.f32", std::ios::binary | std::ios::trunc);
+            REQUIRE (f.good());
+            f.write (reinterpret_cast<const char*> (audioAfter.data()),
+                     static_cast<std::streamsize> (audioAfter.size() * sizeof (float)));
+        }
+        if (std::filesystem::exists (baseDir / "audio_before.f32"))
+        {
+            const auto beforeBytes = readAllBytes (baseDir / "audio_before.f32");
+            const auto afterBytes  = readAllBytes (actualDir / "audio_after.f32");
+            REQUIRE (beforeBytes.size() == afterBytes.size());
+            float maxDiff = 0.0f;
+            const size_t n = audioAfter.size();
+            std::vector<float> audioBefore (n);
+            std::memcpy (audioBefore.data(), beforeBytes.data(), beforeBytes.size());
+            for (size_t i = 0; i < n; ++i)
+                maxDiff = std::max (maxDiff, std::abs (audioBefore[i] - audioAfter[i]));
+            CHECK (maxDiff == 0.0f);
+            CHECK (beforeBytes == afterBytes);
+        }
     }
 
     // 11. Source-code invariants: pure ASCII, LF-only, zero juce::Colours:: or hardcoded hex juce::Colour(0x...) in Delay code

@@ -444,12 +444,22 @@ TEST_CASE ("Mr Phaser v5.1 contract, 6-stage math, presets, interactions, Looks,
     ed.setControlsDrawerOpen (false);
     CHECK_FALSE (ed.isControlsDrawerOpen());
 
-    // Help guide presence + non-modal Help dialog open/close
+    // Help guide presence + non-modal Help dialog open/close (requires desktop display on Linux)
     REQUIRE (guides::find ("mr-phaser") != nullptr);
-    CHECK (ed.openPhaserHelpDialog());
-    CHECK (ed.isPhaserHelpDialogOpen());
-    ed.closePhaserHelpDialog();
-    CHECK_FALSE (ed.isPhaserHelpDialogOpen());
+    {
+        bool hasDesktopDisplay = true;
+       #if JUCE_LINUX
+        hasDesktopDisplay = juce::SystemStats::getEnvironmentVariable ("DISPLAY", "").isNotEmpty()
+                         || juce::SystemStats::getEnvironmentVariable ("WAYLAND_DISPLAY", "").isNotEmpty();
+       #endif
+        if (hasDesktopDisplay)
+        {
+            CHECK (ed.openPhaserHelpDialog());
+            CHECK (ed.isPhaserHelpDialogOpen());
+            ed.closePhaserHelpDialog();
+            CHECK_FALSE (ed.isPhaserHelpDialogOpen());
+        }
+    }
 
     // Project save & reload recall
     {
