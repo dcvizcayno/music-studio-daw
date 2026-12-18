@@ -58,4 +58,13 @@ namespace ms::app::vocalRiderOffline
         const model::Project& project,
         const dsp::vocalRider::AnalysisResult& analysis,
         const std::vector<bool>* acceptedOverride = nullptr);
+
+    /** Converts a captured real-time ride pass (from playback telemetry history) into a reviewable
+        AnalysisResult draft with detected phrases, honoring explicit beat ranges across seeks/loops.
+        Never mutates project automation; the user reviews, trims/accepts phrases, and clicks Apply. */
+    [[nodiscard]] AnalyzeOutcome buildCapturedDraft (
+        const model::Project& project,
+        const std::vector<dsp::vocalRider::HistoryPoint>& capturedPoints,
+        const dsp::vocalRider::Settings& settings,
+        double sampleRate = 48000.0);
 }

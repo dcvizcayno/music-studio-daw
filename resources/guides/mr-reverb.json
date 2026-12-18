@@ -1,0 +1,56 @@
+{
+  "id": "mr-reverb",
+  "title": "Mr Reverb: stereo reflections, Space decay, Decay EQ and Post EQ",
+  "summary": "Stereo room and hall reverb keeping the six familiar controls on the main row, plus linked or manual Space decay time, interactive stereo reflections, three-band Decay EQ and Post EQ, wet FFT, tempo-synced pre-delay, self-ducking, Wet solo, and Mix Lock.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "reflections-and-main-row",
+      "title": "Main controls and interactive stereo Reflections",
+      "body": "Keep Size, Damping, Width, Pre-delay, Low cut, Brightness, Character and Mix right on the main row. In Reflections view, left sits above the center line and right below, with an expanded early timescale followed by the longer tail. Drag the gold marker horizontally to adjust free Pre-delay, or drag the violet handle vertically to set Early / late balance. Capped markers show available early taps even at zero early mix, while thin bars show a private test impulse.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Double-click any knob or graph handle to reset or open exact numeric entry; Hold freezes the display while audio continues."
+    },
+    {
+      "id": "space-and-room-shaping",
+      "title": "Linked or manual Space decay and Room controls",
+      "body": "Follow size links the nominal Space readout to Size using the original stereo tank feedback law. Dragging the Space ring or clicking its center digits switches to Manual seconds, where Size scales the internal delay lengths while Space holds the target decay time. Use Decay rate to scale overall time from 50% to 200%, Attack to soften late onset, Early width and Diffusion to shape density, and Distance to pull the direct sound back while darkening the wet treble.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Click Follow size to toggle between size-linked and manual decay time without resetting active tails."
+    },
+    {
+      "id": "decay-eq-vs-post-eq",
+      "title": "Decay EQ versus Post EQ",
+      "body": "Decay EQ changes how long low, mid and high bands linger from 25% to 200% of the nominal time, letting you tighten bass buildup or shorten bright tails without dulling the attack. Post EQ shapes the wet return level afterward with a low shelf, adjustable-Q bell, and high shelf from -18 to +18 dB. Both curves share the 20 Hz to 20 kHz plot with the active layer solid and the other dashed. Drag nodes directly, scroll on the middle Post node for Bell Q, or use the EQ nodes row.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Toggle FFT to compare the live pre-Mix wet spectrum directly behind both EQ curves."
+    },
+    {
+      "id": "timing-sync-and-ducking",
+      "title": "Tempo sync, pre-delay feedback, ducking and modulation",
+      "body": "Open Timing to lock Pre-delay to host tempo divisions from 1/64 up to 1/4 note, or turn Pre-delay to return to free milliseconds. Add pre-delay Feedback for rhythmic echoes feeding the room. Raise Ducker to automatically lower the wet return whenever the incoming program plays, and set Recovery to choose how quickly the tail blooms in gaps. Use Mod depth and Mod rate to add gentle stereo motion to the late field.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "The footer shows live ducking gain reduction whenever Ducker is active."
+    },
+    {
+      "id": "input-and-diffusion-filters",
+      "title": "Input filters, late diffusion shelf and return Low cut",
+      "body": "Open Filters to shape the signal entering the reverb with Input HP and Input LP so sub rumble or harsh sibilance never excites the tank. Use Diff. freq and Diff. gain with the live Diffusion curve preview to warm only the late diffused field, and fine-tune Post EQ Bell Q from the same row. The main Low cut acts on the final wet return after the tank.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Keep Input HP at 20 Hz and Input LP at 20 kHz for an unfiltered neutral feed."
+    },
+    {
+      "id": "wet-solo-mix-lock-and-presets",
+      "title": "Wet solo, Mix Lock, A/B compare and presets",
+      "body": "Wet solo lets you audition the wet return before Mix; it is temporary monitoring only and clears on bypass, editor close, and offline export. Lock mix preserves your current Mix level when browsing Default, all 40 factory presets, the Velvet Hall and Vocal Pocket examples, or saved user presets, as well as Restore and Init. Compare ideas with A/B banks, directional copy, Undo/Redo, the scrollable 39-field Controls drawer, and 50% to 200% zoom.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Press Escape to close any overlay or the Controls drawer; Ctrl+Z undoes parameter gestures."
+    }
+  ]
+}

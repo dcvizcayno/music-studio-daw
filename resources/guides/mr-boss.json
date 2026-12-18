@@ -1,63 +1,64 @@
 {
   "id": "mr-boss",
   "title": "Mr Boss: mid-frequency saturator and sweetener",
-  "summary": "A six-voicing mid-range saturator for presence, grit and weight. Walkthroughs for a lead vocal, drums and bass, oversampling and the parallel Mix, A/B compare, resizing the window and saving your own starting point.",
+  "summary": "A six-voicing mid-range saturator for presence, grit and weight. Covers the six voice cards and highlighted saturation band, Mid Response, Transfer and Harmonics displays, gain staging, 4x oversampling latency, A/B compare, presets, scaling and keyboard controls.",
   "topic": "mixing",
   "steps": [
     {
       "id": "overview",
-      "title": "What Mr Boss does and the six voicings",
-      "body": "Mr Boss is a mid-frequency saturator and sweetener. It adds harmonics mostly in the middle of the spectrum, where voices, snares, guitars and keys live. TYPE picks one of six voicings: EDGY is bright and forward, CRUNCHY is gritty and dense, BREAKY adds a rough, breaking-up bite, SILKY is smooth and polished (the default), BASSY leans toward low-mid weight, and DUSTY is soft, dark and tucked back. DRIVE sets how much saturation you get, and MIX blends it with the dry signal. OUT trims the level after the effect, from -15 to +15 dB.",
+      "title": "The six voices, highlighted band and linked Type dial",
+      "body": "Mr Boss saturates a targeted mid-frequency band while leaving lows and highs linear, then fades in a voice-specific tone curve with Drive. Click any of the six voice cards along the top strip or turn the linked Type dial to switch character with one click while keeping Drive, Mix and Out intact: EDGY (900 Hz-6.5 kHz, upper-mid bite), CRUNCHY (450 Hz-3.6 kHz, punchy mid grit), BREAKY (350 Hz-5.5 kHz, dynamic breakup), SILKY (600 Hz-5.2 kHz, smooth mid polish, default), BASSY (140 Hz-1.5 kHz, low-mid weight) and DUSTY (250 Hz-3.2 kHz, vintage lo-fi mids).",
       "showMe": "mixer",
       "check": "manual",
-      "hint": "Defaults: TYPE SILKY, DRIVE 30%, MIX 100%, OUT 0 dB, 4x oversampling On, Active."
+      "hint": "Defaults: SILKY voice, 30% Drive, 100% Mix, 0.0 dB Out, 4x oversampling On, Active."
     },
     {
-      "id": "lead-vocal",
-      "title": "Walkthrough: lead vocal presence",
-      "body": "Insert Mr Boss on the lead vocal and start with SILKY at the default DRIVE of 30%. This adds closeness and a polished edge without sounding like an effect. If the vocal needs to cut through a dense mix, switch TYPE to EDGY and raise DRIVE a little at a time. Saturation usually makes things louder, so use OUT to bring the level back until Active and Bypass are equally loud; then you are judging tone, not volume. If the vocal turns harsh, lower DRIVE first, or pull MIX back to blend in the dry sound.",
+      "id": "three-displays",
+      "title": "Reading Mid Response, Transfer and Harmonics",
+      "body": "Mid Response plots the linear tone filters from 20 Hz to 20 kHz at the current Drive setting. The shaded band marks the active voice saturation range and the circle marks its read-only bell frequency. When a live insert sample tap is connected, a cyan output spectrum is overlaid; otherwise only the tone response is shown. Transfer shows the normalized mid-band shaper curve against a dashed 1:1 guide (unity at 0% Drive). Harmonics defaults to a 0.7-peak test sine passed through that curve against a dashed clean sine; switch to Bars to inspect harmonics 1-10 in dB relative to the fundamental down to -60 dB before Mix and Out.",
       "showMe": "mixer",
       "check": "manual",
-      "hint": "Compare SILKY and EDGY at matched level. Louder almost always sounds better."
+      "hint": "Switching between Waveform and Bars is local to the editor and never alters audio, presets or undo history."
+    },
+    {
+      "id": "gain-staging-and-vocals",
+      "title": "Gain staging, level matching and vocal presence",
+      "body": "Drive is internally level-matched, Mix blends the phase-aligned dry and processed paths, and Out provides a clean -15.0 to +15.0 dB post-blend trim. Watch the genuine IN and OUT peak meters on the right (with a 0 dBFS reference mark) to judge loudness honestly before deciding. On a lead vocal, start with SILKY at 30% Drive, or try EDGY for rock cut; adjust Out so Active and Bypass match in level, and pull Mix down if transients or consonants need more dry clarity.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Compare SILKY and EDGY at matched OUT level so you judge tone rather than loudness."
     },
     {
       "id": "drums-and-bass",
       "title": "Walkthrough: drums, bass and tucked-back parts",
-      "body": "On a drum bus, try CRUNCHY with a moderate DRIVE. It glues the hits together with a dense, gritty texture, and it works well with MIX at 40% to 70% so the transients stay open. For a kick or bass guitar, choose BASSY to add low-mid weight and audible harmonics that help the part translate on small speakers. For room mics, backing vocals or pads that should sit behind the lead, choose DUSTY: it adds soft, dark colour without pushing the part forward. Always level-match with OUT before you decide.",
+      "body": "On a drum bus, try CRUNCHY with moderate Drive and 40% to 70% Mix to glue hits while preserving punch. On kick or bass, choose BASSY (140 Hz-1.5 kHz) to add low-mid weight and audible harmonics that translate on small speakers. For room mics, backing vocals or pads that should sit behind the lead, choose DUSTY (250 Hz-3.2 kHz) for warm midrange focus with gentle high-frequency roll-off.",
       "showMe": "mixer",
       "check": "manual",
-      "hint": "Check kick and bass together, not on their own."
+      "hint": "Check kick and bass together in context, not only in solo."
     },
     {
-      "id": "oversampling-and-mix",
-      "title": "4x oversampling and the parallel Mix",
-      "body": "OVERSAMPLE 4x runs the saturation at four times the sample rate, which keeps harsh aliasing away at high DRIVE settings. It is On by default and adds 16 samples of latency, which Mr Boss reports to your host so tracks stay aligned. Switch to 1x to save CPU or to get zero added latency. MIX is phase-aligned with the processed path, so a partial MIX acts as clean parallel saturation with no comb filtering, and the dry path is delayed to match when 4x is On.",
+      "id": "oversampling-and-latency",
+      "title": "4x oversampling, 1x direct and latency alignment",
+      "body": "Use the Oversampling switch on the right to choose between 4x and 1x. 4x polyphase oversampling reduces high-frequency aliasing at heavy Drive and adds 16 samples of latency, reported to the mixer for automatic delay compensation. Switch to 1x direct for 0 samples of added latency and lower CPU. In both modes, the parallel Mix path delays the dry signal to stay phase-aligned with the wet path with no comb filtering.",
       "showMe": "",
       "check": "manual",
-      "hint": "4x: 16 samples of latency. 1x: 0 samples."
+      "hint": "Footer status shows the live mode and latency: 4x (16 samples), 1x (0 samples) or Bypassed."
     },
     {
-      "id": "compare-and-bypass",
-      "title": "A/B compare, Active and Bypass, All controls",
-      "body": "The A and B buttons hold two complete sets of settings so you can flip between two ideas quickly; the A to B button copies the current side across to the other. The Active and Bypass switch is a true bypass with a short 10 ms crossfade, so switching never clicks and your settings are kept either way. The footer has six TYPE pills for one-click voicing changes while you listen. Choose All controls to open a compact rack with every parameter in one place, which is handy for automation and for small windows.",
+      "id": "compare-presets-and-bypass",
+      "title": "Presets, Init, Restore, A/B compare and Active",
+      "body": "Mr Boss includes 18 level-matched factory presets (Init - Default plus 17 instrument entries across Vocals, Drums, Bass, Guitars and Keys). Use the header arrows or search bar to browse, Save to store user presets, and Delete to remove only user presets (factory entries are protected). Init resets the active bank to Silky at 30% Drive, while Restore returns only the active bank to its last loaded preset. A and B compare two sound states with directional A-to-B or B-to-A copy. Active is a 10 ms click-free true bypass that stays independent of preset recall and A/B switching.",
       "showMe": "mixer",
       "check": "manual",
-      "hint": "Use A/B for two different TYPE and DRIVE choices at the same OUT level."
+      "hint": "Host bypass mirrors and takes priority over the Active switch; sound settings are always preserved."
     },
     {
-      "id": "resize-window",
-      "title": "Resizing tip: window size and defaults",
-      "body": "Drag the handle at the bottom right to resize the window between 50% and 200%. Double-click the handle to return only the current window to 100%. Open the Size menu and choose Set Current Size as Default to make this size the starting size for future Mr Boss windows (it is remembered as mrBossDefaultScale); choose Reset Default Size to forget it. Duplicate instances also recall their own scale. If you want your own starting sound as well, save a user default preset in your DAW or in the preset menu.",
+      "id": "keyboard-and-scaling",
+      "title": "Keyboard controls, exact entry and 50%-200% scaling",
+      "body": "Drag dials vertically, hold Shift for fine control, double-click to reset to default, or click any dial label (or press Enter/Space on a focused dial) to type an exact value. Arrow keys, Page Up/Down, Home and End adjust focused dials, and each gesture records a single undo step. Open Controls - 6 in the footer for a scrollable list of all six parameters, or press F1 for Help. Drag the bottom-right grip or open the zoom menu to scale from 50% to 200%, double-click the grip to return to 100%, or save your preferred default window size.",
       "showMe": "",
-      "check": "manual"
-    },
-    {
-      "id": "presets-and-chains",
-      "title": "Presets and signal chains",
-      "body": "Mr Boss ships with 18 factory presets: 6 for vocals, 4 for drums, 2 for bass, 3 for guitars, 2 for keys and 1 default. Each one is level-matched, so you can audition them without the volume jumping. Load one as a starting point, then adjust DRIVE and MIX by ear. Save your own versions as user presets. Mr Boss also appears in the signal chain library as a bypassed slot, so you can load a chain, switch Mr Boss to Active when you need it, and keep everything else as it was.",
-      "showMe": "mixer",
       "check": "manual",
-      "hint": "Start from the preset closest to your source, then lower DRIVE if it sounds too hot."
+      "hint": "Every control adapts across all Looks, High Contrast and reduced-motion preferences."
     }
   ]
 }

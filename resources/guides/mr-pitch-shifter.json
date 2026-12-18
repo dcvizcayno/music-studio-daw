@@ -1,0 +1,56 @@
+{
+  "id": "mr-pitch-shifter",
+  "title": "Mr Pitch Shifter: real-time interval shifting, XY blend and pitch contour",
+  "summary": "Real-time dual-head delay pitch shifter with Semitones (-24 to +24 st), Fine (-100 to +100 ct, combined +/-25 st), Window (20 to 120 ms), Mix (0% to 100%), Pitch and Spectrum displays, XY pad, nine interval shortcuts, and 20 factory presets.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "pitch-and-spectrum-modes",
+      "title": "Pitch contour and Spectrum graph modes",
+      "body": "Switch between Pitch and Spectrum above the main display. Pitch plots the recent monophonic source contour as a dashed violet line and the intended wet interval as a solid orange target before blending. Spectrum compares actual stereo input (dashed violet) against processed output (solid orange) from 20 Hz to 20 kHz on a -90 to 0 dBFS scale, capped at Nyquist for lower sample rates. Use Hold to pause the cursor or freeze the spectrum while audio keeps running; switching views releases Hold.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "When live per-insert audio telemetry is unavailable, both graphs display an honest unavailable notice instead of simulated audio."
+    },
+    {
+      "id": "target-vs-measured-and-monophonic-limits",
+      "title": "Target guide vs measured output and monophonic limits",
+      "body": "In Pitch view, the orange curve is a calculated target showing where the wet voice is steered, separate from the measured output after Mix. Because pitch tracking estimates a single monophonic line from the input, chords, drums, percussion, and breathy noise can produce ambiguous readings; low-confidence spans stay empty and silence never invents notes. Switch to Spectrum whenever you need to compare the true blended stereo output on polyphonic or percussive tracks.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "At unison (0.00 st), the dashed violet source remains visible alongside the target, and the wet path still retains the native delay."
+    },
+    {
+      "id": "xy-pad-and-reset",
+      "title": "Pitch x Mix XY pad and pad Reset",
+      "body": "Drag the XY pad horizontally to set Semitones (-24 to +24 st in whole steps) and vertically to set Mix (0% dry at the bottom to 100% wet at the top) in one continuous gesture that records as a single undo step. Dragging outside the pad clamps cleanly to the edges and preserves Fine and Window. Click Reset above the pad (or press Home while focused on the pad) to return only Semitones to 0 st and Mix to 100% wet without disturbing Fine or Window.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Focus the XY pad and use Left/Right arrows for Semitones, Up/Down (Shift for 1%) for Mix, or press Enter to type both values."
+    },
+    {
+      "id": "interval-shortcuts-and-readout",
+      "title": "Nine interval shortcuts and ratio readout",
+      "body": "Click any of the nine INTERVAL shortcuts (-12, -7, -5, -3, 0, +3, +5, +7, +12 st) to jump directly to a musical interval and clear Fine to 0 ct while keeping Window and Mix unchanged. A shortcut highlights only when Fine is zero. The center readout displays the interval name, exact signed shift to two decimals (up to +/-25.00 st combined), and full-precision wet frequency ratio (2^(S/12)), such as 1.000x at unison, 1.498x at +7 st, 2.000x at +12 st, and 0.500x at -12 st.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Mr Pitch Shifter shifts by a fixed chromatic interval and moves formants with pitch; it does not apply automatic scale tuning."
+    },
+    {
+      "id": "window-tradeoffs-and-controls",
+      "title": "Window tradeoffs, Fine detune and exact entry",
+      "body": "Mr Pitch Shifter uses two crossfaded delay heads half a window apart with sine-squared weights. Shorter Window values (20 to 45 ms) respond faster on plucked notes and attacks but can add subtle roughness on low sustained pitches. Longer Window values (65 to 120 ms) smooth sustained vocals and bass lines but soften sharp transients and add delay. Fine (-100 to +100 ct) adds subtle doubling offsets or pushes extreme shifts to +/-25.00 st.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Drag dials vertically (hold Shift for precision), double-click any dial for its default, or click a value readout to type numbers."
+    },
+    {
+      "id": "presets-ab-and-accessibility",
+      "title": "20 factory presets, A/B compare, zoom and icon notice",
+      "body": "Explore Default (unison, 60 ms, 100% wet) plus 20 factory presets across Doubles, Intervals, Octaves, and Shift, or save user presets. Compare settings with A/B banks and directional copy, restore the active bank, toggle Active bypass independently, open Controls in the footer for all four parameters, and resize smoothly from 50% to 200%. Interface icons are adapted from Tabler Icons (MIT License; see THIRD_PARTY_NOTICES.md).",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Press Escape to close Help or the Controls drawer; Ctrl+Z undoes each gesture cleanly."
+    }
+  ]
+}

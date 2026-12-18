@@ -1,0 +1,56 @@
+{
+  "id": "mr-tuner",
+  "title": "Mr Tuner: precision chromatic and instrument tuning",
+  "summary": "Zero-latency monophonic tuner with center-zero arc, directional strobe, six-second pitch trail, Hold, local A4 reference, instrument string targets, and click-free Mute.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "meter-and-strobe",
+      "title": "Reading the arc meter and directional strobe",
+      "body": "Play or sing one sustained note. The center-zero arc maps each cent to 0.54 degrees across +/-50 cents, highlighting the +/-2 cent in-tune center in green with teal for flat (Tune Up) and amber for sharp (Tune Down). Switch to Strobe for three harmonic bar bands that drift left when flat, right when sharp, and lock still inside +/-2 cents. Under Reduced Motion, the strobe freezes and relies on static direction cues.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "The numeric deviation always shows the complete signed offset even when the pointer rests at the +/-50 cent stop."
+    },
+    {
+      "id": "pitch-trail-and-hold",
+      "title": "Tracking pitch drift with the six-second trail and Hold",
+      "body": "Pitch Trail plots the last six seconds of detected pitch around center so you can see attack swoop, vibrato, and decay settle into the +/-2 cent center band. The trace breaks cleanly across silence or note changes in Auto mode. Press Hold to freeze the reading, trail, and strobe while audio capture continues; press Release to start a fresh trace. Changing target, A/B bank, or A4 reference clears Hold automatically.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Use Pitch Trail to settle acoustic guitar and bass strings after the initial pluck transient fades."
+    },
+    {
+      "id": "local-a4-reference",
+      "title": "Setting a local A4 reference pitch",
+      "body": "Adjust A4 Reference from 430.0 to 450.0 Hz without altering Song Info, global project pitch, or other inserts. Step buttons move by 0.5 Hz (hold Shift for 1.0 Hz). Click the frequency readout or press Enter to type an exact 0.1 Hz value, use Up/Down arrow keys for 0.1 Hz fine steps, or double-click to return to 440.0 Hz. Both the live readout and the six-second trail re-project immediately against the new reference.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Compare A440 in Bank A against A442 in Bank B with one click on the header A/B selector."
+    },
+    {
+      "id": "instrument-targets",
+      "title": "Chromatic Auto vs pinned instrument string targets",
+      "body": "Chromatic Auto tracks the nearest equal-tempered semitone continuously. Choose Guitar (E2 A2 D3 G3 B3 E4), Drop D (D2 A2 D3 G3 B3 E4), Bass (E1 A1 D2 G2), or Ukulele (reentrant G4 C4 E4 A4) to reveal string buttons, then pin any string to measure deviation strictly against that string's target frequency. Switching instruments clears any previous pin. Display mode, instrument, and string pin are per-instance view preferences.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "When a string is pinned, Off scale appears beyond +/-50 cents while the exact cent error stays readable."
+    },
+    {
+      "id": "mute-and-bypass",
+      "title": "Silent tuning, zero latency, and host Bypass",
+      "body": "Mr Tuner adds zero samples of audio latency and passes a bit-identical dry stereo signal when unmuted. Enable Output Mute to fade the output silently over a click-free 5 ms ramp while pitch detection keeps running from the pre-mute input. The footer badge always reports the effective output state: Dry, Muted, or Bypass. Bypassing the insert restores dry passthrough immediately and pauses live pitch display.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Recall the Silent Tuning (A440) factory preset on live input channels to tune quietly between takes."
+    },
+    {
+      "id": "presets-banks-and-scaling",
+      "title": "Presets, A/B comparison, controls drawer, and scaling",
+      "body": "Switch between Standard A440, Orchestral A442, Alternate A432, and Silent Tuning (A440), or save and delete your own user presets from the header and footer. Use A/B, directional copy, Restore, Init, and Undo/Redo to audition references safely. Open Controls - 2 in the footer to access both automatable host parameters together, switch Looks via the palette button, and scale cleanly from 50% to 200%.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Double-click the bottom-right resize grip or press Enter on it to reset the editor to 100%."
+    }
+  ]
+}

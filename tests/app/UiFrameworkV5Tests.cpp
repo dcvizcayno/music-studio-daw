@@ -754,9 +754,12 @@ TEST_CASE ("ADR-0196 v5 PluginChrome, EffectEditor, and MrAmpView: 960x508 chass
         CHECK (dsp::createEffect (fxType) != nullptr);
     }
 
-    // Mr EQ exposes all 7 parameters (including Mid width / midQ reachable in Controls drawer)
+    // Mr EQ preserves all 7 Classic parameters at indices 0..6 and adds v5.1 Dynamic extensions (76 total)
     const auto& eqSpecs = dsp::paramSpecs (dsp::EffectType::eq);
-    REQUIRE (eqSpecs.size() == 7u);
+    REQUIRE (eqSpecs.size() == 76u);
+    CHECK (std::string_view (eqSpecs[0].id) == "lowCut");
+    CHECK (std::string_view (eqSpecs[4].id) == "midQ");
+    CHECK (std::string_view (eqSpecs[6].id) == "highCut");
     bool hasMidWidth = false;
     for (const auto& sp : eqSpecs)
         if (std::string_view (sp.id) == "midQ" || std::string_view (sp.name).find ("Mid width") != std::string_view::npos)
@@ -769,7 +772,7 @@ TEST_CASE ("ADR-0196 v5 PluginChrome, EffectEditor, and MrAmpView: 960x508 chass
 
     // 3. Static clean-room & v5 chrome source invariants (0 hardcoded colours, 0 juce::Colours::, 0 non-ASCII)
     const std::filesystem::path srcRoot (MS_SOURCE_DIR);
-    const std::array<const char*, 8> strictZeroHardcodedFiles { {
+    const std::array<const char*, 10> strictZeroHardcodedFiles { {
         "src/app/ui/PluginChrome.h",
         "src/app/ui/PluginChrome.cpp",
         "src/app/views/EffectEditor.h",
@@ -777,7 +780,9 @@ TEST_CASE ("ADR-0196 v5 PluginChrome, EffectEditor, and MrAmpView: 960x508 chass
         "src/app/views/MrAmpView.h",
         "src/app/views/MrAmpView.cpp",
         "src/app/views/MrLovendorView.h",
-        "src/app/views/MrLovendorView.cpp"
+        "src/app/views/MrLovendorView.cpp",
+        "src/app/views/MrEqView.h",
+        "src/app/views/MrEqView.cpp"
     } };
     for (const char* rel : strictZeroHardcodedFiles)
     {

@@ -1,0 +1,56 @@
+{
+  "id": "mr-de-esser",
+  "title": "Mr De-esser: sibilance control, Focus bands, dynamic Tone and click repair",
+  "summary": "Vocal cleanup processor combining classic Highs and Whole de-essing with six dynamic Focus bands, signal-based Learn, eight dynamic Tone profiles, lookahead De-click repair, Delta/Listen/Audition monitoring, and 20 factory presets.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "signal-flow-and-modes",
+      "title": "Signal flow and Highs, Whole and Focus modes",
+      "body": "Signal flows from Input through optional De-click, then Sibilance, then optional Tone, into aligned wet/dry Mix. Classic Highs uses a phase-coherent fourth-order crossover so only frequencies above the detector turn down. Whole reduces the entire vocal together when sharp consonants strike. Focus engages six independent dynamic EQ bands gated by the high-frequency detector. Existing projects default all additions to neutral.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Turn off Focus, Tone and De-click with 100% Mix to match the original classic engine bit-for-bit."
+    },
+    {
+      "id": "learn-and-focus-bands",
+      "title": "Reversible Learn, six bands and Range vs Band scale",
+      "body": "Click Learn while playing a vocal passage containing S or Sh sounds to scan recent audio windows and suggest up to six separated dynamic bands. Learn is a signal-based starting point and always requires listening confirmation; undo reverses the entire scan in one step. Each band's cut is clamped by Range before the global Band scale (0% to 100%) scales all active bands. Overlapping bands sum; the meter reports the deepest active reduction.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Drag band dots horizontally for frequency and vertically for cut depth, or open Edit and Bands for exact values."
+    },
+    {
+      "id": "spectrum-and-monitoring",
+      "title": "Real spectrum scales and Listen, Delta and Audition",
+      "body": "The rose spectrum shows real stereo-mean input power from 200 Hz to 20 kHz (-90 to -20 dBFS fill scale), overlaid with applied gain reduction in dB (0 to -18 dB). Listen isolates the high-frequency band before Tone. Delta plays the phase-aligned difference removed by processing and nulls on neutral settings. Audition plays only the short click repairs. Listen, Delta and Audition are mutually exclusive.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Switch between Delta and normal output frequently to verify consonants stay natural without lisping."
+    },
+    {
+      "id": "dynamic-tone-shaping",
+      "title": "Dynamic Tone profiles, Lift, Tame and region weights",
+      "body": "Enable Tone to apply level-dependent low shelf (260 Hz), mid bell (1.4 kHz) and high shelf (4.6 kHz) shaping using eight vocal and bus profiles: Natural voice, Clear lead, Warm lead, Airy vocal, Backing vocal, Dialogue, Acoustic and Mix bus. Lift scales upward adjustments, Tame scales downward adjustments, and Lows, Mids and Highs weight each region independently. The violet plot displays live gain from -4 to +4 dB.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Tone is automatically bypassed while Listen is active so you always audition raw high-band sibilance."
+    },
+    {
+      "id": "declick-latency-and-repairs",
+      "title": "De-click Amount, Skew, latency and repair counter",
+      "body": "Enable De-click to detect and interpolate short stereo-linked mouth clicks and pops. Increase Amount downward on the vertical fader; 0% alters zero samples. Freq skew (-100% to +100%) adjusts detector sensitivity and repair span. De-click adds 18 samples of lookahead latency (reported for automatic delay compensation) only while active, and 0 samples when off. The repair counter tracks linked edits since the last reset.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Use Audition to check that sharp consonant attacks, plosives or cymbals are not mistakenly repaired."
+    },
+    {
+      "id": "presets-ab-and-keyboard",
+      "title": "20 factory presets, A/B compare, Controls and zoom",
+      "body": "Browse all 20 factory presets across Vocals (10), Stacks (4), Speech (2) and Music (4), or save user presets. Loading any factory preset resets Tone, Focus and De-click to neutral; Restore recalls the active bank cleanly while preserving the other A/B bank. Use Init for processor defaults, open Controls in the footer to reach every parameter, type exact numbers on focused dials, and zoom smoothly from 50% to 200%.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Press Escape to close Help, Bands, Edit or Controls; double-click any dial or slider to reset it."
+    }
+  ]
+}

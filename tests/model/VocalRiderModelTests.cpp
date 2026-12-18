@@ -92,9 +92,11 @@ TEST_CASE ("F01 Vocal Rider model: phrase commit protects existing manual automa
     REQUIRE (automationValueAt (pts, 10.0) == Approx (-2.5f)); // accepted phrase written
     REQUIRE (automationValueAt (pts, 14.0) == Approx (-1.0f));
 
-    // 3. Committing to Channel Volume also zeros rideGain so insert passes exact unity
+    // 3. Committing to Channel Volume also zeros rideGain and disables any previously active rideGain lane
+    //    so a previously active rider lane cannot double-apply gain on top of Channel Volume.
     p.findEffect (riderId)->params["mode"] = 1.0f;
     p.findEffect (riderId)->params["rideGain"] = 3.0f;
+    REQUIRE (p.findLane (laneId)->enabled);
     CommitOptions volOpts;
     volOpts.vocalChannel = 1;
     volOpts.effectId = riderId;
@@ -105,6 +107,8 @@ TEST_CASE ("F01 Vocal Rider model: phrase commit protects existing manual automa
     const auto volRes = commitRiderCurve (p, volOpts, curve);
     REQUIRE (volRes.laneId != invalidId);
     REQUIRE (volRes.switchedToWrittenMode);
+    REQUIRE (volRes.disabledPreviousRideLane);
     REQUIRE (p.findEffect (riderId)->params["mode"] == Approx (0.0f));
     REQUIRE (p.findEffect (riderId)->params["rideGain"] == Approx (0.0f));
+    REQUIRE_FALSE (p.findLane (laneId)->enabled);
 }

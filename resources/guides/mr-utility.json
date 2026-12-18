@@ -1,0 +1,56 @@
+{
+  "id": "mr-utility",
+  "title": "Mr Utility: calibrated stereo utility, four-band width and vectorscope",
+  "summary": "Zero-latency gain staging, polarity, mono fold, channel swap, Stereoize side generation, four-band complementary side width shaping, vectorscope, and phase correlation metering.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "vectorscope-and-correlation",
+      "title": "Reading Polar Sample, Polar Level, Lissajous and Correlation",
+      "body": "Switch between Polar Sample, Polar Level, and Lissajous to inspect the post-balance stereo field. Polar Sample folds negative mid half-cycles upward; Polar Level shows the smoothed outer peak envelope and inner energy trace; Lissajous plots signed side against mid so centered mono draws a vertical line and inverted polarity draws a horizontal line. Hold freezes both graphical plots while Correlation and peak meters stay live.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Check negative Correlation readings in Mono to spot phase cancellation before bounce."
+    },
+    {
+      "id": "four-band-width",
+      "title": "Shaping stereo width across four frequency bands",
+      "body": "The Band Width analyzer overlays left and right post-output spectral energy behind four complementary side bands: Bass, Low mid, High mid, and Air. Drag either colored handle horizontally away from center to widen that range; both handles move symmetrically. Click a percentage readout to type an exact value, click a band name to bypass it back to 100%, or drag and click the three crossover labels to move the splits.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Narrow Bass toward 0% to center low end while widening High mid and Air; Reset bands restores all band settings in one undo step."
+    },
+    {
+      "id": "stereoize",
+      "title": "Adding synthetic side width with Stereoize",
+      "body": "Turn on Stereoize to high-pass the center signal at 180 Hz, delay it by Delay (1 to 30 ms), and add it to the side channel scaled by Amount (0 to 100%) while keeping the center completely undelayed. Stored Amount and Delay values remain intact when Stereoize is off. Because the added side energy is equal and opposite on left and right, folding to Mono at center Balance cancels the synthetic side cleanly.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Start on a mono vocal or guitar with Amount around 30 to 50% and check mono compatibility with the Mono switch."
+    },
+    {
+      "id": "master-controls",
+      "title": "Trim, global Width and center-unity Balance",
+      "body": "Trim adjusts input gain from -36.0 to +36.0 dB before stereo processing. Global Width scales the shaped side channel from 0% (mono) through 100% (unity) to 200% (wide) and multiplies all active bands. Balance attenuates the opposite channel while keeping center at exact unity gain. When every control is at neutral defaults, Mr Utility passes finite audio bit-for-bit with zero latency.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Double-click any dial to return immediately to its neutral default, or hold Shift while dragging for fine adjustment."
+    },
+    {
+      "id": "phase-channel-peaks",
+      "title": "Polarity, Mono fold, Swap L/R and sample-peak meters",
+      "body": "Invert L and Invert R flip input polarity before Swap L/R with smooth 5 ms glides so polarity checks never click. Mono collapses all side content before Balance while preserving your stored Width, band widths, and Stereoize settings for later recall. The L and R segmented bars below the switches report live post-balance sample peaks in dBFS and highlight 0.0 dBFS or higher in red.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Lower monitor level before recovering an out-of-phase pair from Mono silence with Invert L."
+    },
+    {
+      "id": "presets-controls-scaling",
+      "title": "Presets, A/B banks, all 22 controls and interface scaling",
+      "body": "Browse all six factory presets, save your own, or use Init and Restore in the active A/B bank without touching the other bank or host bypass. Open Controls - 22 in the footer to reach every parameter in one scrollable list. Use Undo and Redo in the footer or with Ctrl+Z and Ctrl+Shift+Z, and scale the editor smoothly from 50% to 200% via the Zoom menu or bottom-right corner grip.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Press Enter on any focused dial, band handle, or crossover label to type an exact value."
+    }
+  ]
+}

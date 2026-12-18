@@ -1,8 +1,10 @@
 #include <ms/dsp/VocalRider.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
+#include <string>
 
 namespace ms::dsp::vocalRider
 {
@@ -11,6 +13,7 @@ namespace ms::dsp::vocalRider
         constexpr float kSilenceDb = -96.0f;
         constexpr float kActiveMusicFloorDb = -60.0f;
         constexpr float kPi = 3.14159265358979323846f;
+        constexpr size_t kHistoryCapacity = 512;
 
         [[nodiscard]] inline float safeSample (float x) noexcept
         {
@@ -128,6 +131,7 @@ namespace ms::dsp::vocalRider
                 breathHp.setCutoff (sampleRate, 2800.0);
                 musicHp.setCutoff (sampleRate, 120.0);
                 musicLp.setCutoff (sampleRate, 5000.0);
+                historyHopSamples = std::max (64, static_cast<int> (std::lround (sampleRate * 0.020)));
                 reset();
             }
 
@@ -147,19 +151,66 @@ namespace ms::dsp::vocalRider
                 rtGainDb = 0.0f;
                 appliedGainDb = 0.0f;
                 appliedLin = 1.0f;
+                outputSmoothedDb = 0.0f;
+                historyAccumSamples = 0;
+                elapsedSec = 0.0;
+                lastBeatValid = false;
+                pendingDiscontinuity = true;
                 reduction.store (0.0f, std::memory_order_relaxed);
                 telAppliedDb.store (0.0f, std::memory_order_relaxed);
+                telOutputTrimDb.store (0.0f, std::memory_order_relaxed);
                 telVocalDb.store (kSilenceDb, std::memory_order_relaxed);
+                telOutputDb.store (kSilenceDb, std::memory_order_relaxed);
+                telVocalPeakDb.store (kSilenceDb, std::memory_order_relaxed);
+                telOutputPeakDb.store (kSilenceDb, std::memory_order_relaxed);
                 telMusicDb.store (kSilenceDb, std::memory_order_relaxed);
                 telRelDb.store (0.0f, std::memory_order_relaxed);
                 telPause.store (true, std::memory_order_relaxed);
                 telBreath.store (false, std::memory_order_relaxed);
                 telRtActive.store (false, std::memory_order_relaxed);
                 telHasSc.store (false, std::memory_order_relaxed);
+                telMusicActive.store (false, std::memory_order_relaxed);
+            }
+
+            void setTransportBeat (double beat, bool playing) noexcept override
+            {
+                if (lastBeatValid)
+                {
+                    if (playing != transportPlaying || beat < transportBeat - 0.01 || beat > transportBeat + 0.5)
+                        pendingDiscontinuity = true;
+                }
+                transportBeat = beat;
+                transportPlaying = playing;
+                lastBeatValid = true;
+            }
+
+            void setMonitor (bool on) noexcept
+            {
+                monitorEnabled.store (on, std::memory_order_relaxed);
+            }
+
+            [[nodiscard]] bool monitor() const noexcept
+            {
+                return monitorEnabled.load (std::memory_order_relaxed);
+            }
+
+            [[nodiscard]] std::string saveState() const override
+            {
+                if (monitorEnabled.load (std::memory_order_relaxed))
+                    return {};
+                return "monitor=0";
+            }
+
+            void loadState (std::string_view state) override
+            {
+                if (state.find ("monitor=0") != std::string_view::npos)
+                    monitorEnabled.store (false, std::memory_order_relaxed);
+                else
+                    monitorEnabled.store (true, std::memory_order_relaxed);
             }
 
             void process (float* left, float* right, int numSamples,
-                          const float* sidechainL, const float* sidechainR, double /*bpm*/) noexcept override
+                          const float* sidechainL, const float* sidechainR, double bpm) noexcept override
             {
                 if (left == nullptr || numSamples <= 0)
                     return;
@@ -173,9 +224,13 @@ namespace ms::dsp::vocalRider
                 const float smoothMs = std::clamp (param (smoothingIndex), 20.0f, 500.0f);
                 const float pauseThreshDb = std::clamp (param (pauseThreshIndex), -60.0f, -24.0f);
                 const bool breathGuard = param (breathProtectIndex) >= 0.5f;
+                const float outputTrimTargetDb = std::clamp (param (outputDbIndex), -12.0f, 12.0f);
+                const float musicSense01 = std::clamp (param (musicSenseIndex) * 0.01f, 0.0f, 1.0f);
+                const bool monitorOn = monitorEnabled.load (std::memory_order_relaxed);
 
                 const bool hasSc = sidechainL != nullptr;
                 const float slope = sensitivitySlope (sens01);
+                const double beatsPerSec = std::max (20.0, std::min (300.0, bpm > 1.0 ? bpm : 120.0)) / 60.0;
 
                 // Fast detector envelopes (30 ms vocal RMS, 90 ms music RMS) + smooth gain follower
                 const float envCoefVocal = std::exp (-1.0f / static_cast<float> (std::max (1.0, sampleRate * 0.030)));
@@ -183,44 +238,74 @@ namespace ms::dsp::vocalRider
                 const float rtSmoothCoef = std::exp (-1.0f / static_cast<float> (std::max (1.0, sampleRate * (smoothMs * 0.001))));
                 const float curveGlideCoef = std::exp (-1.0f / static_cast<float> (std::max (1.0, sampleRate * 0.010)));
 
-                // Bit-transparent fast path when Written Curve mode sits at exact 0 dB and already settled
-                if (! realTime && rideGainDb == 0.0f && std::abs (appliedGainDb) < 1.0e-5f)
+                const float effectiveRideTargetDb = monitorOn ? rideGainDb : 0.0f;
+
+                // Bit-transparent fast path when Written Curve sits at exact 0 dB ride and 0 dB output trim
+                if (! realTime && effectiveRideTargetDb == 0.0f && std::abs (appliedGainDb) < 1.0e-5f
+                    && outputTrimTargetDb == 0.0f && std::abs (outputSmoothedDb) < 1.0e-5f)
                 {
                     appliedGainDb = 0.0f;
                     appliedLin = 1.0f;
-                    // Still track input level lightly for meters
+                    outputSmoothedDb = 0.0f;
+                    // Still track input level and peak lightly for meters and history
                     float sumSq = 0.0f;
+                    float peakLin = 0.0f;
                     for (int i = 0; i < numSamples; ++i)
                     {
                         const float l = safeSample (left[i]);
                         const float r = right != nullptr ? safeSample (right[i]) : l;
                         const float m = 0.5f * (l + r);
                         sumSq += m * m;
+                        peakLin = std::max (peakLin, std::max (std::abs (l), std::abs (r)));
                     }
                     const float vDb = linToDb (std::sqrt (sumSq / static_cast<float> (numSamples)));
+                    const float pkDb = linToDb (peakLin);
+                    const bool isPauseNow = vDb < pauseThreshDb;
                     reduction.store (0.0f, std::memory_order_relaxed);
                     telAppliedDb.store (0.0f, std::memory_order_relaxed);
+                    telOutputTrimDb.store (0.0f, std::memory_order_relaxed);
                     telVocalDb.store (vDb, std::memory_order_relaxed);
+                    telOutputDb.store (vDb, std::memory_order_relaxed);
+                    telVocalPeakDb.store (pkDb, std::memory_order_relaxed);
+                    telOutputPeakDb.store (pkDb, std::memory_order_relaxed);
                     telMusicDb.store (kSilenceDb, std::memory_order_relaxed);
                     telRelDb.store (0.0f, std::memory_order_relaxed);
-                    telPause.store (vDb < pauseThreshDb, std::memory_order_relaxed);
+                    telPause.store (isPauseNow, std::memory_order_relaxed);
                     telBreath.store (false, std::memory_order_relaxed);
                     telRtActive.store (false, std::memory_order_relaxed);
                     telHasSc.store (hasSc, std::memory_order_relaxed);
+                    telMusicActive.store (false, std::memory_order_relaxed);
+
+                    historyAccumSamples += numSamples;
+                    elapsedSec += static_cast<double> (numSamples) / sampleRate;
+                    if (historyAccumSamples >= historyHopSamples)
+                    {
+                        historyAccumSamples %= historyHopSamples;
+                        pushHistoryPoint (transportBeat, elapsedSec, vDb, vDb, 0.0f, kSilenceDb,
+                                          isPauseNow, false, transportPlaying);
+                    }
+                    if (transportPlaying)
+                        transportBeat += (static_cast<double> (numSamples) / sampleRate) * beatsPerSec;
                     return;
                 }
 
                 bool lastPause = true;
                 bool lastBreath = false;
+                bool lastMusicActive = false;
                 float lastVocalDb = kSilenceDb;
                 float lastMusicDb = kSilenceDb;
                 float lastRelDb = 0.0f;
+                float inPeakLin = 0.0f;
+                float outPeakLin = 0.0f;
+                const bool useOutputTrim = (outputTrimTargetDb != 0.0f || std::abs (outputSmoothedDb) >= 1.0e-5f);
+                const bool useMusicInterp = (musicSense01 < 0.9999f);
 
                 for (int i = 0; i < numSamples; ++i)
                 {
                     const float inL = safeSample (left[i]);
                     const float inR = right != nullptr ? safeSample (right[i]) : inL;
                     const float mono = 0.5f * (inL + inR);
+                    inPeakLin = std::max (inPeakLin, std::max (std::abs (inL), std::abs (inR)));
 
                     const float vBand = vocalLp.lowpass (vocalHp.highpass (mono));
                     const float vHf = breathHp.highpass (mono);
@@ -254,17 +339,32 @@ namespace ms::dsp::vocalRider
                     const bool isBreath = ! isPause && breathGuard
                                           && ((hfRatio > 0.62f && vDb < -18.0f) || (zcrEnv > 0.19f && vDb < -20.0f));
 
-                    float desiredDb = rideGainDb;
+                    float desiredDb = effectiveRideTargetDb;
                     if (realTime)
                     {
-                        if (isPause)
+                        if (! monitorOn)
+                        {
+                            // Idle mode: retain metering & detector state, suspend live gain correction smoothly
+                            desiredDb = 0.0f;
+                        }
+                        else if (isPause)
                         {
                             // Hold negative rides; settle any upward boost back down to 0 dB (never lift a gap)
                             desiredDb = std::min (rtGainDb, 0.0f);
                         }
                         else
                         {
-                            const float refDb = musicActive ? (mDb + targetDb) : (-18.0f + targetDb);
+                            float refDb;
+                            if (! useMusicInterp)
+                            {
+                                // Exact legacy expression when musicSense == 100% (neutral default)
+                                refDb = musicActive ? (mDb + targetDb) : (-18.0f + targetDb);
+                            }
+                            else
+                            {
+                                const float refBase = musicActive ? (-18.0f + (mDb - (-18.0f)) * musicSense01) : -18.0f;
+                                refDb = refBase + targetDb;
+                            }
                             desiredDb = std::clamp ((refDb - vDb) * slope, -maxDownDb, maxUpDb);
                             if (isBreath)
                                 desiredDb = std::min (desiredDb, 0.0f);
@@ -279,61 +379,169 @@ namespace ms::dsp::vocalRider
                     {
                         // Written Curve mode: strictly follow rideGain parameter (never double-apply RT ride)
                         rtGainDb = 0.0f;
-                        appliedGainDb = curveGlideCoef * appliedGainDb + (1.0f - curveGlideCoef) * rideGainDb;
+                        appliedGainDb = curveGlideCoef * appliedGainDb + (1.0f - curveGlideCoef) * effectiveRideTargetDb;
                     }
 
                     appliedLin = dbToLin (appliedGainDb);
-                    left[i] = inL * appliedLin;
+                    float outL, outR;
+                    if (! useOutputTrim)
+                    {
+                        // Exact legacy multiplication when outputDb == 0 dB (bit-identical parity)
+                        outputSmoothedDb = 0.0f;
+                        outL = inL * appliedLin;
+                        outR = inR * appliedLin;
+                    }
+                    else
+                    {
+                        outputSmoothedDb = curveGlideCoef * outputSmoothedDb + (1.0f - curveGlideCoef) * outputTrimTargetDb;
+                        if (outputTrimTargetDb == 0.0f && std::abs (outputSmoothedDb) < 1.0e-5f)
+                            outputSmoothedDb = 0.0f;
+                        const float totalLin = appliedLin * dbToLin (outputSmoothedDb);
+                        outL = inL * totalLin;
+                        outR = inR * totalLin;
+                    }
+                    left[i] = outL;
                     if (right != nullptr)
-                        right[i] = inR * appliedLin;
+                        right[i] = outR;
+                    outPeakLin = std::max (outPeakLin, std::max (std::abs (outL), std::abs (outR)));
 
                     lastPause = isPause;
                     lastBreath = isBreath;
+                    lastMusicActive = musicActive;
                     lastVocalDb = vDb;
                     lastMusicDb = mDb;
                     lastRelDb = musicActive ? (vDb + appliedGainDb - mDb) : (vDb + appliedGainDb);
+
+                    ++historyAccumSamples;
+                    if (historyAccumSamples >= historyHopSamples)
+                    {
+                        historyAccumSamples = 0;
+                        const double sampleOffSec = static_cast<double> (i + 1) / sampleRate;
+                        const double beatHere = transportPlaying
+                                                    ? (transportBeat + sampleOffSec * beatsPerSec)
+                                                    : transportBeat;
+                        const float outDbHere = std::max (kSilenceDb, vDb + appliedGainDb + outputSmoothedDb);
+                        pushHistoryPoint (beatHere, elapsedSec + sampleOffSec, vDb, outDbHere,
+                                          appliedGainDb, mDb, isPause, isBreath, transportPlaying);
+                    }
                 }
+
+                elapsedSec += static_cast<double> (numSamples) / sampleRate;
+                if (transportPlaying)
+                    transportBeat += (static_cast<double> (numSamples) / sampleRate) * beatsPerSec;
+
+                const float outLevelDb = lastVocalDb <= kSilenceDb + 0.1f
+                                             ? kSilenceDb
+                                             : std::max (kSilenceDb, lastVocalDb + appliedGainDb + outputSmoothedDb);
 
                 reduction.store (appliedGainDb, std::memory_order_relaxed);
                 telAppliedDb.store (appliedGainDb, std::memory_order_relaxed);
+                telOutputTrimDb.store (outputSmoothedDb, std::memory_order_relaxed);
                 telVocalDb.store (lastVocalDb, std::memory_order_relaxed);
+                telOutputDb.store (outLevelDb, std::memory_order_relaxed);
+                telVocalPeakDb.store (linToDb (inPeakLin), std::memory_order_relaxed);
+                telOutputPeakDb.store (linToDb (outPeakLin), std::memory_order_relaxed);
                 telMusicDb.store (lastMusicDb, std::memory_order_relaxed);
                 telRelDb.store (lastRelDb, std::memory_order_relaxed);
                 telPause.store (lastPause, std::memory_order_relaxed);
                 telBreath.store (lastBreath, std::memory_order_relaxed);
                 telRtActive.store (realTime, std::memory_order_relaxed);
                 telHasSc.store (hasSc, std::memory_order_relaxed);
+                telMusicActive.store (lastMusicActive, std::memory_order_relaxed);
             }
 
             [[nodiscard]] Telemetry telemetry() const noexcept
             {
                 Telemetry t;
                 t.appliedGainDb = telAppliedDb.load (std::memory_order_relaxed);
+                t.outputTrimDb = telOutputTrimDb.load (std::memory_order_relaxed);
                 t.vocalLevelDb = telVocalDb.load (std::memory_order_relaxed);
+                t.outputLevelDb = telOutputDb.load (std::memory_order_relaxed);
+                t.vocalPeakDb = telVocalPeakDb.load (std::memory_order_relaxed);
+                t.outputPeakDb = telOutputPeakDb.load (std::memory_order_relaxed);
                 t.musicLevelDb = telMusicDb.load (std::memory_order_relaxed);
                 t.relativeDb = telRelDb.load (std::memory_order_relaxed);
                 t.holdingPause = telPause.load (std::memory_order_relaxed);
                 t.breathGuarded = telBreath.load (std::memory_order_relaxed);
                 t.realTimeActive = telRtActive.load (std::memory_order_relaxed);
                 t.hasSidechain = telHasSc.load (std::memory_order_relaxed);
+                t.musicActive = telMusicActive.load (std::memory_order_relaxed);
+                t.monitorEnabled = monitorEnabled.load (std::memory_order_relaxed);
                 return t;
             }
 
+            [[nodiscard]] size_t copyHistory (HistoryPoint* dest, size_t maxCount, std::uint64_t& lastSeq) const noexcept
+            {
+                if (dest == nullptr || maxCount == 0)
+                    return 0;
+                const std::uint64_t writeSeq = historyWriteSeq.load (std::memory_order_acquire);
+                if (writeSeq <= lastSeq)
+                    return 0;
+                const std::uint64_t available = writeSeq - lastSeq;
+                const std::uint64_t capped = std::min<std::uint64_t> (available, std::min<std::uint64_t> (kHistoryCapacity - 1, maxCount));
+                const std::uint64_t startSeq = writeSeq - capped;
+                size_t copied = 0;
+                for (std::uint64_t s = startSeq; s < writeSeq; ++s)
+                {
+                    const auto& slot = historyRing[static_cast<size_t> (s % kHistoryCapacity)];
+                    dest[copied++] = slot;
+                }
+                lastSeq = writeSeq;
+                return copied;
+            }
+
         private:
+            void pushHistoryPoint (double beat, double timeSec, float vocalDb, float outDb,
+                                   float gainDb, float musicDb, bool isPause, bool isBreath, bool playing) noexcept
+            {
+                const std::uint64_t seq = historyWriteSeq.load (std::memory_order_relaxed);
+                auto& slot = historyRing[static_cast<size_t> (seq % kHistoryCapacity)];
+                slot.beat = beat;
+                slot.timeSec = timeSec;
+                slot.vocalDb = vocalDb;
+                slot.outputDb = outDb;
+                slot.gainDb = gainDb;
+                slot.musicDb = musicDb;
+                slot.isPause = isPause;
+                slot.isBreath = isBreath;
+                slot.playing = playing;
+                slot.discontinuity = pendingDiscontinuity;
+                pendingDiscontinuity = false;
+                historyWriteSeq.store (seq + 1, std::memory_order_release);
+            }
+
             double sampleRate = 48000.0;
             OnePole vocalHp, vocalLp, breathHp, musicHp, musicLp;
             float vocalRmsSq = 0.0f, vocalMidSq = 0.0f, breathHfSq = 0.0f, musicRmsSq = 0.0f;
             float zcrEnv = 0.0f, prevVocal = 0.0f;
             float rtGainDb = 0.0f, appliedGainDb = 0.0f, appliedLin = 1.0f;
+            float outputSmoothedDb = 0.0f;
 
+            int historyHopSamples = 960;
+            int historyAccumSamples = 0;
+            double elapsedSec = 0.0;
+            double transportBeat = 0.0;
+            bool transportPlaying = false;
+            bool lastBeatValid = false;
+            bool pendingDiscontinuity = true;
+
+            std::array<HistoryPoint, kHistoryCapacity> historyRing {};
+            std::atomic<std::uint64_t> historyWriteSeq { 0 };
+
+            std::atomic<bool> monitorEnabled { true };
             std::atomic<float> telAppliedDb { 0.0f };
+            std::atomic<float> telOutputTrimDb { 0.0f };
             std::atomic<float> telVocalDb { kSilenceDb };
+            std::atomic<float> telOutputDb { kSilenceDb };
+            std::atomic<float> telVocalPeakDb { kSilenceDb };
+            std::atomic<float> telOutputPeakDb { kSilenceDb };
             std::atomic<float> telMusicDb { kSilenceDb };
             std::atomic<float> telRelDb { 0.0f };
             std::atomic<bool> telPause { true };
             std::atomic<bool> telBreath { false };
             std::atomic<bool> telRtActive { false };
             std::atomic<bool> telHasSc { false };
+            std::atomic<bool> telMusicActive { false };
         };
     }
 
@@ -351,6 +559,7 @@ namespace ms::dsp::vocalRider
         res.settings.maxUpDb = std::clamp (rawSettings.maxUpDb, 0.0f, 12.0f);
         res.settings.maxDownDb = std::clamp (rawSettings.maxDownDb, 0.0f, 12.0f);
         res.settings.sensitivity = std::clamp (rawSettings.sensitivity, 0.0f, 1.0f);
+        res.settings.musicSensitivity = std::clamp (rawSettings.musicSensitivity, 0.0f, 1.0f);
         res.settings.smoothingMs = std::clamp (rawSettings.smoothingMs, 20.0f, 500.0f);
         res.settings.pauseThresholdDb = std::clamp (rawSettings.pauseThresholdDb, -60.0f, -24.0f);
         res.settings.edgeFadeMs = std::clamp (rawSettings.edgeFadeMs, 20.0f, 250.0f);
@@ -508,6 +717,7 @@ namespace ms::dsp::vocalRider
 
         // Step 2: Classify breaths vs voiced frames & compute raw bounded ride gain
         const float slope = sensitivitySlope (res.settings.sensitivity);
+        const bool useMusicInterp = (res.settings.musicSensitivity < 0.9999f);
         std::vector<float> rawGainDb (static_cast<size_t> (numFrames), 0.0f);
         float holdGain = 0.0f;
 
@@ -532,9 +742,21 @@ namespace ms::dsp::vocalRider
             fr.isBreath = looksLikeBreath;
             fr.isVoiced = ! looksLikeBreath;
 
-            const float refDb = res.hasActiveBacking
-                                    ? (smoothMusicDb[static_cast<size_t> (f)] + res.settings.targetDb)
-                                    : (res.soloAnchorDb + res.settings.targetDb);
+            float refDb;
+            if (! useMusicInterp)
+            {
+                // Exact legacy expression when musicSensitivity == 1.0f (neutral default)
+                refDb = res.hasActiveBacking
+                            ? (smoothMusicDb[static_cast<size_t> (f)] + res.settings.targetDb)
+                            : (res.soloAnchorDb + res.settings.targetDb);
+            }
+            else
+            {
+                const float baseRef = res.hasActiveBacking
+                                          ? (res.soloAnchorDb + (smoothMusicDb[static_cast<size_t> (f)] - res.soloAnchorDb) * res.settings.musicSensitivity)
+                                          : res.soloAnchorDb;
+                refDb = baseRef + res.settings.targetDb;
+            }
             float g = std::clamp ((refDb - fr.vocalDb) * slope, -res.settings.maxDownDb, res.settings.maxUpDb);
             if (fr.isBreath)
                 g = std::min (g, 0.0f); // Protect breaths from upward lift
@@ -587,6 +809,7 @@ namespace ms::dsp::vocalRider
                 ph.startSec = std::max (res.regionStartSec, res.frames[static_cast<size_t> (f)].timeSec - 0.5 * hopSec);
                 ph.endSec = std::min (res.regionEndSec, res.frames[static_cast<size_t> (end - 1)].timeSec + 0.5 * hopSec);
                 ph.accepted = true;
+                ph.trimDb = 0.0f;
                 res.phrases.push_back (ph);
             }
             else
@@ -726,6 +949,16 @@ namespace ms::dsp::vocalRider
         const double fadeSec = static_cast<double> (std::clamp (result.settings.edgeFadeMs, 20.0f, 250.0f)) * 0.001;
         const size_t n = result.frames.size();
 
+        bool anyPhraseTrim = false;
+        for (const auto& ph : result.phrases)
+        {
+            if (std::abs (ph.trimDb) > 1.0e-5f)
+            {
+                anyPhraseTrim = true;
+                break;
+            }
+        }
+
         // Build per-frame acceptance mask with smooth cosine transition at accepted phrase edges
         std::vector<GainPoint> dense;
         dense.reserve (n + 2);
@@ -735,6 +968,7 @@ namespace ms::dsp::vocalRider
         {
             const auto& fr = result.frames[i];
             float weight = 0.0f;
+            float trimOffsetDb = 0.0f;
 
             if (result.phrases.empty())
             {
@@ -751,27 +985,38 @@ namespace ms::dsp::vocalRider
                         continue;
                     const double ps = result.phrases[p].startSec;
                     const double pe = result.phrases[p].endSec;
+                    float w = 0.0f;
                     if (fr.timeSec >= ps && fr.timeSec <= pe)
                     {
-                        weight = 1.0f;
-                        break;
+                        w = 1.0f;
                     }
-                    if (fr.timeSec >= ps - fadeSec && fr.timeSec < ps)
+                    else if (fr.timeSec >= ps - fadeSec && fr.timeSec < ps)
                     {
                         const float u = static_cast<float> ((fr.timeSec - (ps - fadeSec)) / std::max (1.0e-4, fadeSec));
-                        weight = std::max (weight, 0.5f * (1.0f - std::cos (kPi * std::clamp (u, 0.0f, 1.0f))));
+                        w = 0.5f * (1.0f - std::cos (kPi * std::clamp (u, 0.0f, 1.0f)));
                     }
                     else if (fr.timeSec > pe && fr.timeSec <= pe + fadeSec)
                     {
                         const float u = static_cast<float> (((pe + fadeSec) - fr.timeSec) / std::max (1.0e-4, fadeSec));
-                        weight = std::max (weight, 0.5f * (1.0f - std::cos (kPi * std::clamp (u, 0.0f, 1.0f))));
+                        w = 0.5f * (1.0f - std::cos (kPi * std::clamp (u, 0.0f, 1.0f)));
                     }
+
+                    if (w > weight)
+                    {
+                        weight = w;
+                        if (anyPhraseTrim)
+                            trimOffsetDb = std::clamp (result.phrases[p].trimDb, -12.0f, 12.0f);
+                    }
+                    if (weight >= 1.0f)
+                        break;
                 }
             }
 
-            float g = fr.gainDb * weight;
-            // Enforce zero upward ride outside voiced phrases / in pause gaps
+            float g = anyPhraseTrim ? ((fr.gainDb + trimOffsetDb) * weight) : (fr.gainDb * weight);
+            // Enforce zero upward ride outside voiced phrases / in pause gaps & breath-protected frames
             if (fr.isPause && weight < 0.99f)
+                g = std::min (g, 0.0f);
+            if (fr.isBreath)
                 g = std::min (g, 0.0f);
             g = std::clamp (g, -result.settings.maxDownDb, result.settings.maxUpDb);
 
@@ -798,6 +1043,59 @@ namespace ms::dsp::vocalRider
             if (keep[i])
                 thinned.push_back (dense[i]);
         return thinned;
+    }
+
+    std::optional<float> estimateAutoTargetDb (const AnalysisResult& result, float musicSensitivity01)
+    {
+        if (! result.valid || result.frames.empty())
+            return std::nullopt;
+
+        const float mSense = std::clamp (musicSensitivity01, 0.0f, 1.0f);
+        std::vector<float> diffs;
+        diffs.reserve (result.frames.size());
+
+        for (const auto& fr : result.frames)
+        {
+            if (! fr.isVoiced || fr.isPause || fr.isBreath)
+                continue;
+            const bool musicValid = result.hasActiveBacking && fr.musicDb > kActiveMusicFloorDb;
+            const float ref = musicValid
+                                  ? (result.soloAnchorDb + (fr.musicDb - result.soloAnchorDb) * mSense)
+                                  : result.soloAnchorDb;
+            diffs.push_back (fr.vocalDb - ref);
+        }
+
+        if (diffs.empty())
+            return std::nullopt;
+        return std::clamp (percentile (std::move (diffs), 0.5f), -18.0f, 12.0f);
+    }
+
+    std::optional<float> estimateAutoTargetDb (const std::vector<HistoryPoint>& history,
+                                               float pauseThreshDb,
+                                               float musicSensitivity01,
+                                               bool useKey)
+    {
+        if (history.empty())
+            return std::nullopt;
+
+        const float mSense = std::clamp (musicSensitivity01, 0.0f, 1.0f);
+        std::vector<float> diffs;
+        diffs.reserve (history.size());
+
+        for (const auto& h : history)
+        {
+            if (h.isPause || h.isBreath || h.vocalDb < pauseThreshDb)
+                continue;
+            const bool musicValid = useKey && h.musicDb > kActiveMusicFloorDb;
+            const float ref = musicValid
+                                  ? (-18.0f + (h.musicDb - (-18.0f)) * mSense)
+                                  : -18.0f;
+            diffs.push_back (h.vocalDb - ref);
+        }
+
+        if (diffs.empty())
+            return std::nullopt;
+        return std::clamp (percentile (std::move (diffs), 0.5f), -18.0f, 12.0f);
     }
 
     float evaluateCurveDb (const std::vector<GainPoint>& curve, double timeSec) noexcept
@@ -849,10 +1147,12 @@ namespace ms::dsp::vocalRider
             { "target",        "Target",       "dB",  -18.0f,  12.0f,   0.0f, false, false, nullptr },
             { "maxUp",         "Max up",       "dB",    0.0f,  12.0f,   3.0f, false, false, nullptr },
             { "maxDown",       "Max down",     "dB",    0.0f,  12.0f,   3.0f, false, false, nullptr },
-            { "sensitivity",   "Sensitivity",  "%",     0.0f, 100.0f,  65.0f, false, false, nullptr },
-            { "smoothing",     "Smoothing",    "ms",   20.0f, 500.0f, 140.0f, true,  false, nullptr },
+            { "sensitivity",   "Vocal sense",  "%",     0.0f, 100.0f,  65.0f, false, false, nullptr },
+            { "smoothing",     "Speed",        "ms",   20.0f, 500.0f, 140.0f, true,  false, nullptr },
             { "pauseThresh",   "Pause hold",   "dB",  -60.0f, -24.0f, -42.0f, false, false, nullptr },
             { "breathProtect", "Breath guard", "",      0.0f,   1.0f,   1.0f, false, true,  nullptr },
+            { "outputDb",      "Output",       "dB",  -12.0f,  12.0f,   0.0f, false, false, nullptr },
+            { "musicSense",    "Music sense",  "%",     0.0f, 100.0f, 100.0f, false, false, nullptr },
         };
         return list;
     }
@@ -867,5 +1167,26 @@ namespace ms::dsp::vocalRider
         if (fx.type() != EffectType::mrVocalRider)
             return {};
         return static_cast<const MrVocalRiderEffect&> (fx).telemetry();
+    }
+
+    void setMonitorEnabled (Effect& fx, bool enabled) noexcept
+    {
+        if (fx.type() != EffectType::mrVocalRider)
+            return;
+        static_cast<MrVocalRiderEffect&> (fx).setMonitor (enabled);
+    }
+
+    bool isMonitorEnabled (const Effect& fx) noexcept
+    {
+        if (fx.type() != EffectType::mrVocalRider)
+            return true;
+        return static_cast<const MrVocalRiderEffect&> (fx).monitor();
+    }
+
+    size_t readHistory (const Effect& fx, HistoryPoint* dest, size_t maxCount, std::uint64_t& lastSeq) noexcept
+    {
+        if (fx.type() != EffectType::mrVocalRider)
+            return 0;
+        return static_cast<const MrVocalRiderEffect&> (fx).copyHistory (dest, maxCount, lastSeq);
     }
 }

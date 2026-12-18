@@ -131,6 +131,7 @@ add_executable(ms_dsp_tests
     dsp/MrMuCompTests.cpp
     dsp/MrDiodeCrushTests.cpp
     dsp/MrComperoTests.cpp
+    dsp/MrCompressorTests.cpp
     dsp/MrBritieTests.cpp
     dsp/MrBossTests.cpp
     dsp/MrFabPiTests.cpp
@@ -143,6 +144,7 @@ add_executable(ms_dsp_tests
     dsp/MrPoorManTecTests.cpp
     dsp/MrSolidEqTests.cpp
     dsp/MrTapeTests.cpp
+    dsp/MrEqTests.cpp
     dsp/MrToneEqTests.cpp
     dsp/MrToneShaperTests.cpp
     dsp/MrTremoloTests.cpp
@@ -163,6 +165,7 @@ add_executable(ms_dsp_tests
     dsp/TempoDetectTests.cpp
     dsp/DynamicsTests.cpp
     dsp/SpaceTests.cpp
+    dsp/MrReverbTests.cpp
     dsp/SingleCycleScopeTests.cpp
     dsp/MrSpectralDelayTests.cpp
     dsp/MrGranularTests.cpp
@@ -254,7 +257,7 @@ target_link_libraries(ms_mr_lovendor_view_tests PRIVATE
 target_compile_definitions(ms_mr_lovendor_view_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 catch_discover_tests(ms_mr_lovendor_view_tests PROPERTIES RESOURCE_LOCK app_settings)
 
-# Native v5.1 plugin editor UI, isolation & audio parity regression suite (27 plugins; Mr Lovendor runs in ms_mr_lovendor_view_tests).
+# Native v5.1 plugin editor UI, isolation & audio parity regression suite (40 plugins; Mr Lovendor runs in ms_mr_lovendor_view_tests).
 add_executable(ms_v51_plugins_ui_tests
     app/MrGlueViewTests.cpp
     app/MrGateViewTests.cpp
@@ -283,6 +286,19 @@ add_executable(ms_v51_plugins_ui_tests
     app/MrTremoloViewTests.cpp
     app/MrPhaserViewTests.cpp
     app/MrSaturatorViewTests.cpp
+    app/MrTapeViewTests.cpp
+    app/MrBossViewTests.cpp
+    app/MrPitchShifterViewTests.cpp
+    app/MrAmpViewTests.cpp
+    app/MrDeEsserViewTests.cpp
+    app/MrDenoiseViewTests.cpp
+    app/MrVocalRiderViewTests.cpp
+    app/MrEqViewTests.cpp
+    app/MrCompressorViewTests.cpp
+    app/MrUtilityViewTests.cpp
+    app/MrReverbViewTests.cpp
+    app/MrTunerViewTests.cpp
+    app/MrToneEqViewTests.cpp
     ${PROJECT_SOURCE_DIR}/src/app/Studio.cpp
     ${PROJECT_SOURCE_DIR}/src/app/StudioWorkflows.cpp
     ${PROJECT_SOURCE_DIR}/src/app/StudioLaunch.cpp
@@ -300,10 +316,12 @@ add_executable(ms_v51_plugins_ui_tests
     ${PROJECT_SOURCE_DIR}/src/app/views/MrBossView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrBritieView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrComperoView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrCompressorView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrDenoiseView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrDiodeCrushView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrDoublerView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrEchoDelayView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrEqView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrFabPiView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrFlangerView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrGlueView.cpp
@@ -315,6 +333,7 @@ add_executable(ms_v51_plugins_ui_tests
     ${PROJECT_SOURCE_DIR}/src/app/views/MrMultiCompView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrOssView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrPoorManTecView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrReverbView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrSolidEqView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrSootherView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrSpectralDelayView.cpp

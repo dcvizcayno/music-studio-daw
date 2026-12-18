@@ -1,0 +1,56 @@
+{
+  "id": "mr-amp",
+  "title": "Mr Amp: guitar amp, cabinet simulator and live spectrum",
+  "summary": "4x oversampled guitar amplifier with three voicings, four built-in cabinets, zero-latency User IR A/B convolution, interactive pink response curve with three vertical tone handles, and an off-audio-thread stereo live spectrum.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "dual-scale-graph",
+      "title": "Two scales on one response and spectrum graph",
+      "body": "The graph overlays two independent scales from 20 Hz to 20 kHz. The left scale (-18 to +18 dB) plots the pink linear small-signal response of the tone stack plus the active cabinet. The right scale (-90 to 0 dBFS) plots the orange stereo live spectrum measured from real insert audio. Input trim, nonlinear Drive saturation, and Output trim shape the live spectrum independently of the linear curve.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "When the insert is bypassed, the pink line stays visible as a dashed reference while Out monitors the dry signal."
+    },
+    {
+      "id": "fixed-frequency-handles",
+      "title": "Drag the three pink handles vertically for tone",
+      "body": "Three pink handles sit at fixed frequencies: Bass (115 Hz low shelf), Mid (580 Hz bell), and Treble (2.6 kHz high shelf). Drag any handle up or down to adjust its tone dial directly on the curve, hold Shift for fine moves, or double-click to reset to 5.0. Presence (4.2 kHz bell) uses its own dedicated dial. Every drag mirrors the dial and records one Undo step and automation gesture.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "The floating readout while dragging shows the exact 0.0 to 10.0 control value even when other filters shift the combined curve."
+    },
+    {
+      "id": "live-spectrum-taps-hold",
+      "title": "In and Out taps, Hold, and honest tap status",
+      "body": "Use In to inspect stereo insert audio before Input trim, or Out (default) to inspect the actual output after cabinet, Output trim, and host bypass. Click Hold to freeze only the measured orange spectrum while tone edits and audio keep running; switching between In and Out releases Hold. Left and right FFT powers average without waveform summing so opposite-polarity stereo never cancels.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "If no live stereo insert tap is connected, the graph rests at the -90 dBFS floor and displays NO LIVE TAP instead of invented peaks."
+    },
+    {
+      "id": "voicing-and-oversampling",
+      "title": "Amplifier voicings and native 4x oversampling latency",
+      "body": "Choose Clean for high-headroom warm tube compression, Edge for touch-sensitive dual-stage crunch, or Driven for tight multi-stage high-gain saturation. Keep 4x OS enabled for alias-free harmonics with 16 samples of automatic latency compensation, or switch to 1x for zero-latency tracking (0 samples).",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "The footer always shows the active latency state: 4x - 16 samples, 1x - 0 samples, or Bypassed."
+    },
+    {
+      "id": "cabinets-and-user-ir",
+      "title": "Built-in cabinets, User IR A/B, and Cab bypass",
+      "body": "In Built-in mode, select 1x12 Open, 2x12 Tweed, 4x12 Vintage, or 4x12 Tight. Switch to User IR to load one or two WAV impulse responses into slots A and B with zero added convolution latency, Blend, Trim, and Auto Align cross-correlation. Built-in cabinets never cascade with User IRs. If only one IR is loaded it plays solo; if both are empty the curve shows Tone only. Turning Cab off bypasses all cabinets while leaving the preamp and tone stack active.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Click a missing WAV slot to relink the file on disk, or click X to clear a slot."
+    },
+    {
+      "id": "presets-accessibility-scaling",
+      "title": "Presets, A/B comparison, Controls drawer, and scaling",
+      "body": "Browse all six factory guitar presets, save user presets, compare Bank A and Bank B, or restore the active bank without altering the other bank or host bypass. Click any dial readout to type an exact value, open Controls - 15 for full keyboard access to all 15 parameters, and resize from 50% to 200% with the zoom menu or corner grip. Reduced motion lowers spectrum updates from 30 Hz to 2 Hz.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Press F1 to toggle this guide, or Esc to close it."
+    }
+  ]
+}

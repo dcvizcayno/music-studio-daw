@@ -5,7 +5,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
+#include <memory>
 #include <numbers>
 
 namespace ms::dsp::mrToneEq
@@ -144,10 +147,55 @@ namespace ms::dsp::mrToneEq
             P { "input",    "Input",     "dB", -18.0f, 18.0f, 0.0f },
             P { "output",   "Output",    "dB", -18.0f, 18.0f, 0.0f } };
 
+        /** Lock-free preallocated SPSC ring buffer and peak accumulator for read-only UI analysis.
+            Allocated once in the MrToneEq constructor; zero allocations or locks in process(). */
+        struct AnalysisTap
+        {
+            static constexpr std::size_t capacity = 16384;
+            static constexpr std::size_t mask = capacity - 1;
+
+            std::array<float, capacity> preL {};
+            std::array<float, capacity> preR {};
+            std::array<float, capacity> postL {};
+            std::array<float, capacity> postR {};
+
+            mutable std::atomic<int> subscribers { 0 };
+            std::atomic<std::uint64_t> writePos { 0 };
+            std::atomic<std::uint64_t> generation { 0 };
+            std::atomic<double> sampleRate { 48000.0 };
+            mutable std::atomic<float> peakHoldL { 0.0f };
+            mutable std::atomic<float> peakHoldR { 0.0f };
+
+            void reset (double sr) noexcept
+            {
+                generation.fetch_add (1, std::memory_order_acq_rel);
+                sampleRate.store (sr, std::memory_order_relaxed);
+                writePos.store (0, std::memory_order_release);
+                peakHoldL.store (0.0f, std::memory_order_relaxed);
+                peakHoldR.store (0.0f, std::memory_order_relaxed);
+                preL.fill (0.0f);
+                preR.fill (0.0f);
+                postL.fill (0.0f);
+                postR.fill (0.0f);
+                generation.fetch_add (1, std::memory_order_release);
+            }
+
+            static void atomicMax (std::atomic<float>& target, float candidate) noexcept
+            {
+                float cur = target.load (std::memory_order_relaxed);
+                while (candidate > cur
+                       && ! target.compare_exchange_weak (cur, candidate, std::memory_order_relaxed))
+                {
+                }
+            }
+        };
+
         class MrToneEq final : public Effect
         {
         public:
-            MrToneEq() : Effect (EffectType::mrToneEq) {}
+            MrToneEq() : Effect (EffectType::mrToneEq), tap (std::make_unique<AnalysisTap>()) {}
+
+            [[nodiscard]] const AnalysisTap& analysisTap() const noexcept { return *tap; }
 
             void prepare (double sr, int) override
             {
@@ -176,6 +224,8 @@ namespace ms::dsp::mrToneEq
                 inGainGlide.reset();
                 outGainGlide.reset();
                 cachedLowGain = cachedLowFreq = cachedHighFreq = cachedHighGain = -1.0e9f;
+                if (tap != nullptr)
+                    tap->reset (sampleRate);
             }
 
             int latencySamples() const noexcept override { return Oversampler4::latency; }
@@ -190,6 +240,10 @@ namespace ms::dsp::mrToneEq
                 const float outGainTarget = dbToGain (param (outputIndex));
 
                 const double sr4 = sampleRate * static_cast<double> (Oversampler4::factor);
+                const bool tapOn = (tap != nullptr) && (tap->subscribers.load (std::memory_order_relaxed) > 0);
+                std::uint64_t wp = tapOn ? tap->writePos.load (std::memory_order_relaxed) : 0;
+                float blockPeakL = 0.0f;
+                float blockPeakR = 0.0f;
 
                 // Process in small sub-blocks (16 samples) so smoothed shelf sweeps are zipper-free
                 // without recomputing tan/pow per sample at 4x rate.
@@ -257,7 +311,25 @@ namespace ms::dsp::mrToneEq
                             }
                             const float outG = curOut.next (outGainTarget);
                             const float y = os.downsample (fast) * outG;
-                            x[i] = std::isfinite (y) ? y : 0.0f;
+                            const float outSample = std::isfinite (y) ? y : 0.0f;
+                            x[i] = outSample;
+
+                            if (tapOn)
+                            {
+                                const std::size_t idx = static_cast<std::size_t> (wp + static_cast<std::uint64_t> (i)) & AnalysisTap::mask;
+                                if (c == 0)
+                                {
+                                    tap->preL[idx] = inSample;
+                                    tap->postL[idx] = outSample;
+                                    blockPeakL = std::max (blockPeakL, std::fabs (outSample));
+                                }
+                                else
+                                {
+                                    tap->preR[idx] = inSample;
+                                    tap->postR[idx] = outSample;
+                                    blockPeakR = std::max (blockPeakR, std::fabs (outSample));
+                                }
+                            }
                         }
                         if (c == 1)
                         {
@@ -267,6 +339,15 @@ namespace ms::dsp::mrToneEq
                     }
                     inGainGlide = endInGlide;
                     outGainGlide = endOutGlide;
+                    if (tapOn)
+                        wp += static_cast<std::uint64_t> (count);
+                }
+
+                if (tapOn && n > 0)
+                {
+                    tap->writePos.store (wp, std::memory_order_release);
+                    AnalysisTap::atomicMax (tap->peakHoldL, blockPeakL);
+                    AnalysisTap::atomicMax (tap->peakHoldR, blockPeakR);
                 }
             }
 
@@ -284,6 +365,8 @@ namespace ms::dsp::mrToneEq
             Glide inGainGlide, outGainGlide;
             float cachedLowGain = -1.0e9f, cachedLowFreq = -1.0e9f;
             float cachedHighFreq = -1.0e9f, cachedHighGain = -1.0e9f;
+
+            std::unique_ptr<AnalysisTap> tap;
         };
     }
 
@@ -303,6 +386,95 @@ namespace ms::dsp::mrToneEq
         const double highMag2 = ((ah2 * w) * (ah2 * w) + (wh * ah) * (wh * ah)) / (w * w + (wh * ah) * (wh * ah));
 
         return 10.0 * std::log10 (std::max (lowMag2 * highMag2, 1.0e-18));
+    }
+
+    void addAnalysisSubscriber (const Effect& fx) noexcept
+    {
+        if (fx.type() != EffectType::mrToneEq)
+            return;
+        const auto& tone = static_cast<const MrToneEq&> (fx);
+        tone.analysisTap().subscribers.fetch_add (1, std::memory_order_relaxed);
+    }
+
+    void removeAnalysisSubscriber (const Effect& fx) noexcept
+    {
+        if (fx.type() != EffectType::mrToneEq)
+            return;
+        const auto& tone = static_cast<const MrToneEq&> (fx);
+        int cur = tone.analysisTap().subscribers.load (std::memory_order_relaxed);
+        while (cur > 0 && ! tone.analysisTap().subscribers.compare_exchange_weak (cur, cur - 1, std::memory_order_relaxed))
+        {
+        }
+    }
+
+    bool isAnalysisActive (const Effect& fx) noexcept
+    {
+        if (fx.type() != EffectType::mrToneEq)
+            return false;
+        const auto& tone = static_cast<const MrToneEq&> (fx);
+        return tone.analysisTap().subscribers.load (std::memory_order_relaxed) > 0;
+    }
+
+    bool readAnalysisSnapshot (const Effect& fx, AnalysisSnapshot& out,
+                               std::uint64_t lastWritePos, bool consumePeaks) noexcept
+    {
+        if (fx.type() != EffectType::mrToneEq)
+            return false;
+        const auto& tap = static_cast<const MrToneEq&> (fx).analysisTap();
+
+        const std::uint64_t gen1 = tap.generation.load (std::memory_order_acquire);
+        if ((gen1 & 1u) != 0u)
+            return false; // reset in progress
+
+        const std::uint64_t wp1 = tap.writePos.load (std::memory_order_acquire);
+        if (wp1 == 0u || wp1 == lastWritePos)
+            return false;
+
+        constexpr std::uint64_t fftN = static_cast<std::uint64_t> (analysisFftSize);
+        constexpr std::uint64_t lat = static_cast<std::uint64_t> (analysisLatencySamples);
+        const std::uint64_t availPost = std::min (wp1, fftN);
+        const std::uint64_t availAligned = wp1 > lat ? std::min (wp1 - lat, fftN) : 0u;
+        const std::uint64_t totalWindow = availAligned + lat;
+
+        const std::size_t pad = static_cast<std::size_t> (fftN - availAligned);
+        if (pad > 0u)
+        {
+            std::fill_n (out.preL.begin(), pad, 0.0f);
+            std::fill_n (out.preR.begin(), pad, 0.0f);
+            std::fill_n (out.postL.begin(), pad, 0.0f);
+            std::fill_n (out.postR.begin(), pad, 0.0f);
+        }
+
+        const std::uint64_t preStart = wp1 - totalWindow;
+        const std::uint64_t postStart = wp1 - availAligned;
+        for (std::uint64_t i = 0; i < availAligned; ++i)
+        {
+            const std::size_t dst = pad + static_cast<std::size_t> (i);
+            const std::size_t preIdx = static_cast<std::size_t> (preStart + i) & AnalysisTap::mask;
+            const std::size_t postIdx = static_cast<std::size_t> (postStart + i) & AnalysisTap::mask;
+            out.preL[dst] = tap.preL[preIdx];
+            out.preR[dst] = tap.preR[preIdx];
+            out.postL[dst] = tap.postL[postIdx];
+            out.postR[dst] = tap.postR[postIdx];
+        }
+
+        const std::uint64_t wp2 = tap.writePos.load (std::memory_order_acquire);
+        const std::uint64_t gen2 = tap.generation.load (std::memory_order_acquire);
+        if (gen2 != gen1 || (wp2 - wp1) > (AnalysisTap::capacity - totalWindow))
+            return false; // overflow or concurrent reset -> drop frame cleanly
+
+        const float pkL = consumePeaks ? tap.peakHoldL.exchange (0.0f, std::memory_order_relaxed)
+                                       : tap.peakHoldL.load (std::memory_order_relaxed);
+        const float pkR = consumePeaks ? tap.peakHoldR.exchange (0.0f, std::memory_order_relaxed)
+                                       : tap.peakHoldR.load (std::memory_order_relaxed);
+
+        out.writePosition = wp1;
+        out.generation = gen1;
+        out.sampleRate = tap.sampleRate.load (std::memory_order_relaxed);
+        out.peakL = pkL;
+        out.peakR = pkR;
+        out.validFrames = static_cast<int> (availPost);
+        return true;
     }
 
     const std::vector<ParamSpec>& specs() { return parameterSpecs; }

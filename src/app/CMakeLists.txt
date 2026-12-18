@@ -81,7 +81,19 @@ juce_add_binary_data(ms_guide_data
         ${PROJECT_SOURCE_DIR}/resources/guides/mr-flanger.json
         ${PROJECT_SOURCE_DIR}/resources/guides/mr-tremolo.json
         ${PROJECT_SOURCE_DIR}/resources/guides/mr-phaser.json
-        ${PROJECT_SOURCE_DIR}/resources/guides/mr-saturator.json)
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-saturator.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-tape.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-pitch-shifter.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-amp.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-de-esser.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-denoise.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-vocal-rider.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-eq.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-compressor.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-utility.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-reverb.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-tuner.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-tone-eq.json)
 add_library(ms_guides STATIC GuideLibrary.cpp)
 target_include_directories(ms_guides PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_guides PUBLIC ms_model ms_juce PRIVATE ms_guide_data)
@@ -206,6 +218,7 @@ target_sources(MusicStudio PRIVATE
     views/MrAmpView.cpp
     views/MrAutoPitchView.cpp
     views/MrComperoView.cpp
+    views/MrCompressorView.cpp
     views/VocalPitchEditorView.cpp
     views/PlayableInstrumentView.cpp
     views/VocalHarmonyView.cpp
@@ -213,6 +226,7 @@ target_sources(MusicStudio PRIVATE
     views/MrDiodeCrushView.cpp
     views/MrDoublerView.cpp
     views/MrEchoDelayView.cpp
+    views/MrEqView.cpp
     views/MrFlangerView.cpp
     views/MrGlueView.cpp
     views/MrLimiterView.cpp
@@ -227,6 +241,7 @@ target_sources(MusicStudio PRIVATE
     views/MrMultiCompView.cpp
     views/MrOssView.cpp
     views/MrPoorManTecView.cpp
+    views/MrReverbView.cpp
     views/MrSolidEqView.cpp
     views/MrTapeView.cpp
     views/MrToneEqView.cpp

@@ -13,10 +13,12 @@
 #include "MrMachinistView.h"
 #include "MrBossView.h"
 #include "MrLovendorView.h"
+#include "MrEqView.h"
 #include "MrFabPiView.h"
 #include "MrSootherView.h"
 #include "MrVocalStudioView.h"
 #include "MrComperoView.h"
+#include "MrCompressorView.h"
 #include "MrDenoiseView.h"
 #include "MrDiodeCrushView.h"
 #include "MrDoublerView.h"
@@ -29,6 +31,7 @@
 #include "MrMultiCompView.h"
 #include "MrOssView.h"
 #include "MrPoorManTecView.h"
+#include "MrReverbView.h"
 #include "MrSolidEqView.h"
 #include "MrSpectralDelayView.h"
 #include "MrTapeView.h"
@@ -44,6 +47,7 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <cstdint>
 #include <cstdlib>
 #include <map>
 #include <numbers>
@@ -123,7 +127,7 @@ namespace ms::app
 
         void paint (juce::Graphics& g) override
         {
-            if (gateHostMode || filterHostMode || fetHostMode || transientHostMode || chorusHostMode || phaserHostMode || saturatorHostMode)
+            if (gateHostMode || filterHostMode || fetHostMode || transientHostMode || chorusHostMode || phaserHostMode || saturatorHostMode || pitchShiftHostMode || deEsserHostMode)
                 return;
             const float s = owner.currentScale();
             auto r = getLocalBounds();
@@ -141,7 +145,7 @@ namespace ms::app
 
         void resized() override
         {
-            if (gateHostMode || filterHostMode || fetHostMode || transientHostMode || chorusHostMode || phaserHostMode || saturatorHostMode)
+            if (gateHostMode || filterHostMode || fetHostMode || transientHostMode || chorusHostMode || phaserHostMode || saturatorHostMode || pitchShiftHostMode || deEsserHostMode)
             {
                 if (! spec.toggle && dsp::choiceCount (spec) == 0)
                     knob.setBounds (getLocalBounds());
@@ -179,6 +183,8 @@ namespace ms::app
         bool chorusHostMode = false;
         bool phaserHostMode = false;
         bool saturatorHostMode = false;
+        bool pitchShiftHostMode = false;
+        bool deEsserHostMode = false;
     };
 
     // =========================================================================
@@ -20323,6 +20329,5122 @@ namespace ms::app
         std::uint64_t lookGeneration = 1;
     };
 
+    // =========================================================================
+    // Isolated Mr Pitch Shifter v5.1 Presenter (instantiated ONLY for EffectType::pitchShift)
+    // =========================================================================
+    namespace
+    {
+        constexpr int kPsSemitonesIdx = 0;
+        constexpr int kPsFineIdx      = 1;
+        constexpr int kPsWindowIdx    = 2;
+        constexpr int kPsMixIdx       = 3;
+        constexpr int kPsSpecBins     = 281;
+        constexpr std::array<int, 9> kPsShortcuts { -12, -7, -5, -3, 0, 3, 5, 7, 12 };
+
+        [[nodiscard]] juce::String psUtf8Minus()  { return juce::String::fromUTF8 ("\xE2\x88\x92"); }
+        [[nodiscard]] juce::String psUtf8Times()  { return juce::String::fromUTF8 ("\xC3\x97"); }
+        [[nodiscard]] juce::String psUtf8Sharp()  { return juce::String::fromUTF8 ("\xE2\x99\xAF"); }
+        [[nodiscard]] juce::String psUtf8Middot() { return juce::String::fromUTF8 ("\xC2\xB7"); }
+
+        [[nodiscard]] double psRoundAwayFromZero (double x) noexcept
+        {
+            if (! std::isfinite (x))
+                return 0.0;
+            const double r = std::round (x);
+            return (std::abs (r) < 0.5) ? 0.0 : r;
+        }
+
+        [[nodiscard]] juce::Colour psHairline() noexcept
+        {
+            return colour::panel.interpolatedWith (colour::text, 0.19f);
+        }
+
+        [[nodiscard]] juce::Colour psStroke() noexcept
+        {
+            return colour::panel.interpolatedWith (colour::text, 0.27f);
+        }
+
+        [[nodiscard]] juce::Colour psOrange (bool active) noexcept
+        {
+            if (! active)
+                return colour::textDim;
+            const auto& lk = currentLook();
+            if (lk.id == "high-contrast")
+                return colour::warning.interpolatedWith (colour::danger, 0.34f);
+            if (lk.dark)
+                return colour::warning.interpolatedWith (colour::danger, 0.36f).interpolatedWith (colour::text, 0.04f);
+            return colour::warning.interpolatedWith (colour::danger, 0.42f).darker (0.16f);
+        }
+
+        [[nodiscard]] juce::Colour psLilac (bool active) noexcept
+        {
+            if (! active)
+                return colour::textDim;
+            const auto& lk = currentLook();
+            if (lk.dark)
+                return colour::band2.interpolatedWith (colour::band7, 0.14f).interpolatedWith (colour::text, 0.10f);
+            return colour::band1.interpolatedWith (colour::band2, 0.35f).darker (0.28f);
+        }
+
+        [[nodiscard]] juce::Colour psMint (bool active) noexcept
+        {
+            if (! active)
+                return colour::textDim;
+            const auto& lk = currentLook();
+            if (lk.dark)
+                return colour::band5.interpolatedWith (colour::band4, 0.32f).interpolatedWith (colour::text, 0.08f);
+            return colour::band5.interpolatedWith (colour::band4, 0.36f).darker (0.34f);
+        }
+
+        [[nodiscard]] juce::Colour psMixAccent (bool active) noexcept
+        {
+            return active ? colour::accent : colour::textDim;
+        }
+
+        [[nodiscard]] juce::Colour psReadable (juce::Colour c) noexcept
+        {
+            return c.interpolatedWith (colour::text, currentLook().dark ? 0.20f : 0.42f);
+        }
+
+        [[nodiscard]] juce::Colour psOnFill (juce::Colour fill) noexcept
+        {
+            const auto& lk = currentLook();
+            if (lk.dark)
+                return fill.getPerceivedBrightness() > 0.50f ? colour::canvas : colour::text;
+            return fill.getPerceivedBrightness() > 0.50f ? colour::text : colour::panel;
+        }
+
+        [[nodiscard]] juce::String psMidiNoteName (int midiNote)
+        {
+            static constexpr const char* kPc[12] {
+                "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
+            };
+            const int pc = ((midiNote % 12) + 12) % 12;
+            const int oct = static_cast<int> (std::floor (static_cast<double> (midiNote) / 12.0)) - 1;
+            juce::String name (kPc[pc]);
+            name = name.replace ("#", psUtf8Sharp());
+            return name + juce::String (oct);
+        }
+
+        [[nodiscard]] double psFreqHzToNormX (double freqHz, double sampleRate) noexcept
+        {
+            const double fs = (std::isfinite (sampleRate) && sampleRate > 100.0) ? sampleRate : 48000.0;
+            const double fMax = std::min (20000.0, fs * 0.5);
+            const double f = std::clamp (std::isfinite (freqHz) ? freqHz : 20.0, 20.0, fMax);
+            return std::log (f / 20.0) / std::log (std::max (1.001, fMax / 20.0));
+        }
+
+        [[nodiscard]] bool psParseNumeric (const juce::String& raw, int paramIdx, double& outVal)
+        {
+            auto s = raw.trim().toLowerCase();
+            s = s.replace (psUtf8Minus(), "-");
+            const bool hasPercent = s.contains ("%");
+            const bool isSeconds = (paramIdx == kPsWindowIdx) && s.endsWith ("s") && ! s.endsWith ("ms");
+            s = s.replace ("cents", "").replace ("cent", "").replace ("ct", "")
+                 .replace ("st", "").replace ("ms", "").replace ("s", "")
+                 .replace ("%", "").replace ("+", "").trim();
+            if (s.isEmpty())
+                return false;
+            char* endPtr = nullptr;
+            const std::string utf = s.toStdString();
+            const double val = std::strtod (utf.c_str(), &endPtr);
+            if (endPtr == utf.c_str() || ! std::isfinite (val))
+                return false;
+            while (*endPtr == ' ' || *endPtr == '\t')
+                ++endPtr;
+            if (*endPtr != '\0')
+                return false;
+
+            if (paramIdx == kPsSemitonesIdx)
+                outVal = psRoundAwayFromZero (val);
+            else if (paramIdx == kPsWindowIdx)
+                outVal = isSeconds ? (val * 1000.0) : val;
+            else if (paramIdx == kPsMixIdx)
+                outVal = (val > 1.0 || hasPercent) ? (val / 100.0) : val;
+            else
+                outVal = val;
+            return true;
+        }
+
+        [[nodiscard]] bool psParsePadPair (const juce::String& raw, double& outSemi, double& outMix)
+        {
+            auto s = raw.trim().toLowerCase();
+            s = s.replace (psUtf8Minus(), "-");
+            juce::StringArray tokens;
+            if (s.containsChar (','))
+                tokens.addTokens (s, ",", "");
+            else if (s.containsChar (';'))
+                tokens.addTokens (s, ";", "");
+            else if (s.containsChar ('/'))
+                tokens.addTokens (s, "/", "");
+            else
+                tokens.addTokens (s, " \t", "");
+            tokens.removeEmptyStrings (true);
+            if (tokens.size() < 2)
+                return false;
+
+            double semiVal = 0.0, mixVal = 0.0;
+            if (! psParseNumeric (tokens[0], kPsSemitonesIdx, semiVal))
+                return false;
+            if (! psParseNumeric (tokens[1], kPsMixIdx, mixVal))
+                return false;
+            outSemi = semiVal;
+            outMix = mixVal;
+            return true;
+        }
+
+        [[nodiscard]] std::vector<float> psAnalyzeSpectrumFrame (const float* chL, const float* chR,
+                                                                 int numSamples, int centerSample, double sampleRate)
+        {
+            std::vector<float> out (static_cast<size_t> (kPsSpecBins), -90.0f);
+            if (chL == nullptr || numSamples <= 0 || ! std::isfinite (sampleRate) || sampleRate <= 100.0)
+                return out;
+
+            const int maxStart = std::max (0, numSamples - kSatFftSize);
+            const int startIdx = std::clamp (centerSample - kSatFftSize / 2, 0, maxStart);
+            std::array<double, kSatFftSize / 2> pwr {};
+            satComputeWindowPower (chL, chR, numSamples, startIdx, pwr);
+
+            const double fMax = std::min (20000.0, sampleRate * 0.5);
+            const double ratio = std::max (1.001, fMax / 20.0);
+            std::array<double, kPsSpecBins> rawDb {};
+            for (int b = 0; b < kPsSpecBins; ++b)
+            {
+                const double u = static_cast<double> (b) / static_cast<double> (kPsSpecBins - 1);
+                const double bin = 20.0 * std::pow (ratio, u) * static_cast<double> (kSatFftSize) / sampleRate;
+                const int lo = std::clamp (static_cast<int> (std::llround (bin * 0.9875)), 1, kSatFftSize / 2 - 1);
+                const int hi = std::clamp (static_cast<int> (std::llround (bin * 1.0125)), lo, kSatFftSize / 2 - 1);
+                double peakP = 0.0;
+                for (int k = lo; k <= hi; ++k)
+                    peakP = std::max (peakP, pwr[static_cast<size_t> (k)]);
+                rawDb[static_cast<size_t> (b)] = std::max (-90.0, 10.0 * std::log10 (peakP + 1.0e-12));
+            }
+            for (int b = 0; b < kPsSpecBins; ++b)
+            {
+                const double cur = rawDb[static_cast<size_t> (b)];
+                const double prev = b > 0 ? rawDb[static_cast<size_t> (b - 1)] : cur;
+                const double next = b + 1 < kPsSpecBins ? rawDb[static_cast<size_t> (b + 1)] : cur;
+                const double smoothed = std::max (cur, (2.0 * cur + prev + next) * 0.25);
+                out[static_cast<size_t> (b)] = static_cast<float> (std::clamp (smoothed, -90.0, 0.0));
+            }
+            return out;
+        }
+    }
+
+    struct EffectEditor::PitchShiftPresenter final
+    {
+        struct DialSpec
+        {
+            int paramIndex = 0;
+            float cx = 0.0f;
+            float cy = 386.0f;
+            float arcRadius = 35.0f;
+            bool dominant = false;
+            bool bipolar = false;
+        };
+
+        static constexpr std::array<DialSpec, 4> kDialSpecs {{
+            { kPsSemitonesIdx,  95.0f, 386.0f, 37.0f, true,  true  },
+            { kPsFineIdx,      256.0f, 386.0f, 35.0f, false, true  },
+            { kPsWindowIdx,    704.0f, 386.0f, 35.0f, false, false },
+            { kPsMixIdx,       865.0f, 386.0f, 37.0f, true,  false }
+        }};
+
+        struct KnobLnf final : public juce::LookAndFeel_V4
+        {
+            explicit KnobLnf (PitchShiftPresenter& p) : presenter (p) {}
+
+            struct StaticDialCache
+            {
+                int w = 0, h = 0;
+                std::uint64_t lookGen = 0;
+                bool smallMode = false;
+                juce::Image img;
+            };
+
+            void invalidateCaches()
+            {
+                for (auto& c : caches)
+                    c.img = {};
+            }
+
+            void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
+                                   float startAngle, float endAngle, juce::Slider& s) override
+            {
+                const int slot = static_cast<int> (s.getProperties().getWithDefault ("psDialSlot", 0));
+                const auto& ds = kDialSpecs[static_cast<size_t> (std::clamp (slot, 0, 3))];
+                const auto bounds = juce::Rectangle<int> (x, y, w, h).toFloat();
+                const float side = std::min (bounds.getWidth(), bounds.getHeight());
+                const float arcRatio = static_cast<float> (s.getProperties().getWithDefault ("psArcRatio", 0.37));
+                const float arcR = side * arcRatio;
+                const float sc = arcR / std::max (1.0f, ds.arcRadius);
+                const auto centre = bounds.getCentre();
+                const bool small = (presenter.lastScale < 0.70f);
+                const bool active = ! presenter.bypassed;
+
+                const juce::Colour accentCol = presenter.dialColour (ds.paramIndex, active);
+                const auto& lk = currentLook();
+                const juce::Colour plotCol = colour::canvas;
+                const juce::Colour shadeCol = colour::canvas.darker (lk.dark ? 0.50f : 0.16f);
+                const juce::Colour dialCol = colour::control;
+                const juce::Colour hairCol = psHairline();
+                const juce::Colour strokeCol = psStroke();
+
+                auto& cache = caches[static_cast<size_t> (std::clamp (slot, 0, 3))];
+                if (w > 4 && h > 4 && (cache.img.isNull() || cache.w != w || cache.h != h
+                                       || cache.lookGen != presenter.lookGeneration || cache.smallMode != small))
+                {
+                    cache.w = w;
+                    cache.h = h;
+                    cache.lookGen = presenter.lookGeneration;
+                    cache.smallMode = small;
+                    cache.img = juce::Image (juce::Image::ARGB, w, h, true);
+                    juce::Graphics cg (cache.img);
+                    const auto cc = juce::Point<float> (w * 0.5f, h * 0.5f);
+
+                    // Drop shadow
+                    {
+                        const float shR = arcR + 11.0f * sc;
+                        const auto shC = cc.translated (0.0f, 5.5f * sc);
+                        juce::ColourGradient shGrad (shadeCol.withAlpha (lk.dark ? 0.88f : 0.22f), shC.x, shC.y,
+                                                     shadeCol.withAlpha (0.0f), shC.x + shR, shC.y, true);
+                        shGrad.addColour (0.50, shadeCol.withAlpha (lk.dark ? 0.56f : 0.11f));
+                        cg.setGradientFill (shGrad);
+                        cg.fillEllipse (juce::Rectangle<float> (shR * 2.0f, shR * 2.0f).withCentre (shC));
+                    }
+
+                    // Recessed bezel well
+                    {
+                        const float wellR = arcR + 2.0f * sc;
+                        cg.setColour (plotCol);
+                        cg.fillEllipse (juce::Rectangle<float> (wellR * 2.0f, wellR * 2.0f).withCentre (cc));
+                        cg.setColour (shadeCol);
+                        cg.drawEllipse (juce::Rectangle<float> (wellR * 2.0f, wellR * 2.0f).withCentre (cc), std::max (0.9f, 1.3f * sc));
+                    }
+
+                    // 30 graduated ticks (major every 5)
+                    constexpr int ticks = 30;
+                    for (int j = 0; j <= ticks; ++j)
+                    {
+                        const bool major = (j % 5 == 0);
+                        if (! major && small && (j % 2 != 0))
+                            continue;
+                        const float frac = static_cast<float> (j) / static_cast<float> (ticks);
+                        const float ta = startAngle + frac * (endAngle - startAngle);
+                        const float r0 = arcR + 5.0f * sc;
+                        const float r1 = arcR + (major ? 8.0f : 6.5f) * sc;
+                        cg.setColour (major ? colour::textDim : strokeCol);
+                        cg.drawLine ({ cc.getPointOnCircumference (r0, ta),
+                                       cc.getPointOnCircumference (r1, ta) },
+                                     std::max (0.75f, (major ? 1.7f : 1.15f) * sc));
+                    }
+
+                    // Track arc
+                    {
+                        juce::Path track;
+                        track.addCentredArc (cc.x, cc.y, arcR, arcR, 0.0f, startAngle, endAngle, true);
+                        cg.setColour (colour::panel.interpolatedWith (colour::text, 0.27f));
+                        cg.strokePath (track, juce::PathStrokeType (std::max (2.0f, (ds.dominant ? 4.6f : 3.3f) * sc),
+                                                                    juce::PathStrokeType::curved,
+                                                                    juce::PathStrokeType::rounded));
+                    }
+                }
+                if (cache.img.isValid())
+                    g.drawImageAt (cache.img, x, y);
+
+                // For Semitones, visually snap pointer/arc to effective integer step matching DSP
+                float displayPos = pos;
+                if (ds.paramIndex == kPsSemitonesIdx)
+                {
+                    const double snapped = std::clamp (psRoundAwayFromZero (s.getValue()), -24.0, 24.0);
+                    displayPos = static_cast<float> ((snapped + 24.0) / 48.0);
+                }
+
+                const float angle = startAngle + displayPos * (endAngle - startAngle);
+                const float zeroAngle = ds.bipolar ? (startAngle + 0.5f * (endAngle - startAngle)) : startAngle;
+                if (std::abs (angle - zeroAngle) > 0.01f)
+                {
+                    const float a0 = std::min (zeroAngle, angle);
+                    const float a1 = std::max (zeroAngle, angle);
+                    juce::Path valArc;
+                    valArc.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f, a0, a1, true);
+                    if (active)
+                    {
+                        const std::array<std::pair<float, float>, 3> glows {{
+                            { 14.0f, 0.05f }, { 9.0f, 0.10f }, { 5.0f, 0.19f }
+                        }};
+                        for (const auto& [gw, ga] : glows)
+                        {
+                            g.setColour (accentCol.withAlpha (ga));
+                            g.strokePath (valArc, juce::PathStrokeType (std::max (2.0f, gw * sc),
+                                                                         juce::PathStrokeType::curved,
+                                                                         juce::PathStrokeType::rounded));
+                        }
+                    }
+                    g.setColour (accentCol);
+                    g.strokePath (valArc, juce::PathStrokeType (std::max (2.2f, (ds.dominant ? 4.9f : 3.7f) * sc),
+                                                                 juce::PathStrokeType::curved,
+                                                                 juce::PathStrokeType::rounded));
+                }
+
+                // Machined metallic outer bevel + batten + concentric rings + radial dome
+                {
+                    const juce::Colour highlightTint = lk.dark ? colour::text : colour::panel;
+                    const float outerR = std::max (4.0f, arcR - 3.0f * sc);
+                    juce::ColourGradient outerGrad (dialCol.interpolatedWith (highlightTint, lk.dark ? 0.56f : 0.72f),
+                                                    centre.x, centre.y - outerR,
+                                                    dialCol.interpolatedWith (highlightTint, lk.dark ? 0.30f : 0.40f),
+                                                    centre.x, centre.y + outerR, false);
+                    outerGrad.addColour (0.33, dialCol);
+                    outerGrad.addColour (0.67, lk.dark ? shadeCol : dialCol.darker (0.14f));
+                    g.setGradientFill (outerGrad);
+                    g.fillEllipse (juce::Rectangle<float> (outerR * 2.0f, outerR * 2.0f).withCentre (centre));
+                    g.setColour (lk.dark ? shadeCol : colour::lineStrong);
+                    g.drawEllipse (juce::Rectangle<float> (outerR * 2.0f, outerR * 2.0f).withCentre (centre), std::max (0.7f, 1.15f * sc));
+
+                    const float battenR = std::max (3.5f, arcR - 5.0f * sc);
+                    juce::ColourGradient battenGrad (dialCol.interpolatedWith (highlightTint, lk.dark ? 0.16f : 0.45f),
+                                                     centre.x - battenR * 0.04f, centre.y - battenR * 0.44f,
+                                                     lk.dark ? plotCol : dialCol.darker (0.08f),
+                                                     centre.x + battenR * 0.74f, centre.y + battenR * 0.74f, true);
+                    battenGrad.addColour (0.50, lk.dark ? dialCol.interpolatedWith (plotCol, 0.42f) : dialCol);
+                    g.setGradientFill (battenGrad);
+                    g.fillEllipse (juce::Rectangle<float> (battenR * 2.0f, battenR * 2.0f).withCentre (centre));
+                    g.setColour (lk.dark ? plotCol : colour::line);
+                    g.drawEllipse (juce::Rectangle<float> (battenR * 2.0f, battenR * 2.0f).withCentre (centre), std::max (0.7f, 1.2f * sc));
+
+                    if (side >= 60.0f)
+                    {
+                        const int ringCount = ds.dominant ? 6 : 4;
+                        g.setColour (plotCol.interpolatedWith (colour::text, lk.dark ? 0.14f : 0.10f));
+                        for (int j = 0; j < ringCount; ++j)
+                        {
+                            const float rr = arcR - (6.0f + static_cast<float> (j) * 1.25f) * sc;
+                            if (rr > 4.0f)
+                                g.drawEllipse (juce::Rectangle<float> (rr * 2.0f, rr * 2.0f).withCentre (centre), std::max (0.4f, 0.5f * sc));
+                        }
+                    }
+
+                    const float faceR = std::max (3.0f, arcR - (ds.dominant ? 12.0f : 11.0f) * sc);
+                    juce::ColourGradient faceGrad (dialCol.interpolatedWith (highlightTint, lk.dark ? 0.16f : 0.62f),
+                                                   centre.x - faceR * 0.06f, centre.y - faceR * 0.44f,
+                                                   lk.dark ? dialCol.interpolatedWith (shadeCol, 0.45f) : dialCol.darker (0.08f),
+                                                   centre.x + faceR * 0.74f, centre.y + faceR * 0.74f, true);
+                    faceGrad.addColour (0.50, dialCol);
+                    g.setGradientFill (faceGrad);
+                    g.fillEllipse (juce::Rectangle<float> (faceR * 2.0f, faceR * 2.0f).withCentre (centre));
+                    g.setColour (hairCol);
+                    g.drawEllipse (juce::Rectangle<float> (faceR * 2.0f, faceR * 2.0f).withCentre (centre), std::max (0.6f, 0.9f * sc));
+
+                    // Pointer tick + colored arc dot
+                    const auto p0 = centre.getPointOnCircumference (faceR, angle);
+                    const auto p1 = centre.getPointOnCircumference (std::max (faceR + 1.0f, arcR - 4.0f * sc), angle);
+                    g.setColour (colour::text);
+                    g.drawLine ({ p0, p1 }, std::max (1.5f, (ds.dominant ? 3.5f : 2.8f) * sc));
+
+                    const auto dotPt = centre.getPointOnCircumference (arcR, angle);
+                    const float dotR = std::max (2.0f, (ds.dominant ? 3.8f : 3.2f) * sc);
+                    g.setColour (accentCol);
+                    g.fillEllipse (juce::Rectangle<float> (dotR * 2.0f, dotR * 2.0f).withCentre (dotPt));
+                    g.setColour (plotCol);
+                    g.drawEllipse (juce::Rectangle<float> (dotR * 2.0f, dotR * 2.0f).withCentre (dotPt), std::max (0.7f, 1.1f * sc));
+                }
+
+                if (s.hasKeyboardFocus (false))
+                {
+                    const float focusR = arcR + 9.0f * sc;
+                    g.setColour (colour::accent);
+                    g.drawEllipse (juce::Rectangle<float> (focusR * 2.0f, focusR * 2.0f).withCentre (centre), std::max (1.4f, 1.8f * sc));
+                }
+            }
+
+            PitchShiftPresenter& presenter;
+            std::array<StaticDialCache, 4> caches;
+        };
+
+        struct KnobInputGuard final : public juce::KeyListener
+        {
+            KnobInputGuard (PitchShiftPresenter& p, int slotIdx) : presenter (p), slot (slotIdx) {}
+
+            bool keyPressed (const juce::KeyPress& k, juce::Component*) override
+            {
+                const int paramIdx = kDialSpecs[static_cast<size_t> (slot)].paramIndex;
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    presenter.beginInlineEditForSlot (slot);
+                    return true;
+                }
+                const bool fine = k.getModifiers().isShiftDown();
+                if (k == juce::KeyPress::upKey || k == juce::KeyPress::rightKey)
+                {
+                    presenter.stepParamByKey (paramIdx, +1, fine);
+                    return true;
+                }
+                if (k == juce::KeyPress::downKey || k == juce::KeyPress::leftKey)
+                {
+                    presenter.stepParamByKey (paramIdx, -1, fine);
+                    return true;
+                }
+                if (k == juce::KeyPress::pageUpKey)
+                {
+                    presenter.stepParamByKey (paramIdx, +10, fine);
+                    return true;
+                }
+                if (k == juce::KeyPress::pageDownKey)
+                {
+                    presenter.stepParamByKey (paramIdx, -10, fine);
+                    return true;
+                }
+                if (k == juce::KeyPress::homeKey)
+                {
+                    presenter.setParamToBound (paramIdx, false);
+                    return true;
+                }
+                if (k == juce::KeyPress::endKey)
+                {
+                    presenter.setParamToBound (paramIdx, true);
+                    return true;
+                }
+                return false;
+            }
+
+            PitchShiftPresenter& presenter;
+            int slot = 0;
+        };
+
+        struct ValueReadoutButton final : public juce::Component, public juce::SettableTooltipClient
+        {
+            ValueReadoutButton (PitchShiftPresenter& p, int slotIdx, juce::String nameText)
+                : presenter (p), slot (slotIdx), paramTitle (std::move (nameText))
+            {
+                setWantsKeyboardFocus (true);
+                setTitle ("Edit " + paramTitle);
+                setTooltip ("Click or press Enter to type an exact " + paramTitle + " value");
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                if (inlineEditor != nullptr && inlineEditor->isVisible())
+                    return;
+                const auto r = getLocalBounds().toFloat();
+                const float sc = presenter.lastScale;
+                const int paramIdx = kDialSpecs[static_cast<size_t> (slot)].paramIndex;
+                const bool small = (sc < 0.70f);
+                const float fSz = std::clamp ((small ? 14.8f : 14.2f) * sc, 9.0f, 26.0f);
+
+                if (hovered || hasKeyboardFocus (false))
+                {
+                    g.setColour (colour::controlHover.withAlpha (0.55f));
+                    g.fillRoundedRectangle (r.reduced (1.0f), std::clamp (5.0f * sc, 3.0f, 8.0f));
+                }
+                if (hasKeyboardFocus (false))
+                {
+                    g.setColour (colour::accent);
+                    g.drawRoundedRectangle (r.reduced (0.75f), std::clamp (5.0f * sc, 3.0f, 8.0f), 1.4f);
+                }
+
+                const juce::Colour col = psReadable (presenter.dialColour (paramIdx, ! presenter.bypassed));
+                g.setColour (col);
+                g.setFont (monoFont (fSz).boldened());
+                const juce::String valStr = EffectEditor::formatPitchShiftParamValue (paramIdx, presenter.paramValue (paramIdx));
+                g.drawText (valStr, r, juce::Justification::centred, true);
+            }
+
+            void resized() override
+            {
+                if (inlineEditor != nullptr)
+                    inlineEditor->setBounds (getLocalBounds().reduced (2, 1));
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost   (FocusChangeType) override { repaint(); }
+            void mouseDown (const juce::MouseEvent&) override { beginEdit(); }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    beginEdit();
+                    return true;
+                }
+                return false;
+            }
+
+            void beginEdit()
+            {
+                if (inlineEditor == nullptr)
+                {
+                    inlineEditor = std::make_unique<juce::TextEditor>();
+                    inlineEditor->setJustification (juce::Justification::centred);
+                    inlineEditor->setSelectAllWhenFocused (true);
+                    inlineEditor->onReturnKey = [this] { finishEdit (true); };
+                    inlineEditor->onEscapeKey = [this] { finishEdit (false); };
+                    inlineEditor->onFocusLost = [this] { finishEdit (true); };
+                    addAndMakeVisible (*inlineEditor);
+                }
+                const int paramIdx = kDialSpecs[static_cast<size_t> (slot)].paramIndex;
+                inlineEditor->setColour (juce::TextEditor::backgroundColourId, colour::canvas);
+                inlineEditor->setColour (juce::TextEditor::textColourId, colour::text);
+                inlineEditor->setColour (juce::TextEditor::outlineColourId, colour::accent);
+                inlineEditor->setColour (juce::TextEditor::focusedOutlineColourId, colour::accent);
+                inlineEditor->setFont (monoFont (std::clamp (12.5f * presenter.lastScale, 9.5f, 20.0f)));
+                inlineEditor->setText (EffectEditor::formatPitchShiftParamValue (paramIdx, presenter.paramValue (paramIdx)), false);
+                inlineEditor->setBounds (getLocalBounds().reduced (2, 1));
+                inlineEditor->setVisible (true);
+                inlineEditor->grabKeyboardFocus();
+                inlineEditor->selectAll();
+                repaint();
+            }
+
+            void finishEdit (bool commit)
+            {
+                if (inlineEditor == nullptr || ! inlineEditor->isVisible())
+                    return;
+                const auto txt = inlineEditor->getText();
+                inlineEditor->setVisible (false);
+                if (commit)
+                    presenter.commitValueText (kDialSpecs[static_cast<size_t> (slot)].paramIndex, txt);
+                repaint();
+            }
+
+            PitchShiftPresenter& presenter;
+            int slot = 0;
+            juce::String paramTitle;
+            bool hovered = false;
+            std::unique_ptr<juce::TextEditor> inlineEditor;
+        };
+
+        struct TabButton final : public juce::Component, public juce::SettableTooltipClient
+        {
+            TabButton (PitchShiftPresenter& p, int modeIdx, juce::String lbl, juce::String tip)
+                : presenter (p), mode (modeIdx), label (std::move (lbl))
+            {
+                setWantsKeyboardFocus (true);
+                setTitle (label + " view");
+                setTooltip (std::move (tip));
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sc = presenter.lastScale;
+                const bool on = (presenter.viewMode == mode);
+                const float rad = std::clamp (6.0f * sc, 3.0f, 10.0f);
+                g.setColour (on ? colour::accent : (hovered ? colour::controlHover : colour::raised));
+                g.fillRoundedRectangle (r, rad);
+                g.setColour (hasKeyboardFocus (false) ? colour::accent : (on ? colour::accent : psStroke()));
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, hasKeyboardFocus (false) ? 1.6f : 1.0f);
+
+                g.setColour (on ? colour::onAccent : colour::text);
+                const float fSz = std::clamp ((sc < 0.70f ? 14.0f : 13.0f) * sc, 9.0f, 22.0f);
+                g.setFont (font (fSz, Weight::semibold));
+                g.drawText (label, r, juce::Justification::centred, true);
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost   (FocusChangeType) override { repaint(); }
+            void mouseDown (const juce::MouseEvent&) override { presenter.setViewMode (mode); }
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    presenter.setViewMode (mode);
+                    return true;
+                }
+                return false;
+            }
+
+            PitchShiftPresenter& presenter;
+            int mode = 0;
+            juce::String label;
+            bool hovered = false;
+        };
+
+        struct HoldButton final : public juce::Component, public juce::SettableTooltipClient
+        {
+            explicit HoldButton (PitchShiftPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setTitle ("Hold display");
+                setTooltip ("Pause Pitch cursor or freeze Spectrum trace while audio processing continues");
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sc = presenter.lastScale;
+                const float rad = std::clamp (6.0f * sc, 3.0f, 10.0f);
+                const bool on = presenter.held;
+                const juce::Colour lilacCol = psLilac (true);
+
+                g.setColour (on ? lilacCol : (hovered ? colour::controlHover : colour::raised));
+                g.fillRoundedRectangle (r, rad);
+                g.setColour (hasKeyboardFocus (false) ? colour::accent : (on ? lilacCol : psStroke()));
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, hasKeyboardFocus (false) ? 1.6f : 1.0f);
+
+                g.setColour (on ? psOnFill (lilacCol) : colour::text);
+                const float fSz = std::clamp ((sc < 0.70f ? 14.0f : 13.0f) * sc, 9.0f, 22.0f);
+                g.setFont (font (fSz, Weight::semibold));
+                g.drawText (on ? "Release" : "Hold", r, juce::Justification::centred, true);
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost   (FocusChangeType) override { repaint(); }
+            void mouseDown (const juce::MouseEvent&) override { presenter.setHeld (! presenter.held); }
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    presenter.setHeld (! presenter.held);
+                    return true;
+                }
+                return false;
+            }
+
+            PitchShiftPresenter& presenter;
+            bool hovered = false;
+        };
+
+        struct ShortcutButton final : public juce::Component, public juce::SettableTooltipClient
+        {
+            ShortcutButton (PitchShiftPresenter& p, int stepVal)
+                : presenter (p), stepSemitones (stepVal)
+            {
+                const juce::String txt = stepVal > 0 ? ("+" + juce::String (stepVal))
+                                       : stepVal < 0 ? (psUtf8Minus() + juce::String (-stepVal))
+                                                     : juce::String ("0");
+                labelText = txt;
+                setWantsKeyboardFocus (true);
+                setTitle (txt + " semitones");
+                setTooltip ("Set Semitones to " + txt + " st and clear Fine to 0 ct (preserves Window and Mix)");
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sc = presenter.lastScale;
+                const float rad = std::clamp (6.0f * sc, 3.0f, 10.0f);
+                const int curSemi = static_cast<int> (psRoundAwayFromZero (presenter.paramValue (kPsSemitonesIdx)));
+                const bool fineZero = std::abs (presenter.paramValue (kPsFineIdx)) < 0.005f;
+                const bool on = (curSemi == stepSemitones) && fineZero;
+                const juce::Colour orangeCol = psOrange (true);
+
+                g.setColour (on ? orangeCol : (hovered ? colour::controlHover : colour::raised));
+                g.fillRoundedRectangle (r, rad);
+                g.setColour (hasKeyboardFocus (false) ? colour::accent : (on ? orangeCol : psStroke()));
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, hasKeyboardFocus (false) ? 1.6f : 1.0f);
+
+                g.setColour (on ? psOnFill (orangeCol) : colour::text);
+                const float fSz = std::clamp ((sc < 0.70f ? 14.0f : 13.4f) * sc, 8.5f, 22.0f);
+                g.setFont (font (fSz, Weight::semibold));
+                g.drawText (labelText, r, juce::Justification::centred, false);
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost   (FocusChangeType) override { repaint(); }
+            void mouseDown (const juce::MouseEvent&) override { presenter.applyIntervalShortcut (stepSemitones); }
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    presenter.applyIntervalShortcut (stepSemitones);
+                    return true;
+                }
+                return false;
+            }
+
+            PitchShiftPresenter& presenter;
+            int stepSemitones = 0;
+            juce::String labelText;
+            bool hovered = false;
+        };
+
+        struct PadResetButton final : public juce::Component, public juce::SettableTooltipClient
+        {
+            explicit PadResetButton (PitchShiftPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setTitle ("Reset Semitones and Mix");
+                setTooltip ("Reset only Semitones to 0 st and Mix to 100% (preserves Fine and Window)");
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sc = presenter.lastScale;
+                const float rad = std::clamp (6.0f * sc, 3.0f, 10.0f);
+                g.setColour (hovered ? colour::controlHover : colour::raised);
+                g.fillRoundedRectangle (r, rad);
+                g.setColour (hasKeyboardFocus (false) ? colour::accent : psStroke());
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, hasKeyboardFocus (false) ? 1.6f : 1.0f);
+
+                g.setColour (colour::text);
+                const float fSz = std::clamp ((sc < 0.70f ? 13.2f : 12.2f) * sc, 8.5f, 20.0f);
+                g.setFont (font (fSz, Weight::semibold));
+                g.drawText ("Reset", r, juce::Justification::centred, false);
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost   (FocusChangeType) override { repaint(); }
+            void mouseDown (const juce::MouseEvent&) override { presenter.resetPad(); }
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    presenter.resetPad();
+                    return true;
+                }
+                return false;
+            }
+
+            PitchShiftPresenter& presenter;
+            bool hovered = false;
+        };
+
+        struct PlotCanvas final : public juce::Component, public juce::SettableTooltipClient
+        {
+            explicit PlotCanvas (PitchShiftPresenter& p) : presenter (p)
+            {
+                setTitle ("Pitch and Spectrum display");
+                setTooltip ("Source vs Target pitch contour or Input vs Output stereo spectrum");
+            }
+
+            void invalidateGridCache() { gridCacheImg = {}; }
+
+            [[nodiscard]] juce::Rectangle<float> plotRect() const noexcept
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sx = presenter.lastSx;
+                const float sy = presenter.lastSy;
+                // Logical card (23,122,650,137), active plot (62..662, 130..232) -> offsets (39, 8, 600, 102)
+                return { r.getX() + 39.0f * sx,
+                         r.getY() + 8.0f * sy,
+                         std::max (20.0f, r.getWidth() - 50.0f * sx),
+                         std::max (20.0f, r.getHeight() - 35.0f * sy) };
+            }
+
+            void computeNoteRange (int& outLow, int& outHigh) const noexcept
+            {
+                const auto& hist = presenter.held ? presenter.heldMidiHistory : presenter.liveMidiHistory;
+                const double offset = EffectEditor::pitchShiftCombinedSemitones (
+                    presenter.paramValue (kPsSemitonesIdx), presenter.paramValue (kPsFineIdx));
+                bool any = false;
+                double minN = 48.0, maxN = 72.0;
+                for (const auto& opt : hist)
+                {
+                    if (! opt.has_value() || ! std::isfinite (*opt))
+                        continue;
+                    const double nVal = static_cast<double> (*opt);
+                    if (! any)
+                    {
+                        minN = nVal;
+                        maxN = nVal;
+                        any = true;
+                    }
+                    else
+                    {
+                        minN = std::min (minN, nVal);
+                        maxN = std::max (maxN, nVal);
+                    }
+                }
+                const double lo = any ? (minN + std::min (0.0, offset)) : 48.0;
+                const double hi = any ? (maxN + std::max (0.0, offset)) : 72.0;
+                outLow  = static_cast<int> (std::floor ((lo - 1.0) / 6.0)) * 6;
+                outHigh = static_cast<int> (std::ceil  ((hi + 1.0) / 6.0)) * 6;
+                if (outHigh <= outLow)
+                    outHigh = outLow + 12;
+            }
+
+            void ensureGridCache (const juce::Rectangle<float>& plot, int noteLow, int noteHigh) const
+            {
+                const int w = getWidth();
+                const int h = getHeight();
+                const double sr = presenter.effectiveSampleRate();
+                const double dur = presenter.effectiveDurationSec();
+                if (w <= 4 || h <= 4)
+                    return;
+                if (gridCacheImg.isValid() && gridW == w && gridH == h
+                    && gridViewMode == presenter.viewMode
+                    && gridLookGen == presenter.lookGeneration
+                    && gridNoteLow == noteLow && gridNoteHigh == noteHigh
+                    && std::abs (gridSr - sr) < 1.0
+                    && std::abs (gridDur - dur) < 0.05)
+                    return;
+
+                gridW = w;
+                gridH = h;
+                gridViewMode = presenter.viewMode;
+                gridLookGen = presenter.lookGeneration;
+                gridNoteLow = noteLow;
+                gridNoteHigh = noteHigh;
+                gridSr = sr;
+                gridDur = dur;
+                gridCacheImg = juce::Image (juce::Image::ARGB, w, h, true);
+                juce::Graphics g (gridCacheImg);
+
+                const auto r = getLocalBounds().toFloat();
+                const float sc = presenter.lastScale;
+                const float sx = presenter.lastSx;
+                const float sy = presenter.lastSy;
+                const juce::Colour plotCol = colour::canvas;
+                const juce::Colour hairCol = psHairline();
+
+                const float rad = std::clamp (7.0f * sc, 3.5f, 12.0f);
+                g.setColour (plotCol);
+                g.fillRoundedRectangle (r, rad);
+                g.setColour (hairCol);
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, 1.0f);
+
+                const float fSz = std::clamp ((sc < 0.70f ? 11.8f : 11.2f) * sc, 7.5f, 18.0f);
+                g.setFont (font (fSz, Weight::medium));
+
+                if (gridViewMode == 0)
+                {
+                    // Pitch note-space grid
+                    const int span = std::max (6, noteHigh - noteLow);
+                    const int noteStep = span > 36 ? 12 : 6;
+                    for (int q = noteLow; q <= noteHigh; q += noteStep)
+                    {
+                        const float normY = static_cast<float> (q - noteLow) / static_cast<float> (span);
+                        const float y = plot.getBottom() - normY * plot.getHeight();
+                        g.setColour (plotCol.interpolatedWith (colour::text, 0.14f));
+                        g.drawLine (plot.getX(), y, plot.getRight(), y, 1.0f);
+                        g.setColour (colour::textDim);
+                        g.drawText (psMidiNoteName (q),
+                                    juce::Rectangle<float> (2.0f * sx, y - 7.0f * sy, plot.getX() - 8.0f * sx, 14.0f * sy),
+                                    juce::Justification::centredRight, false);
+                    }
+                    for (int j = 0; j <= 16; ++j)
+                    {
+                        const float x = plot.getX() + (static_cast<float> (j) / 16.0f) * plot.getWidth();
+                        const bool major = (j % 4 == 0);
+                        g.setColour (plotCol.interpolatedWith (colour::text, major ? 0.215f : 0.075f));
+                        g.drawLine (x, plot.getY(), x, plot.getBottom(), 1.0f);
+                        if (major)
+                        {
+                            const double secVal = static_cast<double> (j) * dur / 16.0;
+                            const bool isInt = std::abs (secVal - std::round (secVal)) < 0.05;
+                            const juce::String lbl = (isInt ? juce::String (static_cast<int> (std::llround (secVal)))
+                                                            : juce::String (secVal, 1)) + " s";
+                            const auto just = j == 0 ? juce::Justification::centredLeft
+                                            : j == 16 ? juce::Justification::centredRight
+                                                      : juce::Justification::centred;
+                            const float lx = j == 0 ? x : (j == 16 ? x - 34.0f * sx : x - 18.0f * sx);
+                            g.setColour (colour::textDim);
+                            g.drawText (lbl, juce::Rectangle<float> (lx, plot.getBottom() + 4.0f * sy, 36.0f * sx, 16.0f * sy), just, false);
+                        }
+                    }
+                }
+                else
+                {
+                    // Spectrum grid (0, -30, -60, -90 dBFS; 20 Hz..min(20kHz, sr/2))
+                    for (int j = 0; j < 4; ++j)
+                    {
+                        const float y = plot.getY() + (static_cast<float> (j) / 3.0f) * plot.getHeight();
+                        g.setColour (hairCol);
+                        g.drawLine (plot.getX(), y, plot.getRight(), y, 1.0f);
+                        g.setColour (colour::textDim);
+                        const juce::String lbl = (j == 0) ? juce::String ("0") : (psUtf8Minus() + juce::String (30 * j));
+                        g.drawText (lbl, juce::Rectangle<float> (2.0f * sx, y - 7.0f * sy, plot.getX() - 8.0f * sx, 14.0f * sy),
+                                    juce::Justification::centredRight, false);
+                    }
+                    g.setColour (colour::textDim);
+                    g.setFont (font (std::clamp (10.5f * sc, 7.0f, 16.0f), Weight::semibold));
+                    g.drawText ("dBFS", juce::Rectangle<float> (2.0f * sx, plot.getBottom() + 4.0f * sy, plot.getX() - 8.0f * sx, 16.0f * sy),
+                                juce::Justification::centredRight, false);
+
+                    g.setFont (font (fSz, Weight::medium));
+                    const double fMax = std::min (20000.0, sr * 0.5);
+                    static constexpr double kTicks[10] { 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000 };
+                    for (double f : kTicks)
+                    {
+                        if (f > fMax + 1.0)
+                            continue;
+                        const float x = plot.getX() + static_cast<float> (psFreqHzToNormX (f, sr)) * plot.getWidth();
+                        g.setColour (plotCol.interpolatedWith (colour::text, 0.13f));
+                        g.drawLine (x, plot.getY(), x, plot.getBottom(), 1.0f);
+                        if (sc < 0.65f && (f == 50.0 || f == 200.0 || f == 2000.0))
+                            continue;
+                        const juce::String lbl = f >= 1000.0 ? (juce::String (static_cast<int> (std::llround (f / 1000.0))) + "k")
+                                                             : juce::String (static_cast<int> (std::llround (f)));
+                        const auto just = (f == 20.0) ? juce::Justification::centredLeft
+                                        : (f >= fMax - 1.0 ? juce::Justification::centredRight : juce::Justification::centred);
+                        const float lx = (f == 20.0) ? x : (f >= fMax - 1.0 ? x - 34.0f * sx : x - 18.0f * sx);
+                        g.setColour (colour::textDim);
+                        g.drawText (lbl, juce::Rectangle<float> (lx, plot.getBottom() + 4.0f * sy, 36.0f * sx, 16.0f * sy), just, false);
+                    }
+                }
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto plot = plotRect();
+                int noteLow = 48, noteHigh = 72;
+                if (presenter.viewMode == 0)
+                    computeNoteRange (noteLow, noteHigh);
+
+                ensureGridCache (plot, noteLow, noteHigh);
+                if (gridCacheImg.isValid())
+                    g.drawImageAt (gridCacheImg, 0, 0);
+
+                const float sc = presenter.lastScale;
+                const bool active = ! presenter.bypassed;
+                const juce::Colour orangeCol = psOrange (active);
+                const juce::Colour lilacCol  = psLilac (active);
+                const juce::Colour plotCol   = colour::canvas;
+
+                juce::Graphics::ScopedSaveState clipState (g);
+                g.reduceClipRegion (plot.expanded (2.0f, 4.0f).toNearestInt());
+
+                if (! presenter.hasTelemetry)
+                {
+                    g.setColour (colour::textDim);
+                    g.setFont (font (std::clamp (13.0f * sc, 9.0f, 19.0f), Weight::medium));
+                    g.drawText (presenter.viewMode == 0
+                                    ? "Live pitch contour unavailable (no insert audio tap connected)"
+                                    : "Insert spectrum telemetry unavailable (no insert audio tap connected)",
+                                plot.reduced (10.0f * sc, 6.0f * sc), juce::Justification::centred, true);
+                    return;
+                }
+
+                if (presenter.viewMode == 0)
+                {
+                    // ---------------- PITCH CONTOUR VIEW ----------------
+                    const auto& hist = presenter.held ? presenter.heldMidiHistory : presenter.liveMidiHistory;
+                    const double offset = EffectEditor::pitchShiftCombinedSemitones (
+                        presenter.paramValue (kPsSemitonesIdx), presenter.paramValue (kPsFineIdx));
+                    const int span = std::max (6, noteHigh - noteLow);
+                    auto noteToY = [&] (double midiVal) -> float
+                    {
+                        const double norm = (midiVal - static_cast<double> (noteLow)) / static_cast<double> (span);
+                        return plot.getBottom() - static_cast<float> (norm) * plot.getHeight();
+                    };
+
+                    bool anyValid = false;
+                    for (const auto& opt : hist)
+                        if (opt.has_value() && std::isfinite (*opt))
+                            { anyValid = true; break; }
+
+                    if (! anyValid)
+                    {
+                        g.setColour (colour::textDim);
+                        g.setFont (font (std::clamp (13.8f * sc, 9.5f, 20.0f), Weight::medium));
+                        g.drawText (presenter.telemetrySilence ? "Silence" : "No clear pitch detected",
+                                    plot, juce::Justification::centred, true);
+                    }
+                    else
+                    {
+                        const int count = static_cast<int> (hist.size());
+                        auto buildContour = [&] (double shiftSt, juce::Path& linePath, juce::Path& fillPath)
+                        {
+                            bool gap = true;
+                            for (int j = 0; j < count; ++j)
+                            {
+                                const auto& opt = hist[static_cast<size_t> (j)];
+                                if (! opt.has_value() || ! std::isfinite (*opt))
+                                {
+                                    gap = true;
+                                    continue;
+                                }
+                                const float x0 = plot.getX() + (static_cast<float> (j) / static_cast<float> (count)) * plot.getWidth();
+                                const float x1 = plot.getX() + (static_cast<float> (j + 1) / static_cast<float> (count)) * plot.getWidth();
+                                const float y = noteToY (static_cast<double> (*opt) + shiftSt);
+                                if (gap)
+                                    linePath.startNewSubPath (x0, y);
+                                else
+                                    linePath.lineTo (x0, y);
+                                linePath.lineTo (x1, y);
+
+                                fillPath.startNewSubPath (x0, plot.getBottom() + 1.0f);
+                                fillPath.lineTo (x0, y);
+                                fillPath.lineTo (x1, y);
+                                fillPath.lineTo (x1, plot.getBottom() + 1.0f);
+                                fillPath.closeSubPath();
+                                gap = false;
+                            }
+                        };
+
+                        juce::Path srcLine, srcFill, tgtLine, tgtFill;
+                        buildContour (0.0, srcLine, srcFill);
+                        buildContour (offset, tgtLine, tgtFill);
+
+                        // Source violet translucent fill + dashed line
+                        if (! srcFill.isEmpty())
+                        {
+                            juce::ColourGradient veilGrad (lilacCol.withAlpha (active ? 0.34f : 0.14f), plot.getX(), plot.getY(),
+                                                           lilacCol.withAlpha (active ? 0.03f : 0.01f), plot.getX(), plot.getBottom(), false);
+                            g.setGradientFill (veilGrad);
+                            g.fillPath (srcFill);
+                        }
+                        if (! srcLine.isEmpty())
+                        {
+                            const float dash[2] { std::max (3.0f, 5.0f * sc), std::max (2.5f, 4.0f * sc) };
+                            juce::Path dashed;
+                            juce::PathStrokeType (std::max (1.2f, 1.8f * sc), juce::PathStrokeType::mitered, juce::PathStrokeType::rounded)
+                                .createDashedStroke (dashed, srcLine, dash, 2);
+                            g.setColour (lilacCol);
+                            g.fillPath (dashed);
+                        }
+
+                        // Target orange translucent fill + solid line + onset dots
+                        if (! tgtFill.isEmpty())
+                        {
+                            juce::ColourGradient burnGrad (orangeCol.withAlpha (active ? 0.36f : 0.14f), plot.getX(), plot.getY(),
+                                                           orangeCol.withAlpha (active ? 0.015f : 0.005f), plot.getX(), plot.getBottom(), false);
+                            burnGrad.addColour (0.50, orangeCol.withAlpha (active ? 0.13f : 0.05f));
+                            g.setGradientFill (burnGrad);
+                            g.fillPath (tgtFill);
+                        }
+                        if (! tgtLine.isEmpty())
+                        {
+                            g.setColour (orangeCol);
+                            g.strokePath (tgtLine, juce::PathStrokeType (std::max (1.6f, 2.55f * sc),
+                                                                         juce::PathStrokeType::mitered,
+                                                                         juce::PathStrokeType::rounded));
+
+                            // Retain clear source indication at unison / tiny detune
+                            if (std::abs (offset) < 0.35 && ! srcLine.isEmpty())
+                            {
+                                const float dash[2] { std::max (3.0f, 5.0f * sc), std::max (3.0f, 4.5f * sc) };
+                                juce::Path dashedTop;
+                                juce::PathStrokeType (std::max (1.2f, 1.75f * sc), juce::PathStrokeType::mitered, juce::PathStrokeType::rounded)
+                                    .createDashedStroke (dashedTop, srcLine, dash, 2);
+                                g.setColour (lilacCol);
+                                g.fillPath (dashedTop);
+                            }
+
+                            const float dotR = std::max (2.2f, 3.55f * sc);
+                            for (int i = 0; i < count; ++i)
+                            {
+                                const auto& curOpt = hist[static_cast<size_t> (i)];
+                                if (! curOpt.has_value() || ! std::isfinite (*curOpt))
+                                    continue;
+                                const bool isOnset = (i == 0) || ! hist[static_cast<size_t> (i - 1)].has_value()
+                                                  || std::abs (*curOpt - *hist[static_cast<size_t> (i - 1)]) > 0.05f;
+                                if (! isOnset)
+                                    continue;
+                                const float cx = plot.getX() + (static_cast<float> (i) / static_cast<float> (count)) * plot.getWidth();
+                                const float cy = noteToY (static_cast<double> (*curOpt) + offset);
+                                g.setColour (orangeCol);
+                                g.fillEllipse (cx - dotR, cy - dotR, dotR * 2.0f, dotR * 2.0f);
+                                g.setColour (plotCol);
+                                g.drawEllipse (cx - dotR, cy - dotR, dotR * 2.0f, dotR * 2.0f, std::max (0.9f, 1.4f * sc));
+                            }
+                        }
+                    }
+
+                    // Playhead cursor
+                    const double dur = presenter.effectiveDurationSec();
+                    const double curSec = presenter.held ? presenter.heldCursorSec : presenter.liveCursorSec;
+                    if (curSec > 0.0 || presenter.held)
+                    {
+                        const float normPos = static_cast<float> (std::clamp (curSec / std::max (0.1, dur), 0.0, 1.0));
+                        const float px = plot.getX() + normPos * plot.getWidth();
+                        g.setColour (colour::text);
+                        g.drawLine (px, plot.getY() - 1.0f, px, plot.getBottom() + 1.0f, std::max (1.0f, 1.2f * sc));
+                        juce::Path tri;
+                        const float tw = 4.0f * sc;
+                        tri.addTriangle (px - tw, plot.getY() - 2.0f * sc,
+                                         px + tw, plot.getY() - 2.0f * sc,
+                                         px,      plot.getY() + 4.0f * sc);
+                        g.fillPath (tri);
+                    }
+                }
+                else
+                {
+                    // ---------------- SPECTRUM VIEW ----------------
+                    const auto& inSpec  = presenter.held ? presenter.heldInputSpec  : presenter.liveInputSpec;
+                    const auto& outSpec = presenter.held ? presenter.heldOutputSpec : presenter.liveOutputSpec;
+
+                    auto buildSpec = [&] (const std::vector<float>& spec, juce::Path& line, juce::Path& fill)
+                    {
+                        const int n = static_cast<int> (spec.size());
+                        if (n < 2)
+                            return;
+                        for (int i = 0; i < n; ++i)
+                        {
+                            const float px = plot.getX() + (static_cast<float> (i) / static_cast<float> (n - 1)) * plot.getWidth();
+                            const float normY = std::clamp ((spec[static_cast<size_t> (i)] + 90.0f) / 90.0f, 0.0f, 1.0f);
+                            const float py = plot.getBottom() - normY * plot.getHeight();
+                            if (i == 0)
+                            {
+                                line.startNewSubPath (px, py);
+                                fill.startNewSubPath (px, py);
+                            }
+                            else
+                            {
+                                line.lineTo (px, py);
+                                fill.lineTo (px, py);
+                            }
+                        }
+                        fill.lineTo (plot.getRight(), plot.getBottom());
+                        fill.lineTo (plot.getX(), plot.getBottom());
+                        fill.closeSubPath();
+                    };
+
+                    juce::Path inLine, inFill, outLine, outFill;
+                    buildSpec (inSpec, inLine, inFill);
+                    buildSpec (outSpec, outLine, outFill);
+
+                    if (! inFill.isEmpty())
+                    {
+                        juce::ColourGradient veilGrad (lilacCol.withAlpha (active ? 0.34f : 0.14f), plot.getX(), plot.getY(),
+                                                       lilacCol.withAlpha (active ? 0.03f : 0.01f), plot.getX(), plot.getBottom(), false);
+                        g.setGradientFill (veilGrad);
+                        g.fillPath (inFill);
+                    }
+                    if (! outFill.isEmpty())
+                    {
+                        juce::ColourGradient burnGrad (orangeCol.withAlpha (active ? 0.36f : 0.14f), plot.getX(), plot.getY(),
+                                                       orangeCol.withAlpha (active ? 0.015f : 0.005f), plot.getX(), plot.getBottom(), false);
+                        burnGrad.addColour (0.50, orangeCol.withAlpha (active ? 0.13f : 0.05f));
+                        g.setGradientFill (burnGrad);
+                        g.fillPath (outFill);
+                    }
+
+                    if (! outLine.isEmpty())
+                    {
+                        g.setColour (orangeCol);
+                        g.strokePath (outLine, juce::PathStrokeType (std::max (1.5f, 2.2f * sc),
+                                                                     juce::PathStrokeType::curved,
+                                                                     juce::PathStrokeType::rounded));
+                    }
+                    // Draw dashed violet Input trace AFTER Output so input remains readable even when spectra match!
+                    if (! inLine.isEmpty())
+                    {
+                        const float dash[2] { std::max (3.0f, 5.0f * sc), std::max (2.0f, 3.0f * sc) };
+                        juce::Path dashed;
+                        juce::PathStrokeType (std::max (1.2f, 1.9f * sc), juce::PathStrokeType::curved, juce::PathStrokeType::rounded)
+                            .createDashedStroke (dashed, inLine, dash, 2);
+                        g.setColour (lilacCol);
+                        g.fillPath (dashed);
+                    }
+                }
+            }
+
+            PitchShiftPresenter& presenter;
+            mutable juce::Image gridCacheImg;
+            mutable int gridW = 0, gridH = 0, gridViewMode = -1;
+            mutable int gridNoteLow = 48, gridNoteHigh = 72;
+            mutable std::uint64_t gridLookGen = 0;
+            mutable double gridSr = 0.0;
+            mutable double gridDur = 8.0;
+        };
+
+        struct XyPadCanvas final : public juce::Component, public juce::SettableTooltipClient
+        {
+            explicit XyPadCanvas (PitchShiftPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setMouseCursor (juce::MouseCursor::CrosshairCursor);
+                updateAccessibleText();
+            }
+
+            void invalidateCache() { bgCache = {}; }
+
+            void updateAccessibleText()
+            {
+                const juce::String stTxt = EffectEditor::formatPitchShiftParamValue (kPsSemitonesIdx, presenter.paramValue (kPsSemitonesIdx));
+                const juce::String mxTxt = EffectEditor::formatPitchShiftParamValue (kPsMixIdx, presenter.paramValue (kPsMixIdx));
+                setTitle ("Pitch and Mix XY pad: " + stTxt + ", " + mxTxt);
+                setTooltip ("Drag horizontally for Semitones (-24 to +24 st) and vertically for Mix (0% to 100%). Arrows adjust; Home resets; Enter types both values.");
+            }
+
+            [[nodiscard]] juce::Rectangle<float> activeRect() const noexcept
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sx = presenter.lastSx;
+                const float sy = presenter.lastSy;
+                // Logical card (707,122,228,145), active range (718..924, 133..256) -> inset (11,11,206,123)
+                return { r.getX() + 11.0f * sx,
+                         r.getY() + 11.0f * sy,
+                         std::max (16.0f, r.getWidth() - 22.0f * sx),
+                         std::max (16.0f, r.getHeight() - 22.0f * sy) };
+            }
+
+            void ensureBgCache() const
+            {
+                const int w = getWidth();
+                const int h = getHeight();
+                if (w <= 4 || h <= 4)
+                    return;
+                if (bgCache.isValid() && bgW == w && bgH == h && bgLookGen == presenter.lookGeneration && bgBypassed == presenter.bypassed)
+                    return;
+
+                bgW = w;
+                bgH = h;
+                bgLookGen = presenter.lookGeneration;
+                bgBypassed = presenter.bypassed;
+                bgCache = juce::Image (juce::Image::ARGB, w, h, true);
+                juce::Graphics g (bgCache);
+
+                const auto r = getLocalBounds().toFloat();
+                const auto inner = activeRect();
+                const float sc = presenter.lastScale;
+                const bool active = ! presenter.bypassed;
+                const juce::Colour plotCol = colour::canvas;
+                const juce::Colour hairCol = psHairline();
+                const juce::Colour lilacCol = psLilac (active);
+                const juce::Colour orangeCol = psOrange (active);
+                const juce::Colour mintCol = psMint (active);
+                const juce::Colour accCol = psMixAccent (active);
+                const float rad = std::clamp (7.0f * sc, 3.5f, 12.0f);
+
+                g.setColour (plotCol);
+                g.fillRoundedRectangle (r, rad);
+
+                // Diagonal violet-to-orange ambient field
+                const auto fieldR = r.reduced (1.0f);
+                juce::ColourGradient fieldGrad (lilacCol.withAlpha (active ? 0.46f : 0.16f), fieldR.getX(), fieldR.getBottom(),
+                                                orangeCol.withAlpha (active ? 0.56f : 0.18f), fieldR.getRight(), fieldR.getY(), false);
+                fieldGrad.addColour (0.47, lilacCol.interpolatedWith (orangeCol, 0.45f).withAlpha (active ? 0.22f : 0.08f));
+                g.setGradientFill (fieldGrad);
+                g.fillRoundedRectangle (fieldR, std::max (2.0f, rad - 0.5f));
+
+                // 9 vertical grid lines (center = 0 st brighter) + 5 horizontal grid lines
+                for (int j = 0; j < 9; ++j)
+                {
+                    const float x = inner.getX() + (static_cast<float> (j) / 8.0f) * inner.getWidth();
+                    g.setColour ((j == 4 ? colour::text : colour::textDim).withAlpha (j == 4 ? 0.42f : 0.19f));
+                    g.drawLine (x, inner.getY(), x, inner.getBottom(), 1.0f);
+                }
+                for (int j = 0; j <= 4; ++j)
+                {
+                    const float y = inner.getY() + (static_cast<float> (j) / 4.0f) * inner.getHeight();
+                    g.setColour (colour::textDim.withAlpha (0.24f));
+                    g.drawLine (inner.getX(), y, inner.getRight(), y, 1.0f);
+                }
+
+                // 4 corner indicator dots
+                const float cr = std::max (2.0f, 3.3f * sc);
+                const std::array<std::tuple<float, float, juce::Colour>, 4> corners {{
+                    { inner.getX(),     inner.getY(),      mintCol },
+                    { inner.getRight(), inner.getY(),      accCol },
+                    { inner.getX(),     inner.getBottom(), lilacCol },
+                    { inner.getRight(), inner.getBottom(), orangeCol }
+                }};
+                for (const auto& [cx, cy, col] : corners)
+                {
+                    g.setColour (col);
+                    g.fillEllipse (cx - cr, cy - cr, cr * 2.0f, cr * 2.0f);
+                    g.setColour (plotCol);
+                    g.drawEllipse (cx - cr, cy - cr, cr * 2.0f, cr * 2.0f, 1.0f);
+                }
+
+                g.setColour (hairCol);
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, 1.0f);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                ensureBgCache();
+                if (bgCache.isValid())
+                    g.drawImageAt (bgCache, 0, 0);
+
+                const auto inner = activeRect();
+                const float sc = presenter.lastScale;
+                const bool active = ! presenter.bypassed;
+                const juce::Colour orangeCol = psOrange (active);
+                const juce::Colour mintCol   = psMint (active);
+                const juce::Colour plotCol   = colour::canvas;
+
+                const double semi = std::clamp (psRoundAwayFromZero (presenter.paramValue (kPsSemitonesIdx)), -24.0, 24.0);
+                const double mix  = std::clamp (static_cast<double> (presenter.paramValue (kPsMixIdx)), 0.0, 1.0);
+                const float nx = static_cast<float> ((semi + 24.0) / 48.0);
+                const float ny = static_cast<float> (mix);
+                const float hx = inner.getX() + nx * inner.getWidth();
+                const float hy = inner.getBottom() - ny * inner.getHeight();
+
+                // Dashed crosshairs
+                {
+                    const float dash[2] { std::max (2.0f, 3.0f * sc), std::max (2.0f, 3.0f * sc) };
+                    juce::Path vx, dvx, hyLine, dhy;
+                    vx.startNewSubPath (hx, inner.getY());
+                    vx.lineTo (hx, inner.getBottom());
+                    juce::PathStrokeType (std::max (1.0f, 1.2f * sc)).createDashedStroke (dvx, vx, dash, 2);
+                    g.setColour (orangeCol);
+                    g.fillPath (dvx);
+
+                    hyLine.startNewSubPath (inner.getX(), hy);
+                    hyLine.lineTo (inner.getRight(), hy);
+                    juce::PathStrokeType (std::max (1.0f, 1.2f * sc)).createDashedStroke (dhy, hyLine, dash, 2);
+                    g.setColour (mintCol);
+                    g.fillPath (dhy);
+                }
+
+                // Glowing handle
+                const float haloR = std::max (8.0f, 14.0f * sc);
+                juce::ColourGradient haloGrad (orangeCol.withAlpha (active ? 0.78f : 0.25f), hx, hy,
+                                               orangeCol.withAlpha (0.0f), hx + haloR, hy, true);
+                g.setGradientFill (haloGrad);
+                g.fillEllipse (hx - haloR, hy - haloR, haloR * 2.0f, haloR * 2.0f);
+
+                const float outerR = std::max (4.5f, 7.2f * sc);
+                const float innerR = std::max (2.2f, 3.8f * sc);
+                g.setColour (plotCol);
+                g.fillEllipse (hx - outerR, hy - outerR, outerR * 2.0f, outerR * 2.0f);
+                g.setColour (colour::text);
+                g.drawEllipse (hx - outerR, hy - outerR, outerR * 2.0f, outerR * 2.0f, std::max (1.1f, 1.6f * sc));
+                g.setColour (orangeCol);
+                g.fillEllipse (hx - innerR, hy - innerR, innerR * 2.0f, innerR * 2.0f);
+
+                if (hasKeyboardFocus (false))
+                {
+                    g.setColour (colour::accent);
+                    g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.75f), std::clamp (7.0f * sc, 3.5f, 12.0f), 1.6f);
+                }
+            }
+
+            void resized() override
+            {
+                if (inlineEditor != nullptr && inlineEditor->isVisible())
+                    inlineEditor->setBounds (getLocalBounds().withSizeKeepingCentre (
+                        std::max (90, getWidth() - 28), std::clamp (juce::roundToInt (26.0f * presenter.lastScale), 20, 34)));
+            }
+
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost   (FocusChangeType) override { repaint(); }
+
+            void mouseDown (const juce::MouseEvent& ev) override
+            {
+                if (inlineEditor != nullptr && inlineEditor->isVisible())
+                    finishInlineEdit (false);
+                grabKeyboardFocus();
+                const auto inner = activeRect();
+                const float nx = std::clamp ((ev.position.x - inner.getX()) / std::max (1.0f, inner.getWidth()), 0.0f, 1.0f);
+                const float ny = std::clamp ((inner.getBottom() - ev.position.y) / std::max (1.0f, inner.getHeight()), 0.0f, 1.0f);
+                presenter.beginPadDrag (nx, ny);
+                presenter.updatePadDrag (nx, ny);
+            }
+
+            void mouseDrag (const juce::MouseEvent& ev) override
+            {
+                if (! presenter.padDragging)
+                    return;
+                const auto inner = activeRect();
+                const float nx = std::clamp ((ev.position.x - inner.getX()) / std::max (1.0f, inner.getWidth()), 0.0f, 1.0f);
+                const float ny = std::clamp ((inner.getBottom() - ev.position.y) / std::max (1.0f, inner.getHeight()), 0.0f, 1.0f);
+                presenter.updatePadDrag (nx, ny);
+            }
+
+            void mouseUp (const juce::MouseEvent&) override
+            {
+                if (presenter.padDragging)
+                    presenter.endPadDrag (false);
+            }
+
+            void mouseDoubleClick (const juce::MouseEvent&) override
+            {
+                presenter.resetPad();
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::escapeKey && presenter.padDragging)
+                {
+                    presenter.endPadDrag (true);
+                    return true;
+                }
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    beginInlineEdit();
+                    return true;
+                }
+                if (k == juce::KeyPress::homeKey)
+                {
+                    presenter.resetPad();
+                    return true;
+                }
+                const bool fine = k.getModifiers().isShiftDown();
+                if (k == juce::KeyPress::leftKey)  { presenter.stepParamByKey (kPsSemitonesIdx, -1, false); return true; }
+                if (k == juce::KeyPress::rightKey) { presenter.stepParamByKey (kPsSemitonesIdx, +1, false); return true; }
+                if (k == juce::KeyPress::upKey)    { presenter.stepParamByKey (kPsMixIdx, fine ? +1 : +5, true); return true; }
+                if (k == juce::KeyPress::downKey)  { presenter.stepParamByKey (kPsMixIdx, fine ? -1 : -5, true); return true; }
+                return false;
+            }
+
+            void beginInlineEdit()
+            {
+                if (inlineEditor == nullptr)
+                {
+                    inlineEditor = std::make_unique<juce::TextEditor>();
+                    inlineEditor->setJustification (juce::Justification::centred);
+                    inlineEditor->setSelectAllWhenFocused (true);
+                    inlineEditor->onReturnKey = [this] { finishInlineEdit (true); };
+                    inlineEditor->onEscapeKey = [this] { finishInlineEdit (false); };
+                    inlineEditor->onFocusLost = [this] { finishInlineEdit (true); };
+                    addAndMakeVisible (*inlineEditor);
+                }
+                inlineEditor->setColour (juce::TextEditor::backgroundColourId, colour::canvas);
+                inlineEditor->setColour (juce::TextEditor::textColourId, colour::text);
+                inlineEditor->setColour (juce::TextEditor::outlineColourId, colour::accent);
+                inlineEditor->setColour (juce::TextEditor::focusedOutlineColourId, colour::accent);
+                inlineEditor->setFont (monoFont (std::clamp (12.5f * presenter.lastScale, 9.5f, 20.0f)));
+                const juce::String curTxt = EffectEditor::formatPitchShiftParamValue (kPsSemitonesIdx, presenter.paramValue (kPsSemitonesIdx))
+                                          + ", "
+                                          + EffectEditor::formatPitchShiftParamValue (kPsMixIdx, presenter.paramValue (kPsMixIdx));
+                inlineEditor->setText (curTxt, false);
+                inlineEditor->setBounds (getLocalBounds().withSizeKeepingCentre (
+                    std::max (90, getWidth() - 28), std::clamp (juce::roundToInt (26.0f * presenter.lastScale), 20, 34)));
+                inlineEditor->setVisible (true);
+                inlineEditor->grabKeyboardFocus();
+                inlineEditor->selectAll();
+                repaint();
+            }
+
+            void finishInlineEdit (bool commit)
+            {
+                if (inlineEditor == nullptr || ! inlineEditor->isVisible())
+                    return;
+                const auto txt = inlineEditor->getText();
+                inlineEditor->setVisible (false);
+                if (commit)
+                    presenter.commitPadText (txt);
+                repaint();
+            }
+
+            PitchShiftPresenter& presenter;
+            mutable juce::Image bgCache;
+            mutable int bgW = 0, bgH = 0;
+            mutable std::uint64_t bgLookGen = 0;
+            mutable bool bgBypassed = false;
+            std::unique_ptr<juce::TextEditor> inlineEditor;
+        };
+
+        struct HelpButton final : public juce::Component, public juce::SettableTooltipClient
+        {
+            explicit HelpButton (PitchShiftPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setTitle ("Help");
+                setTooltip ("Open Mr Pitch Shifter control guide");
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sc = presenter.lastScale;
+                const float rad = std::clamp (6.0f * sc, 3.0f, 10.0f);
+                const bool open = presenter.isHelpOpen();
+                g.setColour (open ? colour::accent : (hovered ? colour::controlHover : colour::control));
+                g.fillRoundedRectangle (r, rad);
+                g.setColour (hasKeyboardFocus (false) ? colour::accent : (open ? colour::accent : colour::line));
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, hasKeyboardFocus (false) ? 1.6f : 1.0f);
+
+                const juce::Colour ink = open ? colour::onAccent : colour::text;
+                const float fSz = std::clamp (12.5f * sc, 8.5f, 20.0f);
+                auto inner = r.reduced (std::max (4.0f, 6.0f * sc), 1.0f);
+                const float iconSz = std::clamp (14.0f * sc, 9.0f, 18.0f);
+                if (inner.getWidth() > iconSz + 18.0f)
+                {
+                    auto ic = inner.removeFromLeft (iconSz).withSizeKeepingCentre (iconSz, iconSz);
+                    g.setColour (open ? colour::onAccent : colour::textDim);
+                    g.drawEllipse (ic.reduced (0.8f), std::max (1.0f, 1.35f * sc));
+                    g.setFont (font (std::clamp (9.5f * sc, 7.0f, 14.0f), Weight::semibold));
+                    g.drawText ("i", ic, juce::Justification::centred, false);
+                    inner.removeFromLeft (std::max (3.0f, 4.0f * sc));
+                }
+                g.setColour (ink);
+                g.setFont (font (fSz, Weight::semibold));
+                g.drawText ("Help", inner, juce::Justification::centred, true);
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+            void mouseExit  (const juce::MouseEvent&) override { hovered = false; repaint(); }
+            void focusGained (FocusChangeType) override { repaint(); }
+            void focusLost   (FocusChangeType) override { repaint(); }
+            void mouseDown (const juce::MouseEvent&) override { presenter.setHelpOpen (! presenter.isHelpOpen()); }
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    presenter.setHelpOpen (! presenter.isHelpOpen());
+                    return true;
+                }
+                return false;
+            }
+
+            PitchShiftPresenter& presenter;
+            bool hovered = false;
+        };
+
+        struct HelpOverlay final : public juce::Component
+        {
+            explicit HelpOverlay (PitchShiftPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setTitle ("Mr Pitch Shifter Help");
+
+                closeBtn.setButtonText ("Close");
+                closeBtn.setTooltip ("Close help (Esc)");
+                closeBtn.onClick = [this] { presenter.setHelpOpen (false); };
+                addAndMakeVisible (closeBtn);
+
+                body.setMultiLine (true);
+                body.setReadOnly (true);
+                body.setScrollbarsShown (true);
+                body.setCaretVisible (false);
+                body.setPopupMenuEnabled (false);
+                populateFromGuide();
+                addAndMakeVisible (body);
+            }
+
+            void populateFromGuide()
+            {
+                juce::String text;
+                if (const auto* g = guides::find ("mr-pitch-shifter"))
+                {
+                    text << juce::String::fromUTF8 (g->summary.c_str()) << "\n\n";
+                    for (size_t i = 0; i < g->steps.size(); ++i)
+                    {
+                        const auto& st = g->steps[i];
+                        text << juce::String (static_cast<int> (i + 1)) << ". "
+                             << juce::String::fromUTF8 (st.title.c_str()) << "\n"
+                             << juce::String::fromUTF8 (st.body.c_str()) << "\n";
+                        if (! st.hint.empty())
+                            text << "Tip: " << juce::String::fromUTF8 (st.hint.c_str()) << "\n";
+                        text << "\n";
+                    }
+                }
+                else
+                {
+                    text = "Mr Pitch Shifter shifts pitch by fixed chromatic intervals with Semitones (-24 to +24 st), Fine (-100 to +100 ct), Window (20 to 120 ms), and Mix (0% to 100%).\n\n"
+                           "Pitch view shows the monophonic source contour (dashed violet) and intended wet target (solid orange). Spectrum compares stereo input against output from 20 Hz to 20 kHz.";
+                }
+                body.setText (text.trimEnd(), false);
+            }
+
+            void applyTheme()
+            {
+                body.setColour (juce::TextEditor::backgroundColourId, colour::canvas);
+                body.setColour (juce::TextEditor::textColourId, colour::text);
+                body.setColour (juce::TextEditor::outlineColourId, psHairline());
+                body.setFont (font (std::clamp (13.0f * presenter.lastScale, 10.0f, 18.0f), Weight::regular));
+                repaint();
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                const float sc = presenter.lastScale;
+                const float rad = std::clamp (12.0f * sc, 6.0f, 18.0f);
+                g.setColour (colour::panel);
+                g.fillRoundedRectangle (r, rad);
+                g.setColour (colour::lineStrong);
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, 1.5f);
+
+                const int padX = std::max (10, juce::roundToInt (14.0f * sc));
+                const int padY = std::max (6, juce::roundToInt (10.0f * sc));
+                const int hdrH = std::max (20, juce::roundToInt (28.0f * sc));
+                auto hdr = juce::Rectangle<int> (padX, padY, getWidth() - padX * 2, hdrH);
+                g.setColour (colour::text);
+                g.setFont (font (std::clamp (15.0f * sc, 11.0f, 22.0f), Weight::semibold));
+                g.drawText ("Mr Pitch Shifter " + psUtf8Middot() + " Control Guide",
+                            hdr.withTrimmedRight (std::max (56, juce::roundToInt (76.0f * sc))),
+                            juce::Justification::centredLeft, true);
+
+                g.setColour (psHairline());
+                g.fillRect (padX, padY + hdrH + std::max (4, juce::roundToInt (6.0f * sc)), getWidth() - padX * 2, 1);
+            }
+
+            void resized() override
+            {
+                const float sc = presenter.lastScale;
+                const int padX = std::max (10, juce::roundToInt (14.0f * sc));
+                const int padY = std::max (6, juce::roundToInt (10.0f * sc));
+                const int hdrH = std::max (20, juce::roundToInt (28.0f * sc));
+                const int btnW = std::max (52, juce::roundToInt (68.0f * sc));
+                closeBtn.setBounds (getWidth() - padX - btnW, padY, btnW, hdrH);
+                const int topBody = padY + hdrH + std::max (10, juce::roundToInt (12.0f * sc));
+                body.setBounds (padX, topBody, std::max (40, getWidth() - padX * 2), std::max (40, getHeight() - topBody - padY));
+                applyTheme();
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::escapeKey)
+                {
+                    presenter.setHelpOpen (false);
+                    return true;
+                }
+                return false;
+            }
+
+            PitchShiftPresenter& presenter;
+            juce::TextButton closeBtn;
+            juce::TextEditor body;
+        };
+
+        explicit PitchShiftPresenter (EffectEditor& o) : owner (o), knobLnf (*this)
+        {
+            const float startRad = juce::degreesToRadians (221.0f);
+            const float endRad   = juce::degreesToRadians (499.0f);
+
+            for (auto* c : owner.cells)
+            {
+                c->pitchShiftHostMode = true;
+                c->toBack();
+            }
+
+            for (int slot = 0; slot < 4; ++slot)
+            {
+                const auto& ds = kDialSpecs[static_cast<size_t> (slot)];
+                if (ds.paramIndex < owner.cells.size())
+                {
+                    auto* c = owner.cells[ds.paramIndex];
+                    c->knob.setRotaryParameters (startRad, endRad, true);
+                    c->knob.setMouseDragSensitivity (162);
+                    c->knob.setScrollWheelEnabled (false);
+                    c->knob.setWantsKeyboardFocus (true);
+                    c->knob.getProperties().set ("psDialSlot", slot);
+                    const float boxW = ds.arcRadius * 2.0f + 22.0f;
+                    c->knob.getProperties().set ("psArcRatio", static_cast<double> (ds.arcRadius) / static_cast<double> (boxW));
+                    c->knob.setLookAndFeel (&knobLnf);
+
+                    knobGuards[static_cast<size_t> (slot)] = std::make_unique<KnobInputGuard> (*this, slot);
+                    c->knob.addKeyListener (knobGuards[static_cast<size_t> (slot)].get());
+
+                    if (ds.paramIndex == kPsSemitonesIdx)
+                    {
+                        c->knob.onValueChange = [this, c, slot]
+                        {
+                            const float snapped = static_cast<float> (std::clamp (psRoundAwayFromZero (c->knob.getValue()), -24.0, 24.0));
+                            owner.edit ([snapped] (model::Effect& e) { e.params["semitones"] = snapped; }, false);
+                            syncAccessibleValue (slot);
+                            repaintInteractiveSurfaces();
+                        };
+                    }
+                    else
+                    {
+                        const auto origOnChange = c->knob.onValueChange;
+                        c->knob.onValueChange = [this, origOnChange, slot]
+                        {
+                            if (origOnChange)
+                                origOnChange();
+                            syncAccessibleValue (slot);
+                            repaintInteractiveSurfaces();
+                        };
+                    }
+
+                    valueBtns[static_cast<size_t> (slot)] = std::make_unique<ValueReadoutButton> (*this, slot, juce::String (c->spec.name));
+                    owner.addAndMakeVisible (*valueBtns[static_cast<size_t> (slot)], 0);
+                }
+            }
+
+            tabs[0] = std::make_unique<TabButton> (*this, 0, "Pitch", "View monophonic source pitch contour and intended wet target");
+            tabs[1] = std::make_unique<TabButton> (*this, 1, "Spectrum", "Compare stereo input and processed output spectrum");
+            for (auto& tb : tabs)
+                owner.addAndMakeVisible (*tb, 0);
+
+            holdBtn = std::make_unique<HoldButton> (*this);
+            owner.addAndMakeVisible (*holdBtn, 0);
+
+            plotCanvas = std::make_unique<PlotCanvas> (*this);
+            owner.addAndMakeVisible (*plotCanvas, 0);
+
+            for (size_t j = 0; j < kPsShortcuts.size(); ++j)
+            {
+                shortcutBtns[j] = std::make_unique<ShortcutButton> (*this, kPsShortcuts[j]);
+                owner.addAndMakeVisible (*shortcutBtns[j], 0);
+            }
+
+            padResetBtn = std::make_unique<PadResetButton> (*this);
+            owner.addAndMakeVisible (*padResetBtn, 0);
+
+            xyPad = std::make_unique<XyPadCanvas> (*this);
+            owner.addAndMakeVisible (*xyPad, 0);
+
+            helpBtn = std::make_unique<HelpButton> (*this);
+            owner.addAndMakeVisible (*helpBtn, 0);
+
+            helpOverlay = std::make_unique<HelpOverlay> (*this);
+            helpOverlay->setVisible (false);
+            owner.addChildComponent (*helpOverlay, 0);
+
+            liveInputSpec.assign (static_cast<size_t> (kPsSpecBins), -90.0f);
+            liveOutputSpec.assign (static_cast<size_t> (kPsSpecBins), -90.0f);
+            heldInputSpec = liveInputSpec;
+            heldOutputSpec = liveOutputSpec;
+
+            // Logical keyboard focus sequence
+            tabs[0]->setExplicitFocusOrder (10);
+            tabs[1]->setExplicitFocusOrder (11);
+            holdBtn->setExplicitFocusOrder (12);
+            for (size_t j = 0; j < shortcutBtns.size(); ++j)
+                shortcutBtns[j]->setExplicitFocusOrder (13 + static_cast<int> (j));
+            padResetBtn->setExplicitFocusOrder (22);
+            xyPad->setExplicitFocusOrder (23);
+            for (int slot = 0; slot < 4; ++slot)
+            {
+                const int pIdx = kDialSpecs[static_cast<size_t> (slot)].paramIndex;
+                if (pIdx < owner.cells.size())
+                    owner.cells[pIdx]->knob.setExplicitFocusOrder (24 + slot * 2);
+                if (valueBtns[static_cast<size_t> (slot)] != nullptr)
+                    valueBtns[static_cast<size_t> (slot)]->setExplicitFocusOrder (25 + slot * 2);
+            }
+            helpBtn->setExplicitFocusOrder (32);
+        }
+
+        ~PitchShiftPresenter()
+        {
+            for (int slot = 0; slot < 4; ++slot)
+            {
+                const int pIdx = kDialSpecs[static_cast<size_t> (slot)].paramIndex;
+                if (pIdx < owner.cells.size())
+                {
+                    if (knobGuards[static_cast<size_t> (slot)] != nullptr)
+                        owner.cells[pIdx]->knob.removeKeyListener (knobGuards[static_cast<size_t> (slot)].get());
+                    owner.cells[pIdx]->knob.setLookAndFeel (nullptr);
+                }
+            }
+        }
+
+        [[nodiscard]] juce::Colour dialColour (int paramIndex, bool active) const noexcept
+        {
+            if (paramIndex == kPsSemitonesIdx) return psOrange (active);
+            if (paramIndex == kPsFineIdx)      return psLilac (active);
+            if (paramIndex == kPsWindowIdx)    return psMint (active);
+            return psMixAccent (active);
+        }
+
+        [[nodiscard]] double effectiveSampleRate() const noexcept
+        {
+            if (hasTelemetry && std::isfinite (telemetrySampleRate) && telemetrySampleRate > 100.0)
+                return telemetrySampleRate;
+            const double playerSr = owner.studio.player().sampleRateInUse();
+            return (std::isfinite (playerSr) && playerSr > 100.0) ? playerSr : 48000.0;
+        }
+
+        [[nodiscard]] double effectiveDurationSec() const noexcept
+        {
+            return (std::isfinite (telemetryDurationSec) && telemetryDurationSec >= 0.2) ? telemetryDurationSec : 8.0;
+        }
+
+        [[nodiscard]] float paramValue (int paramIndex) const noexcept
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::pitchShift);
+            if (paramIndex < 0 || static_cast<size_t> (paramIndex) >= specs.size())
+                return 0.0f;
+            return owner.readParam (specs[static_cast<size_t> (paramIndex)].id,
+                                    specs[static_cast<size_t> (paramIndex)].defaultValue);
+        }
+
+        void syncAccessibleValue (int slot)
+        {
+            const auto& ds = kDialSpecs[static_cast<size_t> (slot)];
+            if (ds.paramIndex < owner.cells.size())
+            {
+                auto* c = owner.cells[ds.paramIndex];
+                const auto valTxt = EffectEditor::formatPitchShiftParamValue (ds.paramIndex, paramValue (ds.paramIndex));
+                c->knob.setTitle (juce::String (c->spec.name) + ": " + valTxt);
+                c->knob.setTooltip (juce::String (c->spec.name) + " (" + valTxt + ") - Drag vertically, Shift for precision, double-click to reset");
+            }
+            if (xyPad != nullptr)
+                xyPad->updateAccessibleText();
+        }
+
+        void repaintInteractiveSurfaces()
+        {
+            if (plotCanvas != nullptr) plotCanvas->repaint();
+            if (xyPad != nullptr) xyPad->repaint();
+            for (auto& sb : shortcutBtns)
+                if (sb != nullptr) sb->repaint();
+            for (auto& vb : valueBtns)
+                if (vb != nullptr) vb->repaint();
+            owner.repaint();
+        }
+
+        void setViewMode (int mode)
+        {
+            const int clamped = (mode == 1) ? 1 : 0;
+            if (viewMode == clamped)
+                return;
+            viewMode = clamped;
+            // Switching views releases Hold per specification
+            held = false;
+            if (holdBtn != nullptr)
+                holdBtn->repaint();
+            if (plotCanvas != nullptr)
+            {
+                plotCanvas->invalidateGridCache();
+                plotCanvas->repaint();
+            }
+            for (auto& tb : tabs)
+                if (tb != nullptr) tb->repaint();
+            owner.repaint();
+        }
+
+        void setHeld (bool shouldHold)
+        {
+            if (held == shouldHold)
+                return;
+            held = shouldHold;
+            if (held)
+            {
+                heldMidiHistory = liveMidiHistory;
+                heldInputSpec = liveInputSpec;
+                heldOutputSpec = liveOutputSpec;
+                heldCursorSec = liveCursorSec;
+            }
+            if (holdBtn != nullptr)
+                holdBtn->repaint();
+            if (plotCanvas != nullptr)
+                plotCanvas->repaint();
+            owner.repaint();
+        }
+
+        void applyIntervalShortcut (int semitones)
+        {
+            const float targetSemi = static_cast<float> (std::clamp (semitones, -24, 24));
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, "semitones", true);
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, "fine", true);
+            owner.edit ([targetSemi] (model::Effect& e)
+            {
+                e.params["semitones"] = targetSemi;
+                e.params["fine"] = 0.0f;
+            }, false);
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, "fine", false);
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, "semitones", false);
+            repaintInteractiveSurfaces();
+        }
+
+        void resetPad()
+        {
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, "semitones", true);
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, "mix", true);
+            owner.edit ([] (model::Effect& e)
+            {
+                e.params["semitones"] = 0.0f;
+                e.params["mix"] = 1.0f;
+            }, false);
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, "mix", false);
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, "semitones", false);
+            repaintInteractiveSurfaces();
+        }
+
+        void beginPadDrag (float normX, float normY)
+        {
+            juce::ignoreUnused (normX, normY);
+            padDragging = true;
+            padOrigSemi = paramValue (kPsSemitonesIdx);
+            padOrigMix  = paramValue (kPsMixIdx);
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, "semitones", true);
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, "mix", true);
+        }
+
+        void updatePadDrag (float normX, float normY)
+        {
+            if (! padDragging)
+                return;
+            const double cx = std::clamp (static_cast<double> (normX), 0.0, 1.0);
+            const double cy = std::clamp (static_cast<double> (normY), 0.0, 1.0);
+            const float nextSemi = static_cast<float> (std::clamp (psRoundAwayFromZero (cx * 48.0 - 24.0), -24.0, 24.0));
+            const float nextMix  = static_cast<float> (std::clamp (std::round (cy * 100.0) / 100.0, 0.0, 1.0));
+            owner.edit ([nextSemi, nextMix] (model::Effect& e)
+            {
+                e.params["semitones"] = nextSemi;
+                e.params["mix"] = nextMix;
+            }, false);
+            repaintInteractiveSurfaces();
+        }
+
+        void endPadDrag (bool cancel)
+        {
+            if (! padDragging)
+                return;
+            if (cancel)
+            {
+                owner.edit ([s = padOrigSemi, m = padOrigMix] (model::Effect& e)
+                {
+                    e.params["semitones"] = s;
+                    e.params["mix"] = m;
+                }, false);
+            }
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, "mix", false);
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, "semitones", false);
+            padDragging = false;
+            repaintInteractiveSurfaces();
+        }
+
+        void beginInlineEditForSlot (int slot)
+        {
+            if (slot >= 0 && slot < 4 && valueBtns[static_cast<size_t> (slot)] != nullptr)
+                valueBtns[static_cast<size_t> (slot)]->beginEdit();
+        }
+
+        bool commitValueText (int paramIdx, const juce::String& text)
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::pitchShift);
+            if (paramIdx < 0 || static_cast<size_t> (paramIdx) >= specs.size())
+                return false;
+            double parsed = 0.0;
+            if (! psParseNumeric (text, paramIdx, parsed))
+                return false;
+            const auto& sp = specs[static_cast<size_t> (paramIdx)];
+            const float clamped = std::clamp (static_cast<float> (parsed), sp.min, sp.max);
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, sp.id, true);
+            owner.edit ([&sp, clamped] (model::Effect& e) { e.params[sp.id] = clamped; }, false);
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, sp.id, false);
+            repaintInteractiveSurfaces();
+            return true;
+        }
+
+        bool commitPadText (const juce::String& text)
+        {
+            double semiVal = 0.0, mixVal = 0.0;
+            if (! psParsePadPair (text, semiVal, mixVal))
+                return false;
+            const float clampedSemi = static_cast<float> (std::clamp (psRoundAwayFromZero (semiVal), -24.0, 24.0));
+            const float clampedMix  = static_cast<float> (std::clamp (std::round (mixVal * 100.0) / 100.0, 0.0, 1.0));
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, "semitones", true);
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, "mix", true);
+            owner.edit ([clampedSemi, clampedMix] (model::Effect& e)
+            {
+                e.params["semitones"] = clampedSemi;
+                e.params["mix"] = clampedMix;
+            }, false);
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, "mix", false);
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, "semitones", false);
+            repaintInteractiveSurfaces();
+            return true;
+        }
+
+        void stepParamByKey (int paramIdx, int steps, bool fine)
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::pitchShift);
+            if (paramIdx < 0 || static_cast<size_t> (paramIdx) >= specs.size())
+                return;
+            const auto& sp = specs[static_cast<size_t> (paramIdx)];
+            float next = paramValue (paramIdx);
+            if (paramIdx == kPsSemitonesIdx)
+            {
+                next = static_cast<float> (std::clamp (psRoundAwayFromZero (next) + static_cast<double> (steps), -24.0, 24.0));
+            }
+            else if (paramIdx == kPsMixIdx)
+            {
+                const float baseStep = fine ? 0.01f : 0.05f;
+                next = std::clamp (std::round ((next + baseStep * static_cast<float> (steps)) * 100.0f) / 100.0f, sp.min, sp.max);
+            }
+            else
+            {
+                const float baseStep = fine ? 0.1f : 1.0f;
+                next = std::clamp (next + baseStep * static_cast<float> (steps), sp.min, sp.max);
+            }
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, sp.id, true);
+            owner.edit ([&sp, next] (model::Effect& e) { e.params[sp.id] = next; }, false);
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, sp.id, false);
+            repaintInteractiveSurfaces();
+        }
+
+        void setParamToBound (int paramIdx, bool toMax)
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::pitchShift);
+            if (paramIdx < 0 || static_cast<size_t> (paramIdx) >= specs.size())
+                return;
+            const auto& sp = specs[static_cast<size_t> (paramIdx)];
+            const float next = toMax ? sp.max : sp.min;
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, sp.id, true);
+            owner.edit ([&sp, next] (model::Effect& e) { e.params[sp.id] = next; }, false);
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, sp.id, false);
+            repaintInteractiveSurfaces();
+        }
+
+        void setHelpOpen (bool open)
+        {
+            if (helpOverlay == nullptr)
+                return;
+            if (open && owner.isControlsDrawerOpen())
+                owner.setControlsDrawerOpen (false);
+            helpOverlay->setVisible (open);
+            if (open)
+            {
+                helpOverlay->toFront (true);
+                helpOverlay->grabKeyboardFocus();
+            }
+            if (helpBtn != nullptr)
+                helpBtn->repaint();
+            owner.repaint();
+        }
+
+        [[nodiscard]] bool isHelpOpen() const noexcept
+        {
+            return helpOverlay != nullptr && helpOverlay->isVisible();
+        }
+
+        void setInsertTelemetry (const PitchShiftInsertTelemetry& t)
+        {
+            hasTelemetry = t.valid;
+            if (! t.valid)
+            {
+                telemetrySilence = false;
+                liveMidiHistory.clear();
+                liveInputSpec.assign (static_cast<size_t> (kPsSpecBins), -90.0f);
+                liveOutputSpec.assign (static_cast<size_t> (kPsSpecBins), -90.0f);
+                liveCursorSec = 0.0;
+                held = false;
+            }
+            else
+            {
+                telemetrySampleRate = (std::isfinite (t.sampleRate) && t.sampleRate > 100.0) ? t.sampleRate : 48000.0;
+                telemetryDurationSec = (std::isfinite (t.durationSec) && t.durationSec >= 0.2) ? t.durationSec : 8.0;
+                telemetrySilence = t.silence;
+                liveMidiHistory = t.sourceMidiHistory;
+                if (! t.inputSpectrumDb.empty())
+                    liveInputSpec = t.inputSpectrumDb;
+                if (! t.outputSpectrumDb.empty())
+                    liveOutputSpec = t.outputSpectrumDb;
+                liveCursorSec = std::clamp (std::isfinite (t.cursorSec) ? t.cursorSec : 0.0, 0.0, telemetryDurationSec);
+            }
+            if (plotCanvas != nullptr)
+                plotCanvas->repaint();
+            owner.repaint();
+        }
+
+        void clearInsertTelemetry()
+        {
+            PitchShiftInsertTelemetry empty;
+            empty.valid = false;
+            setInsertTelemetry (empty);
+        }
+
+        void refreshFromModel()
+        {
+            const auto* e = owner.effect();
+            bypassed = (e != nullptr && e->bypassed);
+            for (int slot = 0; slot < 4; ++slot)
+                syncAccessibleValue (slot);
+            if (xyPad != nullptr)
+            {
+                xyPad->invalidateCache();
+                xyPad->repaint();
+            }
+            repaintInteractiveSurfaces();
+        }
+
+        void onTimerSync()
+        {
+            const bool rm = setup::reducedMotionEnabled();
+            if (rm != lastReducedMotion)
+            {
+                lastReducedMotion = rm;
+                if (owner.isVisible())
+                    owner.startTimerHz (rm ? 2 : 25);
+            }
+            bool changed = false;
+            if (const auto ch = owner.channel(); ch >= 0)
+            {
+                for (auto* c : owner.cells)
+                {
+                    if (const auto v = owner.studio.automatedValue (model::AutomationTarget::effectParam, ch, owner.effectId, c->spec.id))
+                    {
+                        c->setValue (*v);
+                        changed = true;
+                    }
+                }
+            }
+            if (changed)
+            {
+                for (int slot = 0; slot < 4; ++slot)
+                    syncAccessibleValue (slot);
+                repaintInteractiveSurfaces();
+            }
+        }
+
+        void lookAndFeelChanged()
+        {
+            ++lookGeneration;
+            knobLnf.invalidateCaches();
+            for (int slot = 0; slot < 4; ++slot)
+            {
+                const int pIdx = kDialSpecs[static_cast<size_t> (slot)].paramIndex;
+                if (pIdx < owner.cells.size())
+                    owner.cells[pIdx]->knob.setLookAndFeel (&knobLnf);
+                if (valueBtns[static_cast<size_t> (slot)] != nullptr)
+                    valueBtns[static_cast<size_t> (slot)]->repaint();
+            }
+            if (plotCanvas != nullptr)
+            {
+                plotCanvas->invalidateGridCache();
+                plotCanvas->repaint();
+            }
+            if (xyPad != nullptr)
+            {
+                xyPad->invalidateCache();
+                xyPad->repaint();
+            }
+            for (auto& tb : tabs)
+                if (tb != nullptr) tb->repaint();
+            if (holdBtn != nullptr) holdBtn->repaint();
+            for (auto& sb : shortcutBtns)
+                if (sb != nullptr) sb->repaint();
+            if (padResetBtn != nullptr) padResetBtn->repaint();
+            if (helpBtn != nullptr) helpBtn->repaint();
+            if (helpOverlay != nullptr) helpOverlay->applyTheme();
+        }
+
+        void layout (juce::Rectangle<int> bounds, float scale)
+        {
+            lastScale = scale;
+            lastSx = static_cast<float> (bounds.getWidth()) / static_cast<float> (PluginChrome::standardWidth);
+            lastSy = static_cast<float> (bounds.getHeight()) / static_cast<float> (PluginChrome::standardHeight);
+            auto rx = [&] (float x, float y, float w, float h) -> juce::Rectangle<int>
+            {
+                return { bounds.getX() + juce::roundToInt (x * lastSx),
+                         bounds.getY() + juce::roundToInt (y * lastSy),
+                         std::max (12, juce::roundToInt (w * lastSx)),
+                         std::max (12, juce::roundToInt (h * lastSy)) };
+            };
+
+            if (tabs[0] != nullptr)    tabs[0]->setBounds    (rx (24.0f,  88.0f,  68.0f, 27.0f));
+            if (tabs[1] != nullptr)    tabs[1]->setBounds    (rx (96.0f,  88.0f,  92.0f, 27.0f));
+            if (holdBtn != nullptr)    holdBtn->setBounds    (rx (589.0f, 88.0f,  83.0f, 27.0f));
+            if (plotCanvas != nullptr)
+            {
+                plotCanvas->setBounds (rx (23.0f, 122.0f, 650.0f, 137.0f));
+                plotCanvas->invalidateGridCache();
+            }
+
+            for (size_t j = 0; j < shortcutBtns.size(); ++j)
+                if (shortcutBtns[j] != nullptr)
+                    shortcutBtns[j]->setBounds (rx (113.0f + static_cast<float> (j) * 62.5f, 268.0f, 57.0f, 28.0f));
+
+            if (padResetBtn != nullptr) padResetBtn->setBounds (rx (873.0f, 87.0f,  62.0f, 27.0f));
+            if (xyPad != nullptr)
+            {
+                xyPad->setBounds (rx (707.0f, 122.0f, 228.0f, 145.0f));
+                xyPad->invalidateCache();
+            }
+
+            // 4 rotary dials + clickable value readouts below
+            for (int slot = 0; slot < 4; ++slot)
+            {
+                const auto& ds = kDialSpecs[static_cast<size_t> (slot)];
+                const float boxW = ds.arcRadius * 2.0f + 22.0f;
+                if (ds.paramIndex < owner.cells.size())
+                    owner.cells[ds.paramIndex]->setBounds (rx (ds.cx - boxW * 0.5f, ds.cy - boxW * 0.5f, boxW, boxW));
+                if (valueBtns[static_cast<size_t> (slot)] != nullptr)
+                    valueBtns[static_cast<size_t> (slot)]->setBounds (rx (ds.cx - 54.0f, 434.0f, 108.0f, 21.0f));
+            }
+
+            // Footer Help button cleanly placed before PluginChrome's "Pitch" label
+            if (helpBtn != nullptr)
+            {
+                const int footH = std::max (28, juce::roundToInt (static_cast<float> (PluginChrome::footerHeight) * lastSy));
+                const int footY = bounds.getBottom() - footH - std::max (2, juce::roundToInt (6.0f * lastSy));
+                const int btnH = std::clamp (juce::roundToInt (28.0f * lastSy), 19, 32);
+                const int btnY = footY + (footH - btnH) / 2;
+                const int gripSz = std::clamp (juce::roundToInt (20.0f * lastSy), 14, 24);
+                const int zoomW = std::clamp (juce::roundToInt (56.0f * lastSx), 42, 72);
+                const int famW = std::clamp (juce::roundToInt (78.0f * lastSx), 52, 104);
+                const int footRight = bounds.getRight() - std::max (8, juce::roundToInt (12.0f * lastSx));
+                const int zoomX = footRight - gripSz - zoomW - 8;
+                const int famX = zoomX - famW - 6;
+                const int helpW = std::clamp (juce::roundToInt (68.0f * lastSx), 44, 96);
+                helpBtn->setBounds (famX - helpW - 6, btnY, helpW, btnH);
+            }
+
+            if (helpOverlay != nullptr)
+            {
+                auto area = owner.chrome != nullptr
+                    ? owner.chrome->contentArea (bounds, scale).reduced (std::max (8, juce::roundToInt (18.0f * lastSx)),
+                                                                         std::max (6, juce::roundToInt (10.0f * lastSy)))
+                    : bounds.reduced (24, 60);
+                helpOverlay->setBounds (area);
+            }
+        }
+
+        void paint (juce::Graphics& g, juce::Rectangle<int> bounds, float scale) const
+        {
+            const float sx = static_cast<float> (bounds.getWidth()) / static_cast<float> (PluginChrome::standardWidth);
+            const float sy = static_cast<float> (bounds.getHeight()) / static_cast<float> (PluginChrome::standardHeight);
+            const float sc = scale;
+            const bool active = ! bypassed;
+            const bool small = (sc < 0.70f);
+            const juce::Colour hairCol   = psHairline();
+            const juce::Colour orangeCol = psOrange (active);
+            const juce::Colour lilacCol  = psLilac (active);
+            const juce::Colour mintCol   = psMint (active);
+            const juce::Colour accCol    = psMixAccent (active);
+
+            auto fillPanelMetal = [&] (juce::Rectangle<float> rect, float radius)
+            {
+                juce::ColourGradient grad (colour::panel.interpolatedWith (colour::text, 0.05f), rect.getX(), rect.getY(),
+                                           colour::panel.interpolatedWith (colour::canvas, 0.12f), rect.getX(), rect.getBottom(), false);
+                grad.addColour (0.50, colour::panel);
+                g.setGradientFill (grad);
+                g.fillRoundedRectangle (rect, radius);
+                g.setColour (hairCol);
+                g.drawRoundedRectangle (rect.reduced (0.5f), radius, 1.0f);
+            };
+
+            const float upperRad = std::clamp (11.0f * sc, 6.0f, 18.0f);
+            const float lowerRad = std::clamp (10.0f * sc, 5.5f, 16.0f);
+
+            // 1. Upper Left Display Card (12, 78, 673, 229) & Upper Right XY Pad Card (694, 78, 254, 229)
+            fillPanelMetal ({ bounds.getX() + 12.0f * sx,  bounds.getY() + 78.0f * sy, 673.0f * sx, 229.0f * sy }, upperRad);
+            fillPanelMetal ({ bounds.getX() + 694.0f * sx, bounds.getY() + 78.0f * sy, 254.0f * sx, 229.0f * sy }, upperRad);
+
+            // Display legend (Source/Input dashed violet, Target/Output solid orange)
+            {
+                const float legY = bounds.getY() + 102.0f * sy;
+                const float dash[2] { std::max (2.5f, 4.0f * sc), std::max (2.0f, 3.0f * sc) };
+                juce::Path p, dp;
+                p.startNewSubPath (bounds.getX() + 222.0f * sx, legY);
+                p.lineTo (bounds.getX() + 242.0f * sx, legY);
+                juce::PathStrokeType (std::max (1.4f, 2.2f * sc)).createDashedStroke (dp, p, dash, 2);
+                g.setColour (lilacCol);
+                g.fillPath (dp);
+
+                g.setColour (colour::text);
+                g.setFont (font (std::clamp (12.4f * sc, 8.5f, 20.0f), Weight::semibold));
+                g.drawText (viewMode == 0 ? "Source" : "Input",
+                            juce::Rectangle<float> (bounds.getX() + 250.0f * sx, bounds.getY() + 90.0f * sy, 64.0f * sx, 24.0f * sy),
+                            juce::Justification::centredLeft, true);
+
+                g.setColour (orangeCol);
+                g.drawLine (bounds.getX() + 318.0f * sx, legY, bounds.getX() + 338.0f * sx, legY, std::max (1.6f, 2.5f * sc));
+                g.setColour (colour::text);
+                g.drawText (viewMode == 0 ? "Target" : "Output",
+                            juce::Rectangle<float> (bounds.getX() + 346.0f * sx, bounds.getY() + 90.0f * sy, 68.0f * sx, 24.0f * sy),
+                            juce::Justification::centredLeft, true);
+
+                // Status indicator dot + label (HELD / LIVE / BYPASSED / NO SIGNAL)
+                const juce::Colour stCol = held ? orangeCol : (! active ? colour::textDim : (hasTelemetry ? mintCol : colour::textDim));
+                const juce::String stText = held ? "HELD" : (! active ? "BYPASSED" : (hasTelemetry ? "LIVE" : "NO SIGNAL"));
+                const float dotR = std::max (2.0f, 3.2f * sc);
+                g.setColour (stCol);
+                g.fillEllipse (bounds.getX() + 486.0f * sx - dotR, legY - dotR, dotR * 2.0f, dotR * 2.0f);
+                g.setFont (font (std::clamp (11.5f * sc, 8.0f, 18.0f), Weight::semibold));
+                g.drawText (stText,
+                            juce::Rectangle<float> (bounds.getX() + 495.0f * sx, bounds.getY() + 90.0f * sy, 90.0f * sx, 24.0f * sy),
+                            juce::Justification::centredLeft, true);
+            }
+
+            // INTERVAL label left of the 9 shortcuts
+            g.setColour (colour::textDim);
+            g.setFont (font (std::clamp (11.7f * sc, 8.0f, 18.0f), Weight::semibold));
+            g.drawText ("INTERVAL",
+                        juce::Rectangle<float> (bounds.getX() + 25.0f * sx, bounds.getY() + 268.0f * sy, 84.0f * sx, 28.0f * sy),
+                        juce::Justification::centredLeft, false);
+
+            // XY Pad title ("PITCH x MIX") & bottom readouts
+            {
+                const float titleY = bounds.getY() + 88.0f * sy;
+                const float titleH = 26.0f * sy;
+                g.setFont (font (std::clamp (12.5f * sc, 8.5f, 20.0f), Weight::semibold));
+                g.setColour (orangeCol);
+                g.drawText ("PITCH", juce::Rectangle<float> (bounds.getX() + 708.0f * sx, titleY, 44.0f * sx, titleH), juce::Justification::centredLeft, false);
+                g.setColour (colour::textDim);
+                g.drawText (psUtf8Times(), juce::Rectangle<float> (bounds.getX() + 752.0f * sx, titleY, 16.0f * sx, titleH), juce::Justification::centred, false);
+                g.setColour (psReadable (accCol));
+                g.drawText ("MIX", juce::Rectangle<float> (bounds.getX() + 771.0f * sx, titleY, 48.0f * sx, titleH), juce::Justification::centredLeft, false);
+
+                const float botY = bounds.getY() + 274.0f * sy;
+                const float botH = 24.0f * sy;
+                g.setFont (monoFont (std::clamp (14.0f * sc, 9.5f, 22.0f)).boldened());
+                g.setColour (orangeCol);
+                g.drawText (EffectEditor::formatPitchShiftParamValue (kPsSemitonesIdx, paramValue (kPsSemitonesIdx)),
+                            juce::Rectangle<float> (bounds.getX() + 708.0f * sx, botY, 76.0f * sx, botH),
+                            juce::Justification::centredLeft, false);
+
+                g.setColour (colour::textDim);
+                g.setFont (font (std::clamp (11.4f * sc, 8.0f, 18.0f), Weight::semibold));
+                g.drawText ("X / Y", juce::Rectangle<float> (bounds.getX() + 790.0f * sx, botY, 62.0f * sx, botH), juce::Justification::centred, false);
+
+                g.setColour (psReadable (accCol));
+                g.setFont (monoFont (std::clamp (14.0f * sc, 9.5f, 22.0f)).boldened());
+                g.drawText (EffectEditor::formatPitchShiftParamValue (kPsMixIdx, paramValue (kPsMixIdx)),
+                            juce::Rectangle<float> (bounds.getX() + 858.0f * sx, botY, 75.0f * sx, botH),
+                            juce::Justification::centredRight, false);
+            }
+
+            // 2. Lower 3 Cards: Pitch Controls (12,316,320,140), Readout (341,316,278,140), Timing & Blend (628,316,320,140)
+            fillPanelMetal ({ bounds.getX() + 12.0f * sx,  bounds.getY() + 316.0f * sy, 320.0f * sx, 140.0f * sy }, lowerRad);
+            fillPanelMetal ({ bounds.getX() + 341.0f * sx, bounds.getY() + 316.0f * sy, 278.0f * sx, 140.0f * sy }, lowerRad);
+            fillPanelMetal ({ bounds.getX() + 628.0f * sx, bounds.getY() + 316.0f * sy, 320.0f * sx, 140.0f * sy }, lowerRad);
+
+            // Vertical dividers inside left and right dial cards
+            g.setColour (hairCol);
+            g.drawLine (bounds.getX() + 175.0f * sx, bounds.getY() + 335.0f * sy,
+                        bounds.getX() + 175.0f * sx, bounds.getY() + 436.0f * sy, 1.0f);
+            g.drawLine (bounds.getX() + 785.0f * sx, bounds.getY() + 335.0f * sy,
+                        bounds.getX() + 785.0f * sx, bounds.getY() + 436.0f * sy, 1.0f);
+
+            // Top colored accent bars and dial titles above the 4 dials
+            const char* dialNames[4] { "Semitones", "Fine", "Window", "Mix" };
+            const float barX[4] { 29.0f, 190.0f, 638.0f, 799.0f };
+            for (int slot = 0; slot < 4; ++slot)
+            {
+                const auto& ds = kDialSpecs[static_cast<size_t> (slot)];
+                const juce::Colour c = dialColour (ds.paramIndex, active);
+                g.setColour (c);
+                g.fillRoundedRectangle (bounds.getX() + barX[slot] * sx, bounds.getY() + 318.0f * sy,
+                                        132.0f * sx, std::max (1.5f, 2.5f * sy), std::max (0.75f, 1.25f * sc));
+                g.setColour (colour::text);
+                g.setFont (font (std::clamp ((small ? 14.2f : 13.6f) * sc, 9.0f, 22.0f), Weight::semibold));
+                g.drawText (dialNames[slot],
+                            juce::Rectangle<float> (bounds.getX() + (ds.cx - 66.0f) * sx, bounds.getY() + 324.0f * sy, 132.0f * sx, 18.0f * sy),
+                            juce::Justification::centred, false);
+            }
+
+            // Center Readout recessed screen (351, 325, 258, 122)
+            {
+                const auto screenR = juce::Rectangle<float> (bounds.getX() + 351.0f * sx, bounds.getY() + 325.0f * sy, 258.0f * sx, 122.0f * sy);
+                const float sRad = std::clamp (7.0f * sc, 3.5f, 12.0f);
+                g.setColour (colour::canvas);
+                g.fillRoundedRectangle (screenR, sRad);
+                g.setColour (hairCol);
+                g.drawRoundedRectangle (screenR.reduced (0.5f), sRad, 1.0f);
+
+                const float semiVal = paramValue (kPsSemitonesIdx);
+                const float fineVal = paramValue (kPsFineIdx);
+                const juce::String intName = EffectEditor::pitchShiftIntervalName (semiVal, fineVal);
+                const juce::String shiftStr = EffectEditor::formatPitchShiftSignedShift (semiVal, fineVal);
+                const juce::String ratioStr = EffectEditor::formatPitchShiftRatio (semiVal, fineVal);
+
+                const float titleSz = std::clamp ((intName.length() > 21 ? 12.5f : 14.5f) * sc, 9.0f, 24.0f);
+                g.setColour (colour::text);
+                g.setFont (font (titleSz, Weight::semibold));
+                g.drawText (intName,
+                            juce::Rectangle<float> (bounds.getX() + 358.0f * sx, bounds.getY() + 332.0f * sy, 244.0f * sx, 22.0f * sy),
+                            juce::Justification::centred, true);
+
+                g.setColour (orangeCol);
+                g.setFont (monoFont (std::clamp ((small ? 30.0f : 32.0f) * sc, 16.0f, 52.0f)).boldened());
+                g.drawFittedText (shiftStr,
+                                  juce::Rectangle<float> (bounds.getX() + 358.0f * sx, bounds.getY() + 358.0f * sy, 244.0f * sx, 40.0f * sy).toNearestInt(),
+                                  juce::Justification::centred, 1, 0.78f);
+
+                g.setColour (hairCol);
+                g.drawLine (bounds.getX() + 380.0f * sx, bounds.getY() + 405.0f * sy,
+                            bounds.getX() + 580.0f * sx, bounds.getY() + 405.0f * sy, 1.0f);
+
+                g.setColour (colour::textDim);
+                g.setFont (font (std::clamp (11.8f * sc, 8.0f, 19.0f), Weight::semibold));
+                g.drawText ("RATIO",
+                            juce::Rectangle<float> (bounds.getX() + 392.0f * sx, bounds.getY() + 414.0f * sy, 68.0f * sx, 24.0f * sy),
+                            juce::Justification::centredLeft, false);
+
+                g.setColour (lilacCol);
+                g.setFont (monoFont (std::clamp (18.0f * sc, 11.0f, 30.0f)).boldened());
+                g.drawText (ratioStr,
+                            juce::Rectangle<float> (bounds.getX() + 462.0f * sx, bounds.getY() + 412.0f * sy, 102.0f * sx, 26.0f * sy),
+                            juce::Justification::centredRight, false);
+            }
+
+            // Compact status text left of Help button in footer (omitted at compact scale)
+            if (! small && helpBtn != nullptr)
+            {
+                const int footH = std::max (28, juce::roundToInt (static_cast<float> (PluginChrome::footerHeight) * sy));
+                const int footY = bounds.getBottom() - footH - std::max (2, juce::roundToInt (6.0f * sy));
+                const int statW = juce::roundToInt (120.0f * sx);
+                const int statX = helpBtn->getX() - statW - std::max (8, juce::roundToInt (12.0f * sx));
+                const juce::String statusTxt = ! active ? "Bypassed"
+                                             : (paramValue (kPsMixIdx) <= 0.001f ? "Dry only"
+                                             : (held ? "Display held" : "Stereo"));
+                g.setColour (colour::textDim);
+                g.setFont (font (std::clamp (12.2f * sc, 9.0f, 18.0f), Weight::medium));
+                g.drawText (statusTxt, juce::Rectangle<int> (statX, footY, statW, footH), juce::Justification::centredRight, true);
+            }
+        }
+
+        EffectEditor& owner;
+        KnobLnf knobLnf;
+        std::array<std::unique_ptr<KnobInputGuard>, 4> knobGuards;
+        std::array<std::unique_ptr<ValueReadoutButton>, 4> valueBtns;
+        std::array<std::unique_ptr<TabButton>, 2> tabs;
+        std::unique_ptr<HoldButton> holdBtn;
+        std::unique_ptr<PlotCanvas> plotCanvas;
+        std::array<std::unique_ptr<ShortcutButton>, 9> shortcutBtns;
+        std::unique_ptr<PadResetButton> padResetBtn;
+        std::unique_ptr<XyPadCanvas> xyPad;
+        std::unique_ptr<HelpButton> helpBtn;
+        std::unique_ptr<HelpOverlay> helpOverlay;
+
+        int viewMode = 0; // 0 = Pitch, 1 = Spectrum
+        bool held = false;
+        bool bypassed = false;
+        bool hasTelemetry = false;
+        bool telemetrySilence = false;
+        double telemetrySampleRate = 48000.0;
+        double telemetryDurationSec = 8.0;
+        double liveCursorSec = 0.0;
+        double heldCursorSec = 0.0;
+        std::vector<std::optional<float>> liveMidiHistory;
+        std::vector<std::optional<float>> heldMidiHistory;
+        std::vector<float> liveInputSpec;
+        std::vector<float> liveOutputSpec;
+        std::vector<float> heldInputSpec;
+        std::vector<float> heldOutputSpec;
+
+        bool padDragging = false;
+        float padOrigSemi = 0.0f;
+        float padOrigMix = 1.0f;
+
+        bool lastReducedMotion = false;
+        float lastScale = 1.0f;
+        float lastSx = 1.0f;
+        float lastSy = 1.0f;
+        std::uint64_t lookGeneration = 1;
+    };
+
+    // =========================================================================
+    // Isolated Mr De-esser v5.1 Presenter (scoped strictly to EffectType::deEsser)
+    // =========================================================================
+    namespace
+    {
+        double deRelativeLum (juce::Colour c) noexcept
+        {
+            auto lin = [] (float v) -> double
+            {
+                return v <= 0.04045f ? static_cast<double> (v) / 12.92
+                                     : std::pow ((static_cast<double> (v) + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * lin (c.getFloatRed()) + 0.7152 * lin (c.getFloatGreen()) + 0.0722 * lin (c.getFloatBlue());
+        }
+
+        double deContrast (juce::Colour a, juce::Colour b) noexcept
+        {
+            const double la = deRelativeLum (a) + 0.05;
+            const double lb = deRelativeLum (b) + 0.05;
+            return std::max (la, lb) / std::min (la, lb);
+        }
+
+        juce::Colour deRose (bool active) noexcept
+        {
+            if (! active)
+                return colour::textDim;
+            const auto& lk = currentLook();
+            return lk.dark
+                ? colour::band7.interpolatedWith (colour::record, 0.35f)
+                : colour::band7.interpolatedWith (colour::record, 0.45f).darker (0.14f);
+        }
+
+        juce::Colour deViolet (bool active) noexcept
+        {
+            if (! active)
+                return colour::textDim;
+            const auto& lk = currentLook();
+            return lk.dark ? colour::band2 : colour::band2.darker (0.14f);
+        }
+
+        juce::Colour deIce (bool active) noexcept
+        {
+            if (! active)
+                return colour::textDim;
+            const auto& lk = currentLook();
+            return lk.dark
+                ? colour::band3.interpolatedWith (colour::text, 0.30f)
+                : colour::band3.darker (0.08f);
+        }
+
+        juce::Colour deReadableInk (juce::Colour accentCol, juce::Colour bg) noexcept
+        {
+            const auto& lk = currentLook();
+            auto ink = accentCol.interpolatedWith (colour::text, lk.dark ? 0.46f : 0.14f);
+            if (deContrast (ink, bg) >= 4.5)
+                return ink;
+            ink = accentCol.interpolatedWith (colour::text, 0.72f);
+            return deContrast (ink, bg) >= 4.5 ? ink : colour::text;
+        }
+
+        juce::Colour deTextOnFill (juce::Colour fill) noexcept
+        {
+            const std::array<juce::Colour, 4> cands { colour::canvas, colour::panel, colour::onAccent, colour::text };
+            juce::Colour best = colour::text;
+            double bestRatio = 0.0;
+            for (const auto c : cands)
+            {
+                const double r = deContrast (c, fill);
+                if (r > bestRatio)
+                {
+                    bestRatio = r;
+                    best = c;
+                }
+            }
+            return best;
+        }
+
+        juce::Colour deHairline() noexcept { return colour::panel.interpolatedWith (colour::text, 0.19f); }
+        juce::Colour deStroke() noexcept   { return colour::panel.interpolatedWith (colour::text, 0.27f); }
+
+        juce::String deFormatFreq (double hz)
+        {
+            if (! std::isfinite (hz))
+                hz = 6500.0;
+            return juce::String (hz / 1000.0, 2) + " kHz";
+        }
+
+        juce::String deFormatDb (double dbVal)
+        {
+            if (! std::isfinite (dbVal) || dbVal <= -119.5)
+                return "-inf dB";
+            const double shown = std::abs (dbVal) < 0.05 ? 0.0 : dbVal;
+            return juce::String (shown, 1) + " dB";
+        }
+
+        juce::String deFormatPct (double pct, bool showPlus = false)
+        {
+            if (! std::isfinite (pct))
+                pct = 0.0;
+            const int rounded = juce::roundToInt (pct);
+            return (showPlus && rounded > 0 ? "+" : "") + juce::String (rounded) + "%";
+        }
+
+        std::optional<float> deParseParamText (int paramIdx, const juce::String& raw)
+        {
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::deEsser);
+            if (paramIdx < 0 || paramIdx >= static_cast<int> (specs.size()))
+                return std::nullopt;
+            const auto& sp = specs[static_cast<size_t> (paramIdx)];
+
+            juce::String s = raw.trim();
+            if (s.isEmpty())
+                return std::nullopt;
+            s = s.replace (juce::String::charToString (static_cast<juce::juce_wchar> (0x2212)), "-");
+            const bool hasK = s.toLowerCase().contains ("k");
+
+            const int choices = dsp::choiceCount (sp);
+            if (choices > 0)
+            {
+                for (int i = 0; i < choices; ++i)
+                {
+                    if (s.equalsIgnoreCase (juce::String::fromUTF8 (dsp::choiceName (sp, static_cast<float> (i)).c_str())))
+                        return static_cast<float> (i);
+                }
+            }
+
+            juce::String num;
+            bool seenDigit = false, seenDot = false, seenSign = false;
+            for (int i = 0; i < s.length(); ++i)
+            {
+                const auto ch = s[i];
+                if (ch >= '0' && ch <= '9') { num += ch; seenDigit = true; }
+                else if (ch == '.' && ! seenDot) { num += ch; seenDot = true; }
+                else if ((ch == '-' || ch == '+') && ! seenDigit && ! seenSign) { num += ch; seenSign = true; }
+                else if (seenDigit) break;
+            }
+            if (! seenDigit)
+                return std::nullopt;
+
+            double val = num.getDoubleValue();
+            if (! std::isfinite (val))
+                return std::nullopt;
+
+            if (std::string_view (sp.unit) == "Hz")
+            {
+                if (hasK || (val > 0.0 && val < 25.0))
+                    val *= 1000.0;
+            }
+            return std::clamp (static_cast<float> (val), sp.min, sp.max);
+        }
+
+        double deSibHzToNormX (double hz) noexcept
+        {
+            const double f = std::clamp (hz, 200.0, 20000.0);
+            return std::clamp (std::log10 (f / 200.0) / 2.0, 0.0, 1.0);
+        }
+
+        double deSibNormXToHz (double normX) noexcept
+        {
+            const double u = std::clamp (normX, 0.0, 1.0);
+            return 200.0 * std::pow (100.0, u);
+        }
+
+        double deToneHzToNormX (double hz) noexcept
+        {
+            const double f = std::clamp (hz, 20.0, 20000.0);
+            return std::clamp (std::log10 (f / 20.0) / 3.0, 0.0, 1.0);
+        }
+    }
+
+    struct EffectEditor::DeEsserPresenter final
+    {
+        struct DialSpec
+        {
+            int paramIndex = 0;
+            float cx = 0.0f;
+            float cy = 0.0f;
+            float arcR = 25.0f;
+            float titleY = 0.0f;
+            float valueY = 0.0f;
+            bool isTone = false;
+            const char* label = "";
+        };
+
+        static constexpr std::array<DialSpec, 5> kDials {{
+            { dsp::deEsser::freqIndex,      58.0f, 161.0f, 25.0f, 127.0f, 204.0f, false, "Frequency" },
+            { dsp::deEsser::thresholdIndex,146.0f, 161.0f, 25.0f, 127.0f, 204.0f, false, "Threshold" },
+            { dsp::deEsser::rangeIndex,    232.0f, 161.0f, 25.0f, 127.0f, 204.0f, false, "Range"     },
+            { dsp::deEsser::liftIndex,      84.0f, 372.0f, 29.0f, 333.0f, 424.0f, true,  "Lift"      },
+            { dsp::deEsser::tameIndex,     207.0f, 372.0f, 29.0f, 333.0f, 424.0f, true,  "Tame"      }
+        }};
+
+        struct KnobLnf final : public juce::LookAndFeel_V4
+        {
+            explicit KnobLnf (DeEsserPresenter& p) : presenter (p) {}
+
+            struct StaticDialCache
+            {
+                int w = 0, h = 0;
+                std::uint64_t lookGen = 0;
+                bool smallMode = false;
+                juce::Image img;
+            };
+
+            void invalidateCaches()
+            {
+                for (auto& c : caches)
+                    c.img = {};
+            }
+
+            void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
+                                   float startAngle, float endAngle, juce::Slider& s) override
+            {
+                const int slot = std::clamp (static_cast<int> (s.getProperties().getWithDefault ("deDialSlot", 0)), 0, 4);
+                const auto& ds = kDials[static_cast<size_t> (slot)];
+                const auto bounds = juce::Rectangle<int> (x, y, w, h).toFloat();
+                const float side = std::min (bounds.getWidth(), bounds.getHeight());
+                const float arcR = side * 0.37f;
+                const float sc = arcR / std::max (1.0f, ds.arcR);
+                const auto centre = bounds.getCentre();
+                const bool small = (presenter.lastScale < 0.70f);
+                const bool sectionOn = ds.isTone ? (presenter.paramValues[dsp::deEsser::toneIndex] >= 0.5f)
+                                                 : (presenter.paramValues[dsp::deEsser::essIndex] >= 0.5f);
+                const bool active = ! presenter.bypassed;
+
+                const juce::Colour accentCol = ds.isTone ? deViolet (active) : deRose (active);
+                const auto& lk = currentLook();
+                const juce::Colour plotCol = colour::canvas;
+                const juce::Colour shadeCol = colour::canvas.darker (lk.dark ? 0.50f : 0.16f);
+                const juce::Colour dialCol = colour::control;
+                const juce::Colour hairCol = deHairline();
+                const juce::Colour strokeCol = deStroke();
+
+                auto& cache = caches[static_cast<size_t> (slot)];
+                if (w > 4 && h > 4 && (cache.img.isNull() || cache.w != w || cache.h != h
+                                       || cache.lookGen != presenter.lookGeneration || cache.smallMode != small))
+                {
+                    cache.w = w;
+                    cache.h = h;
+                    cache.lookGen = presenter.lookGeneration;
+                    cache.smallMode = small;
+                    cache.img = juce::Image (juce::Image::ARGB, w, h, true);
+                    juce::Graphics cg (cache.img);
+                    const auto cc = juce::Point<float> (w * 0.5f, h * 0.5f);
+
+                    {
+                        const float shR = arcR + 10.0f * sc;
+                        const auto shC = cc.translated (0.0f, 5.0f * sc);
+                        juce::ColourGradient shGrad (shadeCol.withAlpha (lk.dark ? 0.86f : 0.22f), shC.x, shC.y,
+                                                     shadeCol.withAlpha (0.0f), shC.x + shR, shC.y, true);
+                        shGrad.addColour (0.5, shadeCol.withAlpha (lk.dark ? 0.54f : 0.10f));
+                        cg.setGradientFill (shGrad);
+                        cg.fillEllipse (juce::Rectangle<float> (shR * 2.0f, shR * 2.0f).withCentre (shC));
+                    }
+
+                    {
+                        const float wellR = arcR + 2.0f * sc;
+                        cg.setColour (plotCol);
+                        cg.fillEllipse (juce::Rectangle<float> (wellR * 2.0f, wellR * 2.0f).withCentre (cc));
+                        cg.setColour (shadeCol);
+                        cg.drawEllipse (juce::Rectangle<float> (wellR * 2.0f, wellR * 2.0f).withCentre (cc), std::max (0.8f, 1.2f * sc));
+                    }
+
+                    for (int j = 0; j <= 20; ++j)
+                    {
+                        const bool major = (j % 5 == 0);
+                        if (! major && small && (j % 2 != 0))
+                            continue;
+                        const float frac = static_cast<float> (j) / 20.0f;
+                        const float ta = startAngle + frac * (endAngle - startAngle);
+                        const float r0 = arcR + 3.0f * sc;
+                        const float r1 = arcR + (major ? 5.5f : 4.2f) * sc;
+                        cg.setColour (major ? colour::textDim : strokeCol);
+                        cg.drawLine ({ cc.getPointOnCircumference (r0, ta),
+                                       cc.getPointOnCircumference (r1, ta) },
+                                     std::max (0.7f, (major ? 1.6f : 1.1f) * sc));
+                    }
+
+                    {
+                        juce::Path track;
+                        track.addCentredArc (cc.x, cc.y, arcR, arcR, 0.0f, startAngle, endAngle, true);
+                        cg.setColour (colour::panel.interpolatedWith (colour::text, 0.27f));
+                        cg.strokePath (track, juce::PathStrokeType (std::max (1.8f, 3.2f * sc),
+                                                                    juce::PathStrokeType::curved,
+                                                                    juce::PathStrokeType::rounded));
+                    }
+                }
+                if (cache.img.isValid())
+                    g.drawImageAt (cache.img, x, y);
+
+                const float angle = startAngle + pos * (endAngle - startAngle);
+                if (std::abs (angle - startAngle) > 0.01f)
+                {
+                    juce::Path valArc;
+                    valArc.addCentredArc (centre.x, centre.y, arcR, arcR, 0.0f, startAngle, angle, true);
+                    const float dimAlpha = sectionOn ? 1.0f : 0.55f;
+                    if (active)
+                    {
+                        const std::array<std::pair<float, float>, 3> glows {{
+                            { 12.0f, 0.05f }, { 8.0f, 0.10f }, { 4.5f, 0.18f }
+                        }};
+                        for (const auto& [gw, ga] : glows)
+                        {
+                            g.setColour (accentCol.withAlpha (ga * dimAlpha));
+                            g.strokePath (valArc, juce::PathStrokeType (std::max (2.0f, gw * sc),
+                                                                         juce::PathStrokeType::curved,
+                                                                         juce::PathStrokeType::rounded));
+                        }
+                    }
+                    g.setColour (accentCol.withAlpha (dimAlpha));
+                    g.strokePath (valArc, juce::PathStrokeType (std::max (2.0f, 3.6f * sc),
+                                                                 juce::PathStrokeType::curved,
+                                                                 juce::PathStrokeType::rounded));
+                }
+
+                {
+                    const juce::Colour hiTint = lk.dark ? colour::text : colour::panel;
+                    const float outerR = std::max (4.0f, arcR - 3.0f * sc);
+                    juce::ColourGradient outerGrad (dialCol.interpolatedWith (hiTint, lk.dark ? 0.56f : 0.72f),
+                                                    centre.x, centre.y - outerR,
+                                                    dialCol.interpolatedWith (hiTint, lk.dark ? 0.30f : 0.40f),
+                                                    centre.x, centre.y + outerR, false);
+                    outerGrad.addColour (0.33, dialCol);
+                    outerGrad.addColour (0.67, lk.dark ? shadeCol : dialCol.darker (0.14f));
+                    g.setGradientFill (outerGrad);
+                    g.fillEllipse (juce::Rectangle<float> (outerR * 2.0f, outerR * 2.0f).withCentre (centre));
+                    g.setColour (lk.dark ? shadeCol : colour::lineStrong);
+                    g.drawEllipse (juce::Rectangle<float> (outerR * 2.0f, outerR * 2.0f).withCentre (centre), std::max (0.7f, 1.1f * sc));
+
+                    const float battenR = std::max (3.5f, arcR - 5.0f * sc);
+                    juce::ColourGradient battenGrad (dialCol.interpolatedWith (colour::text, 0.16f),
+                                                     centre.x - battenR * 0.08f, centre.y - battenR * 0.42f,
+                                                     plotCol, centre.x + battenR, centre.y + battenR, true);
+                    g.setGradientFill (battenGrad);
+                    g.fillEllipse (juce::Rectangle<float> (battenR * 2.0f, battenR * 2.0f).withCentre (centre));
+
+                    g.setColour (plotCol.interpolatedWith (colour::text, 0.14f));
+                    for (int j = 0; j < 4; ++j)
+                    {
+                        const float rr = arcR - (6.0f + static_cast<float> (j) * 1.25f) * sc;
+                        if (rr > 3.0f)
+                            g.drawEllipse (juce::Rectangle<float> (rr * 2.0f, rr * 2.0f).withCentre (centre), std::max (0.4f, 0.5f * sc));
+                    }
+
+                    const float faceR = std::max (3.0f, arcR - 8.0f * sc);
+                    juce::ColourGradient faceGrad (dialCol.interpolatedWith (hiTint, lk.dark ? 0.18f : 0.35f),
+                                                   centre.x - faceR * 0.08f, centre.y - faceR * 0.42f,
+                                                   dialCol.interpolatedWith (shadeCol, lk.dark ? 0.45f : 0.12f),
+                                                   centre.x + faceR, centre.y + faceR, true);
+                    g.setGradientFill (faceGrad);
+                    g.fillEllipse (juce::Rectangle<float> (faceR * 2.0f, faceR * 2.0f).withCentre (centre));
+                    g.setColour (hairCol);
+                    g.drawEllipse (juce::Rectangle<float> (faceR * 2.0f, faceR * 2.0f).withCentre (centre), std::max (0.6f, 0.9f * sc));
+                }
+
+                {
+                    const auto p0 = centre.getPointOnCircumference (std::max (2.0f, arcR - 8.0f * sc), angle);
+                    const auto p1 = centre.getPointOnCircumference (std::max (3.0f, arcR - 4.0f * sc), angle);
+                    g.setColour (colour::text);
+                    g.drawLine ({ p0, p1 }, std::max (1.6f, 2.7f * sc));
+
+                    const auto dotPt = centre.getPointOnCircumference (arcR, angle);
+                    const float dotR = std::max (2.0f, 3.1f * sc);
+                    g.setColour (accentCol);
+                    g.fillEllipse (juce::Rectangle<float> (dotR * 2.0f, dotR * 2.0f).withCentre (dotPt));
+                    g.setColour (plotCol);
+                    g.drawEllipse (juce::Rectangle<float> (dotR * 2.0f, dotR * 2.0f).withCentre (dotPt), std::max (0.7f, 1.05f * sc));
+                }
+
+                if (s.hasKeyboardFocus (false))
+                {
+                    g.setColour (colour::accent);
+                    g.drawEllipse (juce::Rectangle<float> ((arcR + 7.5f * sc) * 2.0f, (arcR + 7.5f * sc) * 2.0f).withCentre (centre), 1.5f);
+                }
+            }
+
+            DeEsserPresenter& presenter;
+            std::array<StaticDialCache, 5> caches;
+        };
+
+        struct PowerButton final : public juce::Button
+        {
+            PowerButton (DeEsserPresenter& p, int pIdx, int colorKind, juce::String tip)
+                : juce::Button (tip), presenter (p), paramIdx (pIdx), kind (colorKind)
+            {
+                setWantsKeyboardFocus (true);
+                setTooltip (tip);
+                onClick = [this] { presenter.toggleBoolParam (paramIdx); };
+            }
+
+            void paintButton (juce::Graphics& g, bool over, bool down) override
+            {
+                juce::ignoreUnused (down);
+                const bool on = presenter.paramValues[static_cast<size_t> (paramIdx)] >= 0.5f;
+                const bool active = ! presenter.bypassed;
+                const juce::Colour col = (kind == 0) ? deRose (active) : (kind == 1 ? deViolet (active) : deIce (active));
+                const auto r = getLocalBounds().toFloat().reduced (1.5f);
+                const float side = std::min (r.getWidth(), r.getHeight());
+                const auto circ = juce::Rectangle<float> (side, side).withCentre (r.getCentre());
+
+                g.setColour (on ? colour::raised.interpolatedWith (col, 0.20f) : (over ? colour::controlHover : colour::canvas));
+                g.fillEllipse (circ);
+                g.setColour (on ? col : deStroke());
+                g.drawEllipse (circ, std::max (1.0f, 1.25f * presenter.lastScale));
+
+                const float iconR = side * 0.26f;
+                const auto cc = circ.getCentre();
+                juce::Path arc;
+                arc.addCentredArc (cc.x, cc.y, iconR, iconR, 0.0f,
+                                   juce::degreesToRadians (38.0f), juce::degreesToRadians (322.0f), true);
+                g.setColour (on ? col : colour::textDim);
+                g.strokePath (arc, juce::PathStrokeType (std::max (1.2f, 1.55f * presenter.lastScale),
+                                                         juce::PathStrokeType::curved,
+                                                         juce::PathStrokeType::rounded));
+                g.drawLine (cc.x, cc.y - iconR * 1.15f, cc.x, cc.y - iconR * 0.1f, std::max (1.2f, 1.6f * presenter.lastScale));
+
+                if (hasKeyboardFocus (false))
+                {
+                    g.setColour (colour::accent);
+                    g.drawEllipse (circ.expanded (1.2f), 1.4f);
+                }
+            }
+
+            DeEsserPresenter& presenter;
+            int paramIdx = 0;
+            int kind = 0;
+        };
+
+        struct PillActionButton final : public juce::Button
+        {
+            PillActionButton (DeEsserPresenter& p, juce::String text, int colorKind, bool hasSparkle = false, bool hasChevron = false)
+                : juce::Button (text), presenter (p), kind (colorKind), sparkle (hasSparkle), chevron (hasChevron)
+            {
+                setWantsKeyboardFocus (true);
+            }
+
+            void setActiveFill (bool on)
+            {
+                if (activeFill != on)
+                {
+                    activeFill = on;
+                    repaint();
+                }
+            }
+
+            void paintButton (juce::Graphics& g, bool over, bool down) override
+            {
+                const float sc = presenter.lastScale;
+                const auto r = getLocalBounds().toFloat().reduced (0.5f);
+                const float rad = std::max (3.5f, 5.0f * sc);
+                const bool active = ! presenter.bypassed;
+                const juce::Colour accentCol = (kind == 0) ? deRose (active)
+                                             : (kind == 1) ? deViolet (active)
+                                             : (kind == 2) ? deIce (active)
+                                             : colour::accent;
+                const juce::Colour bg = activeFill ? accentCol
+                                      : (down ? colour::controlDown : (over ? colour::controlHover : colour::control));
+                g.setColour (bg);
+                g.fillRoundedRectangle (r, rad);
+                g.setColour (activeFill ? accentCol : deStroke());
+                g.drawRoundedRectangle (r, rad, 1.0f);
+
+                const juce::Colour fg = activeFill ? deTextOnFill (accentCol) : colour::text;
+                auto textArea = r.reduced (4.0f * sc, 0.0f);
+
+                if (sparkle)
+                {
+                    const float cx = r.getX() + 14.0f * sc;
+                    const float cy = r.getCentreY();
+                    const float sp = 5.5f * sc;
+                    juce::Path star;
+                    star.startNewSubPath (cx - sp, cy);
+                    star.lineTo (cx - sp * 0.25f, cy - sp * 0.25f);
+                    star.lineTo (cx, cy - sp);
+                    star.lineTo (cx + sp * 0.25f, cy - sp * 0.25f);
+                    star.lineTo (cx + sp, cy);
+                    star.lineTo (cx + sp * 0.25f, cy + sp * 0.25f);
+                    star.lineTo (cx, cy + sp);
+                    star.lineTo (cx - sp * 0.25f, cy + sp * 0.25f);
+                    star.closeSubPath();
+                    g.setColour (activeFill ? fg : accentCol);
+                    g.fillPath (star);
+                    textArea.removeFromLeft (14.0f * sc);
+                }
+
+                if (chevron)
+                {
+                    const float cx = r.getRight() - 12.0f * sc;
+                    const float cy = r.getCentreY();
+                    const float sz = 3.6f * sc;
+                    juce::Path ch;
+                    ch.startNewSubPath (cx - sz, cy - sz * 0.5f);
+                    ch.lineTo (cx, cy + sz * 0.55f);
+                    ch.lineTo (cx + sz, cy - sz * 0.5f);
+                    g.setColour (colour::textDim);
+                    g.strokePath (ch, juce::PathStrokeType (std::max (1.1f, 1.5f * sc),
+                                                            juce::PathStrokeType::curved,
+                                                            juce::PathStrokeType::rounded));
+                    textArea.removeFromRight (14.0f * sc);
+                }
+
+                g.setColour (fg);
+                g.setFont (font (std::clamp (12.2f * sc, 8.5f, 16.0f), Weight::semibold));
+                g.drawText (getButtonText(), textArea, juce::Justification::centred, true);
+
+                if (hasKeyboardFocus (false))
+                {
+                    g.setColour (colour::accent);
+                    g.drawRoundedRectangle (r.reduced (0.8f), rad, 1.4f);
+                }
+            }
+
+            DeEsserPresenter& presenter;
+            int kind = 0;
+            bool sparkle = false;
+            bool chevron = false;
+            bool activeFill = false;
+        };
+
+        struct ReadoutEditButton final : public juce::Component
+        {
+            ReadoutEditButton (DeEsserPresenter& p, int pIdx, int colorKind, bool bigFont = false)
+                : presenter (p), paramIdx (pIdx), kind (colorKind), large (bigFont)
+            {
+                setWantsKeyboardFocus (true);
+                setMouseCursor (juce::MouseCursor::IBeamCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                if (editor != nullptr)
+                    return;
+                const float sc = presenter.lastScale;
+                const auto r = getLocalBounds().toFloat();
+                if (hover || hasKeyboardFocus (false))
+                {
+                    g.setColour (colour::controlHover.withAlpha (0.55f));
+                    g.fillRoundedRectangle (r.reduced (1.0f), 4.0f);
+                }
+                const bool active = ! presenter.bypassed;
+                const juce::Colour accentCol = (kind == 0) ? deRose (active) : (kind == 1 ? deViolet (active) : deIce (active));
+                g.setColour (deReadableInk (accentCol, colour::raised));
+                const float fSize = large ? std::clamp (16.4f * sc, 10.5f, 24.0f)
+                                          : std::clamp (12.0f * sc, 8.5f, 16.0f);
+                g.setFont (monoFont (fSize).boldened());
+                g.drawText (EffectEditor::formatDeEsserParamValue (paramIdx, presenter.paramValues[static_cast<size_t> (paramIdx)]),
+                            r, juce::Justification::centred, true);
+            }
+
+            void mouseEnter (const juce::MouseEvent&) override { hover = true; repaint(); }
+            void mouseExit (const juce::MouseEvent&) override  { hover = false; repaint(); }
+            void mouseDown (const juce::MouseEvent&) override  { beginInlineEdit(); }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
+                {
+                    beginInlineEdit();
+                    return true;
+                }
+                return false;
+            }
+
+            void beginInlineEdit()
+            {
+                if (editor != nullptr)
+                    return;
+                editor = std::make_unique<juce::TextEditor>();
+                editor->setFont (monoFont (std::clamp (12.0f * presenter.lastScale, 9.0f, 15.0f)));
+                editor->setJustification (juce::Justification::centred);
+                editor->setText (EffectEditor::formatDeEsserParamValue (paramIdx, presenter.paramValues[static_cast<size_t> (paramIdx)]), false);
+                editor->selectAll();
+                editor->onReturnKey = [this]
+                {
+                    const auto txt = editor->getText();
+                    closeInlineEdit();
+                    (void) presenter.commitValueText (paramIdx, txt);
+                };
+                editor->onEscapeKey = [this] { closeInlineEdit(); };
+                editor->onFocusLost = [this] { closeInlineEdit(); };
+                addAndMakeVisible (*editor);
+                editor->setBounds (getLocalBounds());
+                editor->grabKeyboardFocus();
+                repaint();
+            }
+
+            void closeInlineEdit()
+            {
+                if (editor != nullptr)
+                {
+                    removeChildComponent (editor.get());
+                    editor.reset();
+                    repaint();
+                }
+            }
+
+            void resized() override
+            {
+                if (editor != nullptr)
+                    editor->setBounds (getLocalBounds());
+            }
+
+            DeEsserPresenter& presenter;
+            int paramIdx = 0;
+            int kind = 0;
+            bool large = false;
+            bool hover = false;
+            std::unique_ptr<juce::TextEditor> editor;
+        };
+
+        struct TrackSlider final : public juce::Component
+        {
+            TrackSlider (DeEsserPresenter& p, int pIdx, int colorKind, bool isBipolar = false)
+                : presenter (p), paramIdx (pIdx), kind (colorKind), bipolar (isBipolar)
+            {
+                setWantsKeyboardFocus (true);
+                setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const float sc = presenter.lastScale;
+                const auto& sp = dsp::paramSpecs (dsp::EffectType::deEsser)[static_cast<size_t> (paramIdx)];
+                const float val = presenter.paramValues[static_cast<size_t> (paramIdx)];
+                const float norm = std::clamp ((val - sp.min) / std::max (1.0e-6f, sp.max - sp.min), 0.0f, 1.0f);
+                const bool active = ! presenter.bypassed;
+                const juce::Colour col = (kind == 0) ? deRose (active) : (kind == 1 ? deViolet (active) : deIce (active));
+
+                const float padX = 6.5f * sc;
+                const float x0 = padX;
+                const float x1 = std::max (x0 + 4.0f, static_cast<float> (getWidth()) - padX);
+                const float cy = static_cast<float> (getHeight()) * 0.5f;
+                const float trackH = std::max (3.5f, 5.5f * sc);
+                const float thumbX = x0 + norm * (x1 - x0);
+
+                g.setColour (colour::canvas);
+                g.fillRoundedRectangle (x0, cy - trackH * 0.5f, x1 - x0, trackH, trackH * 0.5f);
+                g.setColour (colour::line.withAlpha (0.85f));
+                g.drawRoundedRectangle (x0, cy - trackH * 0.5f, x1 - x0, trackH, trackH * 0.5f, 0.85f);
+
+                const float fillX0 = bipolar ? std::min (x0 + 0.5f * (x1 - x0), thumbX) : x0;
+                const float fillX1 = bipolar ? std::max (x0 + 0.5f * (x1 - x0), thumbX) : thumbX;
+                if (fillX1 - fillX0 > 0.5f)
+                {
+                    g.setColour (col);
+                    g.fillRoundedRectangle (fillX0, cy - trackH * 0.40f, fillX1 - fillX0, trackH * 0.80f, trackH * 0.4f);
+                }
+
+                const float r = std::max (4.2f, 5.8f * sc);
+                g.setColour (colour::text);
+                g.fillEllipse (thumbX - r, cy - r, r * 2.0f, r * 2.0f);
+                g.setColour (colour::canvas);
+                g.drawEllipse (thumbX - r, cy - r, r * 2.0f, r * 2.0f, std::max (1.0f, 1.4f * sc));
+                const float ir = std::max (1.4f, 2.0f * sc);
+                g.setColour (col);
+                g.fillEllipse (thumbX - ir, cy - ir, ir * 2.0f, ir * 2.0f);
+
+                if (hasKeyboardFocus (false))
+                {
+                    g.setColour (colour::accent);
+                    g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.8f), 4.0f, 1.3f);
+                }
+            }
+
+            void mouseDown (const juce::MouseEvent& e) override
+            {
+                grabKeyboardFocus();
+                dragging = true;
+                presenter.beginParamGesture (paramIdx);
+                updateFromX (e.position.x, e.mods.isShiftDown());
+            }
+
+            void mouseDrag (const juce::MouseEvent& e) override
+            {
+                if (dragging)
+                    updateFromX (e.position.x, e.mods.isShiftDown());
+            }
+
+            void mouseUp (const juce::MouseEvent&) override
+            {
+                if (dragging)
+                {
+                    dragging = false;
+                    presenter.endParamGesture (paramIdx);
+                }
+            }
+
+            void mouseDoubleClick (const juce::MouseEvent&) override
+            {
+                const auto& sp = dsp::paramSpecs (dsp::EffectType::deEsser)[static_cast<size_t> (paramIdx)];
+                presenter.setParamWithUndo (paramIdx, sp.defaultValue);
+            }
+
+            void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
+            {
+                if (! hasKeyboardFocus (false))
+                    return;
+                const auto& sp = dsp::paramSpecs (dsp::EffectType::deEsser)[static_cast<size_t> (paramIdx)];
+                const float step = (e.mods.isShiftDown() ? 0.01f : 0.05f) * (sp.max - sp.min);
+                const float delta = (wheel.deltaY >= 0.0f ? step : -step);
+                presenter.setParamWithUndo (paramIdx, std::clamp (presenter.paramValues[static_cast<size_t> (paramIdx)] + delta, sp.min, sp.max));
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                const auto& sp = dsp::paramSpecs (dsp::EffectType::deEsser)[static_cast<size_t> (paramIdx)];
+                const float cur = presenter.paramValues[static_cast<size_t> (paramIdx)];
+                const float step = (k.getModifiers().isShiftDown() ? 0.01f : 0.05f) * (sp.max - sp.min);
+                if (k == juce::KeyPress::rightKey || k == juce::KeyPress::upKey)   { presenter.setParamWithUndo (paramIdx, std::clamp (cur + step, sp.min, sp.max)); return true; }
+                if (k == juce::KeyPress::leftKey  || k == juce::KeyPress::downKey) { presenter.setParamWithUndo (paramIdx, std::clamp (cur - step, sp.min, sp.max)); return true; }
+                if (k == juce::KeyPress::homeKey) { presenter.setParamWithUndo (paramIdx, sp.min); return true; }
+                if (k == juce::KeyPress::endKey)  { presenter.setParamWithUndo (paramIdx, sp.max); return true; }
+                return false;
+            }
+
+            void updateFromX (float px, bool fine)
+            {
+                const auto& sp = dsp::paramSpecs (dsp::EffectType::deEsser)[static_cast<size_t> (paramIdx)];
+                const float padX = 6.5f * presenter.lastScale;
+                const float span = std::max (4.0f, static_cast<float> (getWidth()) - 2.0f * padX);
+                const float norm = std::clamp ((px - padX) / span, 0.0f, 1.0f);
+                const float target = sp.min + norm * (sp.max - sp.min);
+                const float next = fine ? (presenter.paramValues[static_cast<size_t> (paramIdx)] + (target - presenter.paramValues[static_cast<size_t> (paramIdx)]) * 0.20f)
+                                        : target;
+                presenter.setParamLive (paramIdx, std::round (next));
+            }
+
+            DeEsserPresenter& presenter;
+            int paramIdx = 0;
+            int kind = 1;
+            bool bipolar = false;
+            bool dragging = false;
+        };
+
+        struct DeclickAmountFader final : public juce::Component
+        {
+            explicit DeclickAmountFader (DeEsserPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const float sc = presenter.lastScale;
+                const float val = std::clamp (presenter.paramValues[dsp::deEsser::amountIndex], 0.0f, 100.0f);
+                const bool active = ! presenter.bypassed;
+                const bool repairOn = presenter.paramValues[dsp::deEsser::repairIndex] >= 0.5f;
+                const juce::Colour col = deIce (active).withAlpha (repairOn ? 1.0f : 0.55f);
+
+                const float trackW = std::max (8.0f, 12.0f * sc);
+                const float cx = static_cast<float> (getWidth()) * 0.44f;
+                const float y0 = 7.0f * sc;
+                const float y1 = std::max (y0 + 16.0f, static_cast<float> (getHeight()) - 7.0f * sc);
+                const float trackH = y1 - y0;
+                const float thumbY = y0 + (val * 0.01f) * trackH;
+
+                const auto trackR = juce::Rectangle<float> (cx - trackW * 0.5f, y0 - 2.0f * sc, trackW, trackH + 4.0f * sc);
+                g.setColour (colour::canvas);
+                g.fillRoundedRectangle (trackR, trackW * 0.5f);
+                g.setColour (colour::lineStrong);
+                g.drawRoundedRectangle (trackR, trackW * 0.5f, 1.0f);
+
+                if (thumbY > y0 + 0.5f)
+                {
+                    const float fillW = std::max (4.0f, 7.0f * sc);
+                    g.setColour (col);
+                    g.fillRoundedRectangle (cx - fillW * 0.5f, y0, fillW, thumbY - y0, fillW * 0.5f);
+                }
+
+                const float tickX = cx + trackW * 0.5f + 5.0f * sc;
+                g.setColour (deStroke());
+                for (int j = 0; j <= 10; ++j)
+                {
+                    const float ty = y0 + (static_cast<float> (j) / 10.0f) * trackH;
+                    const float tw = (j % 5 == 0 ? 11.0f : 5.0f) * sc;
+                    g.drawLine (tickX, ty, tickX + tw, ty, std::max (0.8f, 1.1f * sc));
+                }
+
+                const float thumbW = std::max (18.0f, 28.0f * sc);
+                const float thumbH = std::max (9.0f, 14.0f * sc);
+                const auto thumbR = juce::Rectangle<float> (cx - thumbW * 0.5f, thumbY - thumbH * 0.5f, thumbW, thumbH);
+                g.setColour (colour::text);
+                g.fillRoundedRectangle (thumbR, std::max (3.0f, 5.0f * sc));
+                g.setColour (colour::canvas);
+                g.drawRoundedRectangle (thumbR, std::max (3.0f, 5.0f * sc), 1.0f);
+                g.setColour (col);
+                g.drawLine (thumbR.getX() + 5.0f * sc, thumbY, thumbR.getRight() - 5.0f * sc, thumbY, std::max (1.6f, 2.4f * sc));
+
+                if (hasKeyboardFocus (false))
+                {
+                    g.setColour (colour::accent);
+                    g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (0.8f), 4.0f, 1.3f);
+                }
+            }
+
+            void mouseDown (const juce::MouseEvent& e) override
+            {
+                grabKeyboardFocus();
+                dragging = true;
+                presenter.beginParamGesture (dsp::deEsser::amountIndex);
+                updateFromY (e.position.y, e.mods.isShiftDown());
+            }
+
+            void mouseDrag (const juce::MouseEvent& e) override
+            {
+                if (dragging)
+                    updateFromY (e.position.y, e.mods.isShiftDown());
+            }
+
+            void mouseUp (const juce::MouseEvent&) override
+            {
+                if (dragging)
+                {
+                    dragging = false;
+                    presenter.endParamGesture (dsp::deEsser::amountIndex);
+                }
+            }
+
+            void mouseDoubleClick (const juce::MouseEvent&) override
+            {
+                presenter.setParamWithUndo (dsp::deEsser::amountIndex, 55.0f);
+            }
+
+            void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
+            {
+                if (! hasKeyboardFocus (false))
+                    return;
+                const float step = e.mods.isShiftDown() ? 1.0f : 5.0f;
+                const float cur = presenter.paramValues[dsp::deEsser::amountIndex];
+                presenter.setParamWithUndo (dsp::deEsser::amountIndex, std::clamp (cur - (wheel.deltaY >= 0.0f ? step : -step), 0.0f, 100.0f));
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                const float step = k.getModifiers().isShiftDown() ? 1.0f : 5.0f;
+                const float cur = presenter.paramValues[dsp::deEsser::amountIndex];
+                if (k == juce::KeyPress::downKey || k == juce::KeyPress::rightKey) { presenter.setParamWithUndo (dsp::deEsser::amountIndex, std::clamp (cur + step, 0.0f, 100.0f)); return true; }
+                if (k == juce::KeyPress::upKey   || k == juce::KeyPress::leftKey)  { presenter.setParamWithUndo (dsp::deEsser::amountIndex, std::clamp (cur - step, 0.0f, 100.0f)); return true; }
+                if (k == juce::KeyPress::homeKey) { presenter.setParamWithUndo (dsp::deEsser::amountIndex, 0.0f); return true; }
+                if (k == juce::KeyPress::endKey)  { presenter.setParamWithUndo (dsp::deEsser::amountIndex, 100.0f); return true; }
+                return false;
+            }
+
+            void updateFromY (float py, bool fine)
+            {
+                const float sc = presenter.lastScale;
+                const float y0 = 7.0f * sc;
+                const float span = std::max (16.0f, static_cast<float> (getHeight()) - 14.0f * sc);
+                const float norm = std::clamp ((py - y0) / span, 0.0f, 1.0f);
+                const float target = norm * 100.0f;
+                const float cur = presenter.paramValues[dsp::deEsser::amountIndex];
+                const float next = fine ? (cur + (target - cur) * 0.20f) : target;
+                presenter.setParamLive (dsp::deEsser::amountIndex, std::round (next));
+            }
+
+            DeEsserPresenter& presenter;
+            bool dragging = false;
+        };
+
+        struct SibilancePlotCanvas final : public juce::Component
+        {
+            explicit SibilancePlotCanvas (DeEsserPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+            }
+
+            void invalidateGridCache() { gridCache = {}; }
+
+            juce::Rectangle<float> plotRect() const noexcept
+            {
+                const float sc = presenter.lastScale;
+                const float padL = 38.0f * sc;
+                const float padR = 7.0f * sc;
+                const float padT = 9.0f * sc;
+                const float padB = 21.0f * sc;
+                return { padL, padT,
+                         std::max (20.0f, static_cast<float> (getWidth()) - padL - padR),
+                         std::max (20.0f, static_cast<float> (getHeight()) - padT - padB) };
+            }
+
+            float hzToX (double hz) const noexcept
+            {
+                const auto pr = plotRect();
+                return pr.getX() + static_cast<float> (deSibHzToNormX (hz)) * pr.getWidth();
+            }
+
+            float dbToY (double dbVal) const noexcept
+            {
+                const auto pr = plotRect();
+                const double norm = std::clamp (-dbVal / 18.0, 0.0, 1.0);
+                return pr.getY() + static_cast<float> (norm) * pr.getHeight();
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const int w = getWidth(), h = getHeight();
+                if (w <= 4 || h <= 4)
+                    return;
+                const float sc = presenter.lastScale;
+                const auto pr = plotRect();
+
+                if (gridCache.isNull() || gridCache.getWidth() != w || gridCache.getHeight() != h
+                    || gridLookGen != presenter.lookGeneration)
+                {
+                    gridLookGen = presenter.lookGeneration;
+                    gridCache = juce::Image (juce::Image::ARGB, w, h, true);
+                    juce::Graphics cg (gridCache);
+                    const auto full = juce::Rectangle<float> (0.0f, 0.0f, static_cast<float> (w), static_cast<float> (h));
+                    const float rad = std::max (4.0f, 6.0f * sc);
+                    cg.setColour (colour::canvas);
+                    cg.fillRoundedRectangle (full, rad);
+                    cg.setColour (deHairline());
+                    cg.drawRoundedRectangle (full.reduced (0.5f), rad, 1.0f);
+
+                    const auto gridCol = colour::canvas.interpolatedWith (colour::text, 0.105f);
+                    const auto topGridCol = colour::canvas.interpolatedWith (colour::text, 0.23f);
+
+                    constexpr std::array<const char*, 4> yLabels { "0", "-6", "-12", "-18" };
+                    cg.setFont (font (std::clamp (10.5f * sc, 7.5f, 14.0f), Weight::medium));
+                    for (int j = 0; j < 4; ++j)
+                    {
+                        const float y = pr.getY() + pr.getHeight() * (static_cast<float> (j) / 3.0f);
+                        cg.setColour (j == 0 ? topGridCol : gridCol);
+                        cg.drawLine (pr.getX(), y, pr.getRight(), y, 1.0f);
+                        cg.setColour (colour::textDim);
+                        cg.drawText (yLabels[static_cast<size_t> (j)],
+                                     juce::Rectangle<float> (2.0f, y - 7.0f * sc, pr.getX() - 8.0f * sc, 14.0f * sc),
+                                     juce::Justification::centredRight, false);
+                    }
+                    cg.setColour (colour::textDim);
+                    cg.drawText ("dB",
+                                 juce::Rectangle<float> (2.0f, pr.getBottom() + 3.0f * sc, pr.getX() - 8.0f * sc, 14.0f * sc),
+                                 juce::Justification::centredRight, false);
+
+                    constexpr std::array<double, 16> gridFreqs {
+                        200, 300, 500, 700, 1000, 1500, 2000, 3000, 4000, 5000, 6000, 8000, 10000, 12000, 15000, 20000
+                    };
+                    constexpr std::array<double, 9> labelFreqs {
+                        200, 500, 1000, 2000, 3000, 5000, 8000, 12000, 20000
+                    };
+                    for (double f : gridFreqs)
+                    {
+                        const float x = hzToX (f);
+                        cg.setColour (gridCol);
+                        cg.drawLine (x, pr.getY(), x, pr.getBottom(), 1.0f);
+                        if (std::find (labelFreqs.begin(), labelFreqs.end(), f) != labelFreqs.end())
+                        {
+                            const juce::String lbl = (f < 1000.0) ? juce::String (juce::roundToInt (f))
+                                                                  : juce::String (juce::roundToInt (f / 1000.0)) + "k";
+                            const auto just = (f == 200.0) ? juce::Justification::centredLeft
+                                            : (f == 20000.0) ? juce::Justification::centredRight
+                                            : juce::Justification::centred;
+                            const float boxW = 34.0f * sc;
+                            const float bx = (f == 200.0) ? x : (f == 20000.0 ? x - boxW : x - boxW * 0.5f);
+                            cg.setColour (colour::textDim);
+                            cg.drawText (lbl, juce::Rectangle<float> (bx, pr.getBottom() + 3.0f * sc, boxW, 14.0f * sc), just, false);
+                        }
+                    }
+                }
+                g.drawImageAt (gridCache, 0, 0);
+
+                const bool active = ! presenter.bypassed;
+                const juce::Colour roseCol = deRose (active);
+                const auto& tel = presenter.telemetry;
+
+                if (tel.hasAudio)
+                {
+                    juce::Path specLine;
+                    juce::Path specFill;
+                    for (int i = 93; i <= 280; ++i)
+                    {
+                        const float normX = static_cast<float> (i - 93) / 187.0f;
+                        const float x = pr.getX() + normX * pr.getWidth();
+                        const float dbVal = tel.spectrumDb[static_cast<size_t> (i)];
+                        const float normY = std::clamp ((dbVal + 90.0f) / 70.0f, 0.0f, 1.0f);
+                        const float y = pr.getBottom() - normY * pr.getHeight();
+                        if (i == 93)
+                        {
+                            specLine.startNewSubPath (x, y);
+                            specFill.startNewSubPath (x, pr.getBottom());
+                            specFill.lineTo (x, y);
+                        }
+                        else
+                        {
+                            specLine.lineTo (x, y);
+                            specFill.lineTo (x, y);
+                        }
+                    }
+                    specFill.lineTo (pr.getRight(), pr.getBottom());
+                    specFill.closeSubPath();
+
+                    juce::ColourGradient fillGrad (roseCol.withAlpha (0.76f), pr.getX(), pr.getY(),
+                                                   roseCol.withAlpha (0.12f), pr.getX(), pr.getBottom(), false);
+                    fillGrad.addColour (0.55, roseCol.withAlpha (0.45f));
+                    g.setGradientFill (fillGrad);
+                    g.fillPath (specFill);
+
+                    g.setColour (colour::canvas.interpolatedWith (roseCol, 0.74f));
+                    g.strokePath (specLine, juce::PathStrokeType (std::max (0.9f, 1.15f * sc)));
+                }
+                else
+                {
+                    g.setColour (colour::textFaint);
+                    g.setFont (font (std::clamp (11.0f * sc, 8.5f, 14.0f), Weight::medium));
+                    g.drawText ("No live insert audio", pr.reduced (6.0f), juce::Justification::centredBottom, false);
+                }
+
+                {
+                    juce::Path curve;
+                    const double sr = tel.sampleRate > 1000.0 ? tel.sampleRate : 48000.0;
+                    for (int i = 0; i <= 180; ++i)
+                    {
+                        const double u = static_cast<double> (i) / 180.0;
+                        const double f = deSibNormXToHz (u);
+                        const double cutDb = dsp::deEsser::computeSibilanceResponseDb (
+                            f, sr, presenter.paramValues, tel.gainReductionDb, tel.bandReductionDb, active);
+                        const float x = pr.getX() + static_cast<float> (u) * pr.getWidth();
+                        const float y = dbToY (cutDb);
+                        if (i == 0) curve.startNewSubPath (x, y);
+                        else        curve.lineTo (x, y);
+                    }
+                    g.setColour (roseCol);
+                    g.strokePath (curve, juce::PathStrokeType (std::max (1.6f, 2.2f * sc),
+                                                               juce::PathStrokeType::curved,
+                                                               juce::PathStrokeType::rounded));
+                }
+
+                const int curMode = presenter.resolvedMode();
+                if (curMode == 2)
+                {
+                    const float dashes[2] { 2.5f * sc, 3.0f * sc };
+                    for (int j = 0; j < dsp::deEsser::numFocusBands; ++j)
+                    {
+                        if (presenter.paramValues[static_cast<size_t> (dsp::deEsser::bandOnIndex (j))] < 0.5f)
+                            continue;
+                        const float bx = hzToX (presenter.paramValues[static_cast<size_t> (dsp::deEsser::bandHzIndex (j))]);
+                        const float by = dbToY (presenter.paramValues[static_cast<size_t> (dsp::deEsser::bandDepthIndex (j))]);
+                        const bool isSel = (j == presenter.selectedBand);
+
+                        g.setColour (roseCol.withAlpha (0.85f));
+                        g.drawDashedLine ({ bx, pr.getY(), bx, by }, dashes, 2, std::max (0.9f, 1.15f * sc));
+
+                        const float nr = (isSel ? 6.8f : 5.0f) * sc;
+                        g.setColour (isSel ? roseCol : colour::canvas);
+                        g.fillEllipse (bx - nr, by - nr, nr * 2.0f, nr * 2.0f);
+                        g.setColour (roseCol);
+                        g.drawEllipse (bx - nr, by - nr, nr * 2.0f, nr * 2.0f, std::max (1.4f, 1.9f * sc));
+                        if (isSel)
+                        {
+                            const float ir = 2.5f * sc;
+                            g.setColour (colour::canvas);
+                            g.fillEllipse (bx - ir, by - ir, ir * 2.0f, ir * 2.0f);
+                        }
+                    }
+                }
+                else
+                {
+                    const float dx = hzToX (presenter.paramValues[dsp::deEsser::freqIndex]);
+                    const float dashes[2] { 4.0f * sc, 3.0f * sc };
+                    g.setColour (roseCol);
+                    g.drawDashedLine ({ dx, pr.getY(), dx, pr.getBottom() }, dashes, 2, std::max (1.0f, 1.35f * sc));
+                    const float nr = 5.0f * sc;
+                    g.setColour (colour::canvas);
+                    g.fillEllipse (dx - nr, pr.getY() - nr, nr * 2.0f, nr * 2.0f);
+                    g.setColour (roseCol);
+                    g.drawEllipse (dx - nr, pr.getY() - nr, nr * 2.0f, nr * 2.0f, std::max (1.4f, 2.0f * sc));
+                }
+            }
+
+            void mouseDown (const juce::MouseEvent& e) override
+            {
+                grabKeyboardFocus();
+                const auto pr = plotRect();
+                const int curMode = presenter.resolvedMode();
+                if (curMode == 2)
+                {
+                    int bestBand = -1;
+                    float bestDist = 20.0f * presenter.lastScale;
+                    for (int j = 0; j < dsp::deEsser::numFocusBands; ++j)
+                    {
+                        if (presenter.paramValues[static_cast<size_t> (dsp::deEsser::bandOnIndex (j))] < 0.5f)
+                            continue;
+                        const float bx = hzToX (presenter.paramValues[static_cast<size_t> (dsp::deEsser::bandHzIndex (j))]);
+                        const float by = dbToY (presenter.paramValues[static_cast<size_t> (dsp::deEsser::bandDepthIndex (j))]);
+                        const float d = e.position.getDistanceFrom ({ bx, by });
+                        if (d < bestDist)
+                        {
+                            bestDist = d;
+                            bestBand = j;
+                        }
+                    }
+                    if (bestBand >= 0)
+                    {
+                        presenter.setSelectedBand (bestBand);
+                        draggingBand = bestBand;
+                        origFreq = presenter.paramValues[static_cast<size_t> (dsp::deEsser::bandHzIndex (bestBand))];
+                        origDepth = presenter.paramValues[static_cast<size_t> (dsp::deEsser::bandDepthIndex (bestBand))];
+                        dragStartPos = e.position;
+                        presenter.owner.studio.checkpoint();
+                        return;
+                    }
+                }
+                else if (pr.expanded (10.0f).contains (e.position))
+                {
+                    draggingDetector = true;
+                    origFreq = presenter.paramValues[dsp::deEsser::freqIndex];
+                    dragStartPos = e.position;
+                    presenter.beginParamGesture (dsp::deEsser::freqIndex);
+                    updateDetectorDrag (e.position.x, e.mods.isShiftDown());
+                }
+            }
+
+            void mouseDrag (const juce::MouseEvent& e) override
+            {
+                if (draggingDetector)
+                {
+                    updateDetectorDrag (e.position.x, e.mods.isShiftDown());
+                }
+                else if (draggingBand >= 0)
+                {
+                    const auto pr = plotRect();
+                    const float fineScale = e.mods.isShiftDown() ? 0.25f : 1.0f;
+                    const float baseX = hzToX (origFreq);
+                    const float baseY = dbToY (origDepth);
+                    const float nx = (baseX + (e.position.x - dragStartPos.x) * fineScale - pr.getX()) / std::max (1.0f, pr.getWidth());
+                    const float ny = (baseY + (e.position.y - dragStartPos.y) * fineScale - pr.getY()) / std::max (1.0f, pr.getHeight());
+                    const double maxHz = std::min (16000.0, presenter.telemetry.sampleRate * 0.45);
+                    const float nextHz = std::clamp (static_cast<float> (std::round (deSibNormXToHz (nx) / 10.0) * 10.0), 1000.0f, static_cast<float> (maxHz));
+                    const float nextDepth = std::clamp (static_cast<float> (std::round ((-ny * 18.0f) * 10.0f) / 10.0f), -18.0f, 0.0f);
+                    const int hzIdx = dsp::deEsser::bandHzIndex (draggingBand);
+                    const int dpIdx = dsp::deEsser::bandDepthIndex (draggingBand);
+                    presenter.owner.edit ([hzIdx, dpIdx, nextHz, nextDepth] (model::Effect& fx)
+                    {
+                        const auto& sp = dsp::paramSpecs (dsp::EffectType::deEsser);
+                        fx.params[sp[static_cast<size_t> (hzIdx)].id] = nextHz;
+                        fx.params[sp[static_cast<size_t> (dpIdx)].id] = nextDepth;
+                    }, false);
+                }
+            }
+
+            void mouseUp (const juce::MouseEvent&) override
+            {
+                if (draggingDetector)
+                {
+                    draggingDetector = false;
+                    presenter.endParamGesture (dsp::deEsser::freqIndex);
+                }
+                draggingBand = -1;
+            }
+
+            void mouseDoubleClick (const juce::MouseEvent&) override
+            {
+                if (presenter.resolvedMode() != 2)
+                    presenter.setParamWithUndo (dsp::deEsser::freqIndex, 6500.0f);
+            }
+
+            void updateDetectorDrag (float px, bool fine)
+            {
+                const auto pr = plotRect();
+                const float fineScale = fine ? 0.25f : 1.0f;
+                const float baseX = hzToX (origFreq);
+                const float nx = (baseX + (px - dragStartPos.x) * fineScale - pr.getX()) / std::max (1.0f, pr.getWidth());
+                const float nextHz = std::clamp (static_cast<float> (std::round (deSibNormXToHz (nx) / 10.0) * 10.0), 2000.0f, 12000.0f);
+                presenter.setParamLive (dsp::deEsser::freqIndex, nextHz);
+            }
+
+            DeEsserPresenter& presenter;
+            juce::Image gridCache;
+            std::uint64_t gridLookGen = 0;
+            bool draggingDetector = false;
+            int draggingBand = -1;
+            float origFreq = 6500.0f;
+            float origDepth = -5.0f;
+            juce::Point<float> dragStartPos;
+        };
+
+        struct TonePlotCanvas final : public juce::Component
+        {
+            explicit TonePlotCanvas (DeEsserPresenter& p) : presenter (p) {}
+
+            void invalidateGridCache() { gridCache = {}; }
+
+            juce::Rectangle<float> plotRect() const noexcept
+            {
+                const float sc = presenter.lastScale;
+                const float padL = 38.0f * sc;
+                const float padR = 7.0f * sc;
+                const float padT = 9.0f * sc;
+                const float padB = 20.0f * sc;
+                return { padL, padT,
+                         std::max (20.0f, static_cast<float> (getWidth()) - padL - padR),
+                         std::max (20.0f, static_cast<float> (getHeight()) - padT - padB) };
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const int w = getWidth(), h = getHeight();
+                if (w <= 4 || h <= 4)
+                    return;
+                const float sc = presenter.lastScale;
+                const auto pr = plotRect();
+
+                if (gridCache.isNull() || gridCache.getWidth() != w || gridCache.getHeight() != h
+                    || gridLookGen != presenter.lookGeneration)
+                {
+                    gridLookGen = presenter.lookGeneration;
+                    gridCache = juce::Image (juce::Image::ARGB, w, h, true);
+                    juce::Graphics cg (gridCache);
+                    const auto full = juce::Rectangle<float> (0.0f, 0.0f, static_cast<float> (w), static_cast<float> (h));
+                    const float rad = std::max (4.0f, 6.0f * sc);
+                    cg.setColour (colour::canvas);
+                    cg.fillRoundedRectangle (full, rad);
+                    cg.setColour (deHairline());
+                    cg.drawRoundedRectangle (full.reduced (0.5f), rad, 1.0f);
+
+                    const auto gridCol = colour::canvas.interpolatedWith (colour::text, 0.105f);
+                    const auto zeroCol = colour::canvas.interpolatedWith (colour::text, 0.23f);
+
+                    constexpr std::array<const char*, 5> yLabels { "+4", "+2", "0", "-2", "-4" };
+                    cg.setFont (font (std::clamp (10.2f * sc, 7.5f, 13.5f), Weight::medium));
+                    for (int j = 0; j < 5; ++j)
+                    {
+                        const float y = pr.getY() + pr.getHeight() * (static_cast<float> (j) / 4.0f);
+                        cg.setColour (j == 2 ? zeroCol : gridCol);
+                        cg.drawLine (pr.getX(), y, pr.getRight(), y, 1.0f);
+                        cg.setColour (colour::textDim);
+                        cg.drawText (yLabels[static_cast<size_t> (j)],
+                                     juce::Rectangle<float> (2.0f, y - 6.5f * sc, pr.getX() - 8.0f * sc, 13.0f * sc),
+                                     juce::Justification::centredRight, false);
+                    }
+                    cg.setColour (colour::textDim);
+                    cg.drawText ("dB",
+                                 juce::Rectangle<float> (2.0f, pr.getBottom() + 2.0f * sc, pr.getX() - 8.0f * sc, 13.0f * sc),
+                                 juce::Justification::centredRight, false);
+
+                    constexpr std::array<double, 10> freqs { 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000 };
+                    for (double f : freqs)
+                    {
+                        const float x = pr.getX() + static_cast<float> (deToneHzToNormX (f)) * pr.getWidth();
+                        cg.setColour (gridCol);
+                        cg.drawLine (x, pr.getY(), x, pr.getBottom(), 1.0f);
+                        const juce::String lbl = (f < 1000.0) ? juce::String (juce::roundToInt (f))
+                                                              : juce::String (juce::roundToInt (f / 1000.0)) + "k";
+                        const auto just = (f == 20.0) ? juce::Justification::centredLeft
+                                        : (f == 20000.0) ? juce::Justification::centredRight
+                                        : juce::Justification::centred;
+                        const float boxW = 30.0f * sc;
+                        const float bx = (f == 20.0) ? x : (f == 20000.0 ? x - boxW : x - boxW * 0.5f);
+                        cg.setColour (colour::textDim);
+                        cg.drawText (lbl, juce::Rectangle<float> (bx, pr.getBottom() + 2.0f * sc, boxW, 13.0f * sc), just, false);
+                    }
+                }
+                g.drawImageAt (gridCache, 0, 0);
+
+                const bool active = ! presenter.bypassed;
+                const bool toneOn = presenter.paramValues[dsp::deEsser::toneIndex] >= 0.5f;
+                const bool listenOn = presenter.paramValues[dsp::deEsser::listenIndex] >= 0.5f;
+                const juce::Colour vioCol = deViolet (active);
+                const float midY = pr.getCentreY();
+                const double sr = presenter.telemetry.sampleRate > 1000.0 ? presenter.telemetry.sampleRate : 48000.0;
+
+                juce::Path line;
+                juce::Path fill;
+                for (int i = 0; i <= 160; ++i)
+                {
+                    const double u = static_cast<double> (i) / 160.0;
+                    const double f = 20.0 * std::pow (1000.0, u);
+                    const double dbVal = dsp::deEsser::computeToneResponseDb (f, sr, toneOn, listenOn, presenter.telemetry.toneEqDb, active);
+                    const float clamped = std::clamp (static_cast<float> (dbVal), -4.0f, 4.0f);
+                    const float x = pr.getX() + static_cast<float> (u) * pr.getWidth();
+                    const float y = midY - (clamped / 4.0f) * (pr.getHeight() * 0.5f);
+                    if (i == 0)
+                    {
+                        line.startNewSubPath (x, y);
+                        fill.startNewSubPath (x, midY);
+                        fill.lineTo (x, y);
+                    }
+                    else
+                    {
+                        line.lineTo (x, y);
+                        fill.lineTo (x, y);
+                    }
+                }
+                fill.lineTo (pr.getRight(), midY);
+                fill.closeSubPath();
+
+                if (toneOn && ! listenOn && active)
+                {
+                    juce::ColourGradient fillGrad (vioCol.withAlpha (0.58f), pr.getX(), pr.getY(),
+                                                   vioCol.withAlpha (0.18f), pr.getX(), pr.getBottom(), false);
+                    g.setGradientFill (fillGrad);
+                    g.fillPath (fill);
+                }
+                g.setColour (vioCol);
+                g.strokePath (line, juce::PathStrokeType (std::max (1.5f, 2.15f * sc),
+                                                          juce::PathStrokeType::curved,
+                                                          juce::PathStrokeType::rounded));
+            }
+
+            DeEsserPresenter& presenter;
+            juce::Image gridCache;
+            std::uint64_t gridLookGen = 0;
+        };
+
+        struct HelpOverlay final : public juce::Component
+        {
+            explicit HelpOverlay (DeEsserPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                closeBtn.setButtonText ("Close");
+                closeBtn.onClick = [this] { presenter.setHelpOpen (false); };
+                addAndMakeVisible (closeBtn);
+
+                body.setMultiLine (true);
+                body.setReadOnly (true);
+                body.setScrollbarsShown (true);
+                body.setCaretVisible (false);
+                addAndMakeVisible (body);
+                populate();
+                applyTheme();
+            }
+
+            void populate()
+            {
+                juce::String text;
+                if (const auto* g = guides::find ("mr-de-esser"))
+                {
+                    text << juce::String::fromUTF8 (g->title.c_str()) << "\n\n";
+                    text << juce::String::fromUTF8 (g->summary.c_str()) << "\n\n";
+                    int idx = 1;
+                    for (const auto& st : g->steps)
+                    {
+                        text << idx++ << ". " << juce::String::fromUTF8 (st.title.c_str()) << "\n";
+                        text << juce::String::fromUTF8 (st.body.c_str()) << "\n";
+                        if (! st.hint.empty())
+                            text << "Tip: " << juce::String::fromUTF8 (st.hint.c_str()) << "\n";
+                        text << "\n";
+                    }
+                }
+                else
+                {
+                    text = "Mr De-esser v5.1: Sibilance, dynamic Focus bands, Tone shaping and De-click.";
+                }
+                body.setText (text, false);
+                body.setCaretPosition (0);
+            }
+
+            void applyTheme()
+            {
+                body.setColour (juce::TextEditor::backgroundColourId, colour::canvas);
+                body.setColour (juce::TextEditor::textColourId, colour::text);
+                body.setColour (juce::TextEditor::outlineColourId, colour::line);
+                body.setFont (font (type::body, Weight::regular));
+                body.applyFontToAllText (font (type::body, Weight::regular));
+                body.applyColourToAllText (colour::text);
+                repaint();
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                g.setColour (colour::panel);
+                g.fillRoundedRectangle (r, 12.0f);
+                g.setColour (colour::lineStrong);
+                g.drawRoundedRectangle (r.reduced (0.5f), 12.0f, 1.5f);
+                auto hdr = getLocalBounds().reduced (14, 10).removeFromTop (28);
+                g.setColour (colour::text);
+                g.setFont (font (type::title, Weight::semibold));
+                g.drawText ("Mr De-esser - Guide", hdr.withTrimmedRight (80), juce::Justification::centredLeft, true);
+                g.setColour (colour::hairline);
+                g.fillRect (12, 44, getWidth() - 24, 1);
+            }
+
+            void resized() override
+            {
+                auto hdr = getLocalBounds().reduced (14, 10).removeFromTop (28);
+                closeBtn.setBounds (hdr.removeFromRight (68));
+                body.setBounds (getLocalBounds().reduced (14, 12).withTrimmedTop (42));
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::escapeKey)
+                {
+                    presenter.setHelpOpen (false);
+                    return true;
+                }
+                return false;
+            }
+
+            DeEsserPresenter& presenter;
+            juce::TextButton closeBtn;
+            juce::TextEditor body;
+        };
+
+        struct BandsOverlay final : public juce::Component
+        {
+            explicit BandsOverlay (DeEsserPresenter& p)
+                : presenter (p), scaleSlider (p, dsp::deEsser::strengthIndex, 0, false)
+            {
+                setWantsKeyboardFocus (true);
+                closeBtn.setButtonText ("Close");
+                closeBtn.onClick = [this] { presenter.setBandsOpen (false); };
+                addAndMakeVisible (closeBtn);
+                addAndMakeVisible (scaleSlider);
+
+                for (int j = 0; j < dsp::deEsser::numFocusBands; ++j)
+                {
+                    auto& row = rows[static_cast<size_t> (j)];
+                    row.toggle = std::make_unique<juce::TextButton> ("On");
+                    row.toggle->onClick = [this, j] { presenter.toggleBoolParam (dsp::deEsser::bandOnIndex (j)); sync(); };
+                    addAndMakeVisible (*row.toggle);
+
+                    row.editBtn = std::make_unique<juce::TextButton> ("Edit " + juce::String (j + 1));
+                    row.editBtn->onClick = [this, j]
+                    {
+                        presenter.setSelectedBand (j);
+                        presenter.setBandEditOpen (true);
+                    };
+                    addAndMakeVisible (*row.editBtn);
+                }
+            }
+
+            void sync()
+            {
+                for (int j = 0; j < dsp::deEsser::numFocusBands; ++j)
+                {
+                    const bool on = presenter.paramValues[static_cast<size_t> (dsp::deEsser::bandOnIndex (j))] >= 0.5f;
+                    rows[static_cast<size_t> (j)].toggle->setButtonText (on ? "On" : "Off");
+                }
+                scaleSlider.repaint();
+                repaint();
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                g.setColour (colour::panel);
+                g.fillRoundedRectangle (r, 12.0f);
+                g.setColour (colour::lineStrong);
+                g.drawRoundedRectangle (r.reduced (0.5f), 12.0f, 1.5f);
+
+                auto hdr = getLocalBounds().reduced (14, 10).removeFromTop (28);
+                g.setColour (colour::text);
+                g.setFont (font (type::title, Weight::semibold));
+                g.drawText ("Focus Bands & Global Scale", hdr.withTrimmedRight (80), juce::Justification::centredLeft, true);
+                g.setColour (colour::hairline);
+                g.fillRect (12, 44, getWidth() - 24, 1);
+
+                g.setColour (colour::textDim);
+                g.setFont (font (type::label, Weight::semibold));
+                g.drawText ("Band scale", 16, 52, 92, 24, juce::Justification::centredLeft, false);
+                g.setColour (deReadableInk (deRose (true), colour::panel));
+                g.setFont (monoFont (type::label).boldened());
+                g.drawText (deFormatPct (presenter.paramValues[dsp::deEsser::strengthIndex]),
+                            getWidth() - 78, 52, 62, 24, juce::Justification::centredRight, false);
+
+                const int rowTop = 86;
+                const int rowH = std::max (24, (getHeight() - rowTop - 14) / 6);
+                for (int j = 0; j < dsp::deEsser::numFocusBands; ++j)
+                {
+                    const int y = rowTop + j * rowH;
+                    const bool on = presenter.paramValues[static_cast<size_t> (dsp::deEsser::bandOnIndex (j))] >= 0.5f;
+                    const bool sel = (j == presenter.selectedBand);
+                    g.setColour (sel ? colour::controlHover : colour::raised);
+                    g.fillRoundedRectangle (14.0f, static_cast<float> (y), static_cast<float> (getWidth() - 28), static_cast<float> (rowH - 4), 5.0f);
+                    g.setColour (sel ? deRose (true) : colour::hairline);
+                    g.drawRoundedRectangle (14.0f, static_cast<float> (y), static_cast<float> (getWidth() - 28), static_cast<float> (rowH - 4), 5.0f, 1.0f);
+
+                    g.setColour (on ? colour::text : colour::textDim);
+                    g.setFont (font (type::label, Weight::semibold));
+                    g.drawText ("Band " + juce::String (j + 1), 22, y, 60, rowH - 4, juce::Justification::centredLeft, false);
+
+                    const int shapeIdx = std::clamp (juce::roundToInt (presenter.paramValues[static_cast<size_t> (dsp::deEsser::bandShapeIndex (j))]), 0, 2);
+                    const char* shapeLbl = shapeIdx == 0 ? "Bell" : (shapeIdx == 1 ? "Low shelf" : "High shelf");
+                    const juce::String summary = juce::String (shapeLbl)
+                        + "  |  " + deFormatFreq (presenter.paramValues[static_cast<size_t> (dsp::deEsser::bandHzIndex (j))])
+                        + "  |  " + deFormatDb (presenter.paramValues[static_cast<size_t> (dsp::deEsser::bandDepthIndex (j))])
+                        + "  |  Q " + juce::String (presenter.paramValues[static_cast<size_t> (dsp::deEsser::bandQIndex (j))], 2);
+                    g.setColour (on ? deReadableInk (deRose (true), colour::raised) : colour::textFaint);
+                    g.setFont (monoFont (type::caption));
+                    g.drawText (summary, 148, y, std::max (80, getWidth() - 236), rowH - 4, juce::Justification::centredLeft, true);
+                }
+            }
+
+            void resized() override
+            {
+                auto hdr = getLocalBounds().reduced (14, 10).removeFromTop (28);
+                closeBtn.setBounds (hdr.removeFromRight (68));
+                scaleSlider.setBounds (110, 54, std::max (80, getWidth() - 196), 20);
+
+                const int rowTop = 86;
+                const int rowH = std::max (24, (getHeight() - rowTop - 14) / 6);
+                for (int j = 0; j < dsp::deEsser::numFocusBands; ++j)
+                {
+                    const int y = rowTop + j * rowH + 2;
+                    const int bh = std::max (18, rowH - 8);
+                    rows[static_cast<size_t> (j)].toggle->setBounds (86, y, 52, bh);
+                    rows[static_cast<size_t> (j)].editBtn->setBounds (getWidth() - 82, y, 62, bh);
+                }
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::escapeKey)
+                {
+                    presenter.setBandsOpen (false);
+                    return true;
+                }
+                return false;
+            }
+
+            struct BandRow
+            {
+                std::unique_ptr<juce::TextButton> toggle;
+                std::unique_ptr<juce::TextButton> editBtn;
+            };
+
+            DeEsserPresenter& presenter;
+            juce::TextButton closeBtn;
+            TrackSlider scaleSlider;
+            std::array<BandRow, dsp::deEsser::numFocusBands> rows;
+        };
+
+        struct BandEditOverlay final : public juce::Component
+        {
+            explicit BandEditOverlay (DeEsserPresenter& p) : presenter (p)
+            {
+                setWantsKeyboardFocus (true);
+                closeBtn.setButtonText ("Done");
+                closeBtn.onClick = [this] { presenter.setBandEditOpen (false); };
+                addAndMakeVisible (closeBtn);
+
+                onToggle.onClick = [this]
+                {
+                    presenter.toggleBoolParam (dsp::deEsser::bandOnIndex (presenter.selectedBand));
+                    sync();
+                };
+                addAndMakeVisible (onToggle);
+
+                shapeBox.addItem ("Bell", 1);
+                shapeBox.addItem ("Low shelf", 2);
+                shapeBox.addItem ("High shelf", 3);
+                shapeBox.onChange = [this]
+                {
+                    const int id = shapeBox.getSelectedId();
+                    if (id >= 1 && id <= 3)
+                        presenter.setParamWithUndo (dsp::deEsser::bandShapeIndex (presenter.selectedBand), static_cast<float> (id - 1));
+                };
+                addAndMakeVisible (shapeBox);
+
+                auto wireSlider = [this] (juce::Slider& sl, double lo, double hi, double step, bool logScale)
+                {
+                    sl.setSliderStyle (juce::Slider::LinearHorizontal);
+                    sl.setTextBoxStyle (juce::Slider::TextBoxRight, false, 78, 22);
+                    sl.setRange (lo, hi, step);
+                    if (logScale && lo > 0.0)
+                        sl.setSkewFactorFromMidPoint (std::sqrt (lo * hi));
+                    addAndMakeVisible (sl);
+                };
+                wireSlider (freqSlider, 1000.0, 16000.0, 10.0, true);
+                wireSlider (depthSlider, -18.0, 0.0, 0.1, false);
+                wireSlider (qSlider, 0.35, 12.0, 0.05, true);
+
+                freqSlider.onDragStart   = [this] { presenter.beginParamGesture (dsp::deEsser::bandHzIndex (presenter.selectedBand)); };
+                freqSlider.onValueChange = [this] { if (freqSlider.isMouseButtonDown()) presenter.setParamLive (dsp::deEsser::bandHzIndex (presenter.selectedBand), static_cast<float> (freqSlider.getValue())); };
+                freqSlider.onDragEnd     = [this] { presenter.endParamGesture (dsp::deEsser::bandHzIndex (presenter.selectedBand)); };
+
+                depthSlider.onDragStart   = [this] { presenter.beginParamGesture (dsp::deEsser::bandDepthIndex (presenter.selectedBand)); };
+                depthSlider.onValueChange = [this] { if (depthSlider.isMouseButtonDown()) presenter.setParamLive (dsp::deEsser::bandDepthIndex (presenter.selectedBand), static_cast<float> (depthSlider.getValue())); };
+                depthSlider.onDragEnd     = [this] { presenter.endParamGesture (dsp::deEsser::bandDepthIndex (presenter.selectedBand)); };
+
+                qSlider.onDragStart   = [this] { presenter.beginParamGesture (dsp::deEsser::bandQIndex (presenter.selectedBand)); };
+                qSlider.onValueChange = [this] { if (qSlider.isMouseButtonDown()) presenter.setParamLive (dsp::deEsser::bandQIndex (presenter.selectedBand), static_cast<float> (qSlider.getValue())); };
+                qSlider.onDragEnd     = [this] { presenter.endParamGesture (dsp::deEsser::bandQIndex (presenter.selectedBand)); };
+            }
+
+            void sync()
+            {
+                const int b = presenter.selectedBand;
+                const bool on = presenter.paramValues[static_cast<size_t> (dsp::deEsser::bandOnIndex (b))] >= 0.5f;
+                onToggle.setButtonText (on ? "Enabled (On)" : "Disabled (Off)");
+                if (! freqSlider.isMouseButtonDown())
+                    freqSlider.setValue (presenter.paramValues[static_cast<size_t> (dsp::deEsser::bandHzIndex (b))], juce::dontSendNotification);
+                if (! depthSlider.isMouseButtonDown())
+                    depthSlider.setValue (presenter.paramValues[static_cast<size_t> (dsp::deEsser::bandDepthIndex (b))], juce::dontSendNotification);
+                if (! qSlider.isMouseButtonDown())
+                    qSlider.setValue (presenter.paramValues[static_cast<size_t> (dsp::deEsser::bandQIndex (b))], juce::dontSendNotification);
+                const int sh = std::clamp (juce::roundToInt (presenter.paramValues[static_cast<size_t> (dsp::deEsser::bandShapeIndex (b))]), 0, 2);
+                shapeBox.setSelectedId (sh + 1, juce::dontSendNotification);
+                qSlider.setEnabled (sh == 0);
+                repaint();
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                const auto r = getLocalBounds().toFloat();
+                g.setColour (colour::panel);
+                g.fillRoundedRectangle (r, 12.0f);
+                g.setColour (colour::lineStrong);
+                g.drawRoundedRectangle (r.reduced (0.5f), 12.0f, 1.5f);
+
+                auto hdr = getLocalBounds().reduced (14, 10).removeFromTop (28);
+                g.setColour (colour::text);
+                g.setFont (font (type::title, Weight::semibold));
+                g.drawText ("Edit Focus Band " + juce::String (presenter.selectedBand + 1),
+                            hdr.withTrimmedRight (80), juce::Justification::centredLeft, true);
+                g.setColour (colour::hairline);
+                g.fillRect (12, 44, getWidth() - 24, 1);
+
+                g.setColour (colour::textDim);
+                g.setFont (font (type::label, Weight::semibold));
+                g.drawText ("State",     18,  58, 90, 26, juce::Justification::centredLeft, false);
+                g.drawText ("Filter",    18,  94, 90, 26, juce::Justification::centredLeft, false);
+                g.drawText ("Frequency", 18, 130, 90, 26, juce::Justification::centredLeft, false);
+                g.drawText ("Max cut",   18, 166, 90, 26, juce::Justification::centredLeft, false);
+                g.drawText ("Bell Q",    18, 202, 90, 26, juce::Justification::centredLeft, false);
+            }
+
+            void resized() override
+            {
+                auto hdr = getLocalBounds().reduced (14, 10).removeFromTop (28);
+                closeBtn.setBounds (hdr.removeFromRight (68));
+                const int x = 114;
+                const int w = std::max (120, getWidth() - x - 18);
+                onToggle.setBounds    (x,  58, 136, 26);
+                shapeBox.setBounds    (x,  94, 160, 26);
+                freqSlider.setBounds  (x, 130, w,   26);
+                depthSlider.setBounds (x, 166, w,   26);
+                qSlider.setBounds     (x, 202, w,   26);
+            }
+
+            bool keyPressed (const juce::KeyPress& k) override
+            {
+                if (k == juce::KeyPress::escapeKey)
+                {
+                    presenter.setBandEditOpen (false);
+                    return true;
+                }
+                return false;
+            }
+
+            DeEsserPresenter& presenter;
+            juce::TextButton closeBtn;
+            juce::TextButton onToggle;
+            juce::ComboBox shapeBox;
+            juce::Slider freqSlider, depthSlider, qSlider;
+        };
+
+        explicit DeEsserPresenter (EffectEditor& o) : owner (o), knobLnf (*this)
+        {
+            telemetry.spectrumDb.fill (-90.0f);
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::deEsser);
+            for (size_t i = 0; i < specs.size() && i < paramValues.size(); ++i)
+                paramValues[i] = specs[i].defaultValue;
+
+            for (auto* c : owner.cells)
+            {
+                c->deEsserHostMode = true;
+                if (c->index >= 0 && c->index <= 2)
+                {
+                    c->knob.setLookAndFeel (&knobLnf);
+                    c->knob.getProperties().set ("deDialSlot", c->index);
+                    c->knob.setRotaryParameters (juce::degreesToRadians (221.0f), juce::degreesToRadians (499.0f), true);
+                    c->knob.setVisible (true);
+                }
+                else
+                {
+                    c->setVisible (false);
+                }
+            }
+
+            auto setupToneKnob = [this] (std::unique_ptr<Knob>& kb, int slot, int paramIdx)
+            {
+                const auto& sp = dsp::paramSpecs (dsp::EffectType::deEsser)[static_cast<size_t> (paramIdx)];
+                kb = std::make_unique<Knob> (sp.min, sp.max, sp.defaultValue, colour::band2);
+                kb->setTitle (sp.name);
+                kb->setTooltip (juce::String (sp.name) + " (double-click resets, Shift for fine)");
+                kb->setLookAndFeel (&knobLnf);
+                kb->getProperties().set ("deDialSlot", slot);
+                kb->setRotaryParameters (juce::degreesToRadians (221.0f), juce::degreesToRadians (499.0f), true);
+                kb->onDragStart = [this, paramIdx] { beginParamGesture (paramIdx); };
+                kb->onDragEnd   = [this, paramIdx] { endParamGesture (paramIdx); };
+                kb->onValueChange = [this, paramIdx, raw = kb.get()]
+                {
+                    if (raw->isMouseButtonDown())
+                        setParamLive (paramIdx, static_cast<float> (std::round (raw->getValue())));
+                };
+                owner.addAndMakeVisible (*kb);
+            };
+            setupToneKnob (liftKnob, 3, dsp::deEsser::liftIndex);
+            setupToneKnob (tameKnob, 4, dsp::deEsser::tameIndex);
+
+            for (int slot = 0; slot < 5; ++slot)
+            {
+                const auto& ds = kDials[static_cast<size_t> (slot)];
+                dialReadouts[static_cast<size_t> (slot)] = std::make_unique<ReadoutEditButton> (*this, ds.paramIndex, ds.isTone ? 1 : 0, false);
+                owner.addAndMakeVisible (*dialReadouts[static_cast<size_t> (slot)]);
+            }
+            amountReadout = std::make_unique<ReadoutEditButton> (*this, dsp::deEsser::amountIndex, 2, true);
+            owner.addAndMakeVisible (*amountReadout);
+
+            essPowerBtn    = std::make_unique<PowerButton> (*this, dsp::deEsser::essIndex,    0, "Sibilance processing power");
+            tonePowerBtn   = std::make_unique<PowerButton> (*this, dsp::deEsser::toneIndex,   1, "Dynamic Tone processing power");
+            repairPowerBtn = std::make_unique<PowerButton> (*this, dsp::deEsser::repairIndex, 2, "De-click processing power (adds 18 samples lookahead while active)");
+            owner.addAndMakeVisible (*essPowerBtn);
+            owner.addAndMakeVisible (*tonePowerBtn);
+            owner.addAndMakeVisible (*repairPowerBtn);
+
+            learnBtn = std::make_unique<PillActionButton> (*this, "Learn", 0, true, false);
+            learnBtn->setTooltip ("Scan recent audio for sibilant peaks and suggest up to 6 Focus bands (undoable)");
+            learnBtn->onClick = [this] { triggerLearnFromLiveBuffer(); };
+            owner.addAndMakeVisible (*learnBtn);
+
+            const char* modeLbls[3] { "Highs", "Whole", "Focus" };
+            const char* modeTips[3] { "High frequencies only (classic fourth-order crossover)", "Whole signal broadband reduction", "Six-band dynamic EQ gated by high detector" };
+            for (int m = 0; m < 3; ++m)
+            {
+                modeBtns[static_cast<size_t> (m)] = std::make_unique<PillActionButton> (*this, modeLbls[m], 0);
+                modeBtns[static_cast<size_t> (m)]->setTooltip (modeTips[m]);
+                modeBtns[static_cast<size_t> (m)]->onClick = [this, m] { setMode (m); };
+                owner.addAndMakeVisible (*modeBtns[static_cast<size_t> (m)]);
+            }
+
+            listenBtn = std::make_unique<PillActionButton> (*this, "Listen", 0);
+            listenBtn->setTooltip ("Isolate the high-frequency band before Tone (mutually exclusive with Delta and Audition)");
+            listenBtn->onClick = [this]
+            {
+                const bool next = paramValues[dsp::deEsser::listenIndex] < 0.5f;
+                if (next)
+                    setMonitorMode (0);
+                setParamWithUndo (dsp::deEsser::listenIndex, next ? 1.0f : 0.0f);
+            };
+            owner.addAndMakeVisible (*listenBtn);
+
+            deltaBtn = std::make_unique<PillActionButton> (*this, "Delta", 0);
+            deltaBtn->setTooltip ("Monitor only the phase-aligned signal removed by processing (temporary, not saved in presets)");
+            deltaBtn->onClick = [this] { setMonitorMode (monitorMode == 1 ? 0 : 1); };
+            owner.addAndMakeVisible (*deltaBtn);
+
+            bandsBtn = std::make_unique<PillActionButton> (*this, "Bands", 0);
+            bandsBtn->setTooltip ("Open all 6 Focus band slots and global Band scale");
+            bandsBtn->onClick = [this] { setBandsOpen (! isBandsOpen()); };
+            owner.addAndMakeVisible (*bandsBtn);
+
+            for (int j = 0; j < dsp::deEsser::numFocusBands; ++j)
+            {
+                bandSlotBtns[static_cast<size_t> (j)] = std::make_unique<PillActionButton> (*this, "+", 0);
+                bandSlotBtns[static_cast<size_t> (j)]->setTooltip ("Select or enable Focus band " + juce::String (j + 1));
+                bandSlotBtns[static_cast<size_t> (j)]->onClick = [this, j]
+                {
+                    setSelectedBand (j);
+                    if (paramValues[static_cast<size_t> (dsp::deEsser::bandOnIndex (j))] < 0.5f)
+                        setParamWithUndo (dsp::deEsser::bandOnIndex (j), 1.0f);
+                };
+                owner.addAndMakeVisible (*bandSlotBtns[static_cast<size_t> (j)]);
+            }
+            editBandBtn = std::make_unique<PillActionButton> (*this, "Edit 2", 0);
+            editBandBtn->setTooltip ("Edit selected Focus band settings (On/Off, frequency, cut, Q, filter shape)");
+            editBandBtn->onClick = [this] { setBandEditOpen (! isBandEditOpen()); };
+            owner.addAndMakeVisible (*editBandBtn);
+
+            sibPlot = std::make_unique<SibilancePlotCanvas> (*this);
+            tonePlot = std::make_unique<TonePlotCanvas> (*this);
+            owner.addAndMakeVisible (*sibPlot);
+            owner.addAndMakeVisible (*tonePlot);
+
+            profileBtn = std::make_unique<PillActionButton> (*this, "Natural voice", 1, false, true);
+            profileBtn->setTooltip ("Choose one of 8 dynamic vocal/bus Tone profiles");
+            profileBtn->onClick = [this] { showProfileMenu(); };
+            owner.addAndMakeVisible (*profileBtn);
+
+            lowSlider  = std::make_unique<TrackSlider> (*this, dsp::deEsser::lowIndex,  1, false);
+            midSlider  = std::make_unique<TrackSlider> (*this, dsp::deEsser::midIndex,  1, false);
+            highSlider = std::make_unique<TrackSlider> (*this, dsp::deEsser::highIndex, 1, false);
+            owner.addAndMakeVisible (*lowSlider);
+            owner.addAndMakeVisible (*midSlider);
+            owner.addAndMakeVisible (*highSlider);
+
+            amountFader = std::make_unique<DeclickAmountFader> (*this);
+            skewSlider  = std::make_unique<TrackSlider> (*this, dsp::deEsser::skewIndex, 2, true);
+            auditionBtn = std::make_unique<PillActionButton> (*this, "Audition", 2);
+            auditionBtn->setTooltip ("Hear only the short click repairs (original minus repaired; temporary monitor mode)");
+            auditionBtn->onClick = [this] { setMonitorMode (monitorMode == 2 ? 0 : 2); };
+            owner.addAndMakeVisible (*amountFader);
+            owner.addAndMakeVisible (*skewSlider);
+            owner.addAndMakeVisible (*auditionBtn);
+
+            initBtn = std::make_unique<PillActionButton> (*this, "Init", 3);
+            initBtn->setTooltip ("Reset Mr De-esser to neutral processor defaults (undoable)");
+            initBtn->onClick = [this] { resetToInit(); };
+            owner.addAndMakeVisible (*initBtn);
+
+            saveBtn = std::make_unique<PillActionButton> (*this, "Save", 3);
+            saveBtn->setTooltip ("Browse or save user presets");
+            saveBtn->onClick = [this] { EffectPresetView::open (owner.studio, owner.effectId, *saveBtn); };
+            owner.addAndMakeVisible (*saveBtn);
+
+            helpBtn = std::make_unique<PillActionButton> (*this, "Help", 3);
+            helpBtn->setTooltip ("Open Mr De-esser guide (Escape closes)");
+            helpBtn->onClick = [this] { setHelpOpen (! isHelpOpen()); };
+            owner.addAndMakeVisible (*helpBtn);
+
+            mixSlider = std::make_unique<TrackSlider> (*this, dsp::deEsser::mixIndex, 0, false);
+            owner.addAndMakeVisible (*mixSlider);
+
+            helpOverlay     = std::make_unique<HelpOverlay> (*this);
+            bandsOverlay    = std::make_unique<BandsOverlay> (*this);
+            bandEditOverlay = std::make_unique<BandEditOverlay> (*this);
+            owner.addChildComponent (*helpOverlay);
+            owner.addChildComponent (*bandsOverlay);
+            owner.addChildComponent (*bandEditOverlay);
+        }
+
+        ~DeEsserPresenter()
+        {
+            for (auto* c : owner.cells)
+                if (c->index >= 0 && c->index <= 2)
+                    c->knob.setLookAndFeel (nullptr);
+            if (liftKnob != nullptr) liftKnob->setLookAndFeel (nullptr);
+            if (tameKnob != nullptr) tameKnob->setLookAndFeel (nullptr);
+        }
+
+        int resolvedMode() const noexcept
+        {
+            if (paramValues[dsp::deEsser::wideIndex] >= 0.5f)
+                return 1;
+            if (paramValues[dsp::deEsser::focusIndex] >= 0.5f)
+                return 2;
+            return 0;
+        }
+
+        void beginParamGesture (int paramIdx)
+        {
+            const auto& sp = dsp::paramSpecs (dsp::EffectType::deEsser)[static_cast<size_t> (paramIdx)];
+            owner.studio.checkpoint();
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, sp.id, true);
+        }
+
+        void endParamGesture (int paramIdx)
+        {
+            const auto& sp = dsp::paramSpecs (dsp::EffectType::deEsser)[static_cast<size_t> (paramIdx)];
+            owner.studio.automationGesture (model::AutomationTarget::effectParam, owner.channel(), owner.effectId, sp.id, false);
+        }
+
+        void setParamLive (int paramIdx, float v)
+        {
+            const auto& sp = dsp::paramSpecs (dsp::EffectType::deEsser)[static_cast<size_t> (paramIdx)];
+            const float clamped = std::clamp (v, sp.min, sp.max);
+            paramValues[static_cast<size_t> (paramIdx)] = clamped;
+            owner.edit ([id = sp.id, clamped] (model::Effect& fx) { fx.params[id] = clamped; }, false);
+        }
+
+        void setParamWithUndo (int paramIdx, float v)
+        {
+            const auto& sp = dsp::paramSpecs (dsp::EffectType::deEsser)[static_cast<size_t> (paramIdx)];
+            const float clamped = std::clamp (v, sp.min, sp.max);
+            paramValues[static_cast<size_t> (paramIdx)] = clamped;
+            owner.edit ([id = sp.id, clamped] (model::Effect& fx) { fx.params[id] = clamped; }, true);
+        }
+
+        void toggleBoolParam (int paramIdx)
+        {
+            const float next = paramValues[static_cast<size_t> (paramIdx)] >= 0.5f ? 0.0f : 1.0f;
+            setParamWithUndo (paramIdx, next);
+        }
+
+        void setMode (int modeIndex)
+        {
+            const int m = std::clamp (modeIndex, 0, 2);
+            const float w = (m == 1) ? 1.0f : 0.0f;
+            const float f = (m == 2) ? 1.0f : 0.0f;
+            owner.edit ([w, f] (model::Effect& fx)
+            {
+                fx.params["wide"] = w;
+                fx.params["focus"] = f;
+            }, true);
+        }
+
+        void setMonitorMode (int m)
+        {
+            const int next = std::clamp (m, 0, 2);
+            monitorMode = next;
+            if (next != 0 && paramValues[dsp::deEsser::listenIndex] >= 0.5f)
+                setParamWithUndo (dsp::deEsser::listenIndex, 0.0f);
+            if (const auto* fx = owner.studio.player().builtInEffect (owner.effectId))
+                dsp::deEsser::setMonitorMode (*fx, static_cast<dsp::deEsser::MonitorMode> (monitorMode));
+            syncButtons();
+            owner.repaint();
+        }
+
+        void setSelectedBand (int b)
+        {
+            selectedBand = std::clamp (b, 0, dsp::deEsser::numFocusBands - 1);
+            syncButtons();
+            if (bandsOverlay != nullptr && bandsOverlay->isVisible())
+                bandsOverlay->sync();
+            if (bandEditOverlay != nullptr && bandEditOverlay->isVisible())
+                bandEditOverlay->sync();
+            if (sibPlot != nullptr)
+                sibPlot->repaint();
+            owner.repaint();
+        }
+
+        void resetToInit()
+        {
+            setMonitorMode (0);
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::deEsser);
+            owner.edit ([&specs] (model::Effect& fx)
+            {
+                for (const auto& sp : specs)
+                    fx.params[sp.id] = sp.defaultValue;
+            }, true);
+        }
+
+        bool commitValueText (int paramIdx, const juce::String& text)
+        {
+            const auto parsed = deParseParamText (paramIdx, text);
+            if (! parsed.has_value())
+                return false;
+            setParamWithUndo (paramIdx, *parsed);
+            return true;
+        }
+
+        void showProfileMenu()
+        {
+            juce::PopupMenu menu;
+            const int curProf = std::clamp (juce::roundToInt (paramValues[dsp::deEsser::profileIndex]), 0, 7);
+            for (int i = 0; i < 8; ++i)
+            {
+                menu.addItem (dsp::deEsser::toneProfileName (i), true, i == curProf,
+                              [this, i] { setParamWithUndo (dsp::deEsser::profileIndex, static_cast<float> (i)); });
+            }
+            if (profileBtn != nullptr)
+                menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (profileBtn.get()));
+        }
+
+        bool runLearnFromBuffers (const float* inL, const float* inR, int numSamples, double sr)
+        {
+            const auto res = dsp::deEsser::runLearnAnalysis (inL, inR, numSamples, sr);
+            if (! res.found)
+            {
+                statusNotice = "No sibilant peaks found";
+                owner.repaint();
+                return false;
+            }
+            setMonitorMode (0);
+            owner.edit ([&res] (model::Effect& fx)
+            {
+                const auto& sp = dsp::paramSpecs (dsp::EffectType::deEsser);
+                fx.params[sp[dsp::deEsser::freqIndex].id]      = res.detectorFreqHz;
+                fx.params[sp[dsp::deEsser::thresholdIndex].id] = res.thresholdDb;
+                fx.params[sp[dsp::deEsser::focusIndex].id]     = 1.0f;
+                fx.params[sp[dsp::deEsser::wideIndex].id]      = 0.0f;
+                fx.params[sp[dsp::deEsser::essIndex].id]       = 1.0f;
+                fx.params[sp[dsp::deEsser::listenIndex].id]    = 0.0f;
+                for (int j = 0; j < dsp::deEsser::numFocusBands; ++j)
+                {
+                    const auto u = static_cast<size_t> (j);
+                    fx.params[sp[static_cast<size_t> (dsp::deEsser::bandOnIndex (j))].id] = res.bandOn[u] ? 1.0f : 0.0f;
+                    if (res.bandOn[u])
+                    {
+                        fx.params[sp[static_cast<size_t> (dsp::deEsser::bandHzIndex (j))].id]    = res.bandFreqHz[u];
+                        fx.params[sp[static_cast<size_t> (dsp::deEsser::bandDepthIndex (j))].id] = res.bandDepthDb[u];
+                        fx.params[sp[static_cast<size_t> (dsp::deEsser::bandQIndex (j))].id]     = res.bandQ[u];
+                        fx.params[sp[static_cast<size_t> (dsp::deEsser::bandShapeIndex (j))].id] = static_cast<float> (res.bandShape[u]);
+                    }
+                }
+            }, true);
+            selectedBand = 0;
+            statusNotice = "Learn set " + juce::String (res.bandCount) + " band" + (res.bandCount == 1 ? "" : "s");
+            keepNoticeOnce = true;
+            syncButtons();
+            owner.repaint();
+            return true;
+        }
+
+        void triggerLearnFromLiveBuffer()
+        {
+            if (const auto* fx = owner.studio.player().builtInEffect (owner.effectId))
+            {
+                std::vector<float> lBuf (65536u, 0.0f), rBuf (65536u, 0.0f);
+                double sr = 48000.0;
+                const int copied = dsp::deEsser::copyRecentStereoInput (*fx, lBuf.data(), rBuf.data(), static_cast<int> (lBuf.size()), sr);
+                if (copied >= dsp::deEsser::fftSize)
+                {
+                    (void) runLearnFromBuffers (lBuf.data(), rBuf.data(), copied, sr);
+                    return;
+                }
+            }
+            if (injectedAudioL.size() >= static_cast<size_t> (dsp::deEsser::fftSize)
+                && injectedAudioL.size() == injectedAudioR.size())
+            {
+                (void) runLearnFromBuffers (injectedAudioL.data(), injectedAudioR.data(),
+                                            static_cast<int> (injectedAudioL.size()), telemetry.sampleRate);
+                return;
+            }
+            statusNotice = "Play vocal audio to Learn";
+            owner.repaint();
+        }
+
+        void closeAllOverlays()
+        {
+            if (helpOverlay != nullptr)     helpOverlay->setVisible (false);
+            if (bandsOverlay != nullptr)    bandsOverlay->setVisible (false);
+            if (bandEditOverlay != nullptr) bandEditOverlay->setVisible (false);
+        }
+
+        void setHelpOpen (bool open)
+        {
+            if (open)
+            {
+                closeAllOverlays();
+                if (owner.chrome != nullptr && owner.chrome->isControlsDrawerOpen())
+                    owner.chrome->setControlsDrawerOpen (false);
+            }
+            if (helpOverlay != nullptr)
+            {
+                helpOverlay->setVisible (open);
+                if (open)
+                {
+                    helpOverlay->toFront (true);
+                    helpOverlay->grabKeyboardFocus();
+                }
+            }
+            syncButtons();
+            owner.repaint();
+        }
+
+        bool isHelpOpen() const noexcept { return helpOverlay != nullptr && helpOverlay->isVisible(); }
+
+        void setBandsOpen (bool open)
+        {
+            if (open)
+            {
+                closeAllOverlays();
+                if (owner.chrome != nullptr && owner.chrome->isControlsDrawerOpen())
+                    owner.chrome->setControlsDrawerOpen (false);
+            }
+            if (bandsOverlay != nullptr)
+            {
+                bandsOverlay->sync();
+                bandsOverlay->setVisible (open);
+                if (open)
+                {
+                    bandsOverlay->toFront (true);
+                    bandsOverlay->grabKeyboardFocus();
+                }
+            }
+            syncButtons();
+            owner.repaint();
+        }
+
+        bool isBandsOpen() const noexcept { return bandsOverlay != nullptr && bandsOverlay->isVisible(); }
+
+        void setBandEditOpen (bool open)
+        {
+            if (open)
+            {
+                closeAllOverlays();
+                if (owner.chrome != nullptr && owner.chrome->isControlsDrawerOpen())
+                    owner.chrome->setControlsDrawerOpen (false);
+            }
+            if (bandEditOverlay != nullptr)
+            {
+                bandEditOverlay->sync();
+                bandEditOverlay->setVisible (open);
+                if (open)
+                {
+                    bandEditOverlay->toFront (true);
+                    bandEditOverlay->grabKeyboardFocus();
+                }
+            }
+            syncButtons();
+            owner.repaint();
+        }
+
+        bool isBandEditOpen() const noexcept { return bandEditOverlay != nullptr && bandEditOverlay->isVisible(); }
+
+        void setInsertTelemetry (const EffectEditor::DeEsserInsertTelemetry& t)
+        {
+            telemetryOverride = true;
+            telemetry = t;
+            if (! keepNoticeOnce)
+                statusNotice.clear();
+            keepNoticeOnce = false;
+            if (sibPlot != nullptr)  sibPlot->repaint();
+            if (tonePlot != nullptr) tonePlot->repaint();
+            owner.repaint();
+        }
+
+        void setInsertAudioBuffers (const float* inL, const float* inR, int numSamples, double sr,
+                                    float grDb, const std::array<float, 6>& bandRed,
+                                    const std::array<float, 3>& toneEq, std::uint32_t repairs, bool live)
+        {
+            EffectEditor::DeEsserInsertTelemetry t {};
+            t.spectrumDb.fill (-90.0f);
+            t.sampleRate = sr > 1000.0 ? sr : 48000.0;
+            t.gainReductionDb = grDb;
+            t.bandReductionDb = bandRed;
+            t.toneEqDb = toneEq;
+            t.repairCount = repairs;
+            t.hasAudio = (inL != nullptr && inR != nullptr && numSamples > 0);
+            t.live = live && t.hasAudio;
+            if (t.hasAudio)
+            {
+                dsp::deEsser::computeSpectrum281 (inL, inR, numSamples, t.sampleRate, t.spectrumDb);
+                injectedAudioL.assign (inL, inL + numSamples);
+                injectedAudioR.assign (inR, inR + numSamples);
+            }
+            else
+            {
+                injectedAudioL.clear();
+                injectedAudioR.clear();
+            }
+            setInsertTelemetry (t);
+        }
+
+        void clearInsertTelemetry()
+        {
+            telemetryOverride = false;
+            telemetry = {};
+            telemetry.spectrumDb.fill (-90.0f);
+            injectedAudioL.clear();
+            injectedAudioR.clear();
+            if (sibPlot != nullptr)  sibPlot->repaint();
+            if (tonePlot != nullptr) tonePlot->repaint();
+            owner.repaint();
+        }
+
+        void onTimerSync()
+        {
+            if (! owner.isVisible())
+                return;
+            if (setup::reducedMotionEnabled() && (++reducedMotionSkip % 3 != 0))
+                return;
+
+            if (const int ch = owner.channel(); ch >= 0)
+            {
+                const auto& specs = dsp::paramSpecs (dsp::EffectType::deEsser);
+                for (size_t i = 0; i < specs.size() && i < paramValues.size(); ++i)
+                {
+                    if (const auto v = owner.studio.automatedValue (model::AutomationTarget::effectParam, ch, owner.effectId, specs[i].id))
+                        paramValues[i] = *v;
+                }
+            }
+
+            if (telemetryOverride)
+                return;
+
+            const auto* fx = owner.studio.player().builtInEffect (owner.effectId);
+            if (fx == nullptr || bypassed)
+            {
+                if (telemetry.hasAudio || telemetry.live)
+                {
+                    telemetry.hasAudio = false;
+                    telemetry.live = false;
+                    telemetry.gainReductionDb = 0.0f;
+                    telemetry.bandReductionDb.fill (0.0f);
+                    telemetry.toneEqDb.fill (0.0f);
+                    telemetry.spectrumDb.fill (-90.0f);
+                    if (sibPlot != nullptr)  sibPlot->repaint();
+                    if (tonePlot != nullptr) tonePlot->repaint();
+                    owner.repaint();
+                }
+                return;
+            }
+
+            dsp::deEsser::TelemetrySnapshot snap {};
+            if (! dsp::deEsser::readTelemetry (*fx, snap))
+                return;
+
+            const bool advanced = (snap.processCounter != lastProcessCounter);
+            lastProcessCounter = snap.processCounter;
+            if (advanced)
+            {
+                stalledTicks = 0;
+                double sr = snap.sampleRate;
+                const int copied = dsp::deEsser::copyRecentStereoInput (*fx, liveFftL.data(), liveFftR.data(), dsp::deEsser::fftSize, sr);
+                telemetry.sampleRate = sr;
+                telemetry.gainReductionDb = snap.gainReductionDb;
+                telemetry.bandReductionDb = snap.bandReductionDb;
+                telemetry.toneEqDb = snap.toneEqDb;
+                telemetry.repairCount = snap.repairCount;
+                telemetry.hasAudio = (copied >= 256);
+                telemetry.live = telemetry.hasAudio;
+                if (telemetry.hasAudio)
+                    dsp::deEsser::computeSpectrum281 (liveFftL.data(), liveFftR.data(), copied, sr, telemetry.spectrumDb);
+                if (sibPlot != nullptr)  sibPlot->repaint();
+                if (tonePlot != nullptr) tonePlot->repaint();
+                owner.repaint();
+            }
+            else if (telemetry.live && ++stalledTicks >= 10)
+            {
+                telemetry.live = false;
+                telemetry.gainReductionDb = 0.0f;
+                telemetry.bandReductionDb.fill (0.0f);
+                telemetry.toneEqDb.fill (0.0f);
+                if (sibPlot != nullptr)  sibPlot->repaint();
+                if (tonePlot != nullptr) tonePlot->repaint();
+                owner.repaint();
+            }
+        }
+
+        void refreshFromModel()
+        {
+            const auto* e = owner.effect();
+            if (e == nullptr)
+                return;
+            if (! keepNoticeOnce)
+                statusNotice.clear();
+            bypassed = e->bypassed;
+            const auto& specs = dsp::paramSpecs (dsp::EffectType::deEsser);
+            for (size_t i = 0; i < specs.size() && i < paramValues.size(); ++i)
+            {
+                const auto it = e->params.find (specs[i].id);
+                paramValues[i] = (it != e->params.end() && std::isfinite (it->second))
+                    ? std::clamp (it->second, specs[i].min, specs[i].max)
+                    : specs[i].defaultValue;
+            }
+            if (paramValues[dsp::deEsser::listenIndex] >= 0.5f && monitorMode != 0)
+                setMonitorMode (0);
+
+            if (liftKnob != nullptr && ! liftKnob->isMouseButtonDown())
+                liftKnob->setValue (paramValues[dsp::deEsser::liftIndex], juce::dontSendNotification);
+            if (tameKnob != nullptr && ! tameKnob->isMouseButtonDown())
+                tameKnob->setValue (paramValues[dsp::deEsser::tameIndex], juce::dontSendNotification);
+
+            syncButtons();
+            if (bandsOverlay != nullptr && bandsOverlay->isVisible())
+                bandsOverlay->sync();
+            if (bandEditOverlay != nullptr && bandEditOverlay->isVisible())
+                bandEditOverlay->sync();
+            if (sibPlot != nullptr)  sibPlot->repaint();
+            if (tonePlot != nullptr) tonePlot->repaint();
+            if (amountFader != nullptr) amountFader->repaint();
+            if (skewSlider != nullptr)  skewSlider->repaint();
+            if (lowSlider != nullptr)   lowSlider->repaint();
+            if (midSlider != nullptr)   midSlider->repaint();
+            if (highSlider != nullptr)  highSlider->repaint();
+            if (mixSlider != nullptr)   mixSlider->repaint();
+            for (auto& rb : dialReadouts)
+                if (rb != nullptr) rb->repaint();
+            if (amountReadout != nullptr) amountReadout->repaint();
+        }
+
+        void syncButtons()
+        {
+            const int m = resolvedMode();
+            for (int i = 0; i < 3; ++i)
+                if (modeBtns[static_cast<size_t> (i)] != nullptr)
+                    modeBtns[static_cast<size_t> (i)]->setActiveFill (m == i);
+
+            const bool listenOn = paramValues[dsp::deEsser::listenIndex] >= 0.5f;
+            if (listenBtn != nullptr)   listenBtn->setActiveFill (listenOn);
+            if (deltaBtn != nullptr)    deltaBtn->setActiveFill (! listenOn && monitorMode == 1);
+            if (auditionBtn != nullptr) auditionBtn->setActiveFill (! listenOn && monitorMode == 2);
+            if (bandsBtn != nullptr)    bandsBtn->setActiveFill (isBandsOpen());
+            if (helpBtn != nullptr)     helpBtn->setActiveFill (isHelpOpen());
+
+            const bool focus = (m == 2);
+            for (int j = 0; j < dsp::deEsser::numFocusBands; ++j)
+            {
+                auto& b = bandSlotBtns[static_cast<size_t> (j)];
+                if (b == nullptr) continue;
+                b->setVisible (focus);
+                const bool on = paramValues[static_cast<size_t> (dsp::deEsser::bandOnIndex (j))] >= 0.5f;
+                b->setButtonText (on ? juce::String (j + 1) : "+");
+                b->setActiveFill (j == selectedBand);
+                b->repaint();
+            }
+            if (editBandBtn != nullptr)
+            {
+                editBandBtn->setVisible (focus);
+                editBandBtn->setButtonText ("Edit " + juce::String (selectedBand + 1));
+                editBandBtn->setActiveFill (isBandEditOpen());
+                editBandBtn->repaint();
+            }
+
+            if (profileBtn != nullptr)
+            {
+                const int pIdx = std::clamp (juce::roundToInt (paramValues[dsp::deEsser::profileIndex]), 0, 7);
+                profileBtn->setButtonText (dsp::deEsser::toneProfileName (pIdx));
+                profileBtn->repaint();
+            }
+            if (essPowerBtn != nullptr)    essPowerBtn->repaint();
+            if (tonePowerBtn != nullptr)   tonePowerBtn->repaint();
+            if (repairPowerBtn != nullptr) repairPowerBtn->repaint();
+        }
+
+        void lookAndFeelChanged()
+        {
+            ++lookGeneration;
+            knobLnf.invalidateCaches();
+            if (sibPlot != nullptr)  { sibPlot->invalidateGridCache(); sibPlot->repaint(); }
+            if (tonePlot != nullptr) { tonePlot->invalidateGridCache(); tonePlot->repaint(); }
+            if (helpOverlay != nullptr) helpOverlay->applyTheme();
+            syncButtons();
+        }
+
+        void layout (juce::Rectangle<int> bounds, float scale)
+        {
+            lastScale = scale;
+            lastSx = static_cast<float> (bounds.getWidth()) / static_cast<float> (PluginChrome::standardWidth);
+            lastSy = static_cast<float> (bounds.getHeight()) / static_cast<float> (PluginChrome::standardHeight);
+            auto rx = [&] (float x, float y, float w, float h) -> juce::Rectangle<int>
+            {
+                return { bounds.getX() + juce::roundToInt (x * lastSx),
+                         bounds.getY() + juce::roundToInt (y * lastSy),
+                         std::max (12, juce::roundToInt (w * lastSx)),
+                         std::max (12, juce::roundToInt (h * lastSy)) };
+            };
+
+            essPowerBtn->setBounds    (rx ( 23.0f,  86.0f, 22.0f, 22.0f));
+            tonePowerBtn->setBounds   (rx ( 23.0f, 296.0f, 22.0f, 22.0f));
+            repairPowerBtn->setBounds (rx (837.0f,  86.0f, 22.0f, 22.0f));
+
+            learnBtn->setBounds    (rx (159.0f,  84.0f, 102.0f, 26.0f));
+            modeBtns[0]->setBounds (rx (286.0f,  84.0f,  62.0f, 26.0f));
+            modeBtns[1]->setBounds (rx (352.0f,  84.0f,  62.0f, 26.0f));
+            modeBtns[2]->setBounds (rx (418.0f,  84.0f,  62.0f, 26.0f));
+            listenBtn->setBounds   (rx (494.0f,  84.0f,  64.0f, 26.0f));
+            deltaBtn->setBounds    (rx (562.0f,  84.0f,  60.0f, 26.0f));
+            bandsBtn->setBounds    (rx (746.0f,  84.0f,  64.0f, 26.0f));
+
+            for (int slot = 0; slot < 5; ++slot)
+            {
+                const auto& ds = kDials[static_cast<size_t> (slot)];
+                const float box = ds.arcR * 2.0f + 18.0f;
+                const auto dialRect = rx (ds.cx - box * 0.5f, ds.cy - box * 0.5f, box, box);
+                if (slot < 3 && slot < owner.cells.size())
+                    owner.cells[slot]->setBounds (dialRect);
+                else if (slot == 3 && liftKnob != nullptr)
+                    liftKnob->setBounds (dialRect);
+                else if (slot == 4 && tameKnob != nullptr)
+                    tameKnob->setBounds (dialRect);
+
+                dialReadouts[static_cast<size_t> (slot)]->setBounds (rx (ds.cx - 38.0f, ds.valueY - 9.0f, 76.0f, 20.0f));
+            }
+
+            sibPlot->setBounds (rx (286.0f, 118.0f, 524.0f, 118.0f));
+            sibPlot->invalidateGridCache();
+            for (int j = 0; j < dsp::deEsser::numFocusBands; ++j)
+                bandSlotBtns[static_cast<size_t> (j)]->setBounds (rx (286.0f + 31.0f * static_cast<float> (j), 243.0f, 27.0f, 23.0f));
+            editBandBtn->setBounds (rx (736.0f, 243.0f, 74.0f, 23.0f));
+
+            profileBtn->setBounds (rx (121.0f, 294.0f, 140.0f, 26.0f));
+            tonePlot->setBounds   (rx (286.0f, 322.0f, 524.0f,  99.0f));
+            tonePlot->invalidateGridCache();
+            lowSlider->setBounds  (rx (332.0f, 428.0f, 116.0f, 20.0f));
+            midSlider->setBounds  (rx (508.0f, 428.0f, 116.0f, 20.0f));
+            highSlider->setBounds (rx (688.0f, 428.0f, 118.0f, 20.0f));
+
+            amountFader->setBounds   (rx (866.0f, 141.0f, 52.0f, 148.0f));
+            amountReadout->setBounds (rx (846.0f, 290.0f, 86.0f,  24.0f));
+            skewSlider->setBounds    (rx (844.0f, 338.0f, 90.0f,  18.0f));
+            auditionBtn->setBounds   (rx (842.0f, 376.0f, 94.0f,  26.0f));
+
+            const int footH = std::max (28, juce::roundToInt (static_cast<float> (PluginChrome::footerHeight) * lastSy));
+            const int footY = bounds.getBottom() - footH - std::max (2, juce::roundToInt (6.0f * lastSy));
+            const int btnH = std::clamp (juce::roundToInt (26.0f * lastSy), 18, 30);
+            const int btnY = footY + (footH - btnH) / 2;
+            initBtn->setBounds   (bounds.getX() + juce::roundToInt (160.0f * lastSx), btnY, std::max (32, juce::roundToInt (46.0f * lastSx)), btnH);
+            saveBtn->setBounds   (bounds.getX() + juce::roundToInt (212.0f * lastSx), btnY, std::max (36, juce::roundToInt (56.0f * lastSx)), btnH);
+            helpBtn->setBounds   (bounds.getX() + juce::roundToInt (412.0f * lastSx), btnY, std::max (38, juce::roundToInt (62.0f * lastSx)), btnH);
+            mixSlider->setBounds (bounds.getX() + juce::roundToInt (524.0f * lastSx), btnY + (btnH - 18) / 2,
+                                  std::max (50, juce::roundToInt (244.0f * lastSx)), 18);
+
+            auto overlayArea = owner.chrome != nullptr
+                ? owner.chrome->contentArea (bounds, scale).reduced (std::max (8, juce::roundToInt (18.0f * lastSx)),
+                                                                     std::max (6, juce::roundToInt (10.0f * lastSy)))
+                : bounds.reduced (24, 60);
+            helpOverlay->setBounds (overlayArea);
+            bandsOverlay->setBounds (overlayArea.withSizeKeepingCentre (std::min (overlayArea.getWidth(), juce::roundToInt (620.0f * lastSx)),
+                                                                        std::min (overlayArea.getHeight(), juce::roundToInt (310.0f * lastSy))));
+            bandEditOverlay->setBounds (overlayArea.withSizeKeepingCentre (std::min (overlayArea.getWidth(), juce::roundToInt (480.0f * lastSx)),
+                                                                           std::min (overlayArea.getHeight(), juce::roundToInt (256.0f * lastSy))));
+        }
+
+        void paint (juce::Graphics& g, juce::Rectangle<int> bounds, float scale) const
+        {
+            const float sx = lastSx, sy = lastSy, sc = scale;
+            const auto& lk = currentLook();
+            const bool active = ! bypassed;
+            const juce::Colour roseCol = deRose (active);
+            const juce::Colour vioCol  = deViolet (active);
+            const juce::Colour iceCol  = deIce (active);
+            const juce::Colour hairCol = deHairline();
+
+            auto rf = [&] (float x, float y, float w, float h) -> juce::Rectangle<float>
+            {
+                return { bounds.getX() + x * sx, bounds.getY() + y * sy, w * sx, h * sy };
+            };
+
+            auto paintTintedDeck = [&] (juce::Rectangle<float> rect, juce::Colour tintCol)
+            {
+                const float rad = std::clamp (11.0f * sc, 6.0f, 16.0f);
+                const float tintAmt = lk.dark ? 0.092f : 0.048f;
+                juce::ColourGradient grad (colour::raised.interpolatedWith (tintCol, tintAmt), rect.getX(), rect.getY(),
+                                           colour::raised.interpolatedWith (tintCol, tintAmt * 0.52f), rect.getX(), rect.getBottom(), false);
+                grad.addColour (0.5, colour::raised);
+                g.setGradientFill (grad);
+                g.fillRoundedRectangle (rect, rad);
+                g.setColour (hairCol);
+                g.drawRoundedRectangle (rect.reduced (0.5f), rad, 1.0f);
+            };
+
+            paintTintedDeck (rf ( 12.0f,  74.0f, 810.0f, 203.0f), roseCol);
+            paintTintedDeck (rf ( 12.0f, 284.0f, 810.0f, 170.0f), vioCol);
+            paintTintedDeck (rf (830.0f,  74.0f, 118.0f, 380.0f), iceCol);
+
+            g.setColour (hairCol);
+            g.drawLine (bounds.getX() + 275.0f * sx, bounds.getY() +  88.0f * sy, bounds.getX() + 275.0f * sx, bounds.getY() + 264.0f * sy, 1.0f);
+            g.drawLine (bounds.getX() + 275.0f * sx, bounds.getY() + 298.0f * sy, bounds.getX() + 275.0f * sx, bounds.getY() + 440.0f * sy, 1.0f);
+
+            g.setColour (colour::text);
+            g.setFont (font (std::clamp (15.5f * sc, 10.0f, 20.0f), Weight::semibold));
+            g.drawText ("Sibilance", rf ( 50.0f,  85.0f, 106.0f, 24.0f), juce::Justification::centredLeft, false);
+            g.drawText ("Tone",      rf ( 50.0f, 295.0f,  68.0f, 24.0f), juce::Justification::centredLeft, false);
+            g.setFont (font (std::clamp (14.4f * sc, 9.5f, 18.0f), Weight::semibold));
+            g.drawText ("De-click",  rf (863.0f,  85.0f,  80.0f, 24.0f), juce::Justification::centredLeft, false);
+
+            g.setColour (colour::text);
+            g.setFont (font (std::clamp (12.2f * sc, 8.5f, 16.0f), Weight::semibold));
+            for (const auto& ds : kDials)
+                g.drawText (ds.label, rf (ds.cx - 42.0f, ds.titleY - 8.0f, 84.0f, 18.0f), juce::Justification::centred, false);
+
+            g.setColour (colour::textDim);
+            g.setFont (font (std::clamp (10.8f * sc, 8.0f, 14.0f), Weight::semibold));
+            g.drawText ("GAIN REDUCTION", rf (26.0f, 222.0f, 132.0f, 18.0f), juce::Justification::centredLeft, false);
+
+            const juce::String grTxt = bypassed ? "BYPASS" : deFormatDb (telemetry.gainReductionDb);
+            g.setColour (deReadableInk (roseCol, colour::raised));
+            g.setFont (monoFont (std::clamp (14.8f * sc, 10.0f, 20.0f)).boldened());
+            g.drawText (grTxt, rf (160.0f, 220.0f, 100.0f, 22.0f), juce::Justification::centredRight, false);
+
+            const auto grBar = rf (26.0f, 245.0f, 234.0f, 7.0f);
+            g.setColour (colour::canvas);
+            g.fillRoundedRectangle (grBar, grBar.getHeight() * 0.5f);
+            const float grFrac = bypassed ? 0.0f : std::clamp (-telemetry.gainReductionDb / 24.0f, 0.0f, 1.0f);
+            if (grFrac > 0.002f)
+            {
+                g.setColour (roseCol);
+                g.fillRoundedRectangle (grBar.withWidth (grBar.getWidth() * grFrac), grBar.getHeight() * 0.5f);
+            }
+            g.setColour (colour::textDim);
+            g.setFont (font (std::clamp (9.8f * sc, 7.2f, 13.0f), Weight::regular));
+            for (int j = 0; j < 5; ++j)
+            {
+                const float tx = bounds.getX() + (26.0f + static_cast<float> (j) * 58.5f) * sx;
+                g.drawLine (tx, bounds.getY() + 254.0f * sy, tx, bounds.getY() + 257.0f * sy, 1.0f);
+                const auto just = (j == 0) ? juce::Justification::centredLeft
+                                : (j == 4) ? juce::Justification::centredRight
+                                : juce::Justification::centred;
+                const float bx = (j == 0) ? tx : (j == 4 ? tx - 28.0f * sx : tx - 14.0f * sx);
+                g.drawText (juce::String (-6 * j), juce::Rectangle<float> (bx, bounds.getY() + 257.0f * sy, 28.0f * sx, 14.0f * sy), just, false);
+            }
+
+            {
+                const float dotR = 3.2f * sc;
+                const float dotX = bounds.getX() + 638.0f * sx;
+                const float dotY = bounds.getY() + 97.0f * sy;
+                g.setColour (telemetry.live ? roseCol : colour::textDim);
+                g.fillEllipse (dotX - dotR, dotY - dotR, dotR * 2.0f, dotR * 2.0f);
+                g.setColour (colour::textDim);
+                g.setFont (font (std::clamp (10.8f * sc, 7.8f, 14.0f), Weight::semibold));
+                const juce::String badge = statusNotice.isNotEmpty() ? statusNotice
+                                         : (telemetry.live ? "LIVE" : (telemetry.hasAudio ? "IDLE" : "NO AUDIO"));
+                g.drawText (badge, rf (647.0f, 88.0f, 94.0f, 18.0f), juce::Justification::centredLeft, true);
+            }
+
+            const int curMode = resolvedMode();
+            if (curMode == 2)
+            {
+                const int b = selectedBand;
+                const bool on = paramValues[static_cast<size_t> (dsp::deEsser::bandOnIndex (b))] >= 0.5f;
+                const int sh = std::clamp (juce::roundToInt (paramValues[static_cast<size_t> (dsp::deEsser::bandShapeIndex (b))]), 0, 2);
+                const char* shLbl = ! on ? "Off" : (sh == 0 ? "Bell" : (sh == 1 ? "Low shelf" : "High shelf"));
+                g.setColour (colour::textDim);
+                g.setFont (font (std::clamp (11.4f * sc, 8.2f, 15.0f), Weight::semibold));
+                g.drawText (shLbl, rf (481.0f, 245.0f, 70.0f, 20.0f), juce::Justification::centredLeft, false);
+
+                g.setColour (deReadableInk (roseCol, colour::raised));
+                g.setFont (monoFont (std::clamp (12.0f * sc, 8.5f, 15.5f)).boldened());
+                g.drawText (deFormatFreq (paramValues[static_cast<size_t> (dsp::deEsser::bandHzIndex (b))]),
+                            rf (554.0f, 245.0f, 82.0f, 20.0f), juce::Justification::centredLeft, false);
+                g.drawText (deFormatDb (paramValues[static_cast<size_t> (dsp::deEsser::bandDepthIndex (b))]),
+                            rf (640.0f, 245.0f, 84.0f, 20.0f), juce::Justification::centredLeft, false);
+            }
+            else
+            {
+                g.setColour (colour::text);
+                g.setFont (font (std::clamp (12.2f * sc, 8.5f, 16.0f), Weight::semibold));
+                g.drawText (curMode == 1 ? "Whole signal" : "High frequencies only",
+                            rf (288.0f, 245.0f, 220.0f, 20.0f), juce::Justification::centredLeft, false);
+                g.setColour (deReadableInk (roseCol, colour::raised));
+                g.setFont (monoFont (std::clamp (12.0f * sc, 8.5f, 15.5f)).boldened());
+                g.drawText ("Detector - " + deFormatFreq (paramValues[dsp::deEsser::freqIndex]),
+                            rf (620.0f, 245.0f, 187.0f, 20.0f), juce::Justification::centredRight, false);
+            }
+
+            g.setColour (colour::textDim);
+            g.setFont (font (std::clamp (11.2f * sc, 8.2f, 14.5f), Weight::semibold));
+            g.drawText ("DYNAMIC TONE", rf (288.0f, 297.0f, 150.0f, 18.0f), juce::Justification::centredLeft, false);
+
+            const bool listenOn = paramValues[dsp::deEsser::listenIndex] >= 0.5f;
+            const bool toneOn = paramValues[dsp::deEsser::toneIndex] >= 0.5f;
+            g.setColour (deReadableInk (vioCol, colour::raised));
+            g.setFont (font (std::clamp (12.0f * sc, 8.5f, 15.5f), Weight::semibold));
+            g.drawText (listenOn ? "Listen bypasses tone" : (toneOn ? "Lift / Tame" : "Off"),
+                        rf (620.0f, 297.0f, 187.0f, 18.0f), juce::Justification::centredRight, false);
+
+            g.setColour (colour::text);
+            g.setFont (font (std::clamp (12.0f * sc, 8.5f, 15.5f), Weight::semibold));
+            g.drawText ("Lows",  rf (288.0f, 428.0f, 44.0f, 20.0f), juce::Justification::centredLeft, false);
+            g.drawText ("Mids",  rf (462.0f, 428.0f, 44.0f, 20.0f), juce::Justification::centredLeft, false);
+            g.drawText ("Highs", rf (640.0f, 428.0f, 46.0f, 20.0f), juce::Justification::centredLeft, false);
+
+            g.setColour (colour::textDim);
+            g.setFont (font (std::clamp (12.0f * sc, 8.5f, 15.5f), Weight::semibold));
+            g.drawText ("Amount",    rf (834.0f, 118.0f, 110.0f, 18.0f), juce::Justification::centred, false);
+            g.drawText ("Freq skew", rf (834.0f, 320.0f, 110.0f, 18.0f), juce::Justification::centred, false);
+
+            const juce::Colour skyInk = deReadableInk (iceCol, colour::raised);
+            g.setColour (skyInk);
+            g.setFont (monoFont (std::clamp (12.2f * sc, 8.5f, 15.5f)).boldened());
+            g.drawText (deFormatPct (paramValues[dsp::deEsser::skewIndex], true),
+                        rf (834.0f, 355.0f, 110.0f, 18.0f), juce::Justification::centred, false);
+
+            g.setColour (skyInk);
+            g.setFont (monoFont (std::clamp (20.0f * sc, 13.0f, 28.0f)).boldened());
+            g.drawText (juce::String (telemetry.repairCount),
+                        rf (834.0f, 407.0f, 110.0f, 26.0f), juce::Justification::centred, false);
+            g.setColour (colour::textDim);
+            g.setFont (font (std::clamp (11.5f * sc, 8.2f, 15.0f), Weight::medium));
+            g.drawText ("repaired", rf (834.0f, 432.0f, 110.0f, 16.0f), juce::Justification::centred, false);
+
+            {
+                const int footH = std::max (28, juce::roundToInt (static_cast<float> (PluginChrome::footerHeight) * sy));
+                const int footY = bounds.getBottom() - footH - std::max (2, juce::roundToInt (6.0f * sy));
+                const auto midClear = juce::Rectangle<int> (bounds.getX() + juce::roundToInt (152.0f * sx),
+                                                            footY - 2,
+                                                            std::max (40, juce::roundToInt (712.0f * sx)),
+                                                            footH + 4);
+                g.setColour (colour::panel);
+                g.fillRect (midClear);
+
+                g.setColour (hairCol);
+                g.drawLine (bounds.getX() + 12.0f * sx, bounds.getY() + 460.0f * sy,
+                            bounds.getX() + 948.0f * sx, bounds.getY() + 460.0f * sy, 1.0f);
+
+                const float dy0 = static_cast<float> (footY + 8);
+                const float dy1 = static_cast<float> (footY + footH - 8);
+                g.drawLine (bounds.getX() + 154.0f * sx, dy0, bounds.getX() + 154.0f * sx, dy1, 1.0f);
+                g.drawLine (bounds.getX() + 276.0f * sx, dy0, bounds.getX() + 276.0f * sx, dy1, 1.0f);
+                g.drawLine (bounds.getX() + 858.0f * sx, dy0, bounds.getX() + 858.0f * sx, dy1, 1.0f);
+
+                const int ch = owner.channel();
+                juce::String chLabel = "Master";
+                if (ch > 0)
+                {
+                    const auto& mx = owner.studio.project().mixer;
+                    chLabel = (ch < static_cast<int> (mx.size()) && ! mx[static_cast<size_t> (ch)].name.empty())
+                        ? ("Ch " + juce::String (ch) + " " + juce::String::fromUTF8 (mx[static_cast<size_t> (ch)].name.c_str()))
+                        : ("Ch " + juce::String (ch));
+                }
+                const float icSz = std::clamp (15.0f * sc, 10.0f, 18.0f);
+                tabler::draw (g, tabler::Icon::waveform,
+                              juce::Rectangle<float> (bounds.getX() + 286.0f * sx, static_cast<float> (footY) + (static_cast<float> (footH) - icSz) * 0.5f, icSz, icSz),
+                              colour::accent, 1.7f);
+                g.setColour (colour::textDim);
+                g.setFont (font (std::clamp (12.2f * sc, 8.5f, 15.0f), Weight::medium));
+                g.drawText (chLabel,
+                            juce::Rectangle<float> (bounds.getX() + 306.0f * sx, static_cast<float> (footY), 100.0f * sx, static_cast<float> (footH)),
+                            juce::Justification::centredLeft, true);
+
+                g.setColour (colour::text);
+                g.setFont (font (std::clamp (12.6f * sc, 8.8f, 15.5f), Weight::semibold));
+                g.drawText ("Mix",
+                            juce::Rectangle<float> (bounds.getX() + 486.0f * sx, static_cast<float> (footY), 38.0f * sx, static_cast<float> (footH)),
+                            juce::Justification::centredLeft, false);
+
+                g.setColour (deReadableInk (roseCol, colour::panel));
+                g.setFont (monoFont (std::clamp (13.0f * sc, 9.0f, 16.0f)).boldened());
+                g.drawText (deFormatPct (paramValues[dsp::deEsser::mixIndex]),
+                            juce::Rectangle<float> (bounds.getX() + 774.0f * sx, static_cast<float> (footY), 74.0f * sx, static_cast<float> (footH)),
+                            juce::Justification::centredRight, false);
+            }
+        }
+
+        EffectEditor& owner;
+        KnobLnf knobLnf;
+
+        std::array<float, dsp::deEsser::paramCount> paramValues {};
+        bool bypassed = false;
+        int selectedBand = 1;
+        int monitorMode = 0;
+        juce::String statusNotice;
+        bool keepNoticeOnce = false;
+
+        EffectEditor::DeEsserInsertTelemetry telemetry {};
+        bool telemetryOverride = false;
+        std::uint64_t lastProcessCounter = 0;
+        int stalledTicks = 0;
+        int reducedMotionSkip = 0;
+        std::array<float, dsp::deEsser::fftSize> liveFftL {}, liveFftR {};
+        std::vector<float> injectedAudioL, injectedAudioR;
+
+        std::unique_ptr<Knob> liftKnob, tameKnob;
+        std::array<std::unique_ptr<ReadoutEditButton>, 5> dialReadouts;
+        std::unique_ptr<ReadoutEditButton> amountReadout;
+        std::unique_ptr<PowerButton> essPowerBtn, tonePowerBtn, repairPowerBtn;
+        std::unique_ptr<PillActionButton> learnBtn;
+        std::array<std::unique_ptr<PillActionButton>, 3> modeBtns;
+        std::unique_ptr<PillActionButton> listenBtn, deltaBtn, bandsBtn;
+        std::array<std::unique_ptr<PillActionButton>, dsp::deEsser::numFocusBands> bandSlotBtns;
+        std::unique_ptr<PillActionButton> editBandBtn;
+        std::unique_ptr<PillActionButton> profileBtn, auditionBtn;
+        std::unique_ptr<PillActionButton> initBtn, saveBtn, helpBtn;
+        std::unique_ptr<TrackSlider> lowSlider, midSlider, highSlider, skewSlider, mixSlider;
+        std::unique_ptr<DeclickAmountFader> amountFader;
+        std::unique_ptr<SibilancePlotCanvas> sibPlot;
+        std::unique_ptr<TonePlotCanvas> tonePlot;
+        std::unique_ptr<HelpOverlay> helpOverlay;
+        std::unique_ptr<BandsOverlay> bandsOverlay;
+        std::unique_ptr<BandEditOverlay> bandEditOverlay;
+
+        float lastScale = 1.0f;
+        float lastSx = 1.0f;
+        float lastSy = 1.0f;
+        std::uint64_t lookGeneration = 1;
+    };
+
     // ---------------------------------------------------------------------------------
     EffectEditor::EffectEditor (Studio& s, model::Id id) : studio (s), effectId (id), fxType (dsp::EffectType::eq)
     {
@@ -20372,6 +25494,10 @@ namespace ms::app
             phaserPresenter = std::make_unique<PhaserPresenter> (*this);
         else if (fxType == dsp::EffectType::saturator)
             saturatorPresenter = std::make_unique<SaturatorPresenter> (*this);
+        else if (fxType == dsp::EffectType::pitchShift)
+            pitchShiftPresenter = std::make_unique<PitchShiftPresenter> (*this);
+        else if (fxType == dsp::EffectType::deEsser)
+            deEsserPresenter = std::make_unique<DeEsserPresenter> (*this);
 
         hasReduction = fxType == dsp::EffectType::compressor || fxType == dsp::EffectType::gate || fxType == dsp::EffectType::limiter
                     || fxType == dsp::EffectType::deEsser || fxType == dsp::EffectType::softClipper
@@ -20387,9 +25513,16 @@ namespace ms::app
         if (hasReduction || filterPresenter != nullptr || transientPresenter != nullptr
             || delayPresenter != nullptr || phaserPresenter != nullptr
             || (chorusPresenter != nullptr && isVisible()))
-            startTimerHz (30);
+        {
+            if (deEsserPresenter == nullptr)
+                startTimerHz (30);
+            else if (isVisible())
+                startTimerHz (25);
+        }
         else if (saturatorPresenter != nullptr && isVisible())
             startTimerHz (25);
+        else if (pitchShiftPresenter != nullptr && isVisible())
+            startTimerHz (setup::reducedMotionEnabled() ? 2 : 25);
     }
 
     EffectEditor::~EffectEditor()
@@ -20406,6 +25539,8 @@ namespace ms::app
         chorusPresenter.reset();
         phaserPresenter.reset();
         saturatorPresenter.reset();
+        pitchShiftPresenter.reset();
+        deEsserPresenter.reset();
     }
 
     namespace
@@ -20603,6 +25738,8 @@ namespace ms::app
             resizeSpec.minWidth = StudioEqView::minWidth;
             resizeSpec.minHeight = StudioEqView::minHeight;
         }
+        else if (*type == dsp::EffectType::eq)
+            makeScalable (std::make_unique<MrEqView> (studio, effectId));
         else if (*type == dsp::EffectType::mrToneEq)
             makeScalable (std::make_unique<MrToneEqView> (studio, effectId));
         else if (*type == dsp::EffectType::mrTuner)
@@ -20621,6 +25758,8 @@ namespace ms::app
             makeScalable (std::make_unique<MrBossView> (studio, effectId));
         else if (*type == dsp::EffectType::mrLovendor)
             makeScalable (std::make_unique<MrLovendorView> (studio, effectId));
+        else if (*type == dsp::EffectType::reverb)
+            makeScalable (std::make_unique<MrReverbView> (studio, effectId));
         else if (*type == dsp::EffectType::mrFabPi)
             makeScalable (std::make_unique<MrFabPiView> (studio, effectId));
         else if (*type == dsp::EffectType::mrSoother)
@@ -20633,6 +25772,8 @@ namespace ms::app
             makeScalable (std::make_unique<MrDiodeCrushView> (studio, effectId));
         else if (*type == dsp::EffectType::mrCompero)
             makeScalable (std::make_unique<MrComperoView> (studio, effectId));
+        else if (*type == dsp::EffectType::compressor)
+            makeScalable (std::make_unique<MrCompressorView> (studio, effectId));
         else if (*type == dsp::EffectType::mrOss)
             makeScalable (std::make_unique<MrOssView> (studio, effectId));
         else if (*type == dsp::EffectType::mrMultiComp)
@@ -20766,6 +25907,10 @@ namespace ms::app
     {
         if (open && saturatorPresenter != nullptr && saturatorPresenter->isHelpOpen())
             saturatorPresenter->setHelpOpen (false);
+        if (open && pitchShiftPresenter != nullptr && pitchShiftPresenter->isHelpOpen())
+            pitchShiftPresenter->setHelpOpen (false);
+        if (open && deEsserPresenter != nullptr)
+            deEsserPresenter->closeAllOverlays();
         if (chrome != nullptr)
             chrome->setControlsDrawerOpen (open);
     }
@@ -20795,6 +25940,10 @@ namespace ms::app
             phaserPresenter->lookAndFeelChanged();
         if (saturatorPresenter != nullptr)
             saturatorPresenter->lookAndFeelChanged();
+        if (pitchShiftPresenter != nullptr)
+            pitchShiftPresenter->lookAndFeelChanged();
+        if (deEsserPresenter != nullptr)
+            deEsserPresenter->lookAndFeelChanged();
         repaint();
     }
 
@@ -20813,12 +25962,25 @@ namespace ms::app
                 stopTimer();
             }
         }
-        else if (saturatorPresenter != nullptr)
+        else if (saturatorPresenter != nullptr || deEsserPresenter != nullptr)
         {
             if (isVisible())
             {
                 if (! isTimerRunning())
                     startTimerHz (25);
+            }
+            else
+            {
+                stopTimer();
+            }
+        }
+        else if (pitchShiftPresenter != nullptr)
+        {
+            if (isVisible())
+            {
+                pitchShiftPresenter->lastReducedMotion = setup::reducedMotionEnabled();
+                if (! isTimerRunning())
+                    startTimerHz (pitchShiftPresenter->lastReducedMotion ? 2 : 25);
             }
             else
             {
@@ -22766,6 +27928,476 @@ namespace ms::app
         return "-" + juce::String (-r, 1);
     }
 
+    // ---------------------------------------------------------------------- Mr Pitch Shifter v5.1 public helpers
+    void EffectEditor::setPitchShiftViewMode (int modeIndex)
+    {
+        if (pitchShiftPresenter != nullptr)
+            pitchShiftPresenter->setViewMode (modeIndex);
+    }
+
+    int EffectEditor::pitchShiftViewMode() const noexcept
+    {
+        return pitchShiftPresenter != nullptr ? pitchShiftPresenter->viewMode : 0;
+    }
+
+    void EffectEditor::setPitchShiftHeld (bool held)
+    {
+        if (pitchShiftPresenter != nullptr)
+            pitchShiftPresenter->setHeld (held);
+    }
+
+    bool EffectEditor::isPitchShiftHeld() const noexcept
+    {
+        return pitchShiftPresenter != nullptr && pitchShiftPresenter->held;
+    }
+
+    void EffectEditor::applyPitchShiftIntervalShortcut (int semitones)
+    {
+        if (pitchShiftPresenter != nullptr)
+            pitchShiftPresenter->applyIntervalShortcut (semitones);
+    }
+
+    void EffectEditor::resetPitchShiftPad()
+    {
+        if (pitchShiftPresenter != nullptr)
+            pitchShiftPresenter->resetPad();
+    }
+
+    void EffectEditor::beginPitchShiftPadDrag (float normX, float normY)
+    {
+        if (pitchShiftPresenter != nullptr)
+            pitchShiftPresenter->beginPadDrag (normX, normY);
+    }
+
+    void EffectEditor::updatePitchShiftPadDrag (float normX, float normY)
+    {
+        if (pitchShiftPresenter != nullptr)
+            pitchShiftPresenter->updatePadDrag (normX, normY);
+    }
+
+    void EffectEditor::endPitchShiftPadDrag (bool cancel)
+    {
+        if (pitchShiftPresenter != nullptr)
+            pitchShiftPresenter->endPadDrag (cancel);
+    }
+
+    bool EffectEditor::isPitchShiftPadDragging() const noexcept
+    {
+        return pitchShiftPresenter != nullptr && pitchShiftPresenter->padDragging;
+    }
+
+    bool EffectEditor::commitPitchShiftValueText (int paramIndex, const juce::String& text)
+    {
+        return pitchShiftPresenter != nullptr && pitchShiftPresenter->commitValueText (paramIndex, text);
+    }
+
+    bool EffectEditor::commitPitchShiftPadText (const juce::String& text)
+    {
+        return pitchShiftPresenter != nullptr && pitchShiftPresenter->commitPadText (text);
+    }
+
+    void EffectEditor::setPitchShiftHelpOpen (bool open)
+    {
+        if (pitchShiftPresenter != nullptr)
+            pitchShiftPresenter->setHelpOpen (open);
+    }
+
+    bool EffectEditor::isPitchShiftHelpOpen() const noexcept
+    {
+        return pitchShiftPresenter != nullptr && pitchShiftPresenter->isHelpOpen();
+    }
+
+    void EffectEditor::setPitchShiftInsertTelemetry (const PitchShiftInsertTelemetry& telemetry)
+    {
+        if (pitchShiftPresenter != nullptr)
+            pitchShiftPresenter->setInsertTelemetry (telemetry);
+    }
+
+    void EffectEditor::setPitchShiftInsertAudioBuffers (const float* inL, const float* inR,
+                                                        const float* outL, const float* outR,
+                                                        int numSamples, double sampleRate, double cursorSec)
+    {
+        if (pitchShiftPresenter == nullptr)
+            return;
+        const auto t = analyzePitchShiftStereoTelemetry (inL, inR, outL, outR, numSamples, sampleRate, cursorSec);
+        pitchShiftPresenter->setInsertTelemetry (t);
+    }
+
+    void EffectEditor::clearPitchShiftInsertTelemetry()
+    {
+        if (pitchShiftPresenter != nullptr)
+            pitchShiftPresenter->clearInsertTelemetry();
+    }
+
+    bool EffectEditor::pitchShiftHasTelemetry() const noexcept
+    {
+        return pitchShiftPresenter != nullptr && pitchShiftPresenter->hasTelemetry;
+    }
+
+    bool EffectEditor::pitchShiftTimerRunning() const noexcept
+    {
+        return isTimerRunning();
+    }
+
+    double EffectEditor::pitchShiftCombinedSemitones (float semitones, float fineCents) noexcept
+    {
+        const double st = std::isfinite (semitones) ? psRoundAwayFromZero (std::clamp (static_cast<double> (semitones), -24.0, 24.0)) : 0.0;
+        const double ct = std::isfinite (fineCents) ? std::clamp (static_cast<double> (fineCents), -100.0, 100.0) : 0.0;
+        return st + ct / 100.0;
+    }
+
+    double EffectEditor::pitchShiftFrequencyRatio (float semitones, float fineCents) noexcept
+    {
+        const double s = pitchShiftCombinedSemitones (semitones, fineCents);
+        return std::pow (2.0, s / 12.0);
+    }
+
+    juce::String EffectEditor::pitchShiftIntervalName (float semitones, float fineCents)
+    {
+        const double s = pitchShiftCombinedSemitones (semitones, fineCents);
+        const int m = static_cast<int> (std::llround (s * 100.0));
+        if (m == 0)
+            return "Unison";
+        const double num = static_cast<double> (std::abs (m)) / 100.0;
+        if (m % 100 != 0)
+            return num < 1.0 ? (m > 0 ? "Fine up" : "Fine down")
+                             : (m > 0 ? "Detuned up" : "Detuned down");
+
+        static constexpr const char* kNames[13] {
+            "Unison", "Minor second", "Major second", "Minor third", "Major third",
+            "Perfect fourth", "Tritone", "Perfect fifth", "Minor sixth", "Major sixth",
+            "Minor seventh", "Major seventh", "Octave"
+        };
+        const int whole = std::abs (m) / 100;
+        juce::String base;
+        if (whole == 25)
+            base = "25 semitones";
+        else if (whole == 24)
+            base = "Two octaves";
+        else if (whole > 12 && whole < 24)
+            base = "Octave + " + juce::String (kNames[whole - 12]).toLowerCase();
+        else if (whole >= 0 && whole <= 12)
+            base = kNames[whole];
+        else
+            base = juce::String (whole) + " semitones";
+        return base + (m > 0 ? " up" : " down");
+    }
+
+    juce::String EffectEditor::formatPitchShiftParamValue (int paramIndex, double value)
+    {
+        const double v = std::isfinite (value) ? value : 0.0;
+        if (paramIndex == kPsSemitonesIdx)
+        {
+            const int st = static_cast<int> (psRoundAwayFromZero (std::clamp (v, -24.0, 24.0)));
+            if (st > 0) return "+" + juce::String (st) + " st";
+            if (st < 0) return psUtf8Minus() + juce::String (-st) + " st";
+            return "0 st";
+        }
+        if (paramIndex == kPsFineIdx)
+        {
+            const double clamped = std::clamp (v, -100.0, 100.0);
+            const double rounded = std::round (clamped * 100.0) / 100.0;
+            const bool isInt = std::abs (rounded - std::round (rounded)) < 1.0e-3;
+            const double absVal = std::abs (rounded);
+            if (absVal < 1.0e-3)
+                return "0 ct";
+            const juce::String mag = isInt ? juce::String (static_cast<int> (std::llround (absVal)))
+                                           : juce::String (absVal, std::abs (absVal * 10.0 - std::round (absVal * 10.0)) < 1.0e-2 ? 1 : 2);
+            return (rounded > 0.0 ? "+" : psUtf8Minus()) + mag + " ct";
+        }
+        if (paramIndex == kPsWindowIdx)
+        {
+            const double clamped = std::clamp (v, 20.0, 120.0);
+            const double rounded = std::round (clamped * 10.0) / 10.0;
+            const bool isInt = std::abs (rounded - std::round (rounded)) < 1.0e-3;
+            return (isInt ? juce::String (static_cast<int> (std::llround (rounded)))
+                          : juce::String (rounded, 1)) + " ms";
+        }
+        // Mix (0..1 -> 0..100%)
+        const double pct = std::round (std::clamp (v, 0.0, 1.0) * 1000.0) / 10.0;
+        const bool isInt = std::abs (pct - std::round (pct)) < 1.0e-3;
+        return (isInt ? juce::String (static_cast<int> (std::llround (pct)))
+                      : juce::String (pct, 1)) + "%";
+    }
+
+    juce::String EffectEditor::formatPitchShiftSignedShift (float semitones, float fineCents)
+    {
+        const double s = std::round (pitchShiftCombinedSemitones (semitones, fineCents) * 100.0) / 100.0;
+        const juce::String signStr = (s < 0.0) ? psUtf8Minus() : "+";
+        return signStr + juce::String (std::abs (s), 2) + " st";
+    }
+
+    juce::String EffectEditor::formatPitchShiftRatio (float semitones, float fineCents)
+    {
+        const double r = pitchShiftFrequencyRatio (semitones, fineCents);
+        return juce::String (r, 3) + psUtf8Times();
+    }
+
+    std::optional<float> EffectEditor::pitchShiftEstimateMidiNote (const float* mono,
+                                                                   int numSamples,
+                                                                   int centerIndex,
+                                                                   double sampleRate) noexcept
+    {
+        if (mono == nullptr || numSamples <= 0 || ! std::isfinite (sampleRate) || sampleRate <= 100.0)
+            return std::nullopt;
+
+        const int dec = std::max (1, static_cast<int> (std::llround (sampleRate / 12000.0)));
+        const double fsEff = sampleRate / static_cast<double> (dec);
+        constexpr int winN = 960;
+        const int spanSamples = winN * dec;
+        if (numSamples < spanSamples)
+            return std::nullopt;
+
+        const int base = std::clamp (centerIndex - spanSamples / 2, 0, numSamples - spanSamples);
+        std::array<float, winN> buf {};
+        double energy = 0.0;
+        const double invDec = 1.0 / static_cast<double> (dec);
+        for (int j = 0; j < winN; ++j)
+        {
+            double acc = 0.0;
+            const int k0 = base + j * dec;
+            for (int d = 0; d < dec; ++d)
+            {
+                const float v = mono[k0 + d];
+                acc += std::isfinite (v) ? static_cast<double> (v) : 0.0;
+            }
+            const float avg = static_cast<float> (acc * invDec);
+            buf[static_cast<size_t> (j)] = avg;
+            energy += static_cast<double> (avg) * static_cast<double> (avg);
+        }
+        if (energy / static_cast<double> (winN) < 1.0e-6)
+            return std::nullopt;
+
+        const int lagMin = std::clamp (static_cast<int> (std::floor (fsEff / 3000.0)), 4, 240);
+        const int lagMax = std::clamp (static_cast<int> (std::ceil  (fsEff / 45.0)), lagMin + 2, 263);
+        std::array<double, 265> corr {};
+        corr.fill (0.0);
+        constexpr int evalLen = 680;
+        for (int k = lagMin; k <= lagMax; ++k)
+        {
+            double a = 0.0, x = 0.0, y = 0.0;
+            for (int j = 0; j < evalLen; ++j)
+            {
+                const double u = static_cast<double> (buf[static_cast<size_t> (j)]);
+                const double v = static_cast<double> (buf[static_cast<size_t> (j + k)]);
+                a += u * v;
+                x += u * u;
+                y += v * v;
+            }
+            corr[static_cast<size_t> (k)] = a / std::sqrt (x * y + 1.0e-20);
+        }
+
+        double best = 0.0;
+        double bestLag = 0.0;
+        for (int k = lagMin + 1; k < lagMax; ++k)
+        {
+            const double cm = corr[static_cast<size_t> (k - 1)];
+            const double cc = corr[static_cast<size_t> (k)];
+            const double cp = corr[static_cast<size_t> (k + 1)];
+            if (cc >= cm && cc > cp)
+            {
+                const double denom = cm - 2.0 * cc + cp;
+                const double off = (std::abs (denom) > 1.0e-12) ? (0.5 * (cm - cp) / denom) : 0.0;
+                const double quality = cc + 0.25 * (cp - cm) * off;
+                if (quality > best + 0.04)
+                {
+                    best = quality;
+                    bestLag = static_cast<double> (k) + off;
+                    if (best > 0.984)
+                        break;
+                }
+            }
+        }
+        if (best < 0.70 || bestLag <= 0.0)
+            return std::nullopt;
+        const double freqHz = fsEff / bestLag;
+        if (! std::isfinite (freqHz) || freqHz <= 10.0)
+            return std::nullopt;
+        return static_cast<float> (std::round (69.0 + 12.0 * std::log2 (freqHz / 440.0)));
+    }
+
+    EffectEditor::PitchShiftInsertTelemetry EffectEditor::analyzePitchShiftStereoTelemetry (
+        const float* inL, const float* inR,
+        const float* outL, const float* outR,
+        int numSamples, double sampleRate, double cursorSec)
+    {
+        PitchShiftInsertTelemetry t;
+        if (inL == nullptr || outL == nullptr || numSamples <= 0 || ! std::isfinite (sampleRate) || sampleRate <= 100.0)
+            return t;
+
+        const float* inRPtr  = inR  != nullptr ? inR  : inL;
+        const float* outRPtr = outR != nullptr ? outR : outL;
+        const double dur = std::max (0.2, static_cast<double> (numSamples) / sampleRate);
+        const double clampedCursor = std::clamp (std::isfinite (cursorSec) ? cursorSec : 0.0, 0.0, dur);
+        const int centerSample = std::clamp (static_cast<int> (std::llround (clampedCursor * sampleRate)), 0, std::max (0, numSamples - 1));
+
+        // Detect silence across input buffer
+        double maxAbs = 0.0;
+        for (int i = 0; i < numSamples; ++i)
+        {
+            if (std::isfinite (inL[i]))    maxAbs = std::max (maxAbs, static_cast<double> (std::abs (inL[i])));
+            if (std::isfinite (inRPtr[i])) maxAbs = std::max (maxAbs, static_cast<double> (std::abs (inRPtr[i])));
+        }
+        t.silence = (maxAbs < 1.0e-5);
+
+        // Estimate monophonic source pitch contour at 8 positions per second
+        const int frames = std::clamp (static_cast<int> (std::floor (dur * 8.0)), 2, 64);
+        t.sourceMidiHistory.resize (static_cast<size_t> (frames));
+        if (! t.silence)
+        {
+            for (int j = 0; j < frames; ++j)
+            {
+                const int mid = static_cast<int> (std::llround ((static_cast<double> (j) + 0.5) * static_cast<double> (numSamples) / static_cast<double> (frames)));
+                t.sourceMidiHistory[static_cast<size_t> (j)] = pitchShiftEstimateMidiNote (inL, numSamples, mid, sampleRate);
+            }
+        }
+
+        t.inputSpectrumDb  = psAnalyzeSpectrumFrame (inL,  inRPtr,  numSamples, centerSample, sampleRate);
+        t.outputSpectrumDb = psAnalyzeSpectrumFrame (outL, outRPtr, numSamples, centerSample, sampleRate);
+        t.sampleRate = sampleRate;
+        t.durationSec = dur;
+        t.cursorSec = clampedCursor;
+        t.valid = true;
+        return t;
+    }
+
+    // ---------------------------------------------------------------------- Mr De-esser v5.1 public helpers
+    void EffectEditor::setDeEsserMode (int modeIndex)
+    {
+        if (deEsserPresenter != nullptr)
+            deEsserPresenter->setMode (modeIndex);
+    }
+
+    int EffectEditor::deEsserMode() const noexcept
+    {
+        return deEsserPresenter != nullptr ? deEsserPresenter->resolvedMode() : 0;
+    }
+
+    void EffectEditor::setDeEsserMonitorMode (int monitorIndex)
+    {
+        if (deEsserPresenter != nullptr)
+            deEsserPresenter->setMonitorMode (monitorIndex);
+    }
+
+    int EffectEditor::deEsserMonitorMode() const noexcept
+    {
+        return deEsserPresenter != nullptr ? deEsserPresenter->monitorMode : 0;
+    }
+
+    void EffectEditor::setDeEsserSelectedBand (int bandIndex)
+    {
+        if (deEsserPresenter != nullptr)
+            deEsserPresenter->setSelectedBand (bandIndex);
+    }
+
+    int EffectEditor::deEsserSelectedBand() const noexcept
+    {
+        return deEsserPresenter != nullptr ? deEsserPresenter->selectedBand : 0;
+    }
+
+    void EffectEditor::setDeEsserHelpOpen (bool open)
+    {
+        if (deEsserPresenter != nullptr)
+            deEsserPresenter->setHelpOpen (open);
+    }
+
+    bool EffectEditor::isDeEsserHelpOpen() const noexcept
+    {
+        return deEsserPresenter != nullptr && deEsserPresenter->isHelpOpen();
+    }
+
+    void EffectEditor::setDeEsserBandsOpen (bool open)
+    {
+        if (deEsserPresenter != nullptr)
+            deEsserPresenter->setBandsOpen (open);
+    }
+
+    bool EffectEditor::isDeEsserBandsOpen() const noexcept
+    {
+        return deEsserPresenter != nullptr && deEsserPresenter->isBandsOpen();
+    }
+
+    void EffectEditor::setDeEsserBandEditOpen (bool open)
+    {
+        if (deEsserPresenter != nullptr)
+            deEsserPresenter->setBandEditOpen (open);
+    }
+
+    bool EffectEditor::isDeEsserBandEditOpen() const noexcept
+    {
+        return deEsserPresenter != nullptr && deEsserPresenter->isBandEditOpen();
+    }
+
+    bool EffectEditor::commitDeEsserValueText (int paramIndex, const juce::String& text)
+    {
+        return deEsserPresenter != nullptr && deEsserPresenter->commitValueText (paramIndex, text);
+    }
+
+    bool EffectEditor::runDeEsserLearnFromBuffers (const float* inL, const float* inR, int numSamples, double sampleRate)
+    {
+        return deEsserPresenter != nullptr && deEsserPresenter->runLearnFromBuffers (inL, inR, numSamples, sampleRate);
+    }
+
+    void EffectEditor::deEsserResetToInit()
+    {
+        if (deEsserPresenter != nullptr)
+            deEsserPresenter->resetToInit();
+    }
+
+    void EffectEditor::setDeEsserInsertTelemetry (const DeEsserInsertTelemetry& telemetry)
+    {
+        if (deEsserPresenter != nullptr)
+            deEsserPresenter->setInsertTelemetry (telemetry);
+    }
+
+    void EffectEditor::setDeEsserInsertAudioBuffers (const float* inL, const float* inR,
+                                                     int numSamples, double sampleRate,
+                                                     float gainReductionDb,
+                                                     const std::array<float, 6>& bandReductionDb,
+                                                     const std::array<float, 3>& toneEqDb,
+                                                     std::uint32_t repairCount,
+                                                     bool live)
+    {
+        if (deEsserPresenter != nullptr)
+            deEsserPresenter->setInsertAudioBuffers (inL, inR, numSamples, sampleRate, gainReductionDb, bandReductionDb, toneEqDb, repairCount, live);
+    }
+
+    void EffectEditor::clearDeEsserInsertTelemetry()
+    {
+        if (deEsserPresenter != nullptr)
+            deEsserPresenter->clearInsertTelemetry();
+    }
+
+    bool EffectEditor::deEsserHasTelemetry() const noexcept
+    {
+        return deEsserPresenter != nullptr && deEsserPresenter->telemetry.hasAudio;
+    }
+
+    bool EffectEditor::deEsserTimerRunning() const noexcept
+    {
+        return isTimerRunning();
+    }
+
+    juce::String EffectEditor::formatDeEsserParamValue (int paramIndex, double value)
+    {
+        const auto& specs = dsp::paramSpecs (dsp::EffectType::deEsser);
+        if (paramIndex < 0 || paramIndex >= static_cast<int> (specs.size()))
+            return juce::String (value, 2);
+        const auto& sp = specs[static_cast<size_t> (paramIndex)];
+        if (dsp::choiceCount (sp) > 0)
+            return juce::String::fromUTF8 (dsp::choiceName (sp, static_cast<float> (value)).c_str());
+        if (sp.toggle)
+            return value >= 0.5 ? "On" : "Off";
+        const std::string_view unit (sp.unit);
+        if (unit == "Hz")
+            return deFormatFreq (value);
+        if (unit == "dB")
+            return deFormatDb (value);
+        if (unit == "%")
+            return deFormatPct (value, paramIndex == dsp::deEsser::skewIndex);
+        return juce::String (value, 2);
+    }
+
     void EffectEditor::edit (const std::function<void (model::Effect&)>& fn, bool checkpoint)
     {
         if (effect() == nullptr)
@@ -22812,6 +28444,10 @@ namespace ms::app
             phaserPresenter->refreshFromModel();
         if (saturatorPresenter != nullptr)
             saturatorPresenter->refreshFromModel();
+        if (pitchShiftPresenter != nullptr)
+            pitchShiftPresenter->refreshFromModel();
+        if (deEsserPresenter != nullptr)
+            deEsserPresenter->refreshFromModel();
         repaint();
     }
 
@@ -22876,6 +28512,25 @@ namespace ms::app
         if (saturatorPresenter != nullptr)
         {
             saturatorPresenter->onTimerSync();
+            if (chrome != nullptr)
+                chrome->syncAutomatedValues();
+            return;
+        }
+        if (pitchShiftPresenter != nullptr)
+        {
+            if (! isVisible())
+            {
+                stopTimer();
+                return;
+            }
+            pitchShiftPresenter->onTimerSync();
+            if (chrome != nullptr)
+                chrome->syncAutomatedValues();
+            return;
+        }
+        if (deEsserPresenter != nullptr)
+        {
+            deEsserPresenter->onTimerSync();
             if (chrome != nullptr)
                 chrome->syncAutomatedValues();
             return;
@@ -23696,6 +29351,16 @@ namespace ms::app
             saturatorPresenter->paint (g, getLocalBounds(), uiScale);
             return;
         }
+        if (pitchShiftPresenter != nullptr)
+        {
+            pitchShiftPresenter->paint (g, getLocalBounds(), uiScale);
+            return;
+        }
+        if (deEsserPresenter != nullptr)
+        {
+            deEsserPresenter->paint (g, getLocalBounds(), uiScale);
+            return;
+        }
 
         const auto upper = chrome->upperDeckArea (getLocalBounds(), uiScale).toFloat();
         paintVisualizationDeck (g, upper, uiScale);
@@ -23762,6 +29427,16 @@ namespace ms::app
         if (saturatorPresenter != nullptr)
         {
             saturatorPresenter->layout (getLocalBounds(), uiScale);
+            return;
+        }
+        if (pitchShiftPresenter != nullptr)
+        {
+            pitchShiftPresenter->layout (getLocalBounds(), uiScale);
+            return;
+        }
+        if (deEsserPresenter != nullptr)
+        {
+            deEsserPresenter->layout (getLocalBounds(), uiScale);
             return;
         }
 

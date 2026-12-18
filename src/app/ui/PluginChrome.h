@@ -57,9 +57,37 @@ namespace ms::app
         void selectBank (int bankIndex);
         void copyActiveBankToOther();
         void restoreActiveBankToPreset();
+        void initToDefaults();
+        void reloadPresetsAndRefresh();
         void stepPreset (int delta);
         void setControlsDrawerOpen (bool open);
         void toggleControlsDrawer();
+
+        /** Opt-in 960x588 compact header/footer geometry (58px header, 40px footer),
+            strictly disabled by default so all standard 960x508 editors remain unchanged. */
+        void setCompact588Layout (bool enable) noexcept { compact588Layout = enable; }
+        [[nodiscard]] bool isCompact588Layout() const noexcept { return compact588Layout; }
+
+        /** Strictly opt-in 960x654 compact header/footer mode for Mr Reverb v5.1 (default false). */
+        void setCompact960x654Mode (bool enabled) noexcept { compact960x654Mode = enabled; }
+        [[nodiscard]] bool isCompact960x654Mode() const noexcept { return compact960x654Mode; }
+        /** Opt-in Mix Lock for preset recall / restore / Init (default false). */
+        void setMixLockEnabled (bool locked) noexcept { mixLockEnabled = locked; }
+        [[nodiscard]] bool isMixLockEnabled() const noexcept { return mixLockEnabled; }
+        /** Recalls a named preset into the active bank (respecting Mix Lock if enabled). */
+        void recallPreset (const juce::String& name, const std::map<std::string, float>& params, bool isUserPreset = false);
+        /** Resets the active bank to default parameter values (respecting Mix Lock if enabled). */
+        void initActiveBankToDefault();
+        /** Refreshes the cached preset list (e.g. after saving or deleting a user preset). */
+        void reloadPresets();
+        [[nodiscard]] bool isCurrentPresetUser() const noexcept;
+        [[nodiscard]] juce::String currentUserPresetName() const { return isCurrentPresetUser() ? loadedPresetName : juce::String(); }
+        /** Seeds an inactive A/B bank snapshot without switching banks (used for Mr Reverb A/B defaults). */
+        void seedBankSnapshot (int bankIndex, const juce::String& name, const std::map<std::string, float>& params);
+
+        /** Returns the matching user preset file if the current parameters exactly match a saved user preset. */
+        [[nodiscard]] juce::File activeUserPresetFile() const;
+        [[nodiscard]] juce::String activeUserPresetName() const;
 
         [[nodiscard]] bool isControlsDrawerOpen() const noexcept;
         [[nodiscard]] int controlsDrawerParamCount() const noexcept;
@@ -90,6 +118,18 @@ namespace ms::app
         std::function<void (float)> onScaleRequested;
         std::function<void (float)> onSaveDefaultScale;
         std::function<void()> onResetDefaultScale;
+        std::function<void()> onChromeStateChanged;
+        std::function<void()> onPresetSelectorClicked;
+        std::function<void()> onBypassToggled;
+        std::function<void()> onZoomButtonClicked;
+
+        /** Scoped 960x640 layout mode for Mr EQ v5.1 Dynamic (leaves all other PluginChrome views untouched). */
+        void setMrEqLayout (bool enabled) noexcept { mrEqLayout = enabled; }
+        void setSubtitleOverride (const juce::String& text) { subtitleOverride = text; }
+        void setLoadedPresetOverride (const juce::String& name, const std::map<std::string, float>& baseline);
+        [[nodiscard]] juce::File currentUserPresetFile() const;
+        [[nodiscard]] juce::String currentChannelLabel() const { return channelLabel(); }
+        [[nodiscard]] bool hasBankChanged() const;
 
         // Shared pure v5 metadata, painting & DSP visualization helpers (callable in headless tests)
         [[nodiscard]] static float clampScale (float s) noexcept { return juce::jlimit (minScale, maxScale, std::isfinite (s) ? s : defaultScale); }
@@ -164,11 +204,20 @@ namespace ms::app
         int activeBank = 0;
         std::map<std::string, float> bankParams[2];
         bool bankInitialised[2] { false, false };
-        struct PresetEntry { juce::String name; std::map<std::string, float> params; };
+        struct PresetEntry { juce::String name; std::map<std::string, float> params; bool isUser = false; juce::File userFile; };
         std::vector<PresetEntry> presetList;
         int currentPresetIndex = -1;
         std::map<std::string, float> loadedPresetBaseline;
         juce::String loadedPresetName { "Default" };
+        bool currentPresetIsUser = false;
+        std::map<std::string, float> bankBaseline[2];
+        juce::String bankPresetName[2] { "Default", "Default" };
+        bool bankPresetIsUser[2] { false, false };
+        bool mrEqLayout = false;
+        juce::String subtitleOverride;
+        bool compact588Layout = false;
+        bool compact960x654Mode = false;
+        bool mixLockEnabled = false;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PluginChrome)
     };

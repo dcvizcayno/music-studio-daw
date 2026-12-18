@@ -231,3 +231,143 @@ TEST_CASE ("A1 Mr Tuner unmuted output is bit-transparent dry passthrough and Mu
     CHECK (mutedRead.octave == 4);
     CHECK (std::abs (mutedRead.cents) <= 2.0);
 }
+
+TEST_CASE ("Mr Tuner v5.1 acceptance: 440/442/432 ref accuracy, 220 Hz muted, dry null & bidirectional 5 ms mute ramp across 44.1-192 kHz", "[dsp][mrTuner]")
+{
+    // 1. All 4 factory presets exist in exact canonical order & IDs
+    const auto& presets = builtInPresets (EffectType::mrTuner);
+    REQUIRE (presets.size() == 4u);
+    CHECK (presets[0].id == "mrTunerStandard440");
+    CHECK (presets[0].name == "Standard A440");
+    CHECK (presets[0].group == "Reference");
+    CHECK (presets[1].id == "mrTunerOrchestral442");
+    CHECK (presets[1].name == "Orchestral A442");
+    CHECK (presets[1].group == "Reference");
+    CHECK (presets[2].id == "mrTunerBaroque432");
+    CHECK (presets[2].name == "Alternate A432");
+    CHECK (presets[2].group == "Reference");
+    CHECK (presets[3].id == "mrTunerSilent440");
+    CHECK (presets[3].name == "Silent Tuning (A440)");
+    CHECK (presets[3].group == "Stage");
+
+    // 2. 440 Hz measured against A4 = 440, 442, 432 Hz -> 0.0, -7.9, +31.8 cents with constant frequency
+    {
+        auto fx = createEffect (EffectType::mrTuner);
+        fx->prepare (48000.0, 256);
+        PitchDetector det;
+        det.prepare (48000.0);
+        std::vector<float> frame (static_cast<size_t> (det.windowSize()), 0.0f);
+        feedSine (*fx, 48000.0, 440.0, 0.25f, det.windowSize() * 2, 256);
+        const int got = mrTuner::readInput (*fx, frame.data(), det.windowSize());
+        REQUIRE (got == det.windowSize());
+
+        const auto r440 = det.analyze (frame.data(), got, 440.0);
+        const auto r442 = det.analyze (frame.data(), got, 442.0);
+        const auto r432 = det.analyze (frame.data(), got, 432.0);
+        REQUIRE ((r440.valid && r442.valid && r432.valid));
+        CHECK (r440.frequencyHz == Approx (440.0).margin (0.25));
+        CHECK (r442.frequencyHz == Approx (r440.frequencyHz).margin (1.0e-6));
+        CHECK (r432.frequencyHz == Approx (r440.frequencyHz).margin (1.0e-6));
+        CHECK (r440.cents == Approx (0.0).margin (0.6));
+        CHECK (r442.cents == Approx (-7.85).margin (0.6));
+        CHECK (r432.cents == Approx (31.77).margin (0.6));
+    }
+
+    // 3. Dry stereo null test (exact 0.0f maxDiff) and bidirectional 5 ms mute ramps at 44.1 / 48 / 96 / 192 kHz
+    for (const double sr : { 44100.0, 48000.0, 96000.0, 192000.0 })
+    {
+        auto fx = createEffect (EffectType::mrTuner);
+        REQUIRE (fx != nullptr);
+        fx->prepare (sr, 512);
+        CHECK (fx->latencySamples() == 0);
+
+        const int rampSamples = std::max (1, static_cast<int> (std::ceil (0.005 * sr)));
+        const int blockN = rampSamples * 2 + 256;
+
+        // 3a. Unmuted dry bit-exact identity
+        std::vector<float> l (static_cast<size_t> (blockN)), r (static_cast<size_t> (blockN));
+        for (int i = 0; i < blockN; ++i)
+        {
+            const double t = static_cast<double> (i) / sr;
+            l[static_cast<size_t> (i)] = 0.45f * static_cast<float> (std::sin (2.0 * std::numbers::pi * 220.0 * t));
+            r[static_cast<size_t> (i)] = -0.30f * static_cast<float> (std::cos (2.0 * std::numbers::pi * 330.0 * t));
+        }
+        const auto dryL = l;
+        const auto dryR = r;
+        fx->process (l.data(), r.data(), blockN, nullptr, nullptr, 120.0);
+        float maxDiff = 0.0f;
+        for (int i = 0; i < blockN; ++i)
+        {
+            maxDiff = std::max (maxDiff, std::abs (l[static_cast<size_t> (i)] - dryL[static_cast<size_t> (i)]));
+            maxDiff = std::max (maxDiff, std::abs (r[static_cast<size_t> (i)] - dryR[static_cast<size_t> (i)]));
+        }
+        CHECK (maxDiff == 0.0f);
+
+        // 3b. Unmuted -> Muted 5 ms ramp
+        fx->setParam (mrTuner::muteIndex, 1.0f);
+        std::vector<float> mL (static_cast<size_t> (blockN), 1.0f), mR (static_cast<size_t> (blockN), 1.0f);
+        fx->process (mL.data(), mR.data(), blockN, nullptr, nullptr, 120.0);
+        const float expectedStep = static_cast<float> (1.0 / std::max (1.0, 0.005 * sr));
+        float maxDownStep = 0.0f;
+        for (int i = 1; i < blockN; ++i)
+            maxDownStep = std::max (maxDownStep, std::abs (mL[static_cast<size_t> (i)] - mL[static_cast<size_t> (i - 1)]));
+        CHECK (maxDownStep <= expectedStep * 1.15f);
+        CHECK (mL.back() == 0.0f);
+        CHECK (mR.back() == 0.0f);
+
+        // 3c. 220 Hz mono while muted -> output stays 0.0f, pitch detector still reads A3 220.00 Hz
+        PitchDetector det;
+        det.prepare (sr);
+        const int need = det.windowSize();
+        const int feedN = need * 2;
+        std::vector<float> sL (static_cast<size_t> (feedN)), sR (static_cast<size_t> (feedN));
+        for (int i = 0; i < feedN; ++i)
+        {
+            const float v = 0.25f * static_cast<float> (std::sin (2.0 * std::numbers::pi * 220.0 * i / sr));
+            sL[static_cast<size_t> (i)] = v;
+            sR[static_cast<size_t> (i)] = v;
+        }
+        fx->process (sL.data(), sR.data(), feedN, nullptr, nullptr, 120.0);
+        float maxMutedOut = 0.0f;
+        for (int i = 0; i < feedN; ++i)
+            maxMutedOut = std::max (maxMutedOut, std::max (std::abs (sL[static_cast<size_t> (i)]), std::abs (sR[static_cast<size_t> (i)])));
+        CHECK (maxMutedOut == 0.0f);
+
+        std::vector<float> frame (static_cast<size_t> (need), 0.0f);
+        const int got = mrTuner::readInput (*fx, frame.data(), need);
+        REQUIRE (got >= need / 2);
+        const auto r220 = det.analyze (frame.data(), got, 440.0);
+        REQUIRE (r220.valid);
+        CHECK (r220.noteName == "A");
+        CHECK (r220.octave == 3);
+        CHECK (r220.frequencyHz == Approx (220.0).margin (0.3));
+        CHECK (std::abs (r220.cents) <= 2.0);
+
+        // 3d. Muted -> Unmuted 5 ms ramp recovers cleanly to 1.0f
+        fx->setParam (mrTuner::muteIndex, 0.0f);
+        std::vector<float> uL (static_cast<size_t> (blockN), 1.0f), uR (static_cast<size_t> (blockN), 1.0f);
+        fx->process (uL.data(), uR.data(), blockN, nullptr, nullptr, 120.0);
+        float maxUpStep = 0.0f;
+        for (int i = 1; i < blockN; ++i)
+            maxUpStep = std::max (maxUpStep, std::abs (uL[static_cast<size_t> (i)] - uL[static_cast<size_t> (i - 1)]));
+        CHECK (maxUpStep <= expectedStep * 1.15f);
+        CHECK (uL.back() == Approx (1.0f));
+        CHECK (uR.back() == Approx (1.0f));
+    }
+
+    // 4. Deterministic white noise rejection (no false periodic lock)
+    {
+        PitchDetector det;
+        det.prepare (48000.0);
+        const int n = det.windowSize();
+        std::vector<float> noise (static_cast<size_t> (n), 0.0f);
+        std::uint32_t rng = 0x12345678u;
+        for (int i = 0; i < n; ++i)
+        {
+            rng = rng * 1664525u + 1013904223u;
+            noise[static_cast<size_t> (i)] = (static_cast<float> (rng & 0xFFFFu) / 32768.0f - 1.0f) * 0.25f;
+        }
+        const auto rn = det.analyze (noise.data(), n, 440.0);
+        CHECK_FALSE (rn.valid);
+    }
+}

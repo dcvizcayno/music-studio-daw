@@ -254,7 +254,8 @@ namespace ms::model::vocalRider
         summary.pointsWritten = written;
 
         // 4. Prevent double application: automatically switch Mr Vocal Rider to Written Curve (RT off).
-        //    If committed to Channel Volume, also zero out rideGain so the insert passes unity.
+        //    If committed to Channel Volume, also zero out rideGain and disable any previously active
+        //    rideGain automation lane on this insert so the insert passes unity without double-riding.
         if (options.effectId != invalidId)
         {
             if (auto* fx = project.findEffect (options.effectId))
@@ -263,7 +264,20 @@ namespace ms::model::vocalRider
                 {
                     fx->params["mode"] = 0.0f; // Written Curve (RT off)
                     if (! isEffectLane)
+                    {
                         fx->params["rideGain"] = 0.0f;
+                        if (const auto* prevRide = project.findLaneFor (AutomationTarget::effectParam,
+                                                                        options.vocalChannel,
+                                                                        options.effectId,
+                                                                        "rideGain"))
+                        {
+                            if (auto* mutRide = project.findLane (prevRide->id); mutRide != nullptr && mutRide->enabled)
+                            {
+                                mutRide->enabled = false;
+                                summary.disabledPreviousRideLane = true;
+                            }
+                        }
+                    }
                     summary.switchedToWrittenMode = true;
                 }
             }
