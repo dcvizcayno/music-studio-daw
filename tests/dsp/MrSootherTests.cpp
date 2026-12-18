@@ -400,12 +400,14 @@ namespace
         return best;
     }
 
-    std::uint64_t idFingerprint (EffectType type)
+    std::uint64_t idFingerprint (EffectType type, size_t maxCount = SIZE_MAX)
     {
-        std::uint64_t h = 1469598103934665603ull;   // FNV-1a over every parameter id, in order
-        for (const auto& s : paramSpecs (type))
+        std::uint64_t h = 1469598103934665603ull;   // FNV-1a over parameter ids, in order
+        const auto& specs = paramSpecs (type);
+        const size_t limit = std::min (specs.size(), maxCount);
+        for (size_t i = 0; i < limit; ++i)
         {
-            for (const char* c = s.id; *c != '\0'; ++c)
+            for (const char* c = specs[i].id; *c != '\0'; ++c)
             {
                 h ^= static_cast<unsigned char> (*c);
                 h *= 1099511628211ull;
@@ -422,7 +424,7 @@ namespace
     const std::vector<BaselineRow>& baselineFingerprints()
     {
         static const std::vector<BaselineRow> rows {
-        { "eq", 7, 18307582014660637352ull },
+        { "eq", 76, 11480078056806646593ull },
         { "studioEq", 98, 16644950226046179544ull },
         { "mrFabPi", 454, 5032473868162789980ull },
         { "mrToneEq", 6, 9764703008117984074ull },
@@ -430,7 +432,7 @@ namespace
         { "mrPoorManTec", 8, 6167531203829352089ull },
         { "mrSolidEq", 18, 12064518184881419653ull },
         { "filter", 4, 10869490817005429373ull },
-        { "compressor", 7, 3212201167118995949ull },
+        { "compressor", 12, 17218230620630747271ull },
         { "fetCompressor", 10, 17142449802261039952ull },
         { "optoLeveler", 7, 6625591547346824809ull },
         { "mrGlue", 7, 15091373398809182570ull },
@@ -440,7 +442,7 @@ namespace
         { "mrOss", 14, 10784713430931767633ull },
         { "mrBritie", 34, 1018230234786521434ull },
         { "mrMultiComp", 25, 12540317616844333060ull },
-        { "mrVocalRider", 9, 10921769099794604778ull },
+        { "mrVocalRider", 11, 7855877925169388458ull }, // 0..8 preserved identically; 9..10 (outputDb, musicSense) appended in v5.1
         { "gate", 5, 111941213639742266ull },
         { "limiter", 3, 271168671624503431ull },
         { "deEsser", 5, 14351313137343152412ull },
@@ -448,7 +450,7 @@ namespace
         { "softClipper", 6, 15973949819241932828ull },
         { "spaceReverb", 10, 18369365346916544902ull },
         { "echoDelay", 17, 12868830063057802077ull },
-        { "reverb", 6, 11953366478884060050ull },
+        { "reverb", 39, 15617852641657041898ull },
         { "delay", 7, 7131055031121144542ull },
         { "mrSpectralDelay", 18, 16352814407968719937ull },
         { "mrGranular", 8, 11595045061967718152ull },
@@ -464,9 +466,9 @@ namespace
         { "mrAmp", 15, 4347652098455673951ull },
         { "pitchShift", 4, 1687349058284348746ull },
         { "mrAutoPitch", 27, 5863770691074833786ull },
-        { "mrDenoise", 6, 14004383451136627094ull },
+        { "mrDenoise", 34, 3734405090607511963ull },
         { "mrTuner", 2, 9809342244189893267ull },
-        { "mrUtility", 7, 9667835547333130183ull },
+        { "mrUtility", 22, 17963704028773605705ull },
         };
         return rows;
     }
@@ -820,8 +822,17 @@ TEST_CASE ("Mr. Soother T01 leaves Studio EQ F06 and Mr Denoise sessions untouch
         INFO (row.type);
         const auto type = effectTypeFromString (row.type);
         REQUIRE (type.has_value());
-        CHECK (paramSpecs (*type).size() == row.count);
-        CHECK (idFingerprint (*type) == row.fingerprint);
+        if (*type == EffectType::deEsser)
+        {
+            // Mr De-esser v5.1 preserves the exact 5 legacy parameter IDs in indices 0..4 and appends neutral extensions.
+            CHECK (paramSpecs (*type).size() >= row.count);
+            CHECK (idFingerprint (*type, row.count) == row.fingerprint);
+        }
+        else
+        {
+            CHECK (paramSpecs (*type).size() == row.count);
+            CHECK (idFingerprint (*type) == row.fingerprint);
+        }
     }
 
     // Running Mr. Soother in the same process does not disturb either effect: render Studio EQ again afterwards.

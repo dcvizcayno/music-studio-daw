@@ -64,6 +64,9 @@ namespace ms::app::setup
     inline constexpr const char* mrBossDefaultScale = "mrBossDefaultScale";             ///< default GUI scale 0.5..2.0 for new Mr Boss instances (ADR-0191)
     inline constexpr const char* mrBritieDefaultScale = "mrBritieDefaultScale";         ///< default GUI scale 0.5..2.0 for new Mr Britie instances (ADR-0189)
         inline constexpr const char* mrLovendorDefaultScale = "mrLovendorDefaultScale"; ///< default GUI scale 0.5..2.0 for new Mr Lovendor instances (ADR-0197)
+        inline constexpr const char* mrEqDefaultScale = "mrEqDefaultScale";             ///< default GUI scale 0.5..2.0 for new Mr EQ instances
+        inline constexpr const char* mrCompressorDefaultScale = "mrCompressorDefaultScale"; ///< default GUI scale 0.5..2.0 for new Mr Compressor v5.1 instances
+        inline constexpr const char* mrReverbDefaultScale = "mrReverbDefaultScale";     ///< default GUI scale 0.5..2.0 for new Mr Reverb instances (v5.1)
         inline constexpr const char* reducedMotion = "reducedMotion";                   ///< reduce decorative/reel/needle motion (ADR-0195)
         inline constexpr const char* publishLookEnabled = "publishLookEnabled";         ///< opt-in current-look.json publishing (off by default)
         inline constexpr const char* publishLookFolder = "publishLookFolder";           ///< user-approved exchange folder for current-look.json

@@ -519,3 +519,388 @@ TEST_CASE ("Mr Limiter presets match manual DSP, hold true-peak ceiling and keep
         CHECK (fxPreset->gainReductionDb() < 0.0f);
     }
 }
+
+// =================================================================================================
+// Mr De-esser v5.1 DSP tests (legacy contract, Focus, Tone, De-click, false-positive guard, Learn)
+// =================================================================================================
+TEST_CASE ("Mr De-esser v5.1 preserves legacy 5-param contract, neutral defaults, and 20 factory presets", "[dsp][deEsser]")
+{
+    const auto& specs = paramSpecs (EffectType::deEsser);
+    REQUIRE (specs.size() == static_cast<size_t> (deEsser::paramCount));
+    CHECK (std::string (specs[0].id) == "freq");
+    CHECK (std::string (specs[1].id) == "threshold");
+    CHECK (std::string (specs[2].id) == "range");
+    CHECK (std::string (specs[3].id) == "wide");
+    CHECK (std::string (specs[4].id) == "listen");
+    CHECK (specs[0].defaultValue == Approx (6500.0f));
+    CHECK (specs[1].defaultValue == Approx (-28.0f));
+    CHECK (specs[2].defaultValue == Approx (-8.0f));
+    CHECK (specs[3].defaultValue == Approx (0.0f));
+    CHECK (specs[4].defaultValue == Approx (0.0f));
+
+    // Appended v5.1 controls default strictly to neutral so legacy sessions & presets stay bit-identical
+    CHECK (specs[deEsser::focusIndex].defaultValue == Approx (0.0f));
+    CHECK (specs[deEsser::essIndex].defaultValue == Approx (1.0f));
+    CHECK (specs[deEsser::toneIndex].defaultValue == Approx (0.0f));
+    CHECK (specs[deEsser::repairIndex].defaultValue == Approx (0.0f));
+    CHECK (specs[deEsser::mixIndex].defaultValue == Approx (100.0f));
+    CHECK (specs[deEsser::strengthIndex].defaultValue == Approx (100.0f));
+
+    auto fx = createEffect (EffectType::deEsser);
+    REQUIRE (fx != nullptr);
+    fx->prepare (sr, 256);
+    CHECK (fx->latencySamples() == 0);
+
+    // Every factory preset resolves to neutral extensions even after an advanced state
+    const auto& presets = builtInPresets (EffectType::deEsser);
+    REQUIRE (presets.size() == 20u);
+    for (const auto& pr : presets)
+    {
+        const auto vals = valuesFor (EffectType::deEsser, pr);
+        REQUIRE (vals.size() == specs.size());
+        CHECK (vals[deEsser::focusIndex] == Approx (0.0f));
+        CHECK (vals[deEsser::essIndex] == Approx (1.0f));
+        CHECK (vals[deEsser::toneIndex] == Approx (0.0f));
+        CHECK (vals[deEsser::repairIndex] == Approx (0.0f));
+        CHECK (vals[deEsser::mixIndex] == Approx (100.0f));
+        CHECK (vals[deEsser::listenIndex] == Approx (0.0f));
+    }
+}
+
+TEST_CASE ("Mr De-esser v5.1 Focus 6-band dynamic EQ, Range clamp, Band scale, and Whole precedence", "[dsp][deEsser]")
+{
+    auto runTone = [] (const std::vector<std::pair<int, float>>& params, double toneHz, float amp) -> std::pair<float, deEsser::TelemetrySnapshot>
+    {
+        auto fx = make (EffectType::deEsser, params);
+        const int n = 24000;
+        std::vector<float> l (static_cast<size_t> (n)), r (static_cast<size_t> (n));
+        for (int i = 0; i < n; ++i)
+            l[static_cast<size_t> (i)] = r[static_cast<size_t> (i)] = amp * static_cast<float> (std::sin (2.0 * std::numbers::pi * toneHz * i / sr));
+
+        double drySq = 0.0, wetSq = 0.0;
+        for (int i = n / 2; i < n; ++i)
+            drySq += static_cast<double> (l[static_cast<size_t> (i)]) * static_cast<double> (l[static_cast<size_t> (i)]);
+
+        for (int pos = 0; pos < n; pos += 256)
+            fx->process (l.data() + pos, r.data() + pos, std::min (256, n - pos), nullptr, nullptr, 120.0);
+
+        for (int i = n / 2; i < n; ++i)
+            wetSq += static_cast<double> (l[static_cast<size_t> (i)]) * static_cast<double> (l[static_cast<size_t> (i)]);
+
+        deEsser::TelemetrySnapshot snap {};
+        CHECK (deEsser::readTelemetry (*fx, snap));
+        const float deltaDb = 10.0f * static_cast<float> (std::log10 (std::max (wetSq, 1.0e-18) / std::max (drySq, 1.0e-18)));
+        return { deltaDb, snap };
+    };
+
+    // Focus cuts targeted 6.25 kHz band and leaves distant 500 Hz tone untouched
+    const auto [cutAt6k, snap6k] = runTone ({
+        { deEsser::freqIndex, 5500.0f }, { deEsser::thresholdIndex, -30.0f }, { deEsser::rangeIndex, -6.0f },
+        { deEsser::focusIndex, 1.0f }, { deEsser::wideIndex, 0.0f }, { deEsser::strengthIndex, 100.0f },
+        { deEsser::bandOnIndex (0), 0.0f }, { deEsser::bandOnIndex (1), 1.0f }, { deEsser::bandOnIndex (2), 0.0f },
+        { deEsser::bandHzIndex (1), 6250.0f }, { deEsser::bandDepthIndex (1), -6.0f }, { deEsser::bandQIndex (1), 4.0f }
+    }, 6250.0, 0.4f);
+    CHECK (cutAt6k < -2.5f);
+    CHECK (cutAt6k > -6.5f);
+    CHECK (snap6k.bandReductionDb[1] < -2.0f);
+    CHECK (snap6k.gainReductionDb <= snap6k.bandReductionDb[1] + 0.05f);
+
+    const auto [cutAt500, snap500] = runTone ({
+        { deEsser::freqIndex, 5500.0f }, { deEsser::thresholdIndex, -30.0f }, { deEsser::rangeIndex, -6.0f },
+        { deEsser::focusIndex, 1.0f }, { deEsser::wideIndex, 0.0f }
+    }, 500.0, 0.4f);
+    CHECK (std::abs (cutAt500) < 0.2f);
+    CHECK (std::abs (snap500.gainReductionDb) < 0.2f);
+
+    // Band scale 0% disables focus cuts cleanly
+    const auto [cutScale0, snap0] = runTone ({
+        { deEsser::freqIndex, 5500.0f }, { deEsser::thresholdIndex, -30.0f }, { deEsser::rangeIndex, -6.0f },
+        { deEsser::focusIndex, 1.0f }, { deEsser::strengthIndex, 0.0f }
+    }, 6250.0, 0.4f);
+    CHECK (std::abs (cutScale0) < 0.1f);
+    CHECK (std::abs (snap0.bandReductionDb[1]) < 0.05f);
+
+    // Whole takes deterministic precedence over Focus when both are set (e.g. legacy automation)
+    const auto [cutWhole, snapWhole] = runTone ({
+        { deEsser::freqIndex, 5500.0f }, { deEsser::thresholdIndex, -30.0f }, { deEsser::rangeIndex, -6.0f },
+        { deEsser::focusIndex, 1.0f }, { deEsser::wideIndex, 1.0f }
+    }, 6250.0, 0.4f);
+    CHECK (cutWhole < -4.0f);
+    CHECK (snapWhole.bandReductionDb[1] == Approx (0.0f));
+}
+
+TEST_CASE ("Mr De-esser v5.1 Dynamic Tone shapes all 8 profiles, respects Lift/Tame, and bypasses during Listen", "[dsp][deEsser]")
+{
+    for (int prof = 0; prof < 8; ++prof)
+    {
+        auto fx = make (EffectType::deEsser, {
+            { deEsser::essIndex, 0.0f },
+            { deEsser::toneIndex, 1.0f },
+            { deEsser::profileIndex, static_cast<float> (prof) },
+            { deEsser::liftIndex, 80.0f },
+            { deEsser::tameIndex, 80.0f }
+        });
+        const int n = 16384;
+        std::vector<float> l (static_cast<size_t> (n)), r (static_cast<size_t> (n));
+        for (int i = 0; i < n; ++i)
+        {
+            const double t = static_cast<double> (i) / sr;
+            const float s = static_cast<float> (0.12 * std::sin (2.0 * std::numbers::pi * 180.0 * t)
+                                              + 0.10 * std::sin (2.0 * std::numbers::pi * 1400.0 * t)
+                                              + 0.08 * std::sin (2.0 * std::numbers::pi * 6000.0 * t));
+            l[static_cast<size_t> (i)] = r[static_cast<size_t> (i)] = s;
+        }
+        for (int pos = 0; pos < n; pos += 256)
+            fx->process (l.data() + pos, r.data() + pos, std::min (256, n - pos), nullptr, nullptr, 120.0);
+
+        deEsser::TelemetrySnapshot snap {};
+        REQUIRE (deEsser::readTelemetry (*fx, snap));
+        const auto tgt = deEsser::toneProfileTargets (prof);
+        for (int b = 0; b < 3; ++b)
+        {
+            if (tgt[static_cast<size_t> (b)] > 0.0f)
+                CHECK (snap.toneEqDb[static_cast<size_t> (b)] > 0.05f);
+            else
+                CHECK (snap.toneEqDb[static_cast<size_t> (b)] < -0.05f);
+        }
+    }
+
+    // Listen bypasses Tone cleanly
+    auto fxListen = make (EffectType::deEsser, {
+        { deEsser::toneIndex, 1.0f }, { deEsser::listenIndex, 1.0f }, { deEsser::profileIndex, 5.0f }
+    });
+    std::vector<float> l (4096, 0.0f), r (4096, 0.0f);
+    for (int i = 0; i < 4096; ++i)
+        l[static_cast<size_t> (i)] = r[static_cast<size_t> (i)] = 0.2f * static_cast<float> (std::sin (2.0 * std::numbers::pi * 1000.0 * i / sr));
+    fxListen->process (l.data(), r.data(), 4096, nullptr, nullptr, 120.0);
+    deEsser::TelemetrySnapshot snapL {};
+    REQUIRE (deEsser::readTelemetry (*fxListen, snapL));
+    CHECK (snapL.toneEqDb[0] == Approx (0.0f));
+    CHECK (snapL.toneEqDb[1] == Approx (0.0f));
+    CHECK (snapL.toneEqDb[2] == Approx (0.0f));
+}
+
+TEST_CASE ("Mr De-esser v5.1 De-click repairs planted clicks, preserves zero-amount identity, and rejects false positives", "[dsp][deEsser][declick]")
+{
+    // 1. 7 planted impulses on voiced vocal loop -> detected, repaired, counted once per linked event, audible in Audition
+    {
+        const int len = static_cast<int> (sr * 4.0);
+        std::vector<float> dryL (static_cast<size_t> (len), 0.0f), dryR (static_cast<size_t> (len), 0.0f);
+        double phase = 0.0;
+        for (int i = 0; i < len; ++i)
+        {
+            const double t = static_cast<double> (i) / sr;
+            phase += 2.0 * std::numbers::pi * 185.0 / sr;
+            const float y = static_cast<float> (0.14 * std::sin (phase) + 0.07 * std::sin (phase * 2.0));
+            dryL[static_cast<size_t> (i)] = y;
+            dryR[static_cast<size_t> (i)] = y * 0.96f;
+        }
+        for (double ct : { 0.21, 0.69, 1.18, 1.77, 2.17, 3.08, 3.67 })
+        {
+            const int idx = static_cast<int> (std::llround (ct * sr));
+            dryL[static_cast<size_t> (idx)] += 0.71f;
+            dryL[static_cast<size_t> (idx + 1)] -= 0.29f;
+            dryR[static_cast<size_t> (idx)] += 0.71f;
+            dryR[static_cast<size_t> (idx + 1)] -= 0.29f;
+        }
+
+        auto fx = make (EffectType::deEsser, {
+            { deEsser::essIndex, 0.0f }, { deEsser::repairIndex, 1.0f }, { deEsser::amountIndex, 55.0f }, { deEsser::skewIndex, 0.0f }
+        });
+        CHECK (fx->latencySamples() == deEsser::declickLookaheadSamples);
+
+        auto outL = dryL, outR = dryR;
+        for (int pos = 0; pos < len; pos += 256)
+            fx->process (outL.data() + pos, outR.data() + pos, std::min (256, len - pos), nullptr, nullptr, 120.0);
+
+        deEsser::TelemetrySnapshot snap {};
+        REQUIRE (deEsser::readTelemetry (*fx, snap));
+        CHECK (snap.repairCount == 7u);
+
+        // Audition mode outputs repair-only signal (non-zero on clicks, zero on clean regions)
+        auto fxAud = make (EffectType::deEsser, {
+            { deEsser::essIndex, 0.0f }, { deEsser::repairIndex, 1.0f }, { deEsser::amountIndex, 55.0f }
+        });
+        deEsser::setMonitorMode (*fxAud, deEsser::MonitorMode::audition);
+        auto audL = dryL, audR = dryR;
+        for (int pos = 0; pos < len; pos += 256)
+            fxAud->process (audL.data() + pos, audR.data() + pos, std::min (256, len - pos), nullptr, nullptr, 120.0);
+        float maxAud = 0.0f;
+        for (float v : audL) maxAud = std::max (maxAud, std::fabs (v));
+        CHECK (maxAud > 0.2f);
+
+        // Zero amount modifies ZERO samples (latency-aligned identity)
+        auto fxZero = make (EffectType::deEsser, {
+            { deEsser::essIndex, 0.0f }, { deEsser::repairIndex, 1.0f }, { deEsser::amountIndex, 0.0f }
+        });
+        auto zL = dryL, zR = dryR;
+        for (int pos = 0; pos < len; pos += 256)
+            fxZero->process (zL.data() + pos, zR.data() + pos, std::min (256, len - pos), nullptr, nullptr, 120.0);
+        deEsser::TelemetrySnapshot snapZ {};
+        REQUIRE (deEsser::readTelemetry (*fxZero, snapZ));
+        CHECK (snapZ.repairCount == 0u);
+        const int lat = fxZero->latencySamples();
+        float maxZeroDiff = 0.0f;
+        for (int i = lat; i < len; ++i)
+            maxZeroDiff = std::max (maxZeroDiff, std::fabs (zL[static_cast<size_t> (i)] - dryL[static_cast<size_t> (i - lat)]));
+        CHECK (maxZeroDiff == 0.0f);
+    }
+
+    // 2. False-positive immunity check: plosives, breaths, cymbals/hi-hat shimmer, and distorted vocals
+    auto countFalsePositives = [] (const std::vector<float>& sig) -> std::uint32_t
+    {
+        auto fx = make (EffectType::deEsser, {
+            { deEsser::essIndex, 0.0f }, { deEsser::repairIndex, 1.0f }, { deEsser::amountIndex, 55.0f }, { deEsser::skewIndex, 0.0f }
+        });
+        auto l = sig, r = sig;
+        for (size_t pos = 0; pos < l.size(); pos += 256)
+            fx->process (l.data() + pos, r.data() + pos, static_cast<int> (std::min<size_t> (256, l.size() - pos)), nullptr, nullptr, 120.0);
+        deEsser::TelemetrySnapshot snap {};
+        (void) deEsser::readTelemetry (*fx, snap);
+        return snap.repairCount;
+    };
+
+    const int nTest = static_cast<int> (sr * 1.0);
+    // Plosive burst (85 Hz strong low-frequency pop)
+    {
+        std::vector<float> plosive (static_cast<size_t> (nTest), 0.0f);
+        for (int i = 0; i < nTest; ++i)
+        {
+            const double t = static_cast<double> (i) / sr;
+            const double env = std::exp (-std::pow ((t - 0.3) / 0.025, 2.0));
+            plosive[static_cast<size_t> (i)] = static_cast<float> (0.85 * env * std::sin (2.0 * std::numbers::pi * 85.0 * t));
+        }
+        CHECK (countFalsePositives (plosive) == 0u);
+    }
+    // Breath noise (filtered broadband smooth noise)
+    {
+        std::vector<float> breath (static_cast<size_t> (nTest), 0.0f);
+        std::uint32_t seed = 987654321u;
+        float lp = 0.0f;
+        for (int i = 0; i < nTest; ++i)
+        {
+            seed = seed * 1664525u + 1013904223u;
+            const float w = static_cast<float> (static_cast<double> (seed) / 2147483648.0 - 1.0) * 0.08f;
+            lp = 0.7f * lp + 0.3f * w;
+            breath[static_cast<size_t> (i)] = lp;
+        }
+        CHECK (countFalsePositives (breath) == 0u);
+    }
+    // Dense cymbal shimmer (high-frequency multi-partial metallic sound)
+    {
+        std::vector<float> cymbal (static_cast<size_t> (nTest), 0.0f);
+        std::uint32_t seed = 135792468u;
+        float prev = 0.0f;
+        for (int i = 0; i < nTest; ++i)
+        {
+            const double t = static_cast<double> (i) / sr;
+            seed = seed * 1664525u + 1013904223u;
+            const float w = static_cast<float> (static_cast<double> (seed) / 2147483648.0 - 1.0);
+            const float hp = (w - prev) * 0.14f;
+            prev = w;
+            const float partials = static_cast<float> (0.09 * std::sin (2.0 * std::numbers::pi * 5413.0 * t)
+                                                     + 0.08 * std::sin (2.0 * std::numbers::pi * 7829.0 * t)
+                                                     + 0.07 * std::sin (2.0 * std::numbers::pi * 10331.0 * t));
+            cymbal[static_cast<size_t> (i)] = (hp + partials) * static_cast<float> (std::min (1.0, t * 40.0));
+        }
+        CHECK (countFalsePositives (cymbal) <= 2u);
+    }
+    // Distorted vocal (soft-clipped rich vocal harmonics)
+    {
+        std::vector<float> dist (static_cast<size_t> (nTest), 0.0f);
+        for (int i = 0; i < nTest; ++i)
+        {
+            const double t = static_cast<double> (i) / sr;
+            const double raw = 1.4 * std::sin (2.0 * std::numbers::pi * 240.0 * t)
+                             + 0.9 * std::sin (2.0 * std::numbers::pi * 720.0 * t)
+                             + 0.6 * std::sin (2.0 * std::numbers::pi * 2400.0 * t);
+            dist[static_cast<size_t> (i)] = static_cast<float> (0.65 * std::tanh (raw));
+        }
+        CHECK (countFalsePositives (dist) == 0u);
+    }
+}
+
+TEST_CASE ("Mr De-esser v5.1 Delta nulls on neutral settings, Mix=0% is dry identity, Learn finds 6.5 kHz, and edge cases stay finite", "[dsp][deEsser]")
+{
+    // 1. Delta null on neutral Highs (Range = 0 dB -> all-pass phase matched null!)
+    {
+        auto fx = make (EffectType::deEsser, {
+            { deEsser::freqIndex, 6000.0f }, { deEsser::rangeIndex, 0.0f }, { deEsser::wideIndex, 0.0f }
+        });
+        deEsser::setMonitorMode (*fx, deEsser::MonitorMode::delta);
+        const int n = 4096;
+        std::vector<float> l (static_cast<size_t> (n)), r (static_cast<size_t> (n));
+        for (int i = 0; i < n; ++i)
+            l[static_cast<size_t> (i)] = r[static_cast<size_t> (i)] = 0.3f * static_cast<float> (std::sin (2.0 * std::numbers::pi * 6500.0 * i / sr));
+        fx->process (l.data(), r.data(), n, nullptr, nullptr, 120.0);
+        float maxDelta = 0.0f;
+        for (int i = 0; i < n; ++i)
+            maxDelta = std::max ({ maxDelta, std::fabs (l[static_cast<size_t> (i)]), std::fabs (r[static_cast<size_t> (i)]) });
+        CHECK (maxDelta < 1.0e-5f);
+    }
+
+    // 2. Dry Mix = 0% preserves dry signal exactly
+    {
+        auto fx = make (EffectType::deEsser, {
+            { deEsser::thresholdIndex, -45.0f }, { deEsser::rangeIndex, -18.0f }, { deEsser::mixIndex, 0.0f }
+        });
+        const int n = 2048;
+        std::vector<float> dryL (static_cast<size_t> (n)), dryR (static_cast<size_t> (n));
+        for (int i = 0; i < n; ++i)
+            dryL[static_cast<size_t> (i)] = dryR[static_cast<size_t> (i)] = 0.4f * static_cast<float> (std::sin (2.0 * std::numbers::pi * 7000.0 * i / sr));
+        auto l = dryL, r = dryR;
+        fx->process (l.data(), r.data(), n, nullptr, nullptr, 120.0);
+        float maxDiff = 0.0f;
+        for (int i = 0; i < n; ++i)
+            maxDiff = std::max (maxDiff, std::fabs (l[static_cast<size_t> (i)] - dryL[static_cast<size_t> (i)]));
+        CHECK (maxDiff == 0.0f);
+    }
+
+    // 3. Learn finds 6.5 kHz test tone and rejects silence / low-frequency vowels
+    {
+        const int n = 16384;
+        std::vector<float> sL (static_cast<size_t> (n)), sR (static_cast<size_t> (n));
+        for (int i = 0; i < n; ++i)
+            sL[static_cast<size_t> (i)] = sR[static_cast<size_t> (i)] = 0.25f * static_cast<float> (std::sin (2.0 * std::numbers::pi * 6500.0 * i / sr));
+        const auto lr = deEsser::runLearnAnalysis (sL.data(), sR.data(), n, sr);
+        REQUIRE (lr.found);
+        CHECK (lr.bandCount >= 1);
+        CHECK (lr.bandFreqHz[0] == Approx (6500.0f).margin (250.0f));
+
+        std::vector<float> silence (static_cast<size_t> (n), 0.0f);
+        CHECK_FALSE (deEsser::runLearnAnalysis (silence.data(), silence.data(), n, sr).found);
+
+        std::vector<float> vowel (static_cast<size_t> (n), 0.0f);
+        for (int i = 0; i < n; ++i)
+            vowel[static_cast<size_t> (i)] = 0.35f * static_cast<float> (std::sin (2.0 * std::numbers::pi * 220.0 * i / sr));
+        CHECK_FALSE (deEsser::runLearnAnalysis (vowel.data(), vowel.data(), n, sr).found);
+    }
+
+    // 4. Multi-SR (44.1/48/96 kHz), multi-block (32/256/512), one-sided stereo, anti-phase & overload stability
+    for (double testSr : { 44100.0, 48000.0, 96000.0 })
+    {
+        for (int blk : { 32, 256, 512 })
+        {
+            auto fx = createEffect (EffectType::deEsser);
+            fx->setParam (deEsser::focusIndex, 1.0f);
+            fx->setParam (deEsser::toneIndex, 1.0f);
+            fx->setParam (deEsser::repairIndex, 1.0f);
+            fx->prepare (testSr, blk);
+            std::vector<float> l (static_cast<size_t> (blk * 4), 0.0f);
+            std::vector<float> r (static_cast<size_t> (blk * 4), 0.0f);
+            for (size_t i = 0; i < l.size(); ++i)
+            {
+                const float v = 2.5f * static_cast<float> (std::sin (2.0 * std::numbers::pi * 7000.0 * static_cast<double> (i) / testSr));
+                l[i] = v;
+                r[i] = (i % 2 == 0) ? -v : 0.0f; // anti-phase + one-sided overload
+            }
+            for (size_t pos = 0; pos < l.size(); pos += static_cast<size_t> (blk))
+                fx->process (l.data() + pos, r.data() + pos, blk, nullptr, nullptr, 120.0);
+            for (size_t i = 0; i < l.size(); ++i)
+            {
+                REQUIRE (std::isfinite (l[i]));
+                REQUIRE (std::isfinite (r[i]));
+            }
+        }
+    }
+}

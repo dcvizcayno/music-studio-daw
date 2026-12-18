@@ -6,7 +6,7 @@
 #include <utility>
 #include <vector>
 
-/** Pure C++20 model helpers for F01 · Mr Vocal Rider (ADR-0152):
+/** Pure C++20 model helpers for F01 - Mr Vocal Rider (ADR-0152):
     - Eligible instrumental backing-bus discovery (strictly excluding the lead channel and any bus fed by it)
     - Non-destructive automation overlap detection and phrase-level commit into an editable gain envelope
     - Automatic double-application prevention when committing an offline ride curve. */
@@ -42,6 +42,7 @@ namespace ms::model::vocalRider
         int pointsWritten           = 0;
         bool hadConflict            = false;
         bool switchedToWrittenMode  = false;
+        bool disabledPreviousRideLane = false;
         bool skipped                = false;
     };
 

@@ -1,0 +1,56 @@
+{
+  "id": "mr-vocal-rider",
+  "title": "Mr Vocal Rider: phrase-aware vocal gain rider",
+  "summary": "Offline phrase-aware vocal riding and zero-latency real-time sidechain riding with reversible phrase trim, separate post-rider output trim, breath protection, pause hold, and reviewed write capture.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "two-workflows",
+      "title": "Written Curve and Real-Time Ride stay distinct",
+      "body": "Mr Vocal Rider offers two mutually exclusive modes. Written Curve plays back an editable automation lane with real-time riding turned off so a vocal is never ridden twice. Real-Time Ride adjusts gain continuously with zero latency using a lead-free sidechain key or a solo reference. Use the Active switch in the header to bypass the entire insert.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Switch tabs in the toolbar at any time; committing a curve always returns the plug-in to Written Curve mode."
+    },
+    {
+      "id": "offline-analyze-preview",
+      "title": "Analyze a region and audition with Preview",
+      "body": "In Written Curve mode, choose Auto Instrumental, Solo, or any lead-free bus as the Backing reference. Buses fed directly or indirectly by the lead vocal are excluded automatically. Click Analyze to scan the loop or vocal clip range off the audio thread without blocking playback, then toggle Preview to audition the proposed ride without touching song automation.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Click Cancel during analysis to stop a scan, or after analysis to drop the draft and restore previous playback."
+    },
+    {
+      "id": "phrase-trim-and-list",
+      "title": "Trim phrases and toggle acceptance reversibly",
+      "body": "Drag any cyan phrase point vertically on the graph to trim that phrase while respecting edge fades, breath protection, and your Max up and Max down limits. Double-click a point to reset its trim. Click a numbered pill below the graph to skip or re-include a phrase; re-enabling restores its trim. Open the Phrases list in the footer for exact start, end, status, and numeric trim edits.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Hold Shift while dragging a phrase point or limit handle for fine adjustments."
+    },
+    {
+      "id": "apply-and-conflicts",
+      "title": "Apply to Rider gain or Channel volume in one Undo step",
+      "body": "Choose Rider gain lane or Channel volume as your destination, then click Apply. If existing automation overlaps the region, choose Merge accepted phrases, Replace range, or Keep existing so manual edits outside the region stay safe. All changes commit in one Undo step. When committing to Channel volume, rider gain resets to unity and any active rider lane is disabled to prevent double riding.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Press Ctrl+Z to undo the entire committed curve and mode switch in one step."
+    },
+    {
+      "id": "realtime-and-write-capture",
+      "title": "Real-Time Ride, Speed shortcuts, and Write to curve",
+      "body": "In Real-Time Ride mode, pick Self / Solo or a lead-free Key bus. Fast (70 ms), Natural (140 ms), and Slow (240 ms) adjust the same continuous Speed dial. Toggle Ride / Idle in the footer to suspend live correction while keeping meters active. Click Write to curve during playback to capture live gain against song time, then stop to review the captured pass as a draft before clicking Apply.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Write to curve never overwrites automation directly; Apply remains the only action that writes to the song."
+    },
+    {
+      "id": "targets-limits-and-faders",
+      "title": "Auto target, Music sense, linked limits, and Output trim",
+      "body": "Target sets the relative vocal offset against the reference; Auto target estimates the median voiced offset while ignoring pauses and breaths. Music sense blends from 100% full backing tracking down to 0% solo reference. Drag the violet limit handles on the graph or toggle Link range to mirror Max up and Max down. The Rider fader tracks applied gain, while Output applies separate post-rider trim that is never baked into the ride lane.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Click Hold to freeze the graph without stopping audio processing, or open Controls for keyboard access to every parameter."
+    }
+  ]
+}

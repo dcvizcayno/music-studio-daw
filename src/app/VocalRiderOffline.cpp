@@ -222,4 +222,167 @@ namespace ms::app::vocalRiderOffline
         }
         return spans;
     }
+
+    AnalyzeOutcome buildCapturedDraft (
+        const model::Project& project,
+        const std::vector<dsp::vocalRider::HistoryPoint>& capturedPoints,
+        const dsp::vocalRider::Settings& settings,
+        double sampleRate)
+    {
+        AnalyzeOutcome out;
+        if (capturedPoints.size() < 2)
+        {
+            out.status = core::Result::failure ("No ride samples captured during playback.");
+            return out;
+        }
+
+        // Partition into forward-monotonic beat passes across loops/seeks; keep the latest pass
+        // that covers a non-trivial beat range so loop wraparounds never tangle the curve.
+        std::vector<std::vector<dsp::vocalRider::HistoryPoint>> passes;
+        passes.emplace_back();
+        for (const auto& pt : capturedPoints)
+        {
+            auto& cur = passes.back();
+            if (! cur.empty() && (pt.discontinuity || pt.beat < cur.back().beat - 0.02 || pt.beat > cur.back().beat + 4.0))
+                passes.emplace_back();
+            passes.back().push_back (pt);
+        }
+
+        const std::vector<dsp::vocalRider::HistoryPoint>* bestPass = nullptr;
+        for (auto it = passes.rbegin(); it != passes.rend(); ++it)
+        {
+            if (it->size() >= 2 && (it->back().beat - it->front().beat) > 0.05)
+            {
+                bestPass = &(*it);
+                break;
+            }
+        }
+        if (bestPass == nullptr)
+        {
+            out.status = core::Result::failure ("Captured pass is too short to build a phrase draft.");
+            return out;
+        }
+
+        out.fromBeat = bestPass->front().beat;
+        out.toBeat = bestPass->back().beat;
+
+        auto& res = out.analysis;
+        res.settings = settings;
+        res.sampleRate = sampleRate > 8000.0 ? sampleRate : 48000.0;
+        res.regionStartSec = project.secondsAt (out.fromBeat);
+        res.regionEndSec = project.secondsAt (out.toBeat);
+        if (res.regionEndSec <= res.regionStartSec + 0.02)
+        {
+            out.status = core::Result::failure ("Captured range is too short.");
+            return out;
+        }
+
+        res.frames.reserve (bestPass->size());
+        int activeMusicFrames = 0;
+        float maxUp = 0.0f, maxDown = 0.0f, maxGapUp = 0.0f;
+        for (const auto& hp : *bestPass)
+        {
+            dsp::vocalRider::Frame fr;
+            fr.timeSec = project.secondsAt (hp.beat);
+            fr.vocalDb = hp.vocalDb;
+            fr.musicDb = hp.musicDb;
+            fr.isPause = hp.isPause;
+            fr.isBreath = hp.isBreath;
+            fr.isVoiced = ! hp.isPause && ! hp.isBreath;
+            fr.gainDb = std::clamp (hp.gainDb, -settings.maxDownDb, settings.maxUpDb);
+            if (fr.isPause || fr.isBreath)
+                fr.gainDb = std::min (fr.gainDb, 0.0f);
+            if (hp.musicDb > -60.0f)
+                ++activeMusicFrames;
+            maxUp = std::max (maxUp, fr.gainDb);
+            maxDown = std::max (maxDown, -fr.gainDb);
+            if (fr.isPause)
+                maxGapUp = std::max (maxGapUp, fr.gainDb);
+            if (res.frames.empty() || fr.timeSec > res.frames.back().timeSec + 1.0e-5)
+                res.frames.push_back (fr);
+        }
+
+        if (res.frames.size() < 2)
+        {
+            out.status = core::Result::failure ("Captured pass has insufficient frames.");
+            return out;
+        }
+
+        res.hasActiveBacking = activeMusicFrames >= 3;
+        res.maxUpAppliedDb = maxUp;
+        res.maxDownAppliedDb = maxDown;
+        res.gapMaxUpwardDb = maxGapUp;
+
+        // Segment voiced frames into editable phrases (bridge < 200 ms consonant dips; >= 50 ms span)
+        const size_t n = res.frames.size();
+        std::vector<bool> inPhrase (n, false);
+        for (size_t i = 0; i < n; ++i)
+            inPhrase[i] = res.frames[i].isVoiced;
+
+        size_t gapStart = n;
+        for (size_t i = 0; i < n; ++i)
+        {
+            if (! inPhrase[i])
+            {
+                if (gapStart == n)
+                    gapStart = i;
+            }
+            else
+            {
+                if (gapStart < n && gapStart > 0 && (res.frames[i].timeSec - res.frames[gapStart].timeSec) <= 0.20)
+                    for (size_t k = gapStart; k < i; ++k)
+                        inPhrase[k] = true;
+                gapStart = n;
+            }
+        }
+
+        int phraseId = 1;
+        for (size_t i = 0; i < n; )
+        {
+            if (! inPhrase[i])
+            {
+                ++i;
+                continue;
+            }
+            size_t end = i;
+            while (end < n && inPhrase[end])
+                ++end;
+            const double tStart = res.frames[i].timeSec;
+            const double tEnd = res.frames[end - 1].timeSec;
+            if ((tEnd - tStart) >= 0.05)
+            {
+                dsp::vocalRider::Phrase ph;
+                ph.id = phraseId++;
+                ph.startSec = std::max (res.regionStartSec, tStart);
+                ph.endSec = std::min (res.regionEndSec, tEnd + 0.02);
+                ph.accepted = true;
+                ph.trimDb = 0.0f;
+                float mn = 12.0f, mx = -12.0f;
+                for (size_t k = i; k < end; ++k)
+                {
+                    mn = std::min (mn, res.frames[k].gainDb);
+                    mx = std::max (mx, res.frames[k].gainDb);
+                }
+                ph.minGainDb = mn;
+                ph.maxGainDb = mx;
+                res.phrases.push_back (ph);
+            }
+            i = end;
+        }
+
+        // If the captured ride had gain movement without discrete voiced phrases, keep a single reviewable phrase
+        if (res.phrases.empty())
+        {
+            dsp::vocalRider::Phrase ph;
+            ph.id = 1;
+            ph.startSec = res.regionStartSec;
+            ph.endSec = res.regionEndSec;
+            ph.accepted = true;
+            ph.trimDb = 0.0f;
+            res.phrases.push_back (ph);
+        }
+
+        res.valid = true;
+        return out;
+    }
 }

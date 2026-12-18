@@ -271,13 +271,15 @@ namespace ms::app
             g.drawRoundedRectangle (r, rad, hasKeyboardFocus (false) ? 1.8f : 1.0f);
 
             const auto fg = open ? colour::onAccent : colour::text;
-            auto inner = r.reduced (std::max (6.0f, r.getHeight() * 0.24f), 2.0f);
-            const float iconSz = std::clamp (r.getHeight() * 0.48f, 10.0f, 16.0f);
+            const bool tiny = r.getWidth() < 76.0f;
+            auto inner = r.reduced (std::max (tiny ? 3.0f : 6.0f, r.getHeight() * 0.22f), 1.0f);
+            const float iconSz = std::clamp (r.getHeight() * 0.50f, 8.0f, 16.0f);
             tabler::draw (g, tabler::Icon::sliders, inner.removeFromLeft (iconSz).withSizeKeepingCentre (iconSz, iconSz), fg, 1.75f);
-            inner.removeFromLeft (5.0f);
+            inner.removeFromLeft (tiny ? 3.0f : 5.0f);
             g.setColour (fg);
-            g.setFont (font (std::clamp (r.getHeight() * 0.40f, 9.5f, 13.0f), Weight::semibold));
-            g.drawText ("Controls - " + juce::String (paramCount), inner, juce::Justification::centredLeft, true);
+            g.setFont (font (std::clamp (r.getHeight() * (tiny ? 0.48f : 0.40f), tiny ? 7.5f : 9.5f, 13.0f), Weight::semibold));
+            const juce::String label = tiny ? (juce::String (paramCount) + " params") : ("Controls - " + juce::String (paramCount));
+            g.drawFittedText (label, inner.toNearestInt(), juce::Justification::centredLeft, 1, 0.75f);
         }
 
         void focusGained (FocusChangeType) override { repaint(); }
@@ -604,7 +606,13 @@ namespace ms::app
         presetSelectorBtn->setTooltip (EffectPresetView::hasBuiltInPresets (fxType)
                                            ? "Search and browse presets across all banks, or save your own"
                                            : "Your saved presets for this effect, and Save as preset");
-        presetSelectorBtn->onClick = [this] { EffectPresetView::open (studio, effectId, *presetSelectorBtn); };
+        presetSelectorBtn->onClick = [this]
+        {
+            if (onPresetSelectorClicked)
+                onPresetSelectorClicked();
+            else
+                EffectPresetView::open (studio, effectId, *presetSelectorBtn);
+        };
 
         nextPresetBtn = std::make_unique<IconButtonV5> ("Next preset", tabler::Icon::chevronRight);
         nextPresetBtn->setTooltip ("Next preset");
@@ -627,7 +635,12 @@ namespace ms::app
         activeSwitch.setClickingTogglesState (false);
         activeSwitch.setTitle ("Plug-in processing Active / Bypass");
         activeSwitch.setTooltip ("Host processing Active / Bypass (independent of module power)");
-        activeSwitch.onClick = [this] { edit ([] (model::Effect& e) { e.bypassed = ! e.bypassed; }, true); };
+        activeSwitch.onClick = [this]
+        {
+            edit ([] (model::Effect& e) { e.bypassed = ! e.bypassed; }, true);
+            if (onChromeStateChanged) onChromeStateChanged();
+            if (onBypassToggled) onBypassToggled();
+        };
 
         controlsBtn = std::make_unique<ControlsToggleButtonV5> (static_cast<int> (specs.size()));
         controlsBtn->setTooltip ("Open scrollable drawer with all " + juce::String (static_cast<int> (specs.size())) + " parameters");
@@ -646,7 +659,13 @@ namespace ms::app
 
         zoomBtn.setTitle ("Editor zoom");
         zoomBtn.setTooltip ("Editor zoom (50% - 200%). Click for zoom menu.");
-        zoomBtn.onClick = [this] { showZoomMenu (zoomBtn.getScreenBounds().getBottomLeft()); };
+        zoomBtn.onClick = [this]
+        {
+            if (onZoomButtonClicked)
+                onZoomButtonClicked();
+            else
+                showZoomMenu (zoomBtn.getScreenBounds().getBottomLeft());
+        };
 
         resizeGrip = std::make_unique<ResizeGripV5> (*this);
         controlsDrawer = std::make_unique<ControlsDrawer> (*this);
@@ -724,6 +743,8 @@ namespace ms::app
         {
             PresetEntry pe;
             pe.name = up.name;
+            pe.isUser = true;
+            pe.userFile = up.file;
             const auto vals = effectPresets::valuesFor (up);
             for (size_t i = 0; i < specs.size() && i < vals.size(); ++i)
                 pe.params[specs[i].id] = vals[i];
@@ -731,6 +752,59 @@ namespace ms::app
         }
         prevPresetBtn->setEnabled (! presetList.empty());
         nextPresetBtn->setEnabled (! presetList.empty());
+    }
+
+    void PluginChrome::reloadPresets()
+    {
+        reloadPresetList();
+        currentPresetIndex = -1;
+        currentPresetIsUser = false;
+        updatePresetLabel();
+    }
+
+    void PluginChrome::recallPreset (const juce::String& name, const std::map<std::string, float>& params, bool isUserPreset)
+    {
+        std::map<std::string, float> target = params;
+        if (mixLockEnabled)
+        {
+            if (const auto* e = effect())
+                if (const auto it = e->params.find ("mix"); it != e->params.end())
+                    target["mix"] = it->second;
+        }
+        loadedPresetBaseline = params;
+        loadedPresetName = name;
+        currentPresetIsUser = isUserPreset;
+        bankBaseline[activeBank] = params;
+        bankPresetName[activeBank] = name;
+        bankPresetIsUser[activeBank] = isUserPreset;
+        bankParams[activeBank] = target;
+        bankInitialised[activeBank] = true;
+        edit ([&target] (model::Effect& e)
+        {
+            for (const auto& [k, v] : target)
+                e.params[k] = v;
+        }, true);
+        updatePresetLabel();
+        if (onChromeStateChanged) onChromeStateChanged();
+    }
+
+    void PluginChrome::initActiveBankToDefault()
+    {
+        const auto& specs = dsp::paramSpecs (fxType);
+        std::map<std::string, float> defs;
+        for (const auto& sp : specs)
+            defs[sp.id] = sp.defaultValue;
+        recallPreset ("Default", defs, false);
+    }
+
+    void PluginChrome::seedBankSnapshot (int bankIndex, const juce::String& name, const std::map<std::string, float>& params)
+    {
+        const int idx = juce::jlimit (0, 1, bankIndex);
+        bankParams[idx] = params;
+        bankBaseline[idx] = params;
+        bankPresetName[idx] = name;
+        bankPresetIsUser[idx] = false;
+        bankInitialised[idx] = true;
     }
 
     void PluginChrome::stepPreset (int delta)
@@ -742,16 +816,7 @@ namespace ms::app
         currentPresetIndex = currentPresetIndex < 0 ? (delta >= 0 ? 0 : n - 1)
                                                     : ((currentPresetIndex + delta) % n + n) % n;
         const auto& chosen = presetList[static_cast<size_t> (currentPresetIndex)];
-        loadedPresetBaseline = chosen.params;
-        loadedPresetName = chosen.name;
-        bankParams[activeBank] = chosen.params;
-        bankInitialised[activeBank] = true;
-        edit ([&chosen] (model::Effect& e)
-        {
-            for (const auto& [k, v] : chosen.params)
-                e.params[k] = v;
-        }, true);
-        updatePresetLabel();
+        recallPreset (chosen.name, chosen.params, chosen.isUser);
     }
 
     void PluginChrome::selectBank (int bankIndex)
@@ -762,21 +827,30 @@ namespace ms::app
         if (const auto* e = effect())
         {
             bankParams[activeBank] = e->params;
+            bankBaseline[activeBank] = loadedPresetBaseline;
+            bankPresetName[activeBank] = loadedPresetName;
+            bankPresetIsUser[activeBank] = currentPresetIsUser;
             bankInitialised[activeBank] = true;
             activeBank = bankIndex;
-            abSelector.setSelected (activeBank, false);
             if (! bankInitialised[activeBank])
             {
                 bankParams[activeBank] = e->params;
+                bankBaseline[activeBank] = loadedPresetBaseline;
+                bankPresetName[activeBank] = loadedPresetName;
+                bankPresetIsUser[activeBank] = currentPresetIsUser;
                 bankInitialised[activeBank] = true;
             }
             else
             {
+                loadedPresetBaseline = bankBaseline[activeBank].empty() ? loadedPresetBaseline : bankBaseline[activeBank];
+                loadedPresetName = bankPresetName[activeBank];
+                currentPresetIsUser = bankPresetIsUser[activeBank];
                 const auto target = bankParams[activeBank];
                 edit ([&target] (model::Effect& fx) { fx.params = target; }, true);
             }
             syncBankUi();
             updatePresetLabel();
+            if (onChromeStateChanged) onChromeStateChanged();
         }
     }
 
@@ -786,8 +860,14 @@ namespace ms::app
         if (const auto* e = effect())
         {
             bankParams[activeBank] = e->params;
+            bankBaseline[activeBank] = loadedPresetBaseline;
+            bankPresetName[activeBank] = loadedPresetName;
+            bankPresetIsUser[activeBank] = currentPresetIsUser;
             bankInitialised[activeBank] = true;
             bankParams[other] = e->params;
+            bankBaseline[other] = loadedPresetBaseline;
+            bankPresetName[other] = loadedPresetName;
+            bankPresetIsUser[other] = currentPresetIsUser;
             bankInitialised[other] = true;
             syncBankUi();
         }
@@ -795,15 +875,110 @@ namespace ms::app
 
     void PluginChrome::restoreActiveBankToPreset()
     {
-        const auto baseline = loadedPresetBaseline;
-        bankParams[activeBank] = baseline;
-        bankInitialised[activeBank] = true;
-        edit ([&baseline] (model::Effect& e)
+        auto target = loadedPresetBaseline;
+        if (mixLockEnabled)
         {
-            for (const auto& [k, v] : baseline)
+            if (const auto* e = effect())
+                if (const auto it = e->params.find ("mix"); it != e->params.end())
+                    target["mix"] = it->second;
+        }
+        bankParams[activeBank] = target;
+        bankInitialised[activeBank] = true;
+        edit ([&target] (model::Effect& e)
+        {
+            for (const auto& [k, v] : target)
                 e.params[k] = v;
         }, true);
         updatePresetLabel();
+        if (onChromeStateChanged) onChromeStateChanged();
+    }
+
+    void PluginChrome::initToDefaults()
+    {
+        const auto& specs = dsp::paramSpecs (fxType);
+        std::map<std::string, float> defs;
+        for (const auto& sp : specs)
+            defs[sp.id] = sp.defaultValue;
+        loadedPresetBaseline = defs;
+        loadedPresetName = "Default";
+        currentPresetIsUser = false;
+        currentPresetIndex = -1;
+        bankParams[activeBank] = defs;
+        bankInitialised[activeBank] = true;
+        edit ([&defs] (model::Effect& e)
+        {
+            for (const auto& [k, v] : defs)
+                e.params[k] = v;
+        }, true);
+        updatePresetLabel();
+        if (onChromeStateChanged) onChromeStateChanged();
+    }
+
+    void PluginChrome::reloadPresetsAndRefresh()
+    {
+        reloadPresetList();
+        updatePresetLabel();
+    }
+
+    void PluginChrome::setLoadedPresetOverride (const juce::String& name, const std::map<std::string, float>& baseline)
+    {
+        currentPresetIndex = -1;
+        loadedPresetName = name;
+        loadedPresetBaseline = baseline;
+        currentPresetIsUser = false;
+        bankParams[activeBank] = baseline;
+        bankInitialised[activeBank] = true;
+        updatePresetLabel();
+    }
+
+    bool PluginChrome::isCurrentPresetUser() const noexcept
+    {
+        if (currentPresetIsUser)
+            return true;
+        return currentPresetIndex >= 0
+            && currentPresetIndex < static_cast<int> (presetList.size())
+            && presetList[static_cast<size_t> (currentPresetIndex)].isUser;
+    }
+
+    juce::File PluginChrome::currentUserPresetFile() const
+    {
+        if (currentPresetIndex >= 0
+            && currentPresetIndex < static_cast<int> (presetList.size())
+            && presetList[static_cast<size_t> (currentPresetIndex)].isUser)
+            return presetList[static_cast<size_t> (currentPresetIndex)].userFile;
+        return activeUserPresetFile();
+    }
+
+    bool PluginChrome::hasBankChanged() const
+    {
+        const auto* e = effect();
+        if (e == nullptr)
+            return false;
+        return ! paramsMatchMap (dsp::paramSpecs (fxType), e->params, loadedPresetBaseline);
+    }
+
+    juce::File PluginChrome::activeUserPresetFile() const
+    {
+        const auto* e = effect();
+        if (e == nullptr)
+            return {};
+        const auto& specs = dsp::paramSpecs (fxType);
+        for (const auto& pe : presetList)
+            if (pe.userFile.existsAsFile() && paramsMatchMap (specs, e->params, pe.params))
+                return pe.userFile;
+        return {};
+    }
+
+    juce::String PluginChrome::activeUserPresetName() const
+    {
+        const auto* e = effect();
+        if (e == nullptr)
+            return {};
+        const auto& specs = dsp::paramSpecs (fxType);
+        for (const auto& pe : presetList)
+            if (pe.userFile.existsAsFile() && paramsMatchMap (specs, e->params, pe.params))
+                return pe.name;
+        return {};
     }
 
     void PluginChrome::syncBankUi()
@@ -830,6 +1005,7 @@ namespace ms::app
                 currentPresetIndex = static_cast<int> (i);
                 loadedPresetName = presetList[i].name;
                 loadedPresetBaseline = presetList[i].params;
+                currentPresetIsUser = presetList[i].isUser;
                 presetSelectorBtn->setLabel (loadedPresetName);
                 return;
             }
@@ -944,6 +1120,27 @@ namespace ms::app
     // ---------------------------------------------------------------------- layout & geometry
     juce::Rectangle<int> PluginChrome::contentArea (juce::Rectangle<int> bounds, float scale) const noexcept
     {
+        if (mrEqLayout)
+        {
+            const float sx = static_cast<float> (bounds.getWidth()) / static_cast<float> (baseWidth);
+            const float sy = static_cast<float> (bounds.getHeight()) / static_cast<float> (baseHeight);
+            return { bounds.getX() + juce::roundToInt (12.0f * sx),
+                     bounds.getY() + juce::roundToInt (74.0f * sy),
+                     std::max (40, juce::roundToInt (936.0f * sx)),
+                     std::max (40, juce::roundToInt (516.0f * sy)) };
+        }
+        if (compact588Layout)
+        {
+            const float sx = static_cast<float> (bounds.getWidth()) / static_cast<float> (std::max (1, baseWidth));
+            const float sy = static_cast<float> (bounds.getHeight()) / static_cast<float> (std::max (1, baseHeight));
+            const int padX = std::max (6, juce::roundToInt (12.0f * sx));
+            const int topH = std::max (28, juce::roundToInt (58.0f * sy));
+            const int botH = std::max (20, juce::roundToInt (40.0f * sy));
+            return { bounds.getX() + padX,
+                     bounds.getY() + topH + std::max (1, juce::roundToInt (2.0f * sy)),
+                     std::max (40, bounds.getWidth() - 2 * padX),
+                     std::max (40, bounds.getHeight() - topH - botH - std::max (2, juce::roundToInt (4.0f * sy))) };
+        }
         const int padX = std::max (6, juce::roundToInt (12.0f * scale));
         const int topH = std::max (40, juce::roundToInt (static_cast<float> (headerHeight) * scale));
         const int botH = std::max (26, juce::roundToInt (static_cast<float> (footerHeight) * scale));
@@ -995,6 +1192,108 @@ namespace ms::app
     {
         uiScale = clampScale (scale);
         zoomBtn.setButtonText (juce::String (juce::roundToInt (uiScale * 100.0f)) + "%");
+
+        if (mrEqLayout)
+        {
+            const float sx = static_cast<float> (bounds.getWidth()) / static_cast<float> (baseWidth);
+            const float sy = static_cast<float> (bounds.getHeight()) / static_cast<float> (baseHeight);
+            auto rx = [&] (float x, float y, float w, float h) -> juce::Rectangle<int>
+            {
+                return { bounds.getX() + juce::roundToInt (x * sx),
+                         bounds.getY() + juce::roundToInt (y * sy),
+                         std::max (14, juce::roundToInt (w * sx)),
+                         std::max (16, juce::roundToInt (h * sy)) };
+            };
+
+            prevPresetBtn->setBounds     (rx (262.0f, 16.0f,  38.0f, 38.0f));
+            presetSelectorBtn->setBounds (rx (300.0f, 16.0f, 246.0f, 38.0f));
+            nextPresetBtn->setBounds     (rx (546.0f, 16.0f,  38.0f, 38.0f));
+            restorePresetBtn->setBounds  (rx (592.0f, 16.0f,  38.0f, 38.0f));
+            abSelector.setBounds         (rx (652.0f, 16.0f,  79.0f, 38.0f));
+            copyAbBtn->setBounds         (rx (738.0f, 16.0f,  72.0f, 38.0f));
+            activeSwitch.setBounds       (rx (824.0f, 19.0f, 122.0f, 32.0f));
+
+            controlsBtn->setBounds       (rx ( 13.0f, 602.0f, 112.0f, 30.0f));
+            zoomBtn.setBounds            (rx (802.0f, 602.0f,  94.0f, 30.0f));
+            resizeGrip->setBounds        (rx (916.0f, 603.0f,  30.0f, 28.0f));
+
+            if (controlsDrawer != nullptr)
+            {
+                auto drawerRect = contentArea (bounds, uiScale).reduced (std::max (8, juce::roundToInt (16.0f * sx)),
+                                                                         std::max (6, juce::roundToInt (10.0f * sy)));
+                controlsDrawer->setBounds (drawerRect);
+            }
+            return;
+        }
+
+        if (compact588Layout)
+        {
+            const float sx = static_cast<float> (bounds.getWidth()) / static_cast<float> (std::max (1, baseWidth));
+            const float sy = static_cast<float> (bounds.getHeight()) / static_cast<float> (std::max (1, baseHeight));
+            auto rx = [&] (float x, float y, float w, float h) -> juce::Rectangle<int>
+            {
+                return { bounds.getX() + juce::roundToInt (x * sx),
+                         bounds.getY() + juce::roundToInt (y * sy),
+                         std::max (14, juce::roundToInt (w * sx)),
+                         std::max (14, juce::roundToInt (h * sy)) };
+            };
+
+            // 960x588 v5.1 single-row compact header (y=0..58)
+            prevPresetBtn->setBounds     (rx (241.0f, 11.0f,  38.0f, 37.0f));
+            presetSelectorBtn->setBounds (rx (279.0f, 11.0f, 240.0f, 37.0f));
+            nextPresetBtn->setBounds     (rx (519.0f, 11.0f,  38.0f, 37.0f));
+            restorePresetBtn->setBounds  (rx (565.0f, 11.0f,  38.0f, 37.0f));
+            abSelector.setBounds         (rx (626.0f, 11.0f,  80.0f, 37.0f));
+            copyAbBtn->setBounds         (rx (714.0f, 11.0f,  73.0f, 37.0f));
+            activeSwitch.setBounds       (rx (810.0f, 12.0f, 136.0f, 35.0f));
+
+            // 960x588 v5.1 footer (y=548..588)
+            controlsBtn->setBounds (rx (12.0f,  553.0f, 118.0f, 26.0f));
+            zoomBtn.setBounds      (rx (814.0f, 553.0f,  94.0f, 26.0f));
+            resizeGrip->setBounds  (rx (918.0f, 554.0f,  28.0f, 28.0f));
+
+            if (controlsDrawer != nullptr)
+            {
+                auto drawerRect = contentArea (bounds, uiScale).reduced (std::max (8, juce::roundToInt (16.0f * sx)),
+                                                                         std::max (6, juce::roundToInt (10.0f * sy)));
+                controlsDrawer->setBounds (drawerRect);
+            }
+            return;
+        }
+
+        if (compact960x654Mode)
+        {
+            const float sx = static_cast<float> (bounds.getWidth()) / static_cast<float> (baseWidth);
+            const float sy = static_cast<float> (bounds.getHeight()) / static_cast<float> (baseHeight);
+            auto rx = [&] (float x, float y, float w, float h) -> juce::Rectangle<int>
+            {
+                return { bounds.getX() + juce::roundToInt (x * sx),
+                         bounds.getY() + juce::roundToInt (y * sy),
+                         std::max (14, juce::roundToInt (w * sx)),
+                         std::max (14, juce::roundToInt (h * sy)) };
+            };
+
+            // Exact Mr Reverb v5.1 960x654 compact 58px header
+            prevPresetBtn->setBounds     (rx (241.0f, 11.0f,  38.0f, 37.0f));
+            presetSelectorBtn->setBounds (rx (279.0f, 11.0f, 240.0f, 37.0f));
+            nextPresetBtn->setBounds     (rx (519.0f, 11.0f,  38.0f, 37.0f));
+            restorePresetBtn->setBounds  (rx (565.0f, 11.0f,  38.0f, 37.0f));
+            abSelector.setBounds         (rx (626.0f, 11.0f,  80.0f, 37.0f));
+            copyAbBtn->setBounds         (rx (714.0f, 11.0f,  73.0f, 37.0f));
+            activeSwitch.setBounds       (rx (812.0f, 12.0f, 134.0f, 35.0f));
+
+            // Compact 37px footer (y=617..654): Controls (left), Zoom & Resize grip (right)
+            controlsBtn->setBounds (rx (12.0f, 622.0f, 118.0f, 26.0f));
+            zoomBtn.setBounds      (rx (810.0f, 622.0f, 96.0f, 26.0f));
+            resizeGrip->setBounds  (rx (916.0f, 622.0f, 30.0f, 26.0f));
+
+            if (controlsDrawer != nullptr)
+            {
+                const auto drawerRect = rx (24.0f, 70.0f, 912.0f, 536.0f);
+                controlsDrawer->setBounds (drawerRect);
+            }
+            return;
+        }
 
         const float sx = static_cast<float> (bounds.getWidth()) / static_cast<float> (standardWidth);
         const float sy = static_cast<float> (bounds.getHeight()) / static_cast<float> (standardHeight);
@@ -1093,8 +1392,246 @@ namespace ms::app
 
     void PluginChrome::paint (juce::Graphics& g, juce::Rectangle<int> bounds, float scale, bool drawOuterChassis) const
     {
+        if (compact588Layout)
+        {
+            const float sx = static_cast<float> (bounds.getWidth()) / static_cast<float> (std::max (1, baseWidth));
+            const float sy = static_cast<float> (bounds.getHeight()) / static_cast<float> (std::max (1, baseHeight));
+            const float s = std::min (sx, sy);
+            const auto hair = colour::raised.interpolatedWith (colour::text, 0.19f);
+            const auto stroke = colour::raised.interpolatedWith (colour::text, 0.27f);
+
+            if (drawOuterChassis)
+            {
+                const auto r = bounds.toFloat();
+                const float rad = std::clamp (14.0f * s, 6.0f, 22.0f);
+                g.setColour (colour::canvas);
+                g.fillRect (bounds);
+                g.setColour (colour::panel);
+                g.fillRoundedRectangle (r.reduced (0.5f), rad);
+
+                // Header strip (y=0..58)
+                const float hdrH = 58.0f * sy;
+                {
+                    juce::Graphics::ScopedSaveState clip (g);
+                    juce::Path frameClip;
+                    frameClip.addRoundedRectangle (r.reduced (1.0f), std::max (2.0f, rad - 1.0f));
+                    g.reduceClipRegion (frameClip);
+                    g.setColour (colour::raised);
+                    g.fillRect (r.getX(), r.getY(), r.getWidth(), hdrH);
+                }
+                g.setColour (hair);
+                g.drawLine (r.getX() + 2.0f * sx, r.getY() + hdrH, r.getRight() - 2.0f * sx, r.getY() + hdrH, 1.0f);
+                g.drawLine (r.getX() + 12.0f * sx, r.getY() + 548.0f * sy, r.getRight() - 12.0f * sx, r.getY() + 548.0f * sy, 1.0f);
+
+                g.setColour (stroke);
+                g.drawRoundedRectangle (r.reduced (0.6f), rad, 1.2f);
+            }
+
+            // Header Identity Badge (14.5, 11.2, 36.8, 36.8)
+            const auto badge = juce::Rectangle<float> (bounds.getX() + 14.5f * sx,
+                                                       bounds.getY() + 11.2f * sy,
+                                                       36.8f * s, 36.8f * s);
+            const float badgeRad = std::clamp (8.9f * s, 4.0f, 13.0f);
+            g.setColour (colour::raised.interpolatedWith (colour::accent, 0.10f));
+            g.fillRoundedRectangle (badge, badgeRad);
+            g.setColour (colour::raised.interpolatedWith (colour::accent, 0.30f));
+            g.drawRoundedRectangle (badge.reduced (0.5f), badgeRad, 1.0f);
+            tabler::draw (g, familyIcon (fxType), badge.withSizeKeepingCentre (22.0f * s, 22.0f * s), colour::accent, 1.85f);
+
+            // Title + Short Subtitle
+            const float tx = badge.getRight() + 10.0f * sx;
+            const float tw = std::max (50.0f, (bounds.getX() + 236.0f * sx) - tx);
+            const bool small = s < 0.70f;
+            g.setColour (colour::text);
+            g.setFont (font (std::clamp ((small ? 20.0f : 18.5f) * s, 10.5f, 34.0f), Weight::semibold));
+            g.drawFittedText (dsp::displayName (fxType),
+                              juce::Rectangle<int> (juce::roundToInt (tx),
+                                                    bounds.getY() + juce::roundToInt ((small ? 14.0f : 10.0f) * sy),
+                                                    juce::roundToInt (tw),
+                                                    std::max (14, juce::roundToInt ((small ? 30.0f : 22.0f) * sy))),
+                              juce::Justification::centredLeft, 1, 0.72f);
+
+            if (! small)
+            {
+                g.setColour (colour::textDim);
+                g.setFont (font (std::clamp (11.8f * s, 8.0f, 22.0f), Weight::medium));
+                g.drawText (shortSubtitle (fxType),
+                            juce::Rectangle<int> (juce::roundToInt (tx), bounds.getY() + juce::roundToInt (32.0f * sy),
+                                                  juce::roundToInt (tw), std::max (12, juce::roundToInt (16.0f * sy))),
+                            juce::Justification::centredLeft, true);
+            }
+
+            // Header vertical dividers (between Restore & A/B, and between Copy & Active)
+            g.setColour (hair);
+            g.drawLine (bounds.getX() + 614.0f * sx, bounds.getY() + 14.5f * sy,
+                        bounds.getX() + 614.0f * sx, bounds.getY() + 44.5f * sy, 1.0f);
+            g.drawLine (bounds.getX() + 799.0f * sx, bounds.getY() + 14.5f * sy,
+                        bounds.getX() + 799.0f * sx, bounds.getY() + 44.5f * sy, 1.0f);
+            return;
+        }
+
+        if (compact960x654Mode)
+        {
+            const float sx = static_cast<float> (bounds.getWidth()) / static_cast<float> (baseWidth);
+            const float sy = static_cast<float> (bounds.getHeight()) / static_cast<float> (baseHeight);
+            const float s = std::min (sx, sy);
+
+            if (drawOuterChassis)
+            {
+                const auto r = bounds.toFloat();
+                const float rad = std::clamp (14.0f * s, 6.0f, 24.0f);
+                g.setColour (colour::canvas);
+                g.fillRect (bounds);
+                g.setColour (colour::panel);
+                g.fillRoundedRectangle (r.reduced (0.5f), rad);
+                g.setColour (colour::line);
+                g.drawRoundedRectangle (r.reduced (0.5f), rad, std::max (1.0f, 1.2f * s));
+            }
+
+            // Header bar (0..58)
+            const float hdrH = 58.0f * sy;
+            const float hdrRad = std::clamp (12.0f * s, 5.0f, 20.0f);
+            g.setColour (colour::raised);
+            g.fillRoundedRectangle (bounds.getX() + 1.5f * sx, bounds.getY() + 1.5f * sy,
+                                    bounds.getWidth() - 3.0f * sx, hdrH - 1.5f * sy, hdrRad);
+            g.fillRect (bounds.getX() + 1.5f * sx, bounds.getY() + hdrH * 0.55f,
+                        bounds.getWidth() - 3.0f * sx, hdrH * 0.45f);
+            g.setColour (colour::hairline);
+            g.drawLine (bounds.getX() + 3.0f * sx, bounds.getY() + hdrH,
+                        bounds.getRight() - 3.0f * sx, bounds.getY() + hdrH, std::max (1.0f, s));
+
+            // Identity badge (x=14.5, y=11.2, 36.8x36.8, rx=9)
+            const auto badge = juce::Rectangle<float> (bounds.getX() + 14.5f * sx,
+                                                       bounds.getY() + 11.2f * sy,
+                                                       36.8f * s, 36.8f * s);
+            const float badgeRad = std::clamp (9.0f * s, 4.0f, 14.0f);
+            g.setColour (colour::raised.interpolatedWith (colour::accent, 0.12f));
+            g.fillRoundedRectangle (badge, badgeRad);
+            g.setColour (colour::raised.interpolatedWith (colour::accent, 0.34f));
+            g.drawRoundedRectangle (badge.reduced (0.5f), badgeRad, 1.0f);
+            tabler::draw (g, familyIcon (fxType), badge.withSizeKeepingCentre (22.0f * s, 22.0f * s), colour::accent, 1.85f);
+
+            // Title + subtitle
+            const float tx = badge.getRight() + 10.0f * s;
+            const float tw = std::max (50.0f, (bounds.getX() + 234.0f * sx) - tx);
+            const bool compactTitle = uiScale < 0.70f;
+            g.setColour (colour::text);
+            g.setFont (currentLook().editorialHeadings ? displayFont (std::clamp ((compactTitle ? 20.0f : 18.8f) * s, 11.0f, 34.0f))
+                                                       : font (std::clamp ((compactTitle ? 20.0f : 18.8f) * s, 11.0f, 34.0f), Weight::semibold));
+            g.drawFittedText (dsp::displayName (fxType),
+                              juce::Rectangle<int> (juce::roundToInt (tx),
+                                                    bounds.getY() + juce::roundToInt ((compactTitle ? 15.0f : 10.0f) * sy),
+                                                    juce::roundToInt (tw),
+                                                    std::max (12, juce::roundToInt (23.0f * sy))),
+                              juce::Justification::centredLeft, 1, 0.72f);
+            if (! compactTitle)
+            {
+                g.setColour (colour::textDim);
+                g.setFont (font (std::clamp (11.8f * s, 8.0f, 22.0f), Weight::medium));
+                g.drawText (shortSubtitle (fxType),
+                            juce::Rectangle<int> (juce::roundToInt (tx),
+                                                  bounds.getY() + juce::roundToInt (32.0f * sy),
+                                                  juce::roundToInt (tw),
+                                                  std::max (10, juce::roundToInt (16.0f * sy))),
+                            juce::Justification::centredLeft, true);
+            }
+
+            // Header vertical dividers
+            g.setColour (colour::hairline);
+            g.drawLine (bounds.getX() + 614.0f * sx, bounds.getY() + 14.5f * sy,
+                        bounds.getX() + 614.0f * sx, bounds.getY() + 44.5f * sy, std::max (1.0f, s));
+            g.drawLine (bounds.getX() + 799.0f * sx, bounds.getY() + 14.5f * sy,
+                        bounds.getX() + 799.0f * sx, bounds.getY() + 44.5f * sy, std::max (1.0f, s));
+
+            // Footer top hairline at y = 617
+            g.drawLine (bounds.getX() + 12.0f * sx, bounds.getY() + 617.0f * sy,
+                        bounds.getRight() - 12.0f * sx, bounds.getY() + 617.0f * sy, std::max (1.0f, s));
+            return;
+        }
+
         if (drawOuterChassis)
             paintChassis (g, bounds, scale);
+
+        if (mrEqLayout)
+        {
+            const float sx = static_cast<float> (bounds.getWidth()) / static_cast<float> (baseWidth);
+            const float sy = static_cast<float> (bounds.getHeight()) / static_cast<float> (baseHeight);
+            const float s = std::min (sx, sy);
+            const auto hair = colour::panel.interpolatedWith (colour::text, 0.19f);
+
+            const float hdrH = 68.0f * sy;
+            const float rad = std::clamp (15.0f * s, 6.0f, 22.0f);
+            g.setColour (colour::raised);
+            g.fillRoundedRectangle (juce::Rectangle<float> (static_cast<float> (bounds.getX()) + 1.5f,
+                                                            static_cast<float> (bounds.getY()) + 1.5f,
+                                                            static_cast<float> (bounds.getWidth()) - 3.0f,
+                                                            hdrH),
+                                    rad);
+            g.fillRect (juce::Rectangle<float> (static_cast<float> (bounds.getX()) + 1.5f,
+                                                static_cast<float> (bounds.getY()) + hdrH * 0.55f,
+                                                static_cast<float> (bounds.getWidth()) - 3.0f,
+                                                hdrH * 0.45f));
+            g.setColour (hair);
+            g.drawHorizontalLine (bounds.getY() + juce::roundToInt (hdrH),
+                                  static_cast<float> (bounds.getX()) + 2.0f,
+                                  static_cast<float> (bounds.getRight()) - 2.0f);
+
+            g.drawVerticalLine (bounds.getX() + juce::roundToInt (641.0f * sx),
+                                bounds.getY() + 19.0f * sy, bounds.getY() + 51.0f * sy);
+            g.drawVerticalLine (bounds.getX() + juce::roundToInt (817.0f * sx),
+                                bounds.getY() + 19.0f * sy, bounds.getY() + 51.0f * sy);
+
+            const auto badge = juce::Rectangle<float> (bounds.getX() + 16.0f * sx,
+                                                       bounds.getY() + 15.0f * sy,
+                                                       40.0f * s, 40.0f * s);
+            const float badgeRad = std::clamp (10.0f * s, 4.0f, 14.0f);
+            g.setColour (colour::raised.interpolatedWith (colour::accent, 0.11f));
+            g.fillRoundedRectangle (badge, badgeRad);
+            g.setColour (colour::raised.interpolatedWith (colour::accent, 0.30f));
+            g.drawRoundedRectangle (badge.reduced (0.5f), badgeRad, 1.0f);
+            tabler::draw (g, familyIcon (fxType), badge.withSizeKeepingCentre (24.0f * s, 24.0f * s), colour::accent, 1.85f);
+
+            const bool compact = uiScale < 0.70f;
+            const float tx = bounds.getX() + 67.0f * sx;
+            const float tw = std::max (50.0f, (bounds.getX() + 216.0f * sx) - tx);
+            g.setColour (colour::text);
+            g.setFont (currentLook().editorialHeadings ? displayFont (std::clamp ((compact ? 22.0f : 20.0f) * s, 11.0f, 28.0f))
+                                                       : font (std::clamp ((compact ? 21.0f : 19.0f) * s, 11.0f, 26.0f), Weight::semibold));
+            g.drawFittedText (dsp::displayName (fxType),
+                              juce::Rectangle<int> (juce::roundToInt (tx),
+                                                    bounds.getY() + juce::roundToInt ((compact ? 21.0f : 14.0f) * sy),
+                                                    juce::roundToInt (tw),
+                                                    std::max (13, juce::roundToInt (24.0f * sy))),
+                              juce::Justification::centredLeft, 1, 0.75f);
+
+            if (! compact)
+            {
+                g.setColour (colour::textDim);
+                g.setFont (font (std::clamp (11.8f * s, 8.0f, 15.0f), Weight::medium));
+                const juce::String sub = subtitleOverride.isNotEmpty() ? subtitleOverride : juce::String (shortSubtitle (fxType));
+                g.drawText (sub,
+                            juce::Rectangle<int> (juce::roundToInt (tx),
+                                                  bounds.getY() + juce::roundToInt (38.0f * sy),
+                                                  juce::roundToInt (tw),
+                                                  std::max (12, juce::roundToInt (17.0f * sy))),
+                            juce::Justification::centredLeft, true);
+            }
+
+            g.setColour (colour::textDim);
+            g.setFont (font (std::clamp (11.5f * s, 8.0f, 14.0f), Weight::semibold));
+            g.drawText ("v5.1",
+                        juce::Rectangle<int> (bounds.getX() + juce::roundToInt (205.0f * sx),
+                                              bounds.getY() + juce::roundToInt (26.0f * sy),
+                                              juce::roundToInt (42.0f * sx),
+                                              std::max (12, juce::roundToInt (18.0f * sy))),
+                        juce::Justification::centredRight, true);
+
+            g.setColour (hair);
+            g.drawHorizontalLine (bounds.getY() + juce::roundToInt (594.0f * sy),
+                                  bounds.getX() + 12.0f * sx,
+                                  bounds.getRight() - 12.0f * sx);
+            return;
+        }
 
         const float sx = static_cast<float> (bounds.getWidth()) / static_cast<float> (standardWidth);
         const float sy = static_cast<float> (bounds.getHeight()) / static_cast<float> (standardHeight);

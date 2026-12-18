@@ -1,0 +1,56 @@
+{
+  "id": "mr-denoise",
+  "title": "Mr Denoise: spectral stationary noise reduction",
+  "summary": "Fixed 1024-sample STFT spectral denoiser with Manual, Auto, and Freeze noise profile capture, calibrated input, output, and threshold traces, linked Quick strength slider, independent 9-point threshold and reduction bias curves, De-hiss, tonal shaping, and Stereo or Mid/Side routing.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "profile-capture",
+      "title": "Capture a clean noise profile",
+      "body": "Every new Mr Denoise insert starts with an empty profile and passes audio unchanged at 1024-sample latency. Play a quiet section with only room fan, hum, or tape hiss, click Learn noise to capture, then stop when you have at least half a second. Cancel or pure silence always preserves your previous profile. Use Manual to hold a profile, Auto to scan for a steady 0.55 second quiet gap, Freeze to lock the current floor, and Reset to clear it.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "If Auto finds a quieter gap while a good profile already exists, accept or dismiss the candidate before replacing your profile."
+    },
+    {
+      "id": "spectrum-and-atten",
+      "title": "Measured spectrum, meters, and ATTEN readout",
+      "body": "The calibrated 0 to -100 dBFS analyzer plots time-aligned dashed Input, solid Output, and rose Threshold traces on the same FFT scale. Click any trace name in the legend to show or hide it. Switch between Log (50 Hz to Nyquist) and Lin frequency axes, or click Hold to freeze the display without pausing audio. Stereo IN and OUT peak meters show live dBFS levels, and ATTEN reports the average spectral gain in dB (0.0 dB at unity).",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "When playback stops or audio is silent, the traces and peak meters decay honestly to silence."
+    },
+    {
+      "id": "quick-mode-and-slider",
+      "title": "Quick mode and linked Denoising slider",
+      "body": "Quick mode links the horizontal Denoising slider directly to the Reduction dial (0.0 to 24.0 dB). Click Off, Light, Regular, Strong, or Max for 0, 6, 12, 18, and 24 dB stops, or drag continuously between them. Setting Reduction to 0.0 dB or toggling the footer Denoiser switch bypasses the spectral stage while keeping your settings intact. Sensitivity shifts the threshold by -12 to +12 dB, Smoothing reduces musical noise, and Output sets makeup gain.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Use the header Active switch to bypass the entire insert; use the footer Denoiser pill to bypass only spectral reduction."
+    },
+    {
+      "id": "noise-only-audition",
+      "title": "Audition removed signal with Noise only",
+      "body": "Click Noise only to listen solely to the signal being removed (time-aligned input minus cleaned audio, before Output makeup gain). The monitor trace switches its label to Noise only so audition mode stays unmistakable. Raise Sensitivity or Reduction until you hear only steady background noise with minimal voice or instrument bleed, then exit Noise only before mixing. Session reload and preset recall automatically turn Noise only off.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "At unity Input trim and Output gain, adding the cleaned output and Noise only signal reconstructs the delayed input."
+    },
+    {
+      "id": "detail-bias-curves",
+      "title": "Detail mode: 9-point Threshold and Reduction bias",
+      "body": "Switch to Detail to shape two independent 9-point curves at 50, 100, 250, 500 Hz and 1, 2, 4, 8, and 16 kHz (-12 to +12 dB each, always log-spaced). Select Threshold or Reduction, drag nodes vertically (Shift for fine control, double-click to reset a band), or click Edit to enter exact numbers for all nine bands. Positive Threshold bias raises the detection floor; positive Reduction bias allows deeper attenuation within the 0 to 24 dB ceiling.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Curve Reset clears only the currently selected bias curve without touching your learned noise profile."
+    },
+    {
+      "id": "detail-tone-and-routing",
+      "title": "De-hiss, tonal shaping, Input trim, and Mid/Side",
+      "body": "Detail mode adds six shaping dials that stay neutral on legacy projects and factory presets: enable De-hiss to tame upper-band hiss above Hiss cutoff (3 to 16 kHz), roll off ultrasonic noise with High cut (5 to 22 kHz, 22 kHz is Off), add low-mid body with Warmth, tilt balance with Colour, and restore top-end sheen with Air. Switch Processing between Stereo, Mid, and Side to clean only one component phase-coherently, and adjust Input trim in the footer.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "All dials support vertical drag, Shift fine adjust, arrow keys, double-click reset, and click-to-type exact numeric entry."
+    }
+  ]
+}

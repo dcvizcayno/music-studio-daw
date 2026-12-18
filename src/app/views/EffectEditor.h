@@ -435,6 +435,96 @@ namespace ms::app
         [[nodiscard]] static juce::String formatSaturatorPeakDb (float peakLinear);
 
 
+        // Mr Pitch Shifter v5.1 helpers (active only when fxType == dsp::EffectType::pitchShift; no-op for other effects)
+        struct PitchShiftInsertTelemetry
+        {
+            std::vector<std::optional<float>> sourceMidiHistory;
+            std::vector<float> inputSpectrumDb;
+            std::vector<float> outputSpectrumDb;
+            double sampleRate = 48000.0;
+            double durationSec = 8.0;
+            double cursorSec = 0.0;
+            bool silence = false;
+            bool valid = false;
+        };
+        void setPitchShiftViewMode (int modeIndex);
+        [[nodiscard]] int pitchShiftViewMode() const noexcept;
+        void setPitchShiftHeld (bool held);
+        [[nodiscard]] bool isPitchShiftHeld() const noexcept;
+        void applyPitchShiftIntervalShortcut (int semitones);
+        void resetPitchShiftPad();
+        void beginPitchShiftPadDrag (float normX, float normY);
+        void updatePitchShiftPadDrag (float normX, float normY);
+        void endPitchShiftPadDrag (bool cancel);
+        [[nodiscard]] bool isPitchShiftPadDragging() const noexcept;
+        [[nodiscard]] bool commitPitchShiftValueText (int paramIndex, const juce::String& text);
+        [[nodiscard]] bool commitPitchShiftPadText (const juce::String& text);
+        void setPitchShiftHelpOpen (bool open);
+        [[nodiscard]] bool isPitchShiftHelpOpen() const noexcept;
+        void setPitchShiftInsertTelemetry (const PitchShiftInsertTelemetry& telemetry);
+        void setPitchShiftInsertAudioBuffers (const float* inL, const float* inR,
+                                              const float* outL, const float* outR,
+                                              int numSamples, double sampleRate, double cursorSec = 0.0);
+        void clearPitchShiftInsertTelemetry();
+        [[nodiscard]] bool pitchShiftHasTelemetry() const noexcept;
+        [[nodiscard]] bool pitchShiftTimerRunning() const noexcept;
+        [[nodiscard]] static double pitchShiftCombinedSemitones (float semitones, float fineCents) noexcept;
+        [[nodiscard]] static double pitchShiftFrequencyRatio (float semitones, float fineCents) noexcept;
+        [[nodiscard]] static juce::String pitchShiftIntervalName (float semitones, float fineCents);
+        [[nodiscard]] static juce::String formatPitchShiftParamValue (int paramIndex, double value);
+        [[nodiscard]] static juce::String formatPitchShiftSignedShift (float semitones, float fineCents);
+        [[nodiscard]] static juce::String formatPitchShiftRatio (float semitones, float fineCents);
+        [[nodiscard]] static std::optional<float> pitchShiftEstimateMidiNote (const float* mono,
+                                                                              int numSamples,
+                                                                              int centerIndex,
+                                                                              double sampleRate) noexcept;
+        [[nodiscard]] static PitchShiftInsertTelemetry analyzePitchShiftStereoTelemetry (
+            const float* inL, const float* inR,
+            const float* outL, const float* outR,
+            int numSamples, double sampleRate, double cursorSec = 0.0);
+
+
+        // Mr De-esser v5.1 helpers (active only when fxType == dsp::EffectType::deEsser; no-op for other effects)
+        struct DeEsserInsertTelemetry
+        {
+            std::array<float, 281> spectrumDb {};
+            float gainReductionDb = 0.0f;
+            std::array<float, 6> bandReductionDb { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+            std::array<float, 3> toneEqDb { 0.0f, 0.0f, 0.0f };
+            std::uint32_t repairCount = 0;
+            double sampleRate = 48000.0;
+            bool hasAudio = false;
+            bool live = false;
+        };
+        void setDeEsserMode (int modeIndex);
+        [[nodiscard]] int deEsserMode() const noexcept;
+        void setDeEsserMonitorMode (int monitorIndex);
+        [[nodiscard]] int deEsserMonitorMode() const noexcept;
+        void setDeEsserSelectedBand (int bandIndex);
+        [[nodiscard]] int deEsserSelectedBand() const noexcept;
+        void setDeEsserHelpOpen (bool open);
+        [[nodiscard]] bool isDeEsserHelpOpen() const noexcept;
+        void setDeEsserBandsOpen (bool open);
+        [[nodiscard]] bool isDeEsserBandsOpen() const noexcept;
+        void setDeEsserBandEditOpen (bool open);
+        [[nodiscard]] bool isDeEsserBandEditOpen() const noexcept;
+        [[nodiscard]] bool commitDeEsserValueText (int paramIndex, const juce::String& text);
+        [[nodiscard]] bool runDeEsserLearnFromBuffers (const float* inL, const float* inR, int numSamples, double sampleRate);
+        void deEsserResetToInit();
+        void setDeEsserInsertTelemetry (const DeEsserInsertTelemetry& telemetry);
+        void setDeEsserInsertAudioBuffers (const float* inL, const float* inR,
+                                           int numSamples, double sampleRate,
+                                           float gainReductionDb,
+                                           const std::array<float, 6>& bandReductionDb,
+                                           const std::array<float, 3>& toneEqDb,
+                                           std::uint32_t repairCount,
+                                           bool live = true);
+        void clearDeEsserInsertTelemetry();
+        [[nodiscard]] bool deEsserHasTelemetry() const noexcept;
+        [[nodiscard]] bool deEsserTimerRunning() const noexcept;
+        [[nodiscard]] static juce::String formatDeEsserParamValue (int paramIndex, double value);
+
+
     private:
         struct Cell;
         struct GatePresenter;
@@ -447,6 +537,8 @@ namespace ms::app
         struct ChorusPresenter;
         struct PhaserPresenter;
         struct SaturatorPresenter;
+        struct PitchShiftPresenter;
+        struct DeEsserPresenter;
 
         void projectChanged() override;
         void timerCallback() override;
@@ -482,6 +574,8 @@ namespace ms::app
         std::unique_ptr<ChorusPresenter> chorusPresenter;
         std::unique_ptr<PhaserPresenter> phaserPresenter;
         std::unique_ptr<SaturatorPresenter> saturatorPresenter;
+        std::unique_ptr<PitchShiftPresenter> pitchShiftPresenter;
+        std::unique_ptr<DeEsserPresenter> deEsserPresenter;
 
         float reductionDb = 0.0f;
         bool hasReduction = false;

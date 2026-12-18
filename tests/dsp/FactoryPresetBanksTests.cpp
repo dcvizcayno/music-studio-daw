@@ -32,10 +32,10 @@ namespace
     {
         static const std::vector<BankExpectation> banks {
             { EffectType::limiter,    40, { { "Master", 8 }, { "Genre", 10 }, { "Vocals", 6 }, { "Bus", 8 }, { "Utility", 8 } } },
-            { EffectType::compressor, 40, { { "Vocals", 12 }, { "Drums", 8 }, { "Strings", 6 }, { "Bass", 6 }, { "Bus", 8 } } },
-            { EffectType::eq,         40, { { "Vocals", 12 }, { "Strings", 8 }, { "Rhythm", 10 }, { "Keys", 4 }, { "Bus", 6 } } },
-            { EffectType::deEsser,    20, { { "Vocals", 10 }, { "Stacks", 4 }, { "Speech", 2 }, { "Music", 4 } } },
-            { EffectType::reverb,     40, { { "Vocals", 12 }, { "Rooms", 8 }, { "Music", 12 }, { "Returns", 8 } } },
+            { EffectType::compressor, 40, { { "Vocals", 12 }, { "Drums", 8 }, { "Strings", 6 }, { "Bass", 6 }, { "Bus", 8 } }, true },
+            { EffectType::eq,         40, { { "Vocals", 12 }, { "Strings", 8 }, { "Rhythm", 10 }, { "Keys", 4 }, { "Bus", 6 } }, true },
+            { EffectType::deEsser,    20, { { "Vocals", 10 }, { "Stacks", 4 }, { "Speech", 2 }, { "Music", 4 } }, true },
+            { EffectType::reverb,     40, { { "Vocals", 12 }, { "Rooms", 8 }, { "Music", 12 }, { "Returns", 8 } }, true },
             { EffectType::delay,      30, { { "Slap", 8 }, { "Sync", 10 }, { "Stereo", 7 }, { "Returns", 5 } } },
             { EffectType::gate,       20, { { "Vocals", 7 }, { "Drums", 7 }, { "Music", 6 } } },
         };
@@ -277,6 +277,19 @@ TEST_CASE ("Factory Preset Banks - Batch 1 (230 presets: Limiter, Compressor, EQ
     REQUIRE (dottedVals[static_cast<size_t> (paramIndex (EffectType::delay, "sync"))] == Approx (1.0f));
     REQUIRE (dottedVals[static_cast<size_t> (paramIndex (EffectType::delay, "time"))] == Approx (0.75f));
     REQUIRE (dottedVals[static_cast<size_t> (paramIndex (EffectType::delay, "freeTime"))] == Approx (250.0f));
+    // Mr Compressor v5.1 legacy 40-preset recall resets all 5 appended extensions to neutral defaults
+    const auto* closeLead = findBuiltInPreset ("mrCompressorCloseLead", &foundType);
+    REQUIRE (closeLead != nullptr);
+    REQUIRE (foundType == EffectType::compressor);
+    const auto clVals = valuesFor (EffectType::compressor, *closeLead);
+    REQUIRE (clVals.size() == 12u);
+    REQUIRE (clVals[static_cast<size_t> (paramIndex (EffectType::compressor, "threshold"))] == Approx (-21.0f));
+    REQUIRE (clVals[static_cast<size_t> (paramIndex (EffectType::compressor, "ratio"))] == Approx (2.0f));
+    REQUIRE (clVals[static_cast<size_t> (paramIndex (EffectType::compressor, "input"))] == Approx (0.0f));
+    REQUIRE (clVals[static_cast<size_t> (paramIndex (EffectType::compressor, "sat"))] == Approx (0.0f));
+    REQUIRE (clVals[static_cast<size_t> (paramIndex (EffectType::compressor, "hold"))] == Approx (0.0f));
+    REQUIRE (clVals[static_cast<size_t> (paramIndex (EffectType::compressor, "limit"))] == Approx (0.0f));
+    REQUIRE (clVals[static_cast<size_t> (paramIndex (EffectType::compressor, "shape"))] == Approx (0.0f));
 }
 
 TEST_CASE ("Factory Preset Banks - Batch 2 (115 presets: Saturator, Soft clipper, Transient shaper, Chorus, Pitch shifter)", "[dsp][presets][factoryBanks]")

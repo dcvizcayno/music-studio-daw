@@ -1,0 +1,56 @@
+{
+  "id": "mr-tape",
+  "title": "Mr Tape: 4x oversampled magnetic tape machine",
+  "summary": "Four-section analog tape machine with 7.5, 15 and 30 IPS speed physics, 4x oversampled magnetic hysteresis saturation, speed-linked Head Bump and HF Roll-off, optional Wow / Flutter and Tape Hiss, dual calibrated VU meters, 16-sample latency-aligned Mix and post-blend Output fader.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "input-drive-flux-and-hiss",
+      "title": "Input section: Drive, Flux saturation and Tape Hiss",
+      "body": "Drive (0 to +24 dB, Init +4.0 dB) pushes the signal into the 4x oversampled asymmetric magnetic hysteresis stage with built-in makeup compensation so higher drive thickens harmonics rather than blasting level. The Flux strip displays real instantaneous magnetic saturation from the tape engine. Tape Hiss defaults to Off so silent tracks remain completely silent; turn it On when you want deterministic analog tape hiss.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Warm Lo-Fi 7.5 IPS enables Tape Hiss intentionally; restoring Default returns Tape Hiss to Off."
+    },
+    {
+      "id": "tone-chart-head-bump-and-rolloff",
+      "title": "Tone section: filter chart, Head Bump and HF Roll-off",
+      "body": "The Tone chart plots the exact combined linear magnitude of the speed-linked sub-head high-pass, Head Bump bell (0 to +6 dB, omitted at 0.01 dB or below) and HF Roll-off low-pass (6.0 to 20.0 kHz). Changing tape speed shifts the bump between 55, 85 and 120 Hz and limits the effective top-end cutoff to 10.5, 16.5 or 21 kHz while keeping your stored HF Roll-off dial intact. Above 19.8 kHz or near Nyquist, the chart reads Open.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Switching from 15 IPS to 7.5 IPS caps the effective top end at 10.5 kHz, and returning to 15 IPS restores your saved HF Roll-off setting."
+    },
+    {
+      "id": "tape-speed-reels-and-wow",
+      "title": "Tape section: 7.5 / 15 / 30 IPS transport and Wow / Flutter",
+      "body": "Choose 7.5 IPS for deeper 55 Hz low-end weight and heavier saturation, 15 IPS for classic studio glue at 85 Hz, or 30 IPS for mastering headroom and open highs at 120 Hz. The twin metal reels turn continuously from engine telemetry at 1.6, 3.2 and 6.4 rad/s during playback, stop on bypass or idle, and stay still when Reduced Motion is enabled. Wow / Flutter (0% to 100%) adds deterministic pitch drift to the wet tape path only.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "At 0% Wow / Flutter the pitch-modulation delay line is bypassed cleanly."
+    },
+    {
+      "id": "vu-meters-and-output-peaks",
+      "title": "Calibrated L/R VU meters and post-output Peak bars",
+      "body": "Both cream VU meters follow stereo L/R audio independently using 0 VU = -18 dBFS peak sine calibration with 290 ms ballistics. Use the In / Out switch above the meters to compare incoming and outgoing tape levels without changing audio routing or project state. The Output Peak bars on the right always monitor the final post-output stereo peaks with a red line at 0 dBFS. When a host insert tap is unavailable, meters rest honestly rather than simulating levels.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Watch both VU meters on In vs Out while raising Drive to hear and see tape compression without fooling your ears."
+    },
+    {
+      "id": "mix-alignment-and-output-fader",
+      "title": "Latency-aligned Mix fader and post-blend Output",
+      "body": "The 4x oversampled tape stage reports a fixed 16-sample latency and delays the dry branch by the exact same 16 samples so parallel Mix blends cleanly with zero comb filtering. At 0% Mix and 0.0 dB Output, the active insert passes a bit-exact 16-sample delayed dry signal. The vertical Output fader (-18 to +12 dB, unity at 0 dB) trims the combined Dry + Tape result after Mix.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Try Parallel Tape Crunch (+18 dB Drive at 45% Mix) on drums or bass to blend punchy dry transients with thick tape sustain."
+    },
+    {
+      "id": "finish-presets-keyboard-and-zoom",
+      "title": "Oxide Red or Follow Look, presets, keyboard and scaling",
+      "body": "Switch the faceplate locally between the Oxide Red reference finish and Follow Look from the footer button or right-click menu without changing the DAW global Look; High Contrast automatically takes priority for legibility. Browse Default plus six factory presets, compare A/B banks, click any readout pill to type exact values, hold Shift for fine adjustment, double-click to reset, use Arrow/Home/End keys, and scale smoothly from 50% to 200%.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Press Escape to cancel a drag or close Help and the Controls drawer; Ctrl+Z undoes each gesture cleanly."
+    }
+  ]
+}

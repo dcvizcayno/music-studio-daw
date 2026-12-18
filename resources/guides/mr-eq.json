@@ -1,0 +1,56 @@
+{
+  "id": "mr-eq",
+  "title": "Mr EQ: Classic three-band and 6-band dynamic equalizer",
+  "summary": "Zero-latency stereo equalizer combining bit-identical Classic three-band recall with a 6-band parametric and stereo-linked dynamic EQ, independent 12/24/48 dB/oct cuts, temporary Band Solo, real Pre/Post FFT analyzer, post-trim stereo meters and 40 Classic factory presets.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "classic-and-6-band-modes",
+      "title": "Classic compatibility and 6 Band mode",
+      "body": "Classic preserves the seven original Mr EQ controls with fixed 120 Hz low shelf, 8 kHz high shelf, sweepable mid bell, and outer-limit low and high cuts so existing sessions open with bit-identical audio. Switch to 6 Band for six independent filters plus dedicated low and high cuts at 12, 24 or 48 dB/oct. Both engines store independent settings while sharing Mix and Output trim.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "All 40 factory presets recall in Classic with Mix at 100% and Output at 0.0 dB."
+    },
+    {
+      "id": "nodes-q-and-band-selectors",
+      "title": "Draggable nodes, mouse-wheel Q and band selectors",
+      "body": "Drag any numbered node horizontally to move frequency and vertically to adjust gain, or hold Shift for fine adjustment. Scroll the mouse wheel over a node to widen or tighten Q. Dragging a disabled 6-band node enables it in the same undo step. Use the colored selector row below the graph to reach overlapping bands, and click the small dot on the left of a tab to enable or bypass a band without losing selection.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Double-click any node or click any knob readout to type exact frequency, gain or Q values."
+    },
+    {
+      "id": "dynamic-eq-range-and-detector",
+      "title": "Stereo-linked Dynamic EQ on bells and shelves",
+      "body": "Enable Dynamic in the footer on any Bell, Low shelf or High shelf band to let gain react to the dry stereo input around that band's frequency and Q. Set Threshold (-84 to 0 dBFS), signed Range (-18 to +18 dB), Attack (1 to 200 ms) and Release (10 to 2000 ms). Negative Range ducks harshness above Threshold while positive Range lifts quiet detail. Drag the hollow handle above or below a node to adjust Range directly.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Because the detector taps the original dry input, preceding boosts or cuts never throw off dynamic triggering."
+    },
+    {
+      "id": "temporary-band-solo",
+      "title": "Temporary Band Solo auditioning",
+      "body": "Press Solo in the 6 Band inspector to audition the selected frequency through a temporary band-pass filter (Q clamped to 0.5 to 12). Solo bypasses the normal EQ curve, Mix and Output trim for monitoring and clears automatically when you change bands, switch engines, recall a preset, switch A/B banks, bypass the insert, close the editor or render offline.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Solo is strictly temporary monitoring and is never written into automation, presets or song exports."
+    },
+    {
+      "id": "analyzer-hold-and-meters",
+      "title": "Real Pre/Post spectra, Hold, Mix and Output meters",
+      "body": "Toggle Pre, Post and Bands traces above the graph to compare input and output spectra against the right-hand dBFS scale while reading filter gain on the left-hand +/-6, +/-12, +/-18 or +/-24 dB scale. When Dynamic EQ moves, the dashed curve shows the static base EQ and the solid curve shows the live composite response including Mix before Output trim. Hold freezes the spectrum while audio and stereo L/R output meters keep running.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Changing graph scale, trace toggles or Hold never changes audio."
+    },
+    {
+      "id": "presets-ab-undo-and-zoom",
+      "title": "Presets, A/B compare, Controls drawer, Undo and zoom",
+      "body": "Browse 40 read-only Classic factory presets or Save and Delete your own persistent user presets from the footer. Compare ideas with A/B banks, directional copy and active-bank Restore. Open Controls in the footer for keyboard-accessible editing of all 76 parameters, use Ctrl+Z / Ctrl+Shift+Z for native Undo and Redo, and resize smoothly from 50% to 200% with double-click reset to 100%.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Press Escape to close Help, numeric entry, Save/Delete or the Controls drawer."
+    }
+  ]
+}

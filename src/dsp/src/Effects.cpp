@@ -1,8 +1,10 @@
 #include <ms/dsp/Effects.h>
+#include <ms/dsp/MrEq.h>
 #include <ms/dsp/Dynamics.h>
 #include <ms/dsp/MrAmp.h>
 #include <ms/dsp/MrAutoPitch.h>
 #include <ms/dsp/MrCompero.h>
+#include <ms/dsp/MrCompressor.h>
 #include <ms/dsp/MrBritie.h>
 #include <ms/dsp/MrMachinist.h>
 #include <ms/dsp/MrBoss.h>
@@ -24,6 +26,7 @@
 #include <ms/dsp/MrSpectralDelay.h>
 #include <ms/dsp/MrGranular.h>
 #include <ms/dsp/VocalRider.h>
+#include <ms/dsp/MrReverb.h>
 #include <ms/dsp/MrToneEq.h>
 #include <ms/dsp/MrToneShaper.h>
 #include <ms/dsp/MrTremolo.h>
@@ -89,22 +92,19 @@ namespace ms::dsp
 
         // ---------------------------------------------------------------------------------- specs
         using P = ParamSpec;
-        const std::vector<ParamSpec> eqSpecs {
-            P { "lowCut",   "Low cut",   "Hz", 20.0f, 1000.0f, 20.0f, true },
-            P { "lowGain",  "Low",       "dB", -18.0f, 18.0f, 0.0f },
-            P { "midFreq",  "Mid freq",  "Hz", 150.0f, 8000.0f, 1000.0f, true },
-            P { "midGain",  "Mid",       "dB", -18.0f, 18.0f, 0.0f },
-            P { "midQ",     "Mid width", "",   0.3f, 6.0f, 1.0f, true },
-            P { "highGain", "High",      "dB", -18.0f, 18.0f, 0.0f },
-            P { "highCut",  "High cut",  "Hz", 1000.0f, 20000.0f, 20000.0f, true } };
         const std::vector<ParamSpec> compressorSpecs {
-            P { "threshold", "Threshold", "dB", -60.0f, 0.0f, -18.0f },
-            P { "ratio",     "Ratio",     ":1", 1.0f, 20.0f, 4.0f, true },
-            P { "attack",    "Attack",    "ms", 0.1f, 100.0f, 10.0f, true },
-            P { "release",   "Release",   "ms", 10.0f, 1000.0f, 120.0f, true },
-            P { "knee",      "Knee",      "dB", 0.0f, 12.0f, 6.0f },
-            P { "makeup",    "Makeup",    "dB", 0.0f, 24.0f, 0.0f },
-            P { "mix",       "Mix",       "%",  0.0f, 1.0f, 1.0f } };
+            P { "threshold", "Threshold",      "dB", -60.0f,    0.0f, -18.0f },
+            P { "ratio",     "Ratio",          ":1",   1.0f,   20.0f,   4.0f, true },
+            P { "attack",    "Attack",         "ms",   0.1f,  100.0f,  10.0f, true },
+            P { "release",   "Release",        "ms",  10.0f, 1000.0f, 120.0f, true },
+            P { "knee",      "Knee",           "dB",   0.0f,   12.0f,   6.0f },
+            P { "makeup",    "Makeup",         "dB",   0.0f,   24.0f,   0.0f },
+            P { "mix",       "Mix",            "%",    0.0f,    1.0f,   1.0f },
+            P { "input",     "Gain",           "dB", -18.0f,   18.0f,   0.0f },
+            P { "sat",       "Saturation",     "%",    0.0f,    1.0f,   0.0f },
+            P { "hold",      "Sustain",        "ms",   0.0f,  500.0f,   0.0f },
+            P { "limit",     "Mode",           "",     0.0f,    1.0f,   0.0f, false, true, "Comp|Limit" },
+            P { "shape",     "Envelope curve", "",     0.0f,    2.0f,   0.0f, false, false, "Natural|Fast tail|Slow tail" } };
         const std::vector<ParamSpec> gateSpecs {
             P { "threshold", "Threshold", "dB", -80.0f, 0.0f, -50.0f },
             P { "attack",    "Attack",    "ms", 0.1f, 50.0f, 1.0f, true },
@@ -115,13 +115,6 @@ namespace ms::dsp
             P { "ceiling", "Ceiling", "dB", -12.0f, 0.0f, -1.0f },
             P { "gain",    "Input",   "dB", 0.0f, 24.0f, 0.0f },
             P { "release", "Release", "ms", 1.0f, 500.0f, 60.0f, true } };
-        const std::vector<ParamSpec> reverbSpecs {
-            P { "size",     "Size",      "%",  0.0f, 1.0f, 0.6f },
-            P { "damping",  "Damping",   "%",  0.0f, 1.0f, 0.5f },
-            P { "width",    "Width",     "%",  0.0f, 1.0f, 1.0f },
-            P { "predelay", "Pre-delay", "ms", 0.0f, 100.0f, 10.0f },
-            P { "lowCut",   "Low cut",   "Hz", 20.0f, 1000.0f, 150.0f, true },
-            P { "mix",      "Mix",       "%",  0.0f, 1.0f, 0.25f } };
         const std::vector<ParamSpec> delaySpecs {
             P { "time",     "Time",      "beats", 0.0625f, 2.0f, 0.75f, true },
             P { "feedback", "Feedback",  "%",  0.0f, 0.95f, 0.35f },
@@ -160,12 +153,7 @@ namespace ms::dsp
             // 16 samples of delay that the mixer compensates. Songs from before it get it on too.
             P { "oversample", "4x oversampling", "", 0.0f, 1.0f, 1.0f, false, true } };
 
-        const std::vector<ParamSpec> deEsserSpecs {
-            P { "freq",      "Frequency", "Hz", 2000.0f, 12000.0f, 6500.0f, true },
-            P { "threshold", "Threshold", "dB", -60.0f, 0.0f, -28.0f },
-            P { "range",     "Range",     "dB", -24.0f, 0.0f, -8.0f },   // the most it turns down
-            P { "wide",      "Whole",     "",   0.0f, 1.0f, 0.0f, false, true },   // off: only the highs go down
-            P { "listen",    "Listen",    "",   0.0f, 1.0f, 0.0f, false, true } }; // hear what is detected
+        // Mr De-esser v5.1 specs and implementation live in Dynamics.cpp (ms::dsp::deEsser).
         const std::vector<ParamSpec> transientSpecs {
             P { "attack",  "Attack",  "%",  -1.0f, 1.0f, 0.0f },     // -100% softer .. +100% punchier
             P { "sustain", "Sustain", "%",  -1.0f, 1.0f, 0.0f },
@@ -181,110 +169,276 @@ namespace ms::dsp
             // 16 samples of delay that the mixer compensates. Songs from before it get it on too.
             P { "oversample", "4x oversampling", "", 0.0f, 1.0f, 1.0f, false, true } };
 
-        // ---------------------------------------------------------------------------------- EQ
-        class Eq final : public Effect
-        {
-        public:
-            Eq() : Effect (EffectType::eq) {}
-            void prepare (double sr, int) override { sampleRate = sr; cached.fill (-1.0e9f); reset(); }
-            void reset() noexcept override { for (auto& ch : bands) for (auto& b : ch) b.clear(); }
-
-            void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
-            {
-                updateCoefficients();
-                float* io[2] = { l, r };
-                for (int c = 0; c < 2; ++c)
-                {
-                    auto& f = bands[static_cast<size_t> (c)];
-                    auto* x = io[c];
-                    for (int i = 0; i < n; ++i)
-                    {
-                        float s = x[i];
-                        if (useHighPass) s = f[0].run (s);
-                        s = f[1].run (s);
-                        s = f[2].run (s);
-                        s = f[3].run (s);
-                        if (useLowPass) s = f[4].run (s);
-                        x[i] = s;
-                    }
-                }
-            }
-
-        private:
-            void updateCoefficients() noexcept
-            {
-                std::array<float, 7> now {};
-                for (size_t i = 0; i < now.size(); ++i) now[i] = param (static_cast<int> (i));
-                if (now == cached) return;
-                cached = now;
-                const auto nyquistSafe = sampleRate * 0.45;
-                useHighPass = now[0] > 20.5f;
-                useLowPass = now[6] < 19900.0f && now[6] < nyquistSafe;
-                for (auto& f : bands)
-                {
-                    if (useHighPass) f[0].highPass (sampleRate, now[0], 0.7071);
-                    f[1].lowShelf (sampleRate, 120.0, now[1]);
-                    f[2].peak (sampleRate, std::min<double> (now[2], nyquistSafe), now[4], now[3]);
-                    f[3].highShelf (sampleRate, std::min (8000.0, nyquistSafe), now[5]);
-                    if (useLowPass) f[4].lowPass (sampleRate, now[6], 0.7071);
-                }
-            }
-
-            double sampleRate = 48000.0;
-            std::array<std::array<Biquad, 5>, 2> bands {};
-            std::array<float, 7> cached {};
-            bool useHighPass = false, useLowPass = false;
-        };
-
         // ---------------------------------------------------------------------------------- compressor
         class Compressor final : public Effect
         {
         public:
             Compressor() : Effect (EffectType::compressor) {}
-            void prepare (double sr, int) override { sampleRate = sr; mixGlide.prepare (sr); reset(); }
-            void reset() noexcept override { envelope = 0.0f; makeupGain = -1.0f; mixGlide.reset(); }
+            void prepare (double sr, int) override
+            {
+                sampleRate = sr > 1000.0 ? sr : 48000.0;
+                binSamples = std::max (1, static_cast<int> (std::lround (sampleRate * (static_cast<double> (mrCompressor::kHistoryBinMs) * 0.001))));
+                mixGlide.prepare (sampleRate);
+                reset();
+            }
+
+            void reset() noexcept override
+            {
+                envelope = 0.0f;
+                makeupGain = -1.0f;
+                inputGain = -1.0f;
+                satAmount = -1.0f;
+                limitBlend = -1.0f;
+                holdCounter = 0;
+                mixGlide.reset();
+
+                binSampleCount = 0;
+                binInPeak = 0.0f;
+                binOutPeak = 0.0f;
+                binMinGrDb = 0.0f;
+                binDetPeak = 0.0f;
+
+                reduction.store (0.0f, std::memory_order_relaxed);
+                liveInPeakDb.store (-120.0f, std::memory_order_relaxed);
+                liveOutPeakDb.store (-120.0f, std::memory_order_relaxed);
+                liveDetectorDb.store (-120.0f, std::memory_order_relaxed);
+                liveExtKeyActive.store (false, std::memory_order_relaxed);
+                writeSeq.store (0u, std::memory_order_release);
+            }
 
             void process (float* l, float* r, int n, const float* scL, const float* scR, double) noexcept override
             {
-                const auto threshold = param (0), ratio = std::max (1.0f, param (1));
-                const auto attack = timeCoef (param (2), sampleRate), release = timeCoef (param (3), sampleRate);
-                const auto knee = std::max (0.0f, param (4));
-                const auto targetMakeup = dbToGain (param (5)), targetMix = std::clamp (param (6), 0.0f, 1.0f);
+                if (n <= 0 || l == nullptr || r == nullptr)
+                    return;
+
+                const auto threshold = param (mrCompressor::thresholdIndex);
+                const auto ratio = std::max (1.0f, param (mrCompressor::ratioIndex));
+                const auto attack = timeCoef (param (mrCompressor::attackIndex), sampleRate);
+                const int shapeIdx = std::clamp (static_cast<int> (std::lround (param (mrCompressor::shapeIndex))), 0, 2);
+                const float releaseMult = (shapeIdx == 1) ? 0.5f : ((shapeIdx == 2) ? 2.0f : 1.0f);
+                const auto release = timeCoef (param (mrCompressor::releaseIndex) * releaseMult, sampleRate);
+                const auto knee = std::max (0.0f, param (mrCompressor::kneeIndex));
+                const auto targetMakeup = dbToGain (param (mrCompressor::makeupIndex));
+                const auto targetMix = std::clamp (param (mrCompressor::mixIndex), 0.0f, 1.0f);
+                const auto targetInput = dbToGain (std::clamp (param (mrCompressor::inputIndex), -18.0f, 18.0f));
+                const auto targetSat = std::clamp (param (mrCompressor::satIndex), 0.0f, 1.0f);
+                const int holdSamples = std::max (0, static_cast<int> (std::lround (
+                    static_cast<double> (std::clamp (param (mrCompressor::holdIndex), 0.0f, 500.0f)) * 0.001 * sampleRate)));
+                const float targetLimit = param (mrCompressor::limitIndex) >= 0.5f ? 1.0f : 0.0f;
+
                 if (makeupGain < 0.0f) makeupGain = targetMakeup;
-                const auto keyL = scL != nullptr ? scL : l, keyR = scR != nullptr ? scR : r;
+                if (inputGain < 0.0f)  inputGain = targetInput;
+                if (satAmount < 0.0f)  satAmount = targetSat;
+                if (limitBlend < 0.0f) limitBlend = targetLimit;
+
+                const bool hasExtL = (scL != nullptr);
+                const bool hasExtR = (scR != nullptr);
+                const auto keyL = hasExtL ? scL : l;
+                const auto keyR = hasExtR ? scR : r;
                 const auto makeupGlide = timeCoef (20.0f, sampleRate);
+                const auto limitGlide = timeCoef (5.0f, sampleRate);
+
+                // Fast exact check: when all 5 extensions are neutral & already settled, stay bit-identical to legacy path
+                const bool extensionsSettledNeutral = (targetInput == 1.0f && inputGain == 1.0f
+                                                       && targetSat == 0.0f && satAmount == 0.0f
+                                                       && holdSamples == 0 && holdCounter == 0
+                                                       && targetLimit == 0.0f && limitBlend == 0.0f
+                                                       && shapeIdx == 0);
+
                 float deepest = 0.0f;
+                float blockInPeak = 0.0f;
+                float blockOutPeak = 0.0f;
+                float blockDetPeak = 0.0f;
 
                 for (int i = 0; i < n; ++i)
                 {
-                    // Peak detector with the attack and release times, then a soft-knee gain computer.
-                    const auto x = std::max (std::fabs (keyL[i]), std::fabs (keyR[i]));
-                    envelope += (x - envelope) * (x > envelope ? attack : release);
-                    const auto over = gainToDb (envelope) - threshold;
-                    float change = 0.0f;   // dB, <= 0
-                    if (knee > 0.0f && std::fabs (over) <= knee / 2.0f)
-                    {
-                        const auto k = over + knee / 2.0f;
-                        change = (1.0f / ratio - 1.0f) * k * k / (2.0f * knee);
-                    }
-                    else if (over > 0.0f)
-                        change = (1.0f / ratio - 1.0f) * over;
+                    const float inL = l[i];
+                    const float inR = r[i];
+                    const float inAbs = std::max (std::fabs (inL), std::fabs (inR));
 
-                    makeupGain += (targetMakeup - makeupGain) * makeupGlide;
-                    const auto mix = mixGlide.next (targetMix);
-                    const auto g = dbToGain (change) * makeupGain;
-                    const auto wet = g * mix + (1.0f - mix);
-                    l[i] *= wet;
-                    r[i] *= wet;
+                    float change = 0.0f; // dB, <= 0
+                    float outL = inL;
+                    float outR = inR;
+
+                    if (extensionsSettledNeutral)
+                    {
+                        // Exact legacy peak detector + soft-knee gain computer + 20 ms makeup glide + mix glide
+                        const auto x = std::max (std::fabs (keyL[i]), std::fabs (keyR[i]));
+                        envelope += (x - envelope) * (x > envelope ? attack : release);
+                        const auto over = gainToDb (envelope) - threshold;
+                        if (knee > 0.0f && std::fabs (over) <= knee / 2.0f)
+                        {
+                            const auto k = over + knee / 2.0f;
+                            change = (1.0f / ratio - 1.0f) * k * k / (2.0f * knee);
+                        }
+                        else if (over > 0.0f)
+                            change = (1.0f / ratio - 1.0f) * over;
+
+                        makeupGain += (targetMakeup - makeupGain) * makeupGlide;
+                        const auto mix = mixGlide.next (targetMix);
+                        const auto g = dbToGain (change) * makeupGain;
+                        const auto wet = g * mix + (1.0f - mix);
+                        outL = inL * wet;
+                        outR = inR * wet;
+                    }
+                    else
+                    {
+                        inputGain += (targetInput - inputGain) * makeupGlide;
+                        if (std::fabs (targetInput - inputGain) < 1.0e-7f)
+                            inputGain = targetInput;
+                        satAmount += (targetSat - satAmount) * makeupGlide;
+                        if (std::fabs (targetSat - satAmount) < 1.0e-7f)
+                            satAmount = targetSat;
+                        limitBlend += (targetLimit - limitBlend) * limitGlide;
+                        if (std::fabs (targetLimit - limitBlend) < 1.0e-6f)
+                            limitBlend = targetLimit;
+
+                        // Wet input gain applies to internal detection; external key stays independent of input trim
+                        const float detL = hasExtL ? keyL[i] : (inL * inputGain);
+                        const float detR = hasExtR ? keyR[i] : (inR * inputGain);
+                        const float x = std::max (std::fabs (detL), std::fabs (detR));
+
+                        if (x > envelope)
+                        {
+                            envelope += (x - envelope) * attack;
+                            holdCounter = holdSamples;
+                        }
+                        else if (holdCounter > 0)
+                        {
+                            --holdCounter;
+                        }
+                        else
+                        {
+                            envelope += (x - envelope) * release;
+                        }
+
+                        const float over = gainToDb (envelope) - threshold;
+                        const float slope = ((1.0f - limitBlend) / ratio) - 1.0f;
+                        if (knee > 0.0f && std::fabs (over) <= knee / 2.0f)
+                        {
+                            const float k = over + knee / 2.0f;
+                            change = slope * k * k / (2.0f * knee);
+                        }
+                        else if (over > 0.0f)
+                            change = slope * over;
+
+                        makeupGain += (targetMakeup - makeupGain) * makeupGlide;
+                        const float mix = mixGlide.next (targetMix);
+                        const float g = dbToGain (change) * makeupGain * inputGain;
+                        float wetL = inL * g;
+                        float wetR = inR * g;
+                        if (satAmount > 0.0f)
+                        {
+                            wetL += satAmount * (0.5f * std::tanh (2.0f * wetL) - wetL);
+                            wetR += satAmount * (0.5f * std::tanh (2.0f * wetR) - wetR);
+                        }
+                        outL = inL + mix * (wetL - inL);
+                        outR = inR + mix * (wetR - inR);
+                    }
+
+                    l[i] = outL;
+                    r[i] = outR;
+
+                    const float outAbs = std::max (std::fabs (outL), std::fabs (outR));
                     deepest = std::min (deepest, change);
+                    blockInPeak = std::max (blockInPeak, inAbs);
+                    blockOutPeak = std::max (blockOutPeak, outAbs);
+                    blockDetPeak = std::max (blockDetPeak, envelope);
+
+                    binInPeak = std::max (binInPeak, inAbs);
+                    binOutPeak = std::max (binOutPeak, outAbs);
+                    binMinGrDb = std::min (binMinGrDb, change);
+                    binDetPeak = std::max (binDetPeak, envelope);
+                    if (++binSampleCount >= binSamples)
+                    {
+                        const std::uint64_t seq = writeSeq.load (std::memory_order_relaxed);
+                        auto& slot = historyRing[static_cast<size_t> (seq & static_cast<std::uint64_t> (mrCompressor::kHistoryRingCapacity - 1))];
+                        slot.inputPeakDb.store (gainToDb (binInPeak), std::memory_order_relaxed);
+                        slot.outputPeakDb.store (gainToDb (binOutPeak), std::memory_order_relaxed);
+                        slot.grDb.store (binMinGrDb, std::memory_order_relaxed);
+                        slot.detectorDb.store (gainToDb (binDetPeak), std::memory_order_relaxed);
+                        writeSeq.store (seq + 1u, std::memory_order_release);
+
+                        binSampleCount = 0;
+                        binInPeak = 0.0f;
+                        binOutPeak = 0.0f;
+                        binMinGrDb = 0.0f;
+                        binDetPeak = 0.0f;
+                    }
                 }
+
                 reduction.store (deepest, std::memory_order_relaxed);
+                liveInPeakDb.store (gainToDb (blockInPeak), std::memory_order_relaxed);
+                liveOutPeakDb.store (gainToDb (blockOutPeak), std::memory_order_relaxed);
+                liveDetectorDb.store (gainToDb (blockDetPeak), std::memory_order_relaxed);
+                liveExtKeyActive.store (hasExtL || hasExtR, std::memory_order_relaxed);
+            }
+
+            [[nodiscard]] mrCompressor::Telemetry snapshotTelemetry() const noexcept
+            {
+                mrCompressor::Telemetry t {};
+                t.grDb         = reduction.load (std::memory_order_relaxed);
+                t.inputPeakDb  = liveInPeakDb.load (std::memory_order_relaxed);
+                t.outputPeakDb = liveOutPeakDb.load (std::memory_order_relaxed);
+                t.detectorDb   = liveDetectorDb.load (std::memory_order_relaxed);
+                t.extKeyActive = liveExtKeyActive.load (std::memory_order_relaxed);
+                t.writeSeq     = writeSeq.load (std::memory_order_acquire);
+                return t;
+            }
+
+            [[nodiscard]] int copyHistory (mrCompressor::HistoryBin* dest, int maxBins) const noexcept
+            {
+                if (dest == nullptr || maxBins <= 0)
+                    return 0;
+                const std::uint64_t seq = writeSeq.load (std::memory_order_acquire);
+                const std::uint64_t available = std::min<std::uint64_t> (
+                    seq, static_cast<std::uint64_t> (mrCompressor::kHistoryRingCapacity));
+                const int count = static_cast<int> (std::min<std::uint64_t> (
+                    available, static_cast<std::uint64_t> (maxBins)));
+                const std::uint64_t first = seq - static_cast<std::uint64_t> (count);
+                constexpr std::uint64_t mask = static_cast<std::uint64_t> (mrCompressor::kHistoryRingCapacity - 1);
+                for (int i = 0; i < count; ++i)
+                {
+                    const auto& slot = historyRing[static_cast<size_t> ((first + static_cast<std::uint64_t> (i)) & mask)];
+                    dest[i].inputPeakDb  = slot.inputPeakDb.load (std::memory_order_relaxed);
+                    dest[i].outputPeakDb = slot.outputPeakDb.load (std::memory_order_relaxed);
+                    dest[i].grDb         = slot.grDb.load (std::memory_order_relaxed);
+                    dest[i].detectorDb   = slot.detectorDb.load (std::memory_order_relaxed);
+                }
+                return count;
             }
 
         private:
+            struct AtomicBin
+            {
+                std::atomic<float> inputPeakDb  { -120.0f };
+                std::atomic<float> outputPeakDb { -120.0f };
+                std::atomic<float> grDb         { 0.0f };
+                std::atomic<float> detectorDb   { -120.0f };
+            };
+
             double sampleRate = 48000.0;
-            float envelope = 0.0f, makeupGain = -1.0f;
+            int binSamples = 240;
+            float envelope = 0.0f;
+            float makeupGain = -1.0f;
+            float inputGain = -1.0f;
+            float satAmount = -1.0f;
+            float limitBlend = -1.0f;
+            int holdCounter = 0;
             Glide mixGlide {};
+
+            int binSampleCount = 0;
+            float binInPeak = 0.0f;
+            float binOutPeak = 0.0f;
+            float binMinGrDb = 0.0f;
+            float binDetPeak = 0.0f;
+
+            std::atomic<float> liveInPeakDb { -120.0f };
+            std::atomic<float> liveOutPeakDb { -120.0f };
+            std::atomic<float> liveDetectorDb { -120.0f };
+            std::atomic<bool>  liveExtKeyActive { false };
+            std::atomic<std::uint64_t> writeSeq { 0u };
+            std::array<AtomicBin, mrCompressor::kHistoryRingCapacity> historyRing {};
         };
 
         // ---------------------------------------------------------------------------------- gate
@@ -513,118 +667,6 @@ namespace ms::dsp
             int boxPos = 0;
             double boxSum = 0.0;
             Glide ceilingGlide {}, inGainGlide {};
-        };
-
-        // ---------------------------------------------------------------------------------- reverb
-        /** A Schroeder-Moorer network: 8 damped feedback combs into 4 allpasses per side, with the
-            right side's delays offset for stereo width. Delay lengths are the classic mutually prime
-            set used by many public-domain reverbs, scaled to the sample rate. */
-        class Reverb final : public Effect
-        {
-        public:
-            Reverb() : Effect (EffectType::reverb) {}
-
-            void prepare (double sr, int) override
-            {
-                sampleRate = sr;
-                const auto scale = sr / 44100.0;
-                static constexpr int combLengths[8] = { 1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617 };
-                static constexpr int allpassLengths[4] = { 556, 441, 341, 225 };
-                static constexpr int spread = 23;
-                for (int side = 0; side < 2; ++side)
-                {
-                    for (int i = 0; i < 8; ++i)
-                        combs[side][i].buffer.assign (static_cast<size_t> ((combLengths[i] + side * spread) * scale), 0.0f);
-                    for (int i = 0; i < 4; ++i)
-                        allpasses[side][i].buffer.assign (static_cast<size_t> ((allpassLengths[i] + side * spread) * scale), 0.0f);
-                }
-                predelay.allocate (static_cast<int> (0.11 * sr) + 4);
-                mixGlide.prepare (sr);
-                widthGlide.prepare (sr);
-                reset();
-            }
-
-            void reset() noexcept override
-            {
-                for (auto& side : combs) for (auto& c : side) { std::fill (c.buffer.begin(), c.buffer.end(), 0.0f); c.pos = 0; c.store = 0.0f; }
-                for (auto& side : allpasses) for (auto& a : side) { std::fill (a.buffer.begin(), a.buffer.end(), 0.0f); a.pos = 0; }
-                predelay.clear();
-                for (auto& h : lowCut) h.clear();
-                mixGlide.reset();
-                widthGlide.reset();
-                lastLowCut = -1.0f;
-            }
-
-            void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
-            {
-                const auto feedback = 0.7f + 0.28f * std::clamp (param (0), 0.0f, 1.0f);
-                const auto damp = 0.4f * std::clamp (param (1), 0.0f, 1.0f);
-                const auto widthTarget = std::clamp (param (2), 0.0f, 1.0f);
-                const auto pre = static_cast<double> (std::max (1.0f, param (3) * 0.001f * static_cast<float> (sampleRate)));
-                const auto mixTarget = std::clamp (param (5), 0.0f, 1.0f);
-                if (param (4) != lastLowCut)
-                {
-                    lastLowCut = param (4);
-                    for (auto& h : lowCut) h.highPass (sampleRate, lastLowCut, 0.7071);
-                }
-
-                for (int i = 0; i < n; ++i)
-                {
-                    const auto mix = mixGlide.next (mixTarget);
-                    const auto width = widthGlide.next (widthTarget);
-                    const auto wet1 = 3.0f * mix * (width / 2.0f + 0.5f), wet2 = 3.0f * mix * ((1.0f - width) / 2.0f);
-                    const auto dry = 1.0f - mix;
-                    predelay.push ((l[i] + r[i]) * 0.015f);
-                    const auto input = predelay.read (pre);
-                    float outs[2] = { 0.0f, 0.0f };
-                    for (int side = 0; side < 2; ++side)
-                    {
-                        float acc = 0.0f;
-                        for (auto& c : combs[side]) acc += c.run (input, feedback, damp);
-                        for (auto& a : allpasses[side]) acc = a.run (acc);
-                        outs[side] = lowCut[static_cast<size_t> (side)].run (acc);
-                    }
-                    const auto dl = l[i], dr = r[i];
-                    l[i] = outs[0] * wet1 + outs[1] * wet2 + dl * dry;
-                    r[i] = outs[1] * wet1 + outs[0] * wet2 + dr * dry;
-                }
-            }
-
-        private:
-            struct Comb
-            {
-                std::vector<float> buffer; int pos = 0; float store = 0.0f;
-                float run (float in, float fb, float damp) noexcept
-                {
-                    auto& cell = buffer[static_cast<size_t> (pos)];
-                    const auto out = cell;
-                    store = out * (1.0f - damp) + store * damp;
-                    cell = in + store * fb;
-                    if (++pos >= static_cast<int> (buffer.size())) pos = 0;
-                    return out;
-                }
-            };
-            struct Allpass
-            {
-                std::vector<float> buffer; int pos = 0;
-                float run (float in) noexcept
-                {
-                    auto& cell = buffer[static_cast<size_t> (pos)];
-                    const auto delayed = cell;
-                    const auto out = delayed - in;
-                    cell = in + delayed * 0.5f;
-                    if (++pos >= static_cast<int> (buffer.size())) pos = 0;
-                    return out;
-                }
-            };
-
-            double sampleRate = 48000.0;
-            std::array<std::array<Comb, 8>, 2> combs;
-            std::array<std::array<Allpass, 4>, 2> allpasses;
-            DelayLine predelay;
-            std::array<Biquad, 2> lowCut {};
-            float lastLowCut = -1.0f;
-            Glide mixGlide {}, widthGlide {};
         };
 
         // ---------------------------------------------------------------------------------- delay
@@ -1003,78 +1045,7 @@ namespace ms::dsp
             Glide mixGlide {};
         };
 
-        // ---------------------------------------------------------------------------------- de-esser
-        /** Listens to the highs above the frequency on the left and right mix, and when they pass the
-            threshold turns them down by up to the range. Split mode lowers only the highs, split
-            from the lows by a Linkwitz-Riley crossover (the two halves stay in phase, so with no
-            reduction the level is flat at every frequency). Whole mode lowers the full signal.
-            Listen plays the split-off highs alone. */
-        class DeEsser final : public Effect
-        {
-        public:
-            DeEsser() : Effect (EffectType::deEsser) {}
-            void prepare (double sr, int) override { sampleRate = sr; reset(); }
-            void reset() noexcept override
-            {
-                for (auto& ch : lows) for (auto& b : ch) b.clear();
-                for (auto& ch : highs) for (auto& b : ch) b.clear();
-                detector.clear();
-                envelope = 0.0f;
-                gainDb = 0.0f;
-                lastFreq = -1.0f;
-                reduction.store (0.0f, std::memory_order_relaxed);
-            }
-
-            void process (float* l, float* r, int n, const float*, const float*, double) noexcept override
-            {
-                const auto freq = std::clamp (param (0), 2000.0f, static_cast<float> (sampleRate * 0.4));
-                if (freq != lastFreq)
-                {
-                    lastFreq = freq;
-                    for (auto& ch : lows) for (auto& b : ch) b.lowPass (sampleRate, freq, 0.7071);
-                    for (auto& ch : highs) for (auto& b : ch) b.highPass (sampleRate, freq, 0.7071);
-                    detector.highPass (sampleRate, freq, 0.7071);
-                }
-                const auto threshold = param (1);
-                const auto range = -std::clamp (param (2), -24.0f, 0.0f);
-                const bool wide = param (3) >= 0.5f, listen = param (4) >= 0.5f;
-                const auto attack = timeCoef (0.5f, sampleRate), release = timeCoef (60.0f, sampleRate);
-                const auto smooth = timeCoef (1.0f, sampleRate);
-                float deepest = 0.0f;
-                for (int i = 0; i < n; ++i)
-                {
-                    const auto level = std::fabs (detector.run (0.5f * (l[i] + r[i])));
-                    envelope += (level - envelope) * (level > envelope ? attack : release);
-                    // 4:1 above the threshold, never more than the range.
-                    const auto over = gainToDb (envelope) - threshold;
-                    const auto target = over > 0.0f ? -std::min (range, over * 0.75f) : 0.0f;
-                    gainDb += (target - gainDb) * smooth;
-                    deepest = std::min (deepest, gainDb);
-                    const auto g = dbToGain (gainDb);
-                    if (wide && ! listen)
-                    {
-                        l[i] *= g;
-                        r[i] *= g;
-                        continue;
-                    }
-                    float* io[2] = { l + i, r + i };
-                    for (size_t c = 0; c < 2; ++c)
-                    {
-                        const auto x = *io[c];
-                        const auto lo = lows[c][1].run (lows[c][0].run (x));
-                        const auto hi = highs[c][1].run (highs[c][0].run (x));
-                        *io[c] = listen ? hi : lo + hi * g;
-                    }
-                }
-                reduction.store (deepest, std::memory_order_relaxed);
-            }
-
-        private:
-            double sampleRate = 48000.0;
-            std::array<std::array<Biquad, 2>, 2> lows {}, highs {};   // [channel][stage]: LR4 = two Butterworth stages
-            Biquad detector {};
-            float envelope = 0.0f, gainDb = 0.0f, lastFreq = -1.0f;
-        };
+        // Mr De-esser implementation moved to Dynamics.cpp (ms::dsp::deEsser::create()).
 
         // ---------------------------------------------------------------------------------- transient shaper
         /** Level-independent attack and sustain control. Two followers on the louder channel: a fast
@@ -1441,11 +1412,11 @@ namespace ms::dsp
     {
         switch (t)
         {
-            case EffectType::eq:         return eqSpecs;
+            case EffectType::eq:         return mrEq::specs();
             case EffectType::compressor: return compressorSpecs;
             case EffectType::gate:       return gateSpecs;
             case EffectType::limiter:    return limiterSpecs;
-            case EffectType::reverb:     return reverbSpecs;
+            case EffectType::reverb:     return mrReverb::specs();
             case EffectType::delay:      return delaySpecs;
             case EffectType::chorus:     return chorusSpecs;
             case EffectType::saturator:  return saturatorSpecs;
@@ -1453,7 +1424,7 @@ namespace ms::dsp
             case EffectType::phaser:     return phaserSpecs;
             case EffectType::pitchShift: return pitchShiftSpecs;
             case EffectType::studioEq:   return studioEq::specs();
-            case EffectType::deEsser:    return deEsserSpecs;
+            case EffectType::deEsser:    return deEsser::specs();
             case EffectType::transientShaper: return transientSpecs;
             case EffectType::softClipper: return softClipperSpecs;
             case EffectType::fetCompressor: return fet::specs();
@@ -1490,7 +1461,7 @@ namespace ms::dsp
             case EffectType::mrVocalStudio: return mrVocalStudio::specs();
             case EffectType::mrLovendor:  return mrLovendor::specs();
         }
-        return eqSpecs;
+        return mrEq::specs();
     }
 
     int paramIndex (EffectType t, std::string_view id) noexcept
@@ -1549,11 +1520,11 @@ namespace ms::dsp
     {
         switch (t)
         {
-            case EffectType::eq:         return std::make_unique<Eq>();
+            case EffectType::eq:         return mrEq::create();
             case EffectType::compressor: return std::make_unique<Compressor>();
             case EffectType::gate:       return std::make_unique<Gate>();
             case EffectType::limiter:    return std::make_unique<Limiter>();
-            case EffectType::reverb:     return std::make_unique<Reverb>();
+            case EffectType::reverb:     return mrReverb::create();
             case EffectType::delay:      return std::make_unique<Delay>();
             case EffectType::chorus:     return std::make_unique<Chorus>();
             case EffectType::saturator:  return std::make_unique<Saturator>();
@@ -1561,7 +1532,7 @@ namespace ms::dsp
             case EffectType::phaser:     return std::make_unique<Phaser>();
             case EffectType::pitchShift: return std::make_unique<PitchShift>();
             case EffectType::studioEq:   return studioEq::create();
-            case EffectType::deEsser:    return std::make_unique<DeEsser>();
+            case EffectType::deEsser:    return deEsser::create();
             case EffectType::transientShaper: return std::make_unique<TransientShaper>();
             case EffectType::softClipper: return std::make_unique<SoftClipper>();
             case EffectType::fetCompressor: return fet::create();
@@ -1599,5 +1570,22 @@ namespace ms::dsp
             case EffectType::mrLovendor:  return mrLovendor::create();
         }
         return nullptr;
+    }
+
+    namespace mrCompressor
+    {
+        Telemetry readTelemetry (const Effect& fx) noexcept
+        {
+            if (fx.type() != EffectType::compressor)
+                return {};
+            return static_cast<const Compressor&> (fx).snapshotTelemetry();
+        }
+
+        int readHistory (const Effect& fx, HistoryBin* dest, int maxBins) noexcept
+        {
+            if (fx.type() != EffectType::compressor)
+                return 0;
+            return static_cast<const Compressor&> (fx).copyHistory (dest, maxBins);
+        }
     }
 }

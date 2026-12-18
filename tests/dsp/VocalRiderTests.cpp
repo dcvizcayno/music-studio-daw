@@ -78,7 +78,16 @@ TEST_CASE ("F01 Vocal Rider: defaults, sidechain registration, presets, and bit-
     REQUIRE (supportsSidechain (EffectType::mrVocalRider));
 
     const auto& sp = specs();
-    REQUIRE (sp.size() == 9);
+    REQUIRE (sp.size() == 11);
+    const std::vector<std::string> legacyIds {
+        "rideGain", "mode", "target", "maxUp", "maxDown", "sensitivity", "smoothing", "pauseThresh", "breathProtect"
+    };
+    for (size_t i = 0; i < legacyIds.size(); ++i)
+        REQUIRE (std::string (sp[i].id) == legacyIds[i]);
+    REQUIRE (std::string (sp[outputDbIndex].id) == "outputDb");
+    REQUIRE (sp[outputDbIndex].defaultValue == Approx (0.0f));
+    REQUIRE (std::string (sp[musicSenseIndex].id) == "musicSense");
+    REQUIRE (sp[musicSenseIndex].defaultValue == Approx (100.0f));
     REQUIRE (sp[maxUpIndex].defaultValue == Approx (3.0f));
     REQUIRE (sp[maxDownIndex].defaultValue == Approx (3.0f));
     REQUIRE (sp[breathProtectIndex].defaultValue == Approx (1.0f));
@@ -253,5 +262,147 @@ TEST_CASE ("F01 Vocal Rider: cooperative cancellation, sample-rate matrix (44.1/
         REQUIRE (minSeenDown < -1.0f);
         REQUIRE (minSeenDown >= -3.05f);
         REQUIRE (gapGainAtMid <= 0.25f); // Settled down cleanly in gap (no upward lift)
+    }
+}
+
+TEST_CASE ("F01 Vocal Rider v5.1: outputDb post-rider trim, musicSense interpolation, Ride/Idle suspension, phrase trim, Auto target, and lock-free history", "[dsp][vocalRider]")
+{
+    constexpr double sr = 48000.0;
+    constexpr int total = static_cast<int> (sr * 2.0);
+    std::vector<float> vocal (static_cast<size_t> (total), 0.0f);
+    std::vector<float> music (static_cast<size_t> (total), 0.0f);
+    addVoicedSpan (vocal, sr, 0.10, 0.75, -24.0f, 250.0);
+    addBreathSpan (vocal, sr, 1.10, 1.25, -28.0f);
+    addVoicedSpan (vocal, sr, 1.35, 1.95, -14.0f, 320.0);
+    addVoicedSpan (music, sr, 0.00, 2.00, -12.0f, 130.0); // loud backing
+
+    // 1. Separate post-rider Output trim (+6 dB) applies cleanly without modifying appliedGainDb
+    {
+        auto fx = create();
+        fx->prepare (sr, 256);
+        fx->setParam (modeIndex, 0.0f);
+        fx->setParam (rideGainIndex, 0.0f);
+        fx->setParam (outputDbIndex, 6.0f);
+        auto l = vocal, r = vocal;
+        for (int pos = 0; pos < total; pos += 256)
+            fx->process (l.data() + pos, r.data() + pos, std::min (256, total - pos), nullptr, nullptr, 120.0);
+        const float inDb = rmsDb (vocal, static_cast<int> (0.25 * sr), static_cast<int> (0.75 * sr));
+        const float outDb = rmsDb (l, static_cast<int> (0.25 * sr), static_cast<int> (0.75 * sr));
+        REQUIRE ((outDb - inDb) == Approx (6.0f).margin (0.25f));
+        const auto t = readTelemetry (*fx);
+        REQUIRE (t.appliedGainDb == Approx (0.0f).margin (0.05f));
+        REQUIRE (t.outputTrimDb == Approx (6.0f).margin (0.1f));
+        REQUIRE (fx->latencySamples() == 0);
+    }
+
+    // 2. Music sense: 100% follows loud -12 dBFS key (stronger upward lift) vs 0% uses -18 dBFS solo anchor
+    {
+        auto runWithMusicSense = [&] (float msPct) -> float
+        {
+            auto fx = create();
+            fx->prepare (sr, 256);
+            fx->setParam (modeIndex, 1.0f);
+            fx->setParam (targetIndex, 0.0f);
+            fx->setParam (maxUpIndex, 9.0f);
+            fx->setParam (maxDownIndex, 9.0f);
+            fx->setParam (sensitivityIndex, 100.0f);
+            fx->setParam (smoothingIndex, 60.0f);
+            fx->setParam (musicSenseIndex, msPct);
+            auto l = vocal, r = vocal;
+            float verseGain = 0.0f;
+            for (int pos = 0; pos < total; pos += 256)
+            {
+                const int n = std::min (256, total - pos);
+                fx->process (l.data() + pos, r.data() + pos, n, music.data() + pos, music.data() + pos, 120.0);
+                if (std::abs (static_cast<double> (pos) / sr - 0.65) < 0.015)
+                    verseGain = readTelemetry (*fx).appliedGainDb;
+            }
+            return verseGain;
+        };
+        const float gainFull = runWithMusicSense (100.0f);
+        const float gainHalf = runWithMusicSense (50.0f);
+        const float gainSolo = runWithMusicSense (0.0f);
+        REQUIRE (gainFull > gainHalf + 0.8f);
+        REQUIRE (gainHalf > gainSolo + 0.8f);
+    }
+
+    // 3. Ride / Idle suspension (setMonitorEnabled(false)) retains metering while suspending correction
+    {
+        auto fx = create();
+        fx->prepare (sr, 256);
+        fx->setParam (modeIndex, 1.0f);
+        fx->setParam (maxUpIndex, 6.0f);
+        fx->setParam (smoothingIndex, 40.0f);
+        setMonitorEnabled (*fx, false);
+        REQUIRE_FALSE (isMonitorEnabled (*fx));
+        REQUIRE (fx->saveState() == "monitor=0");
+
+        auto l = vocal, r = vocal;
+        std::uint64_t seq = 0;
+        std::vector<HistoryPoint> hist (128);
+        size_t totalHist = 0;
+        fx->setTransportBeat (0.0, true);
+        for (int pos = 0; pos < total; pos += 256)
+        {
+            const int n = std::min (256, total - pos);
+            fx->process (l.data() + pos, r.data() + pos, n, music.data() + pos, music.data() + pos, 120.0);
+            totalHist += readHistory (*fx, hist.data(), hist.size(), seq);
+        }
+        const auto t = readTelemetry (*fx);
+        REQUIRE (std::abs (t.appliedGainDb) < 0.05f);
+        REQUIRE (t.vocalLevelDb > -40.0f);
+        REQUIRE (totalHist > 10);
+
+        // State round-trip
+        auto fx2 = create();
+        fx2->loadState (fx->saveState());
+        REQUIRE_FALSE (isMonitorEnabled (*fx2));
+        fx2->loadState ("");
+        REQUIRE (isMonitorEnabled (*fx2));
+    }
+
+    // 4. Reversible phrase trim + Auto target (ignores silence/breaths)
+    {
+        Settings s;
+        s.maxUpDb = 6.0f;
+        s.maxDownDb = 6.0f;
+        s.sensitivity = 0.75f;
+        s.breathProtect = true;
+        auto res = analyzeOffline (vocal.data(), vocal.data(), total, music.data(), music.data(), total, sr, s);
+        REQUIRE (res.valid);
+        REQUIRE (res.phrases.size() >= 2);
+
+        const auto baseCurve = buildCurve (res);
+        const float baseVerse = evaluateCurveDb (baseCurve, 0.50);
+
+        res.phrases[0].trimDb = -2.0f;
+        const auto trimmedCurve = buildCurve (res);
+        const float trimmedVerse = evaluateCurveDb (trimmedCurve, 0.45);
+        REQUIRE (trimmedVerse < baseVerse - 1.5f);
+        REQUIRE (trimmedVerse >= -s.maxDownDb - 0.01f);
+
+        // Positive trim strictly respects maxUpDb ceiling
+        res.phrases[0].trimDb = 4.0f;
+        const auto clampedCurve = buildCurve (res);
+        REQUIRE (evaluateCurveDb (clampedCurve, 0.45) <= s.maxUpDb + 0.01f);
+
+        // Rejecting phrase drops it to 0 dB while preserving its trimDb for reversible restore
+        res.phrases[0].trimDb = -2.0f;
+        res.phrases[0].accepted = false;
+        const auto skippedCurve = buildCurve (res);
+        REQUIRE (std::abs (evaluateCurveDb (skippedCurve, 0.45)) < 0.05f);
+        res.phrases[0].accepted = true;
+        const auto restoredCurve = buildCurve (res);
+        REQUIRE (evaluateCurveDb (restoredCurve, 0.45) == Approx (trimmedVerse).margin (0.01f));
+
+        // Auto target returns valid voiced estimate and nullopt on pure silence
+        const auto autoEst = estimateAutoTargetDb (res, 1.0f);
+        REQUIRE (autoEst.has_value());
+        REQUIRE (*autoEst >= -18.0f);
+        REQUIRE (*autoEst <= 12.0f);
+
+        std::vector<float> silence (static_cast<size_t> (sr * 0.5), 0.0f);
+        const auto silentRes = analyzeOffline (silence.data(), silence.data(), static_cast<int> (silence.size()), nullptr, nullptr, 0, sr, s);
+        REQUIRE_FALSE (estimateAutoTargetDb (silentRes, 1.0f).has_value());
     }
 }

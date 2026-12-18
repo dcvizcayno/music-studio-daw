@@ -227,5 +227,32 @@ TEST_CASE ("F01 Vocal Rider end-to-end: preview matches committed curve, manual 
     REQUIRE (reloadedLane != nullptr);
     REQUIRE (reloadedLane->points.size() == 4);
 
+    // 6. Reviewed Write-to-curve capture converts loop-wrapped live history into an editable draft
+    std::vector<dsp::vocalRider::HistoryPoint> captured;
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        for (int k = 0; k < 40; ++k)
+        {
+            dsp::vocalRider::HistoryPoint hp;
+            hp.beat = static_cast<double> (k) * 0.1;
+            hp.timeSec = proj.secondsAt (hp.beat);
+            hp.vocalDb = (k >= 4 && k <= 34) ? -20.0f : -72.0f;
+            hp.gainDb = (k >= 4 && k <= 34) ? (pass == 0 ? 1.0f : 2.4f) : 0.0f;
+            hp.isPause = (k < 4 || k > 34);
+            hp.playing = true;
+            hp.discontinuity = (k == 0 && pass == 1);
+            captured.push_back (hp);
+        }
+    }
+    const auto capOutcome = app::vocalRiderOffline::buildCapturedDraft (proj, captured, req.settings, sr);
+    REQUIRE (capOutcome.status.ok());
+    REQUIRE (capOutcome.analysis.valid);
+    REQUIRE (capOutcome.fromBeat == Approx (0.0).margin (0.01));
+    REQUIRE (capOutcome.toBeat == Approx (3.9).margin (0.05));
+    REQUIRE (! capOutcome.analysis.phrases.empty());
+    const auto capCurve = dsp::vocalRider::buildCurve (capOutcome.analysis);
+    // Latest loop pass (+2.4 dB) kept cleanly without tangling with earlier pass
+    REQUIRE (dsp::vocalRider::evaluateCurveDb (capCurve, proj.secondsAt (2.0)) == Approx (2.4f).margin (0.2f));
+
     tmpDir.deleteRecursively();
 }

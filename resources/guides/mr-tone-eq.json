@@ -1,0 +1,56 @@
+{
+  "id": "mr-tone-eq",
+  "title": "Mr Tone EQ: Baxandall shelf equalizer",
+  "summary": "Transformer-balanced active Baxandall low and high shelf equalizer with 4x oversampling (16-sample latency), gain-compensated input drive, clean output trim, interactive response plot, live Pre/Post spectrum analyzer, and stereo output peak meters.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "baxandall-shelves-and-handles",
+      "title": "Drag the teal and violet shelf handles",
+      "body": "Mr Tone EQ shapes tone with two smooth first-order Baxandall shelves: Low Shelf (50 to 400 Hz, +/-16 dB) in teal and High Shelf (3.00 to 10.00 kHz, +/-16 dB) in violet, summed into the continuous gold response curve. Drag either handle sideways to adjust shelf frequency and vertically to boost or cut. Each handle sits on the gold sum at its turnover frequency, where a single shelf contributes half its labeled asymptotic gain (for example, +8.0 dB reads +4.0 dB at turnover). Hover anywhere over the plot to inspect the combined frequency and dB level.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Double-click a handle or press Home to reset both frequency and gain for that shelf; one Undo step restores an entire two-axis drag."
+    },
+    {
+      "id": "dials-keyboard-and-exact-entry",
+      "title": "Fine adjustment, keyboard control, and exact entry",
+      "body": "The six dials are grouped into Low Shelf (Low Gain, Low Freq), Transformer I/O (In Drive, Output), and High Shelf (High Freq, High Gain). Drag vertically or scroll to adjust, hold Shift for fine steps, or use Arrow keys when focused. Click any numerical readout pill or press Enter on a dial or handle to open the owner-contained exact entry dialog in Hz or dB. Double-click any dial to return it to default.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Use Controls - 6 in the footer for a scrollable keyboard-accessible list of all six controls."
+    },
+    {
+      "id": "pre-post-spectrum-and-hold",
+      "title": "Pre/Post spectrum analyzer and stereo peak meters",
+      "body": "Enable Pre (dashed blue) and Post (pale filled trace) to compare input and output spectral energy around the EQ curves. The FFT analyzer uses an 8192-point Hann window with averaged stereo channel powers so inverted stereo channels never cancel, plotted on a fixed -90 to 0 dBFS scale independent of the left shelf-gain axis (+/-6, +/-12, +/-18, or +/-24 dB). Click Hold to freeze the spectrum and stereo peak meters while controls and audio remain live. The right-hand L and R meters span -48 to +6 dBFS and highlight peaks above 0 dBFS.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "When narrow +/-6 dB range would push a handle off-screen, Mr Tone EQ automatically expands to +/-12 dB to keep both handles reachable."
+    },
+    {
+      "id": "transformer-drive-and-output",
+      "title": "Gain-compensated Transformer I/O and 4x oversampling",
+      "body": "Audio passes through an input transformer, gain-compensated In Drive (-18 to +18 dB), the two active Baxandall shelves, an output transformer, inverse drive compensation, and a clean Output trim (-18 to +18 dB), running 4x oversampled with 16 samples of latency automatically compensated by the mixer. Pushing In Drive adds warm transformer harmonics without shifting the gold EQ curve; compare Pre and Post spectrum traces to inspect the added coloration.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Try the Transformer colour only preset (+12.0 dB In Drive with flat shelves) to audition pure transformer saturation."
+    },
+    {
+      "id": "compare-banks-and-presets",
+      "title": "A/B banks, Compare overlay, and presets",
+      "body": "Switch between Bank A and Bank B in the header or copy the active bank across with A -> B / B -> A. Click Compare B (or Compare A) to overlay the other bank's combined shelf response as a dashed blue line without altering the audio. Use the searchable preset bar to recall Default, the six built-in factory presets, or your own saved user presets. Init resets the active bank to flat Default, Restore reverts edits in the active bank, and Delete removes user presets while keeping factory presets protected.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Toggle Active in the header to bypass processing; the curves dim and display a clear Bypassed badge."
+    },
+    {
+      "id": "looks-scaling-and-shortcuts",
+      "title": "Looks, scaling, and shortcuts",
+      "body": "Choose any of the 14 built-in Looks or your custom JSON Looks from the footer Look picker or by clicking the plug-in title badge. Scale the editor smoothly from 50% to 200% using the footer Zoom menu or the bottom-right resize grip, and save or reset your preferred default scale at any time. Press Ctrl+Z / Ctrl+Shift+Z to undo or redo edits, F1 to open this guide, and Esc to close any open overlay.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Right-click the background or resize grip for quick access to the Zoom menu."
+    }
+  ]
+}

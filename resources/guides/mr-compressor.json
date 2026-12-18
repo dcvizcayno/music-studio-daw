@@ -1,0 +1,56 @@
+{
+  "id": "mr-compressor",
+  "title": "Mr Compressor: soft-knee dynamics, analog GR VU meter and sidechain ducking",
+  "summary": "Soft-knee stereo compressor with a permanent analog gain reduction VU needle meter, 3.0-second scrolling History and static Curve displays, draggable Threshold with knee shading, external sidechain ducking, wet Gain, Saturation, Sustain, Comp/Limit, Envelope curve, and 40 factory presets.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "history-and-curve-views",
+      "title": "History trace, Transfer Curve and draggable Threshold",
+      "body": "History displays three seconds of stereo Input peak (blue), post-mix Output peak (teal), and pre-makeup Gain Reduction (violet) from 0 dB at the top. Click Input, Output or GR in the toolbar to isolate traces, or click Hold to freeze only the history display while audio and meters keep running. Drag the dashed gold line vertically to set Threshold; the shaded band shows the soft Knee range. Switch to Curve to inspect the static wet transfer law and live detector operating point.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Hold Shift while dragging the gold Threshold line for fine 8x precision, or double-click the badge to type an exact value."
+    },
+    {
+      "id": "analog-gr-vu-meter",
+      "title": "Permanent analog GR VU needle and signed readout",
+      "body": "The analog GR VU dial stays visible in both History and Curve views and tracks actual pre-makeup, pre-saturation, pre-blend gain reduction. Zero rests toward the right and heavier compression swings the needle left toward -20 dB. The signed reading above the face always shows full depth even past -20 dB. Makeup and Mix change output level only and never move the GR needle. On Bypass the dial dims, shows BYPASS, and parks at 0.0 dB.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Use the post-mix OUT peak meter in the footer to level-match against Bypass after adjusting Makeup."
+    },
+    {
+      "id": "sidechain-ducking",
+      "title": "Internal detection vs external sidechain ducking",
+      "body": "Choose Internal in the Sidechain selector to follow the track's own stereo signal, or pick another mixer channel (such as a Kick drum) so its peaks duck a bass or pad track cleanly. External keys stay independent of wet Gain trim, while missing or unrouted keys fall back safely and cycle routes are blocked automatically.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Watch the GR VU needle kick left on each drum hit while History shows the bass envelope dipping underneath."
+    },
+    {
+      "id": "loudness-and-limit-mode",
+      "title": "Loudness group, wet Gain, Saturation and Comp/Limit",
+      "body": "Set Threshold (-60 to 0 dBFS), soft Knee (0 to 12 dB), and Ratio (1:1 to 20:1) for transparent leveling or aggressive punch. Switch to Limit for an infinite ratio using the same Attack, Release and Knee while preserving your Ratio setting for when you return to Comp. Gain (-18 to +18 dB) trims the wet signal and internal detector, and Saturation (0% to 100%) adds smooth soft clipping on the wet branch.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Limit uses the active Attack time with zero lookahead, so fast transients can still poke through unless Attack is near 0.1 ms."
+    },
+    {
+      "id": "envelope-sustain-and-output",
+      "title": "Attack, Release, Sustain, release curve and parallel Mix",
+      "body": "Shape transient punch with Attack (0.1 to 100 ms) and Release (10 to 1000 ms), then add Sustain (0 to 500 ms) to hold the detector envelope before release begins. Choose Natural, Fast tail (half release time) or Slow tail (double release time) in the Envelope curve menu. Balance Makeup (0 to +24 dB) and parallel Mix (0% to 100%) in Output.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Try heavy Ratio with 30% to 40% Mix for parallel vocal or drum compression while keeping natural transients."
+    },
+    {
+      "id": "presets-ab-and-shortcuts",
+      "title": "40 factory presets, A/B compare, controls and zoom",
+      "body": "Browse all 40 read-only factory presets across Vocals, Drums, Strings, Bass and Bus, or save and delete your own user presets. Compare ideas with independent A/B banks and directional copy while Active/Bypass, Sidechain and graph view stay outside A/B copies. Open Controls in the footer for all 12 parameters, click any readout to type exact numbers, use Undo/Redo, and resize smoothly from 50% to 200%.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Press Escape to close Help or the Controls drawer; double-click the corner grip to return to 100% zoom."
+    }
+  ]
+}

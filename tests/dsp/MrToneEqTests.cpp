@@ -38,7 +38,7 @@ namespace
         double thdPercent = 0.0;
     };
 
-    /** Runs a pure sine through the effect and measures the fundamental magnitude and THD (2nd–5th harmonics)
+    /** Runs a pure sine through the effect and measures the fundamental magnitude and THD (2nd-5th harmonics)
         on the settled second half of the buffer via coherent DFT bins. */
     ToneMetrics measureSine (Effect& fx, float amplitude, double freqHz, double rate = sr)
     {
@@ -129,7 +129,7 @@ TEST_CASE ("MrTone EQ is flat at 0 dB and reports exact 4x oversampling latency"
     const auto peakIdx = static_cast<int> (std::distance (l.begin(), std::max_element (l.begin(), l.end())));
     CHECK (peakIdx == fx->latencySamples());
 
-    // Flat response at nominal low level (-30 dBFS) across 60 Hz – 15 kHz.
+    // Flat response at nominal low level (-30 dBFS) across 60 Hz - 15 kHz.
     const float amp = std::pow (10.0f, -30.0f / 20.0f);
     for (double f : { 60.0, 200.0, 1000.0, 5000.0, 12000.0, 15000.0 })
     {
@@ -243,4 +243,58 @@ TEST_CASE ("MrTone EQ stays finite and speaker-safe under extreme drive and NaN 
         peak = std::max ({ peak, std::fabs (l[static_cast<size_t> (i)]), std::fabs (r[static_cast<size_t> (i)]) });
     }
     CHECK (peak < 4.0f);   // bounded well below speaker-safety ceiling
+}
+
+TEST_CASE ("MrTone EQ read-only analysis tap is lock-free, latency-aligned, and bit-transparent", "[dsp][mrToneEq]")
+{
+    auto fxTap = make ({ { mrToneEq::lowGainIndex, 4.5f }, { mrToneEq::highGainIndex, -3.5f }, { mrToneEq::inputIndex, 6.0f } });
+    auto fxRef = make ({ { mrToneEq::lowGainIndex, 4.5f }, { mrToneEq::highGainIndex, -3.5f }, { mrToneEq::inputIndex, 6.0f } });
+
+    CHECK_FALSE (mrToneEq::isAnalysisActive (*fxTap));
+    mrToneEq::addAnalysisSubscriber (*fxTap);
+    CHECK (mrToneEq::isAnalysisActive (*fxTap));
+
+    constexpr int total = mrToneEq::analysisFftSize + 1024;
+    std::vector<float> l1 (static_cast<size_t> (total)), r1 (static_cast<size_t> (total));
+    std::vector<float> l2 (static_cast<size_t> (total)), r2 (static_cast<size_t> (total));
+    for (int i = 0; i < total; ++i)
+    {
+        l1[static_cast<size_t> (i)] = l2[static_cast<size_t> (i)] = 0.25f * static_cast<float> (std::sin (2.0 * pi * 220.0 * i / sr));
+        r1[static_cast<size_t> (i)] = r2[static_cast<size_t> (i)] = -0.15f * static_cast<float> (std::sin (2.0 * pi * 1800.0 * i / sr));
+    }
+
+    for (int pos = 0; pos < total; pos += 256)
+    {
+        const int n = std::min (256, total - pos);
+        fxTap->process (l1.data() + pos, r1.data() + pos, n, nullptr, nullptr, 120.0);
+        fxRef->process (l2.data() + pos, r2.data() + pos, n, nullptr, nullptr, 120.0);
+    }
+
+    // Enabling the analysis tap must not alter a single output bit.
+    float maxDiff = 0.0f;
+    for (int i = 0; i < total; ++i)
+    {
+        maxDiff = std::max (maxDiff, std::fabs (l1[static_cast<size_t> (i)] - l2[static_cast<size_t> (i)]));
+        maxDiff = std::max (maxDiff, std::fabs (r1[static_cast<size_t> (i)] - r2[static_cast<size_t> (i)]));
+    }
+    CHECK (maxDiff == 0.0f);
+
+    // Snapshot returns latency-aligned pre/post windows and independent L/R peaks.
+    auto snap = std::make_unique<mrToneEq::AnalysisSnapshot>();
+    REQUIRE (mrToneEq::readAnalysisSnapshot (*fxTap, *snap, 0, true));
+    CHECK (snap->validFrames == mrToneEq::analysisFftSize);
+    CHECK (snap->sampleRate == Approx (sr));
+    CHECK (snap->peakL > 0.05f);
+    CHECK (snap->peakR > 0.05f);
+    CHECK (snap->peakL != Approx (snap->peakR).margin (0.01f));
+
+    // Re-reading with the same writePosition reports no new audio.
+    CHECK_FALSE (mrToneEq::readAnalysisSnapshot (*fxTap, *snap, snap->writePosition, true));
+
+    // Unsubscribing cleanly disables tap writes.
+    mrToneEq::removeAnalysisSubscriber (*fxTap);
+    CHECK_FALSE (mrToneEq::isAnalysisActive (*fxTap));
+    const auto wpBefore = snap->writePosition;
+    fxTap->process (l1.data(), r1.data(), 256, nullptr, nullptr, 120.0);
+    CHECK_FALSE (mrToneEq::readAnalysisSnapshot (*fxTap, *snap, wpBefore, true));
 }
