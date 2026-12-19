@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <numeric>
 #include <thread>
 #include <vector>
@@ -246,12 +247,16 @@ TEST_CASE ("P3-F01: InputHistoryLog handles concurrent audio writes and UI snaps
         }
     });
 
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (5);
     for (int i = 0; i < 40 || blocksWritten.load (std::memory_order_relaxed) < 200; ++i)
     {
         const auto s = log.snapshot();
         CHECK (s.totalFrames <= log.capacityFrames());
-        std::this_thread::yield();
-        if (i > 50000)
+        if (i >= 100)
+            std::this_thread::sleep_for (std::chrono::microseconds (100));
+        else
+            std::this_thread::yield();
+        if (std::chrono::steady_clock::now() >= deadline)
             break;
     }
     stop.store (true, std::memory_order_relaxed);
