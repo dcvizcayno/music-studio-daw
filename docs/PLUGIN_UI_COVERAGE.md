@@ -1,6 +1,6 @@
 # Mr Music Studio Plug-In UI Coverage Ledger (UI Framework v5)
 
-**Baseline commit:** `main @ d1afd38` (`ADR-0196` PR `#192`; updated for `ADR-0197` Mr Lovendor; original v5 reconciliation baseline `main @ 1ecc4e3`)
+**Baseline commit:** `main @ ee03499` (`Build 520`, PRs `#198`–`#204`; original v5 reconciliation baseline `main @ 1ecc4e3`, `ADR-0196` `d1afd38`, `ADR-0197` Mr Lovendor)
 **Architecture records:** `ADR-0195`, `ADR-0196`, `ADR-0197` (`docs/DECISIONS.md`)
 **Theme format reference:** `docs/THEME_FORMAT.md`
 
@@ -118,3 +118,14 @@ All **5 built-in instrument families** and the **48 stroke-only instrument icons
 - **Mr Lovendor (REGISTERED & SHIPPED in `ADR-0197`):**
   - Graduated from the historical v5 study preview into `EffectType::mrLovendor` (`#48` in `allEffectTypes`, `8` parameters, `42` factory presets, `0`-sample native-rate delta-ADAA latency, `8`-step native Help guide `resources/guides/mr-lovendor.json`).
   - Built directly on shared `ms::app::PluginChrome` v5 infrastructure (`960x508` chassis, `ThemeManager`, `TablerIcons`, `PillSwitch`, `Segmented`, `Knob`, `Controls (8)` drawer, `50%..200%` resize grip + `mrLovendorDefaultScale`), preserving the documented red-active / white-bypassed clickable `ND` label functional exception on a dark tokenized backing across all light and dark Looks alongside explicit text/icon/accessible state cues.
+
+---
+
+## 6. Unfocused Hover-Wheel Control-Level Verification (`47 / 47` Built-In Effects, `353 / 353` Controls)
+
+- **Migration Status (`main @ ee03499`, `Build 520`):** **46 / 47** active built-in effects are migrated to UI Framework v5.1 (only `Mr Soft clipper` / `softClipper` remains on the shared `PluginChrome` generic `EffectEditor` layout). `mrVocalStudio` is retired exclusively as a DAW built-in effect (`PR #201`, `d826a4a`), while the standalone/external VST3/AU/AAX product and shared standalone DSP/preset/guide sources remain untouched.
+- **Hover-Wheel Consistency (`PR #202` `949d955` + `PR #203` `93ab8e5`):** All **47 / 47** active built-in effects (**353 / 353** individual faceplate knobs, dials, faders, sliders, and readouts) respond to unfocused mouse-wheel scrolling on the first notch without clicking or transferring keyboard focus, reverse cleanly on opposite notches, ignore zero-delta events, and protect disabled controls (`Mr Compressor` Ratio in `LIMIT` mode; `Mr Vocal Rider` automatic Real-Time Ride fader).
+- **Automated CI Suites (`ms_v51_plugins_ui_tests`, invoked by `ctest` on Windows, macOS, and Linux):**
+  - `[compressor-dials]` (`tests/app/MrCompressorViewTests.cpp`): `456` assertions covering all 10 dials, ±coarse, ±Shift fine, zero-delta, single-target isolation, focus preservation, and `LIMIT` Ratio protection (proved red-to-green: fails `41/456` assertions when the old `! hasKeyboardFocus` guard is restored).
+  - `[all-47-controls]` (`tests/app/AllPluginsHoverWheelTests.cpp`): `1,621` assertions covering all **47** built-in editors (`353 / 353` controls via real Windows Win32 `HWND` `ComponentPeer::handleMouseWheel`), `100%` + `150%` scale sequential zero-click workflow, `Mr Limiter` reference, and blank-space scroll safety.
+- **Full Audit Dossier:** See [docs/QA_HOVER_WHEEL_AUDIT.md](QA_HOVER_WHEEL_AUDIT.md).

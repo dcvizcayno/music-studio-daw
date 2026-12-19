@@ -1510,6 +1510,20 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** `30 / 70 / 120 ms` offsets align to `<= 10 ms` median residual with preserved pitch and natural breaths, anchors never cross, missing words stay unforced, and Lead/raw WAVs survive Undo, reopen, and export untouched.
 
+### UI-07 · Unfocused Hover-Wheel Editing Across All 47 Built-In Plug-Ins (v5.1)
+
+**P0 | Setup.** Disposable project (never an active user mix). Confirm running build via `Help > About` and `--version` (`Build 520` / `ee03499` or newer). Place keyboard focus on an unrelated control outside the plug-in editor.
+
+1. **Reference (`Mr Limiter`):** Open `Mr Limiter` with focus elsewhere. Hover `Ceiling`, `Input`, and `Release` one by one and turn the mouse wheel one notch up then one notch down with zero clicks. Confirm each knob edits only its own parameter on the first notch and focus stays elsewhere.
+2. **Primary Target (`Mr Compressor` — all 10 dials + `LIMIT` Ratio):** Open `Mr Compressor` fresh in `COMP` mode (`Threshold = -30.0 dB`, `Attack = 20 ms`, `Mix = 50%`, all other dials away from endpoints). Hover `Threshold`, wheel up 1 notch (`-29.5 dB`), wheel down 1 notch (`-30.0 dB`). Move directly to `Attack` without clicking (`21 ms`), then directly to `Mix` without clicking (`51%`). Test all 10 dials (`Gain`, `Saturation`, `Threshold`, `Knee`, `Ratio`, `Attack`, `Release`, `Sustain`, `Makeup`, `Mix`) in both directions, with `Shift` fine step, and over blank background space (zero change). Switch to `LIMIT` mode and confirm `Ratio` ignores wheel input and preserves its stored `COMP` value when returning to `COMP`. Repeat at `100%` and `150%` display scale.
+3. **All 47 Active Built-In Plug-Ins (`353` faceplate controls):** Run the automated Win32 `HWND` peer regression suites:
+   - `ms_v51_plugins_ui_tests.exe "[compressor-dials]"` (`456` assertions)
+   - `ms_v51_plugins_ui_tests.exe "[all-47-controls]"` (`1,621` assertions across all 47 plugins / `353` controls, including `Mr Vocal Rider` manual editable vs Real-Time Ride protected automatic Rider fader, `Mr De-esser` Lift/Tame, `Mr. Soother` zero-delta safety, `Mr Tuner` A4 `RefPill`, and `Mr Granular` skewed-knob zero-delta safety)
+   - `ms_v51_plugins_ui_tests.exe "[hover-wheel]"` (`2,093` assertions across 3 test cases)
+4. **Manual Desktop Spot-Check:** Verify ordinary scrolling over blank Controls drawer space and preset lists, Undo/Redo, double-click reset, drag, and typed inline entry on the installed Build 520+ package.
+
+**Pass when** Every enabled faceplate knob/dial/fader/slider across all 47 built-in plug-ins responds on the first unfocused wheel notch without clicking or transferring focus, disabled controls remain protected, zero-delta events are ignored, and all automated + manual checks pass on the published `releases/latest` installer.
+
 ## Assistant tool coverage
 
 The pinned source registers 69 tool names. With Tools visible, record the actual tool invoked for every corresponding operation. If a model takes an equivalent route, mark the functional outcome separately and leave the named tool variant unverified until observed. [Tool registry](https://github.com/glenwrhodes/OpenDaw/blob/43f6f378dafe8f137f28049d19655207a4109adf/src/ai/AiToolDefs.cpp)
@@ -1531,6 +1545,9 @@ Record one line per test variant. For a failure, include the first differing che
 
 | Run / build | Case / variant | Status | Actual result or measurement | Evidence / defect | Tester / date |
 | - | - | - | - | - | - |
-| | | Not run | | | |
+| Build 514 (`d826a4a`, installed) | UI-07 · Mr Compressor hover-wheel | Failed | Unfocused wheel ignored on all 10 dials until clicked (`! hasKeyboardFocus` guard). Red-to-green proof failed `41/456` assertions in `[compressor-dials]`. | Fixed in PR #202 (`949d955`) | User recordings + Automated QA / 2026-12-19 |
+| Build 516 (`949d955`, portable `17265010910`) | UI-07 · Release delivery & live launch | Blocked (publish) / Passed (launch) | Portable launch title confirmed `Build 516`; Windows CI passed `1,361` tests, but Linux `1021 - P3-F01: InputHistoryLog` (`42 < 200`) skipped `Publish latest build`. | Linux flake fixed in PR #204 (`ee03499`, zero weakened assertions) | Automated QA / 2026-12-19 |
+| PR #203 (`93ab8e5`) & Build 520 (`ee03499`, published `releases/latest`) | UI-07 · Automated 47-plugin / 353-control Win32 peer suite | Passed (automated) | `[compressor-dials]` `456/456`, `[all-47-controls]` `1,621/1,621` (`47/47` plugins, `353/353` controls, `100%` + `150%` scale, `0` clicks, focus preserved), full `ms_v51_plugins_ui_tests` `4,703,864/92` passed; `main` CI run `50453235385` green and published `build-520-ee03499` (`HTTP 200`, SHA-256 `90e0719b...`). | `docs/QA_HOVER_WHEEL_AUDIT.md` | Automated QA / 2026-12-19 |
+| Build 520 (`ee03499`, `releases/latest/download/MusicStudio-Windows-Setup.exe`) | UI-07 · Manual physical-mouse desktop sign-off | Pending | Awaiting owner interactive verification (Help > About `Build 520`, physical mouse wheel on Mr Limiter + Mr Compressor + drawer scroll). | `docs/QA_HOVER_WHEEL_AUDIT.md` | Owner / Pending |
 
 For retest, repeat the same fixture, settings and affected variant on the candidate build. Keep the original failure row and append the retest outcome.
