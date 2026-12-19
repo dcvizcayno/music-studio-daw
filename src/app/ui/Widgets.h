@@ -210,6 +210,12 @@ namespace ms::ui
         Knob (double, double, double, juce::Colour&&) = delete;
         void lookAndFeelChanged() override { setColour (juce::Slider::rotarySliderFillColourId, *fill); }
         bool keyPressed (const juce::KeyPress&) override;
+        void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+        {
+            if (std::abs (w.deltaY) < 1.0e-5f && std::abs (w.deltaX) < 1.0e-5f)
+                return;
+            juce::Slider::mouseWheelMove (e, w);
+        }
         void focusGained (FocusChangeType) override { repaint(); }
         void focusLost (FocusChangeType) override { repaint(); }
     private:

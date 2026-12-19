@@ -24506,8 +24506,11 @@ namespace ms::app
                 kb->onDragEnd   = [this, paramIdx] { endParamGesture (paramIdx); };
                 kb->onValueChange = [this, paramIdx, raw = kb.get()]
                 {
+                    const float next = static_cast<float> (std::round (raw->getValue()));
                     if (raw->isMouseButtonDown())
-                        setParamLive (paramIdx, static_cast<float> (std::round (raw->getValue())));
+                        setParamLive (paramIdx, next);
+                    else
+                        setParamWithUndo (paramIdx, next);
                 };
                 owner.addAndMakeVisible (*kb);
             };

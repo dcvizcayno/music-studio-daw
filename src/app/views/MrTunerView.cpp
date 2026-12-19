@@ -757,6 +757,14 @@ namespace ms::app
             (void) owner.commitRefHzText ("440.0");
         }
 
+        void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+        {
+            if (std::abs (w.deltaY) < 1.0e-4f)
+                return;
+            const float step = e.mods.isShiftDown() ? 1.0f : 0.1f;
+            owner.stepRefHz (w.deltaY > 0.0f ? step : -step);
+        }
+
         bool keyPressed (const juce::KeyPress& k) override
         {
             if (k == juce::KeyPress::returnKey || k == juce::KeyPress::spaceKey)
