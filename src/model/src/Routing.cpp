@@ -73,10 +73,8 @@ namespace ms::model::routing
         auto& m = p.mixer[static_cast<size_t> (channel)];
         if (target > 0)
         {
-            auto test = p;
-            test.mixer[static_cast<size_t> (channel)].output = 0;
-            test.mixer[static_cast<size_t> (channel)].directOut = 0;
-            if (! test.canRoute (channel, target))
+            // Zero-copy cycle check: a simple path from target to channel never traverses channel's outgoing edges.
+            if (! p.canRoute (channel, target))
                 return false;
         }
         m.output = target;
@@ -142,14 +140,22 @@ namespace ms::model::routing
 
     bool canOutputTo (const Project& p, int channel, int target)
     {
-        auto test = p;
-        return setOutput (test, channel, target);
+        if (channel <= 0 || ! valid (p, channel) || ! valid (p, target) || target == channel)
+            return false;
+        return target == 0 || p.canRoute (channel, target);
     }
 
     bool canSendTo (const Project& p, int channel, int target)
     {
-        auto test = p;
-        return addSend (test, channel, target, 0.5f);
+        if (channel <= 0 || target <= 0 || ! valid (p, channel) || ! valid (p, target) || channel == target)
+            return false;
+        const auto& m = p.mixer[static_cast<size_t> (channel)];
+        if (m.sends.size() >= static_cast<size_t> (MixerChannel::maxSends))
+            return false;
+        for (const auto& s : m.sends)
+            if (s.target == target)
+                return false;
+        return p.canRoute (channel, target);
     }
 
     bool retargetSend (Project& p, int channel, int sendIndex, int target)

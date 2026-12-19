@@ -3830,3 +3830,120 @@ TEST_CASE ("Mr Lovendor saves and reloads all 8 params, windowScale, malformed c
         CHECK (legacyBack.mixer[1].effects[1].params.at ("drive") == Approx (4.0f));
     }
 }
+
+TEST_CASE ("v5.1 Routing layout saves signed coords, rack, destinations and visual groups without bumping song version or leaking into channel presets", "[songfile][routing]")
+{
+    auto p = model::Project::createDemo();
+    model::ensureRoutingLayoutKeys (p);
+
+    // Signed negative coordinates + lock + manual pin
+    p.mixer[1].routingLayout.placed = true;
+    p.mixer[1].routingLayout.x = -142.5f;
+    p.mixer[1].routingLayout.y = -88.0f;
+    p.mixer[1].routingLayout.manualPin = true;
+    p.mixer[1].routingLayout.locked = true;
+
+    // Routing view preferences, camera, rack, movable Master & missing hardware pair 4
+    p.routingView.matrixMode = true;
+    p.routingView.labelMode = model::RoutingLabelMode::onFocus;
+    p.routingView.groupByRole = true;
+    p.routingView.maximizedRequested = true;
+    p.routingView.hasSavedCamera = true;
+    p.routingView.zoom = 0.42f;
+    p.routingView.centerX = -60.0f;
+    p.routingView.centerY = 125.0f;
+    p.routingView.matrixScrollX = 48;
+    p.routingView.matrixScrollY = 96;
+    p.routingView.rackPlaced = true;
+    p.routingView.rackX = 940.0f;
+    p.routingView.rackY = -30.0f;
+    p.routingView.rackLocked = true;
+
+    auto& masterDst = model::ensureDestinationLayout (p.routingView, 0);
+    masterDst.placed = true;
+    masterDst.attached = false;
+    masterDst.x = 1120.0f;
+    masterDst.y = -110.0f;
+    masterDst.locked = true;
+
+    auto& pair4Dst = model::ensureDestinationLayout (p.routingView, 4);
+    pair4Dst.placed = true;
+    pair4Dst.attached = false;
+    pair4Dst.x = 1280.0f;
+    pair4Dst.y = 210.0f;
+
+    model::RoutingVisualGroup g;
+    g.id = "vg_drums";
+    g.name = "Drums Cluster";
+    g.memberKeys = { p.mixer[1].routingLayout.layoutKey, p.mixer[2].routingLayout.layoutKey };
+    g.collapsed = true;
+    g.locked = true;
+    g.x = -20.0f;
+    g.y = 40.0f;
+    p.mixer[1].routingLayout.visualGroupId = g.id;
+    p.mixer[2].routingLayout.visualGroupId = g.id;
+    p.routingView.groups.push_back (g);
+
+    const auto json = app::projectToJson (p);
+    CHECK (json.contains ("\"version\": 3"));
+    CHECK (json.contains ("\"routingView\""));
+    CHECK (json.contains ("\"graphLayout\""));
+
+    model::Project back;
+    REQUIRE (app::projectFromJson (json, back).ok());
+    CHECK (back.mixer[1].routingLayout.placed);
+    CHECK (back.mixer[1].routingLayout.x == Approx (-142.5f));
+    CHECK (back.mixer[1].routingLayout.y == Approx (-88.0f));
+    CHECK (back.mixer[1].routingLayout.manualPin);
+    CHECK (back.mixer[1].routingLayout.locked);
+
+    CHECK (back.routingView.matrixMode);
+    CHECK (back.routingView.labelMode == model::RoutingLabelMode::onFocus);
+    CHECK (back.routingView.groupByRole);
+    CHECK (back.routingView.maximizedRequested);
+    CHECK (back.routingView.hasSavedCamera);
+    CHECK (back.routingView.zoom == Approx (0.42f));
+    CHECK (back.routingView.centerX == Approx (-60.0f));
+    CHECK (back.routingView.centerY == Approx (125.0f));
+    CHECK (back.routingView.matrixScrollX == 48);
+    CHECK (back.routingView.matrixScrollY == 96);
+    CHECK (back.routingView.rackPlaced);
+    CHECK (back.routingView.rackX == Approx (940.0f));
+    CHECK (back.routingView.rackY == Approx (-30.0f));
+    CHECK (back.routingView.rackLocked);
+
+    const auto* mBack = model::findDestinationLayout (back.routingView, 0);
+    REQUIRE (mBack != nullptr);
+    CHECK_FALSE (mBack->attached);
+    CHECK (mBack->locked);
+    CHECK (mBack->x == Approx (1120.0f));
+    CHECK (mBack->y == Approx (-110.0f));
+
+    // Missing hardware pair 4 metadata survives round-trip safely
+    const auto* p4Back = model::findDestinationLayout (back.routingView, 4);
+    REQUIRE (p4Back != nullptr);
+    CHECK (p4Back->x == Approx (1280.0f));
+    CHECK (p4Back->y == Approx (210.0f));
+
+    REQUIRE (back.routingView.groups.size() == 1);
+    CHECK (back.routingView.groups[0].name == "Drums Cluster");
+    CHECK (back.routingView.groups[0].collapsed);
+    CHECK (back.routingView.groups[0].locked);
+    CHECK (back.routingView.groups[0].memberKeys.size() == 2);
+
+    // Malformed / future routingView data falls back safely without failing song load (SAVE-04)
+    auto futureJson = app::projectToJson (model::Project::createDemo());
+    futureJson = futureJson.replaceFirstOccurrenceOf ("{", "{\"routingView\": {\"version\": 99, \"zoom\": \"bad\"},");
+    model::Project safeLoaded;
+    REQUIRE (app::projectFromJson (futureJson, safeLoaded).ok());
+    CHECK (safeLoaded.routingView.isDefault());
+
+    // Channel presets (.mschannel) must NEVER include graphLayout (SAVE-03)
+    const auto tmpPreset = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                               .getChildFile ("ms_routing_save03_test.mschannel");
+    REQUIRE (app::saveChannelState (p.mixer[1], tmpPreset).ok());
+    const auto presetJson = tmpPreset.loadFileAsString();
+    tmpPreset.deleteFile();
+    CHECK_FALSE (presetJson.contains ("graphLayout"));
+    CHECK_FALSE (presetJson.contains ("\"graph\""));
+}

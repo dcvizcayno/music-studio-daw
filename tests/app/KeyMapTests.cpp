@@ -391,3 +391,32 @@ TEST_CASE ("H02 MIDI import/export/merge actions preserve legacy bindings and su
         CHECK (find (layout, Scope::arrangement, key ('m', cmd | alt)) == Action::mergeMidiClips);
     }
 }
+
+TEST_CASE ("v5.1 Routing workspace actions are remappable and preserve F2, Ctrl+G, Ctrl+A, Delete, Esc", "[keys][routing]")
+{
+    ScopedOverrideReset guard;
+
+    for (const auto layout : { Layout::fl, Layout::classic })
+    {
+        CHECK (find (layout, Scope::global, key (juce::KeyPress::F2Key)) == Action::routing);
+        CHECK (find (layout, Scope::routing, key (juce::KeyPress::F2Key, shift)) == Action::routingMaximize);
+        CHECK (find (layout, Scope::routing, key ('l', alt)) == Action::routingArrange);
+        CHECK (find (layout, Scope::routing, key ('0', alt)) == Action::routingFitAll);
+        CHECK (find (layout, Scope::routing, key ('g', cmd | shift)) == Action::routingCreateVisualGroup);
+        // Ctrl+G is preserved in Graph for Route to a new group (never claimed by routing scope)
+        CHECK_FALSE (find (layout, Scope::routing, key ('g', cmd)).has_value());
+        CHECK_FALSE (find (layout, Scope::routing, key ('a', cmd)).has_value());
+    }
+
+    CHECK (scopeFromId ("routing") == Scope::routing);
+    CHECK (actionFromId ("routingMaximize") == Action::routingMaximize);
+    CHECK (actionFromId ("routingArrange") == Action::routingArrange);
+    CHECK (actionFromId ("routingFitAll") == Action::routingFitAll);
+    CHECK (actionFromId ("routingCreateVisualGroup") == Action::routingCreateVisualGroup);
+
+    setOverride (Scope::routing, Action::routingMaximize, key ('m', cmd | alt));
+    const auto json = serializeOverridesJson();
+    resetAllOverrides();
+    REQUIRE (deserializeOverridesJson (json));
+    CHECK (find (Layout::fl, Scope::routing, key ('m', cmd | alt)) == Action::routingMaximize);
+}

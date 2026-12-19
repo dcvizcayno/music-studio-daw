@@ -1,20 +1,21 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include <ms/model/RoutingLayout.h>
+
+#include <string>
 
 namespace ms::app
 {
-    /** Where every mixer channel goes, in two forms (ADR-0044).
+    /** Where every mixer channel goes, in two forms (ADR-0044, v5.1 Routing Workspace).
 
-        Graph: one node per channel, the master and the extra device outputs. Output cables are
-        solid, sends dashed with their level, sidechain keys dotted. Drag from a jack to patch,
-        drag a cable to re-plug it, drop on empty space to make a bus. Nodes can be moved and
-        their places are saved with the song.
+        Graph: one node per channel, movable Master and device output pairs in an Outputs Rack,
+        optional role-family frames and collapsible manual visual groups. Output cables are solid,
+        sends dashed with compact collision-avoiding level badges, sidechain keys dotted.
+        Visual layout edits and their undo/redo never rebuild the audio playback snapshot.
 
-        Matrix: one row per channel, its output as a choice of columns and its sends as levels.
-
-        Every edit goes through model::routing, so the mixer, this view and the co-producer
-        refuse the same loops. */
+        Matrix: one row per channel, its output as a choice of columns and its sends as levels,
+        clipped to the visible viewport with O(1) reachability checks and zero idle repaints. */
     class RoutingView final : public juce::Component,
                               private Studio::Listener,
                               private juce::Timer
@@ -29,30 +30,92 @@ namespace ms::app
 
         /** Graph (false) or matrix (true). */
         void setMatrixMode (bool matrix);
-        /** Places every node automatically again (clears saved positions) and zooms to fit. */
+        [[nodiscard]] bool isMatrixMode() const noexcept;
+
+        /** Width-aware arrangement of unlocked nodes (layout-only history, zero engine rebuilds). */
         void autoLayout();
-        /** Runs one UI refresh immediately (headless screenshots). */
+        /** Arranges unlocked nodes using available viewport width (optionally preserving manual pins). */
+        void arrangeLayout (bool respectManualPins);
+        /** Resets saved node/rack coordinates, pins, locks and visual groups (visual-only undo step). */
+        void resetLayoutConfirmed();
+
+        /** Send level badge visibility mode (Auto / Always / On focus). */
+        void setLabelMode (model::RoutingLabelMode mode);
+        [[nodiscard]] model::RoutingLabelMode labelMode() const noexcept;
+
+        /** Toggle automatic visual role-family grouping (never mutates MixerChannel::role). */
+        void setGroupByRole (bool on);
+        [[nodiscard]] bool isGroupByRole() const noexcept;
+
+        /** Camera-only Fit actions (never rewrite node coordinates or push undo). */
+        void fitAll();
+        void fitSelection();
+        void fitGroup (const std::string& groupId);
+        [[nodiscard]] float currentZoom() const noexcept;
+
+        /** Creates a manual visual group from the current channel selection (visual-only undo). */
+        bool createVisualGroupFromSelection (const juce::String& name = {});
+        bool toggleVisualGroupCollapsed (const std::string& groupId);
+        bool collapseAllVisualGroups (bool collapsed);
+
+        /** Maximize / Restore state reflected on the toolbar button. */
+        void setMaximized (bool on);
+        [[nodiscard]] bool isMaximized() const noexcept { return maximized; }
+
+        /** Runs one UI refresh immediately (headless screenshots and benchmarks). */
         void tick() { timerCallback(); }
+        /** Forces an immediate Graph or Matrix repaint pass (benchmarks / tests). */
+        void refreshNow();
 
         /** Asked to show a channel's strip in the mixer. */
         std::function<void (int channel)> onShowInMixer;
+        /** Asked to maximize or restore the Routing workspace in MainComponent. */
+        std::function<void (bool maximize)> onToggleMaximize;
+
+        // Focused test / QA inspection helpers (no production overhead)
+        [[nodiscard]] int visibleSendBadgeCount() const;
+        [[nodiscard]] juce::Rectangle<float> sendBadgeBounds (int fromChannel, int toChannel) const;
+        [[nodiscard]] juce::Rectangle<float> nodeScreenBounds (int nodeId) const;
+        [[nodiscard]] juce::Point<float> nodeWorldPosition (int nodeId) const;
+        [[nodiscard]] juce::Rectangle<float> outputRackHeaderBounds() const;
+        void setSelectedNodesForTest (const std::vector<int>& nodeIds);
+        void dispatchWheelAt (juce::Point<float> graphLocalPos, float deltaY, float deltaX = 0.0f, juce::ModifierKeys mods = {});
+        void dispatchMatrixWheelAt (int row, int sendTargetChannel, float deltaY, juce::ModifierKeys mods = {});
+        void startAndCommitNodeMove (int nodeId, juce::Point<float> worldDelta);
+        void startAndCommitRackMove (juce::Point<float> worldDelta);
+        void simulateSendDrag (int fromChannel, int toChannel, float newLevel, bool finish = true);
 
     private:
         class Graph;
         class Matrix;
 
         void projectChanged() override;
+        void routingLayoutChanged() override;
         void timerCallback() override;
+
+        void syncToolbarState();
+        void showArrangeMenu (juce::Component* target);
+        void showLabelsMenu (juce::Component* target);
+        void showFitMenu (juce::Component* target);
+        void showOverflowMenu (juce::Component* target);
+        void promptResetLayout();
 
         Studio& studio;
         std::unique_ptr<Graph> graph;
         std::unique_ptr<Matrix> matrix;
         juce::Viewport matrixViewport;
+        bool maximized = false;
+        int lastLoadedSongGen = -1;
+
         ui::Segmented modeSwitch { { { "Graph", ui::icons::routing(), "Nodes and cables: drag from a jack to patch" },
                                      { "Matrix", ui::icons::steps(), "Every output and send as a grid" } } };
-        ui::IconButton layoutButton { "Arrange the nodes automatically", ui::icons::arrange() };
-        ui::IconButton fitButton { "Zoom to fit every node", ui::icons::search() };
+        ui::IconButton roleGroupButton { "Group channels visually by role family", ui::icons::folder() };
+        ui::IconButton layoutButton { "Arrange routing nodes", ui::icons::arrange() };
+        ui::IconButton labelsButton { "Send level badge visibility (Auto / Always / On focus)", ui::icons::details() };
+        ui::IconButton fitButton { "Zoom to fit nodes (camera only)", ui::icons::search() };
         ui::IconButton busButton { "Add a bus", ui::icons::plus() };
+        ui::IconButton overflowButton { "More routing workspace tools", ui::icons::details() };
+        ui::IconButton maximizeButton { "Maximize or restore Routing workspace", ui::icons::range() };
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (RoutingView)
     };

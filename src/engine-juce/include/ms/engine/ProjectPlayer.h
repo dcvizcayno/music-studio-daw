@@ -209,6 +209,18 @@ namespace ms::engine
 
         /** Returns and resets the held peak of one mixer channel (0 = master). */
         [[nodiscard]] LevelReading takeChannelPeak (int channel) noexcept;
+        /** Non-destructive decaying peak of one mixer channel (0 = master). Any number of UI
+            views can poll this concurrently without stealing readings from each other. */
+        [[nodiscard]] LevelReading readChannelPeak (int channel) const noexcept;
+        /** Count of full playback snapshot rebuilds via setProject() (profiling & regression tests). */
+        [[nodiscard]] std::uint64_t snapshotBuildCount() const noexcept { return snapshotBuildCounter.load (std::memory_order_relaxed); }
+        /** Message thread: true when the active snapshot already has an audible/automated send slot
+            from `fromChannel` to `toChannel`, so live level updates can bypass setProject(). */
+        [[nodiscard]] bool hasActiveSend (int fromChannel, int toChannel) const noexcept;
+        /** Lock-free live send level update for an already-active send (0..model::Send::maxLevel).
+            Clears automatically on the next setProject(). Preserves polarity inversion, smoothing,
+            pre/post tap, PDC delay, and automation priority. */
+        void setLiveSendLevel (int fromChannel, int toChannel, float level) noexcept;
 
         /** Live spectrum (ADR-0080): the audio thread keeps the latest mono samples (left plus right,
             halved, after the fader) of one mixer channel, -1 for none. readSpectrum copies the latest
@@ -576,6 +588,12 @@ namespace ms::engine
         std::atomic<int> deviceOutputs { 2 };
         std::array<std::atomic<model::Id>, maxOverrides> automationOverrides {};
         std::array<PeakHold, numChannels> peaks;
+        std::array<PeakHold, numChannels> livePeaks;
+        std::array<bool, numChannels> processedChannelThisChunk {};
+        std::atomic<std::uint64_t> snapshotBuildCounter { 0 };
+        static constexpr size_t liveSendTableSize = static_cast<size_t> (numChannels) * static_cast<size_t> (numChannels);
+        std::unique_ptr<std::array<std::atomic<float>, liveSendTableSize>> liveSendGain;
+        std::atomic<bool> liveSendDirty { false };
         std::atomic<int> spectrumChannel { -1 };
         dsp::AudioLog audioLogBuffer;
         std::atomic<bool> audioLogBefore { false };

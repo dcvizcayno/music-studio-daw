@@ -45,6 +45,7 @@ namespace ms::app
         {
             virtual ~Listener() = default;
             virtual void projectChanged() {}
+            virtual void routingLayoutChanged() {} ///< visual-only routing layout or live send-level update (no engine snapshot rebuild)
             virtual void selectionChanged() {}
             virtual void transportChanged() {}
             virtual void pluginsChanged() {}   ///< the plugin catalog, policy or scan progress changed
@@ -64,6 +65,17 @@ namespace ms::app
         void checkpoint();
         /** Pushes a snapshot taken earlier (for edits that only checkpoint once they succeed). */
         void checkpointFrom (model::Project before);
+        /** Commits a visual-only routing layout edit into the chronological undo history without
+            rebuilding the audio playback snapshot or refitting tempo clips. */
+        void commitRoutingLayout (model::Project before, const std::string& label = {});
+        /** Updates non-undoable routing view preferences / camera state without touching audio. */
+        void updateRoutingViewState (const model::RoutingViewState& view);
+        /** Live send-level update for continuous drag/wheel gestures: uses the lock-free engine
+            gain table when the send is already active in the snapshot (0 setProject() rebuilds),
+            falling back to a single snapshot push only when activating an inactive/static-zero send. */
+        void setLiveSendLevel (int fromChannel, int toChannel, float level);
+        /** Non-destructive channel peak read safe for concurrent Mixer, Routing, and FloatingStrip meters. */
+        [[nodiscard]] engine::LevelReading readChannelPeak (int channel) const noexcept;
         void changed();
         bool undo();
         bool redo();
@@ -936,7 +948,10 @@ namespace ms::app
         juce::var chats;        // co-producer chats saved with the song
         int generation = 0;
 
+        enum class HistoryKind { audio, routingLayout };
         std::deque<model::Project> undoStack, redoStack;
+        std::deque<HistoryKind> undoKinds, redoKinds;
+        std::deque<std::string> undoLabels, redoLabels;
         static constexpr size_t maxUndo = 200;
 
         model::Id patternSel = model::invalidId, instrumentSel = model::invalidId,

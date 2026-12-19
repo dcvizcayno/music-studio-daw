@@ -5518,3 +5518,96 @@ TEST_CASE ("Mr Lovendor integrates with ProjectPlayer: 0-sample latency, host by
 
     folder.deleteRecursively();
 }
+
+TEST_CASE ("v5.1 Lock-free setLiveSendLevel and non-destructive readChannelPeak avoid setProject rebuilds and meter theft", "[engine][routing]")
+{
+    model::Project song;
+    song.bpm = 120.0;
+    song.mixer.resize (4);
+    song.mixer[0].name = "Master";
+    song.mixer[1].name = "Lead";
+    song.mixer[1].directOut = -1;   // silent dry path so master only hears return channel 2
+    song.mixer[2].name = "Return";
+    song.mixer[2].volume = 1.0f;
+    song.mixer[3].name = "Unused";
+
+    const auto inst = song.addInstrument ("Lead", model::InstrumentKind::synth);
+    song.findInstrument (inst)->mixerChannel = 1;
+    const auto pat = song.addPattern ("Pat");
+    model::Note note;
+    note.key = 60;
+    note.startBeat = 0.0;
+    note.lengthBeats = 8.0;
+    note.velocity = 0.9f;
+    song.addNote (pat, inst, note);
+    const auto tr = song.addTrack ("Lead", model::TrackKind::midi);
+    song.findTrack (tr)->mixerChannel = 1;
+    song.addPatternClip (tr, pat, 0.0);
+
+    model::Send sd;
+    sd.target = 2;
+    sd.level = 0.25f;
+    song.mixer[1].sends.push_back (sd);
+
+    auto peakOf = [] (const auto& r)
+    {
+        float p = 0.0f;
+        for (const float v : r.left)  p = std::max (p, std::fabs (v));
+        for (const float v : r.right) p = std::max (p, std::fabs (v));
+        return p;
+    };
+
+    engine::ProjectPlayer player;
+    player.prepare (48000.0, 256);
+    player.setProject (song);
+    REQUIRE (player.hasActiveSend (1, 2));
+    const auto buildsBefore = player.snapshotBuildCount();
+
+    player.play();
+    const auto lowRender = render (player, 10, 256);
+    const float lowPeak = peakOf (lowRender);
+    REQUIRE (lowPeak > 0.01f);
+
+    // Two concurrent UI consumers reading readChannelPeak see identical non-zero peaks (no meter theft!)
+    const auto pA = player.readChannelPeak (2);
+    const auto pB = player.readChannelPeak (2);
+    CHECK (pA.left > 0.005f);
+    CHECK (pA.left == Approx (pB.left));
+    CHECK (pA.right == Approx (pB.right));
+
+    // Raise send level 4x lock-free WITHOUT calling setProject()!
+    player.setLiveSendLevel (1, 2, 1.0f);
+    CHECK (player.snapshotBuildCount() == buildsBefore);
+
+    const auto highRender = render (player, 10, 256);
+    const float highPeak = peakOf (highRender);
+    CHECK (highPeak > lowPeak * 2.5f);
+    CHECK (player.snapshotBuildCount() == buildsBefore);
+
+    // Offline render parity: changing visual routing layout metadata must produce bit-identical audio
+    auto renderSong = [] (const model::Project& p)
+    {
+        engine::ProjectPlayer pl;
+        pl.prepare (48000.0, 256);
+        pl.setProject (p);
+        pl.play();
+        return render (pl, 12, 256);
+    };
+    const auto beforeLayout = renderSong (song);
+    auto movedSong = song;
+    movedSong.mixer[1].routingLayout.placed = true;
+    movedSong.mixer[1].routingLayout.x = -240.0f;
+    movedSong.mixer[1].routingLayout.y = 180.0f;
+    movedSong.routingView.groupByRole = true;
+    movedSong.routingView.rackPlaced = true;
+    movedSong.routingView.rackX = 900.0f;
+    const auto afterLayout = renderSong (movedSong);
+    REQUIRE (beforeLayout.left.size() == afterLayout.left.size());
+    float maxDiff = 0.0f;
+    for (size_t i = 0; i < beforeLayout.left.size(); ++i)
+    {
+        maxDiff = std::max (maxDiff, std::fabs (beforeLayout.left[i] - afterLayout.left[i]));
+        maxDiff = std::max (maxDiff, std::fabs (beforeLayout.right[i] - afterLayout.right[i]));
+    }
+    CHECK (maxDiff == 0.0f);
+}

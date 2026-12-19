@@ -74,8 +74,19 @@ namespace ms::app
         History h;
         h.current = static_cast<int> (undoStack.size());
         h.names.add (undoStack.size() >= maxUndo ? "Oldest step kept" : "Start");
+        std::vector<std::string> labels;
+        labels.reserve (undoLabels.size() + redoLabels.size());
+        for (const auto& lbl : undoLabels)
+            labels.push_back (lbl);
+        for (auto it = redoLabels.rbegin(); it != redoLabels.rend(); ++it)
+            labels.push_back (*it);
         for (size_t i = 1; i < states.size(); ++i)
-            h.names.add (juce::String::fromUTF8 (model::history::describe (*states[i - 1], *states[i]).c_str()));
+        {
+            if (i - 1 < labels.size() && ! labels[i - 1].empty())
+                h.names.add (juce::String::fromUTF8 (labels[i - 1].c_str()));
+            else
+                h.names.add (juce::String::fromUTF8 (model::history::describe (*states[i - 1], *states[i]).c_str()));
+        }
         return h;
     }
 
@@ -86,20 +97,57 @@ namespace ms::app
         if (index < 0 || index > last || index == current)
             return false;
         abandonPerformance();
-        // Moves the copies between the stacks directly, so the engine hears one change.
+        auto beforeJump = song;
+        beforeJump.clearListeners();
+        bool crossedAudio = false;
+        // Moves the copies between the stacks directly, so the engine hears at most one change
+        // (and zero changes when every crossed step is routing-layout-only).
         for (int at = current; at > index; --at)
         {
+            const auto kind = undoKinds.empty() ? HistoryKind::audio : undoKinds.back();
+            const auto label = undoLabels.empty() ? std::string {} : undoLabels.back();
+            if (kind != HistoryKind::routingLayout)
+                crossedAudio = true;
             redoStack.push_back (std::move (song));
+            redoKinds.push_back (kind);
+            redoLabels.push_back (label);
             song = std::move (undoStack.back());
             undoStack.pop_back();
+            if (! undoKinds.empty()) undoKinds.pop_back();
+            if (! undoLabels.empty()) undoLabels.pop_back();
         }
         for (int at = current; at < index; ++at)
         {
+            const auto kind = redoKinds.empty() ? HistoryKind::audio : redoKinds.back();
+            const auto label = redoLabels.empty() ? std::string {} : redoLabels.back();
+            if (kind != HistoryKind::routingLayout)
+                crossedAudio = true;
             undoStack.push_back (std::move (song));
+            undoKinds.push_back (kind);
+            undoLabels.push_back (label);
             song = std::move (redoStack.back());
             redoStack.pop_back();
+            if (! redoKinds.empty()) redoKinds.pop_back();
+            if (! redoLabels.empty()) redoLabels.pop_back();
         }
         attachToSong();
+        auto afterJump = song;
+        afterJump.clearListeners();
+        if (! crossedAudio && model::differsOnlyInRoutingLayout (beforeJump, afterJump))
+        {
+            // Keep the live camera while restoring the jumped-to layout.
+            const auto liveCamera = beforeJump.routingView;
+            song.routingView.hasSavedCamera = liveCamera.hasSavedCamera;
+            song.routingView.zoom = liveCamera.zoom;
+            song.routingView.centerX = liveCamera.centerX;
+            song.routingView.centerY = liveCamera.centerY;
+            song.routingView.matrixScrollX = liveCamera.matrixScrollX;
+            song.routingView.matrixScrollY = liveCamera.matrixScrollY;
+            dirty = true;
+            ++editCount;
+            listeners.call ([] (Listener& l) { l.routingLayoutChanged(); });
+            return true;
+        }
         changed();
         return true;
     }

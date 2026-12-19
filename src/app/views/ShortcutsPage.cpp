@@ -210,6 +210,7 @@ namespace ms::app
         scopeBox.addItem (keys::scopeName (keys::Scope::rack), 5);
         scopeBox.addItem (keys::scopeName (keys::Scope::browser), 6);
         scopeBox.addItem (keys::scopeName (keys::Scope::mixer), 7);
+        scopeBox.addItem (keys::scopeName (keys::Scope::routing), 8);
         scopeBox.setSelectedId (1, juce::dontSendNotification);
         scopeBox.setTitle ("Filter by scope");
         scopeBox.onChange = [this] { rebuildRows(); };
