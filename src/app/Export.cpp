@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <random>
 #include <unordered_map>
@@ -465,7 +466,8 @@ namespace ms::app
             {
                 if (auto r = relocateWavInfoAfterData (temp.getFile()); r.failed())
                     return r;
-                // Windows Explorer reads Unicode titles from an ID3 chunk, not from RIFF INFO (ADR-0202).
+                // ID3v2.3 chunk (UTF-16LE with BOM) gives ID3-aware players full Unicode, Album artist and BPM;
+                // Windows Explorer reads RIFF LIST/INFO as ANSI and ignores WAV id3 chunks (ADR-0202).
                 if (auto r = writeWavId3Chunk (temp.getFile(), tags, nullptr); r.failed())
                     return r;
             }
@@ -1932,11 +1934,18 @@ namespace ms::app
         {
             const auto n = std::min<size_t> (255, laces.size() - segAt);
             size_t bodySize = 0;
+            bool finishesPacket = false;
             for (size_t i = 0; i < n; ++i)
+            {
                 bodySize += laces[segAt + i];
+                if (laces[segAt + i] < 255)
+                    finishesPacket = true;
+            }
             std::vector<std::uint8_t> page (27 + n + bodySize, 0);
             std::memcpy (page.data(), "OggS", 4);
             page[5] = continued ? 1 : 0;
+            if (! finishesPacket)
+                std::memset (page.data() + 6, 0xff, 8);   // RFC 3533: granule -1 when no packet completes on this page
             writeLE32At (page.data() + 14, serial);
             writeLE32At (page.data() + 18, sequence++);
             page[26] = static_cast<std::uint8_t> (n);

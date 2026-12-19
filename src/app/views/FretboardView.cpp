@@ -369,6 +369,12 @@ namespace ms::app
         void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
         {
             ++wheelEvents;
+            if (lastDragString >= 0)
+            {
+                lastDragString = lastDragFret = -1;
+                owner.releaseAuditionedNotes();
+                repaint();
+            }
             juce::Component::mouseWheelMove (e, w);
         }
 

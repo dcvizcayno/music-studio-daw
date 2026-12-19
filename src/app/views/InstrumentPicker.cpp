@@ -5,6 +5,7 @@
 #include <ms/model/DrumStyles.h>
 #include <ms/model/GeneralMidi.h>
 
+#include <algorithm>
 #include <map>
 #include <tuple>
 

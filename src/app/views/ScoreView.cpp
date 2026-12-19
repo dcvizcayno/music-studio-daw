@@ -6,6 +6,9 @@
 #include <ms/model/Harmony.h>
 #include <ms/model/LyricAlign.h>
 #include <ms/model/Scales.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <set>

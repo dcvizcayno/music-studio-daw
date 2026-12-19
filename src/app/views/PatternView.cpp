@@ -16,6 +16,10 @@
 #include <ms/engine/SoundFonts.h>
 #include <ms/model/GeneralMidi.h>
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
 namespace ms::app
 {
     using namespace ui;
@@ -1378,16 +1382,19 @@ namespace ms::app
                 if (check.verdict == model::patterns::DestinationCheck::Verdict::mismatch)
                 {
                     pendingAdd = PendingAdd { spec, pattern, check, probe->name };
-                    prompt = std::make_unique<juce::AlertWindow> ("Add to which pattern?", destinationPromptText(), juce::MessageBoxIconType::QuestionIcon, this);
-                    const auto choices = destinationPromptChoices();
-                    for (int i = 0; i < choices.size(); ++i)
-                        prompt->addButton (choices[i], i + 1, i == choices.size() - 1 ? juce::KeyPress (juce::KeyPress::escapeKey) : juce::KeyPress());
-                    prompt->enterModalState (true, juce::ModalCallbackFunction::create (
-                        [safe = juce::Component::SafePointer<PatternView> (this)] (int result)
-                        {
-                            if (safe != nullptr && safe->pendingAdd)
-                                safe->answerDestinationPrompt (result - 1);
-                        }), false);
+                    if (isShowing())
+                    {
+                        prompt = std::make_unique<juce::AlertWindow> ("Add to which pattern?", destinationPromptText(), juce::MessageBoxIconType::QuestionIcon, this);
+                        const auto choices = destinationPromptChoices();
+                        for (int i = 0; i < choices.size(); ++i)
+                            prompt->addButton (choices[i], i + 1, i == choices.size() - 1 ? juce::KeyPress (juce::KeyPress::escapeKey) : juce::KeyPress());
+                        prompt->enterModalState (true, juce::ModalCallbackFunction::create (
+                            [safe = juce::Component::SafePointer<PatternView> (this)] (int result)
+                            {
+                                if (safe != nullptr && safe->pendingAdd)
+                                    safe->answerDestinationPrompt (result - 1);
+                            }), false);
+                    }
                     return;
                 }
             }

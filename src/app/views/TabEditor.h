@@ -48,6 +48,8 @@ namespace ms::app
         /** Types one fret digit (0-9) as the keyboard would; `newEntry` starts a new number. */
         void typeDigit (int digit, bool newEntry = true);
         void toggleTechnique (const juce::String& which);   ///< "H","P","Bend","Release","Slide up","Slide down","P.M.","Vibrato","Ghost","Dead"
+        [[nodiscard]] bool isTechniqueButtonOn (const juce::String& which) const;
+        [[nodiscard]] juce::String techniqueButtonLabel (const juce::String& which) const;
         [[nodiscard]] juce::String statusText() const { return status; }
 
         std::function<void()> onPrint;

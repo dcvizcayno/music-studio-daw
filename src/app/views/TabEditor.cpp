@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace ms::app
 {
@@ -39,7 +40,7 @@ namespace ms::app
         {
             if (which == "H") return t.has (TabTechnique::hammerOn);
             if (which == "P") return t.has (TabTechnique::pullOff);
-            if (which == "Bend") return t.bend != 0;
+            if (which == "Bend" || which.startsWith ("Bend ")) return t.bend != 0;
             if (which == "Release") return t.has (TabTechnique::release);
             if (which == "Slide up") return t.slide > 0;
             if (which == "Slide down") return t.slide < 0;
@@ -82,9 +83,11 @@ namespace ms::app
     void TabEditor::resized()
     {
         auto bar = getLocalBounds().removeFromTop (toolbarHeight).reduced (space::sm, 3);
-        for (auto& b : techniqueButtons)
+        for (size_t i = 0; i < techniqueButtons.size(); ++i)
         {
-            const int w = std::max (30, static_cast<int> (juce::GlyphArrangement::getStringWidth (font (type::caption), b->getButtonText())) + 14);
+            auto& b = techniqueButtons[i];
+            const juce::String measureText = juce::String (techSpecs[i].label) == "Bend" ? juce::String ("Bend full") : juce::String (techSpecs[i].label);
+            const int w = std::max (30, static_cast<int> (juce::GlyphArrangement::getStringWidth (font (type::caption), measureText)) + 14);
             const bool fits = bar.getWidth() >= w + 80;
             b->setVisible (fits);
             if (fits)
@@ -483,15 +486,33 @@ namespace ms::app
     void TabEditor::refreshButtons()
     {
         const auto* n = const_cast<TabEditor*> (this)->findNote (selected);
-        for (auto& b : techniqueButtons)
+        for (size_t i = 0; i < techniqueButtons.size(); ++i)
         {
+            auto& b = techniqueButtons[i];
+            const juce::String key (techSpecs[i].label);
             b->setEnabled (n != nullptr);
-            const bool on = n != nullptr && techOn (n->tab, b->getButtonText());
+            const bool on = n != nullptr && techOn (n->tab, key);
             b->setToggleState (on, juce::dontSendNotification);
-            if (b->getButtonText() == "Bend" || b->getButtonText().startsWith ("Bend "))
+            if (key == "Bend")
                 b->setButtonText (n != nullptr && n->tab.bend == 1 ? juce::String ("Bend ") + juce::String::charToString (0x00bd)
                                   : n != nullptr && n->tab.bend == 2 ? juce::String ("Bend full") : juce::String ("Bend"));
         }
+    }
+
+    bool TabEditor::isTechniqueButtonOn (const juce::String& which) const
+    {
+        for (size_t i = 0; i < techniqueButtons.size(); ++i)
+            if (juce::String (techSpecs[i].label) == which)
+                return techniqueButtons[i]->getToggleState();
+        return false;
+    }
+
+    juce::String TabEditor::techniqueButtonLabel (const juce::String& which) const
+    {
+        for (size_t i = 0; i < techniqueButtons.size(); ++i)
+            if (juce::String (techSpecs[i].label) == which)
+                return techniqueButtons[i]->getButtonText();
+        return {};
     }
 
     // ================================================================ Printing

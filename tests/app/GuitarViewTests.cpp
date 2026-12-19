@@ -332,7 +332,12 @@ TEST_CASE ("L02 Song info dialog Lyrics tab: lock gate on the editor, copy while
     CHECK (dialog.sheetTextEditor().getText() == "[Verse]\nFirst line");   // the gate rolled the editor back
     CHECK (studio.project().lyricsSheet.text == "[Verse]\nFirst line");
     dialog.copySheet();
+   #if ! JUCE_LINUX
     CHECK (juce::SystemClipboard::getTextFromClipboard() == "[Verse]\nFirst line");
+   #else
+    if (juce::SystemStats::getEnvironmentVariable ("DISPLAY", {}).isNotEmpty())
+        CHECK (juce::SystemClipboard::getTextFromClipboard() == "[Verse]\nFirst line");
+   #endif
 
     dialog.previewPlacement();
     REQUIRE (dialog.placementPreview().has_value());
@@ -570,6 +575,17 @@ TEST_CASE ("T03: typing frets writes pinned notes at the cursor; arrows, delete,
     list = notesNow();
     CHECK (list.back().tab.bend == 1);
     CHECK (list.back().tab.has (model::TabTechnique::vibrato));
+    CHECK (tab->isTechniqueButtonOn ("Bend"));
+    CHECK (tab->techniqueButtonLabel ("Bend").startsWith ("Bend "));
+    tab->toggleTechnique ("Bend");
+    CHECK (notesNow().back().tab.bend == 2);
+    CHECK (tab->isTechniqueButtonOn ("Bend"));
+    CHECK (tab->techniqueButtonLabel ("Bend") == "Bend full");
+    tab->toggleTechnique ("Bend");
+    CHECK (notesNow().back().tab.bend == 0);
+    CHECK_FALSE (tab->isTechniqueButtonOn ("Bend"));
+    CHECK (tab->techniqueButtonLabel ("Bend") == "Bend");
+    tab->toggleTechnique ("Bend");
     tab->toggleTechnique ("Bend");
     CHECK (notesNow().back().tab.bend == 2);
     // The instrument remembers the tuning the pins were written in.

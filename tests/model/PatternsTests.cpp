@@ -2,6 +2,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstdint>
+
 using namespace ms::model;
 
 TEST_CASE ("A pattern is empty until a step, note or controller is in it", "[patterns]")
