@@ -1,4 +1,5 @@
 #include "PluginPicker.h"
+#include "InstrumentBrand.h"
 
 #include "BrowserPanel.h"
 
@@ -285,6 +286,8 @@ namespace ms::app
         auto add = [&] (Section& section, Tile t)
         {
             juce::StringArray fields { t.label, t.detail };
+            if (t.key.startsWith ("builtin:") && ! t.key.startsWith ("builtin:fx:"))
+                instrumentBrand::addSearchTerms (fields, t.detail);
             fields.addArray (lib.tags (t.key));
             if (! query.matches (fields))
                 return;
@@ -299,7 +302,9 @@ namespace ms::app
             t.label = b.label;
             t.spec = b.spec;
             t.key = "builtin:" + b.spec;
-            t.detail = b.spec.startsWith ("gm:") ? (b.drum ? "General MIDI kit" : "General MIDI") : b.drum ? "Built-in drum" : "Built-in synth";
+            t.detail = instrumentBrand::forSound (b.spec, b.drum);
+            if (b.drum && b.spec.startsWith ("gm:"))
+                t.detail += " kit";
             t.icon = b.drum ? icons::drum() : icons::keys();
             t.colour = juce::Colour (model::paletteColour (b.drum ? 3 : (b.spec.startsWith ("gm:") ? 5 : 0)));
             add (instruments, t);
@@ -316,10 +321,11 @@ namespace ms::app
                 t.label = builtinLabel (spec);
                 t.spec = spec;
                 t.key = key;
-                t.detail = "General MIDI";
+                t.detail = instrumentBrand::bank;
                 t.icon = icons::keys();
                 t.colour = juce::Colour (model::paletteColour (5));
                 juce::StringArray fields { t.label, t.detail };
+                instrumentBrand::addSearchTerms (fields, t.detail);
                 if (t.label.isNotEmpty() && query.matches (fields))
                     starred.tiles.push_back (t);
             }

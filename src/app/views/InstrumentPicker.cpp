@@ -1,4 +1,5 @@
 #include "InstrumentPicker.h"
+#include "InstrumentBrand.h"
 
 #include <ms/dsp/PluckedString.h>
 #include <ms/engine/SoundFonts.h>
@@ -82,11 +83,11 @@ namespace ms::app::instrumentpicker
         for (size_t i = 0; i < plPresets.size(); ++i)
             plucked.addItem (firstId + pluckedAt + static_cast<int> (i), plPresets[i].name);
 
-        menu.addSubMenu ("General MIDI sounds", gmSounds);
-        menu.addSubMenu ("Drums (built-in)", drums);
-        menu.addSubMenu ("Synth (built-in)", synths);
-        menu.addSubMenu ("Modeled Plucked Strings (built-in)", plucked);
-        menu.addItem (firstId + sampleAt, "Sampler (choose a sample)...");
+        menu.addSubMenu (juce::String (instrumentBrand::bank) + " (General MIDI)", gmSounds);
+        menu.addSubMenu (instrumentBrand::drums, drums);
+        menu.addSubMenu (juce::String (instrumentBrand::poly) + " (Studio Synth)", synths);
+        menu.addSubMenu (juce::String (instrumentBrand::pluck) + " (Modeled Strings)", plucked);
+        menu.addItem (firstId + sampleAt, juce::String (instrumentBrand::sampler) + " (choose a sample)...");
         menu.addSeparator();
 
         const auto plugins = scannedInstruments (studio);

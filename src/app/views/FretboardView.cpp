@@ -1,4 +1,5 @@
 #include "FretboardView.h"
+#include "InstrumentBrand.h"
 
 #include <ms/dsp/PluckedString.h>
 
@@ -581,7 +582,7 @@ namespace ms::app
         strumBox.setTooltip ("Strum stagger timing between strings");
         addAndMakeVisible (strumBox);
 
-        pluckedButton.setTooltip ("Add or edit the built-in Modeled Plucked Strings instrument for this fretboard (F14)");
+        pluckedButton.setTooltip ("Add or edit " + juce::String (instrumentBrand::pluck) + " for this fretboard (F14)");
         pluckedButton.onClick = [this]
         {
             auto& song = studio.project();

@@ -1,4 +1,5 @@
 #include "SynthEditor.h"
+#include "InstrumentBrand.h"
 
 #include <cmath>
 
@@ -345,7 +346,7 @@ namespace ms::app
         header.removeFromRight (70 + gap + 170 + gap);
         g.setColour (colour::text);
         g.setFont (displayFont (22.0f));
-        g.drawText ("Studio Synth", header.removeFromTop (24), juce::Justification::centredLeft, true);
+        g.drawText (instrumentBrand::poly, header.removeFromTop (24), juce::Justification::centredLeft, true);
         g.setColour (colour::textDim);
         g.setFont (font (type::caption));
         const auto* preset = inst != nullptr ? sy::findPreset (inst->preset) : nullptr;

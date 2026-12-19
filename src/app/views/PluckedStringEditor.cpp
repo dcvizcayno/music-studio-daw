@@ -1,4 +1,5 @@
 #include "PluckedStringEditor.h"
+#include "InstrumentBrand.h"
 
 #include <algorithm>
 #include <cmath>
@@ -35,7 +36,7 @@ namespace ms::app
             addAndMakeVisible (presetBtns[i]);
         }
 
-        strumBtn.setTooltip ("Audition an open E-major guitar chord on this Modeled Plucked Strings instrument");
+        strumBtn.setTooltip ("Audition an open E-major guitar chord on this " + juce::String (instrumentBrand::pluck) + " instrument");
         strumBtn.onClick = [this]
         {
             static constexpr std::array<int, 6> eMaj { 40, 47, 52, 56, 59, 64 };
@@ -56,7 +57,7 @@ namespace ms::app
         };
         addAndMakeVisible (strumBtn);
 
-        fretboardBtn.setTooltip ("Open the Guitar Fretboard dock connected to this Modeled Plucked Strings instrument");
+        fretboardBtn.setTooltip ("Open the Guitar Fretboard dock connected to this " + juce::String (instrumentBrand::pluck) + " instrument");
         fretboardBtn.onClick = [this]
         {
             studio.selectInstrument (instrumentId);
@@ -279,10 +280,10 @@ namespace ms::app
         g.drawHorizontalLine (header.getBottom() - 1, 0.0f, static_cast<float> (getWidth()));
 
         const auto* inst = target();
-        const juce::String name = inst != nullptr ? juce::String::fromUTF8 (inst->name.c_str()) : juce::String ("Modeled Plucked Strings");
+        const juce::String name = inst != nullptr ? juce::String::fromUTF8 (inst->name.c_str()) : juce::String ("No instrument selected");
         g.setColour (colour::text);
         g.setFont (font (14.0f, Weight::semibold));
-        g.drawText ("Modeled Plucked Strings  -  " + name, header.reduced (14, 0).withTrimmedRight (240), juce::Justification::centredLeft, true);
+        g.drawText (juce::String (instrumentBrand::pluck) + "  -  " + name, header.reduced (14, 0).withTrimmedRight (240), juce::Justification::centredLeft, true);
 
         // Interactive String & Pluck Position Canvas
         g.setColour (colour::canvas);

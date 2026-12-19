@@ -1,4 +1,5 @@
 #include "PatternView.h"
+#include "InstrumentBrand.h"
 #include "InstrumentPicker.h"
 #include "GrooveView.h"
 #include "../ui/InstrumentIcons.h"
@@ -473,8 +474,8 @@ namespace ms::app
                     sounds.addItem (synthPresetItem + static_cast<int> (n), all[n].name, true,
                                     inst->preset == all[n].id && ! inst->synth.has_value());
                 }
-                m.addSubMenu ("Sound", sounds);
-                m.addItem (synthEditItem, inst->synth.has_value() ? "Edit sound (changed)..." : "Edit sound...");
+                m.addSubMenu (juce::String (instrumentBrand::poly) + " presets", sounds);
+                m.addItem (synthEditItem, juce::String ("Edit ") + instrumentBrand::poly + (inst->synth.has_value() ? " (changed)..." : "..."));
             }
             if (inst->kind == model::InstrumentKind::plucked)
             {
@@ -482,8 +483,8 @@ namespace ms::app
                 const auto& plPresets = dsp::plucked::presets();
                 for (size_t n = 0; n < plPresets.size(); ++n)
                     plMenu.addItem (pluckedPresetItem + static_cast<int> (n), plPresets[n].name, true, inst->preset == plPresets[n].id);
-                m.addSubMenu ("String Preset", plMenu);
-                m.addItem (pluckedEditItem, "Edit Modeled Plucked Strings...");
+                m.addSubMenu (juce::String (instrumentBrand::pluck) + " presets", plMenu);
+                m.addItem (pluckedEditItem, juce::String ("Edit ") + instrumentBrand::pluck + "...");
             }
             if (model::drums::hasStyles (inst->kind))
             {
@@ -494,7 +495,7 @@ namespace ms::app
                 for (size_t n = 0; n < all.size(); ++n)
                     styles.addItem (drumStyleItem + static_cast<int> (n), all[n].name, true,
                                     current == &all[n] || (current == nullptr && n == 0));
-                m.addSubMenu ("Style", styles);
+                m.addSubMenu (juce::String (instrumentBrand::drums) + " styles", styles);
             }
             if (inst->kind == model::InstrumentKind::soundfont)
             {
@@ -503,7 +504,7 @@ namespace ms::app
                 sounds.addSeparator();
                 sounds.addItem (30, "SoundFont file...");
                 sounds.addItem (31, "Use the built-in General MIDI set", ! inst->soundFont.empty());
-                m.addSubMenu ("Sound", sounds);
+                m.addSubMenu (juce::String (instrumentBrand::bank) + " sounds", sounds);
             }
             if (inst->kind == model::InstrumentKind::plugin)
                 m.addItem (2, "Show plugin window", owner.studio.player().instrumentPlugin (instrumentId) != nullptr);
@@ -523,7 +524,7 @@ namespace ms::app
                                                     : juce::String ("Articulation map"), articulations);
             }
             if (inst->kind == model::InstrumentKind::sampler)
-                m.addSubMenu ("Sample", samplerMenu (*inst));
+                m.addSubMenu (instrumentBrand::sampler, samplerMenu (*inst));
             m.addItem (3, "Open piano roll");
             if (! model::isDrum (inst->kind) && ! (inst->kind == model::InstrumentKind::soundfont && inst->bank == 128))
                 m.addItem (5, "Split into left and right hands");
