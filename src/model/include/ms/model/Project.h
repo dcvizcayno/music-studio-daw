@@ -42,6 +42,22 @@ namespace ms::model
             && k != InstrumentKind::sampler && k != InstrumentKind::plucked;
     }
 
+    /** Guitar tablature techniques on a note (ADR-0205). Independent of `slide`/`porta`
+        (ADR-0068), which keep their existing playback meaning. */
+    struct TabTechnique
+    {
+        [[nodiscard]] bool operator== (const TabTechnique&) const = default;
+        enum Flag : std::uint8_t
+        {
+            hammerOn = 1, pullOff = 2, vibrato = 4, ghost = 8, dead = 16, palmMute = 32, release = 64
+        };
+        std::uint8_t flags = 0;
+        std::int8_t bend = 0;    ///< 0 none, 1 half (one semitone), 2 full (two semitones)
+        std::int8_t slide = 0;   ///< 0 none, 1 slide up into the next note, -1 slide down into it
+        [[nodiscard]] bool any() const noexcept { return flags != 0 || bend != 0 || slide != 0; }
+        [[nodiscard]] bool has (Flag f) const noexcept { return (flags & f) != 0; }
+    };
+
     struct Note
     {
         [[nodiscard]] bool operator== (const Note&) const = default;
@@ -68,6 +84,10 @@ namespace ms::model
             instruments with an articulation map act on these; the ids are canonical, "strings.legato". */
         std::string articulation {};
         std::optional<std::vector<std::string>> articulationAddOns {};
+        /** Tablature (ADR-0205): the string the user pinned this note to (0 = lowest), or -1 to
+            let the fingering choose. MIDI `key` stays authoritative; the fret is derived. */
+        std::int8_t tabString = -1;
+        TabTechnique tab {};
     };
 
     /** The number of note colours (groups); each is a MIDI channel for plugins (ADR-0068). */
@@ -201,6 +221,10 @@ namespace ms::model
         InstrumentKind kind = InstrumentKind::synth;
         std::string pluginPath;     ///< UTF-8, only for InstrumentKind::plugin
         SharedBlob pluginState;     ///< the plugin's own saved state, base64 (COW, empty = its defaults)
+        /** Tablature context (ADR-0205): the fretboard tuning id ("" = none chosen yet, shown
+            as the instrument's default) and capo that saved string pins were made with. */
+        std::string tabTuning;
+        int tabCapo = 0;
         std::string preset = "keys";  ///< built-in synth sound: a synth::presets() id ("bass", "keys", "lead", "pad", "pluck" ...)
         /** Studio Synth (ADR-0081): the edited sound; empty = the preset as it ships. */
         std::optional<synth::Patch> synth;

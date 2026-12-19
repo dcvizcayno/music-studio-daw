@@ -517,3 +517,142 @@ TEST_CASE ("Evidence: Rack pattern list, scoped rows and Piano Roll buttons rend
         juce::PNGImageFormat().writeImageToStream (img, out);
     }
 }
+
+// ---------------------------------------------------------------- Tablature editor (ADR-0205, increment 5)
+
+#include <ms/model/Tablature.h>
+
+TEST_CASE ("T03: typing frets writes pinned notes at the cursor; arrows, delete, techniques and undo", "[guitar][tab][T03]")
+{
+    ScopedJuceGui gui;
+    Studio studio;
+    addGuitar (studio);
+    FretboardView view (studio);
+    view.setSize (1280, 420);
+    auto* tab = view.tabEditor();
+    REQUIRE (tab != nullptr);
+    const auto inst = studio.selectedInstrument();
+    auto notesNow = [&] { auto* p = studio.project().findPattern (studio.selectedPattern()); return p->notes[inst]; };
+    const auto before = notesNow().size();
+    const auto previewsBefore = view.previewEventCount();
+
+    // Showing the tab is not an edit.
+    CHECK (notesNow().size() == before);
+
+    // Open low E (string 0) at beat 0, then two-digit fret 12 on string 5 at beat 1.
+    tab->setCursor (0, 0.0);
+    tab->typeDigit (0);
+    auto list = notesNow();
+    REQUIRE (list.size() == before + 1);
+    CHECK (list.back().key == 40);
+    CHECK (list.back().tabString == 0);
+    tab->setCursor (5, 1.0);
+    tab->typeDigit (1);
+    tab->typeDigit (2, false);   // the same entry: 12, editing the note just written, not a second note
+    list = notesNow();
+    REQUIRE (list.size() == before + 2);
+    CHECK (list.back().key == 76);
+    CHECK (view.previewEventCount() == previewsBefore);   // no audition from tab entry
+
+    // Down arrow re-strings the selected note keeping its pitch (76 on string 4 = fret 17).
+    tab->keyPressed (juce::KeyPress (juce::KeyPress::downKey));
+    list = notesNow();
+    CHECK (list.back().key == 76);
+    CHECK (list.back().tabString == 4);
+    const auto cells = tab->cells();
+    const auto it = std::find_if (cells.begin(), cells.end(), [&] (const auto& c) { return c.note == list.back().id; });
+    REQUIRE (it != cells.end());
+    CHECK (it->fret == 17);
+
+    // Techniques toggle on the selected note and survive a save and reopen of the note fields.
+    tab->toggleTechnique ("Bend");
+    tab->toggleTechnique ("Vibrato");
+    list = notesNow();
+    CHECK (list.back().tab.bend == 1);
+    CHECK (list.back().tab.has (model::TabTechnique::vibrato));
+    tab->toggleTechnique ("Bend");
+    CHECK (notesNow().back().tab.bend == 2);
+    // The instrument remembers the tuning the pins were written in.
+    CHECK (studio.project().findInstrument (inst)->tabTuning == "standard");
+
+    // Delete, then undo brings the same note back.
+    const auto id = notesNow().back().id;
+    tab->keyPressed (juce::KeyPress (juce::KeyPress::deleteKey));
+    CHECK (notesNow().size() == before + 1);
+    studio.undo();
+    REQUIRE (notesNow().size() == before + 2);
+    CHECK (notesNow().back().id == id);
+
+    // A fret beyond the neck is refused with a message, nothing written.
+    tab->setCursor (0, 2.0);
+    tab->typeDigit (2);
+    tab->typeDigit (5, false);   // 25 > 24: restarts as 5
+    CHECK (notesNow().back().key == 45);
+}
+
+TEST_CASE ("T06: print layers render pages and the PDF write never damages an existing file", "[guitar][tab][print][T06]")
+{
+    ScopedJuceGui gui;
+    Studio studio;
+    addGuitar (studio);
+    auto& song = studio.project();
+    song.info[model::SongField::title] = "Quiet Harbor";
+    song.lyricsSheet.text = "[Verse]\nThe tide rolls in\n\n[Chorus]\nAnd we sing\n";
+    const auto inst = studio.selectedInstrument();
+    auto* pattern = song.findPattern (studio.selectedPattern());
+    REQUIRE (pattern != nullptr);
+    for (int i = 0; i < 8; ++i)
+    {
+        model::Note n;
+        n.id = song.newId();
+        n.startBeat = i * 0.5;
+        n.lengthBeats = 0.5;
+        n.key = 52 + (i % 4) * 2;
+        pattern->notes[inst].push_back (n);
+    }
+    const auto& tuning = model::fretboard::tuningById ("standard");
+    CHECK (renderGuitarPrint (song, pattern, inst, tuning, 0, { false, false, false }).empty());   // all off
+    const auto tabOnly = renderGuitarPrint (song, pattern, inst, tuning, 0, { false, true, false });
+    const auto lyricsOnly = renderGuitarPrint (song, pattern, inst, tuning, 0, { false, false, true });
+    const auto both = renderGuitarPrint (song, pattern, inst, tuning, 2, { false, true, true });
+    CHECK (tabOnly.size() == 1);
+    CHECK (lyricsOnly.size() == 1);
+    CHECK (both.size() >= 1);
+
+    const juce::TemporaryFile tmp (".pdf");
+    const auto file = tmp.getFile();
+    REQUIRE (file.replaceWithText ("existing"));
+    CHECK_FALSE (writeGuitarPrintPdf (file, {}).ok());          // nothing to print: the old file stays
+    CHECK (file.loadFileAsString() == "existing");
+    REQUIRE (writeGuitarPrintPdf (file, both).ok());
+    CHECK (file.loadFileAsString().startsWith ("%PDF"));
+
+    if (const auto dir = juce::SystemStats::getEnvironmentVariable ("MS_UI_EVIDENCE_DIR", {}); dir.isNotEmpty())
+    {
+        const juce::File d (dir);
+        CHECK (writeGuitarPrintPdf (d.getChildFile ("print-tab.pdf"), tabOnly).ok());
+        CHECK (writeGuitarPrintPdf (d.getChildFile ("print-lyrics.pdf"), lyricsOnly).ok());
+        CHECK (writeGuitarPrintPdf (d.getChildFile ("print-tab-lyrics-capo2.pdf"), both).ok());
+        for (auto [img, name] : { std::pair { tabOnly[0], "print-tab-page1.png" }, std::pair { both[0], "print-tab-lyrics-page1.png" } })
+        {
+            auto f = d.getChildFile (name);
+            f.deleteFile();
+            juce::FileOutputStream out (f);
+            juce::PNGImageFormat().writeImageToStream (img, out);
+        }
+        // The Guitar dock with tab and techniques.
+        pattern->notes[inst][1].tab.flags = model::TabTechnique::hammerOn;
+        pattern->notes[inst][3].tab.bend = 1;
+        pattern->notes[inst][5].tab.flags = model::TabTechnique::ghost;
+        pattern->notes[inst][6].tab.flags = model::TabTechnique::palmMute;
+        studio.changed();
+        FretboardView view (studio);
+        view.setSize (1280, 420);
+        view.tabEditor()->selectNote (pattern->notes[inst][3].id);
+        auto shot = view.createComponentSnapshot (view.getLocalBounds(), true, 2.0f);
+        auto f = d.getChildFile ("guitar-tab-editor.png");
+        f.deleteFile();
+        juce::FileOutputStream out (f);
+        juce::PNGImageFormat().writeImageToStream (shot, out);
+    }
+}

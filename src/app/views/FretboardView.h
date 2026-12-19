@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "TabEditor.h"
 
 #include <ms/model/Fretboard.h>
 #include <ms/model/Harmony.h>
@@ -50,6 +51,10 @@ namespace ms::app
         [[nodiscard]] int previewEventCount() const noexcept { return previewEvents; }
         /** Height the neck canvas takes for the current size and tuning. */
         [[nodiscard]] int neckCanvasHeight() const noexcept;
+        /** The editable tablature under the neck (ADR-0205). */
+        [[nodiscard]] TabEditor* tabEditor() const noexcept { return tab.get(); }
+        /** Opens the Print options (Notation, Tablature, Lyrics) and writes a PDF. */
+        void showPrintOptions();
 
     private:
         class NeckCanvas;
@@ -125,6 +130,9 @@ namespace ms::app
         std::vector<std::unique_ptr<juce::TextButton>> voicingButtons;
 
         std::unique_ptr<NeckCanvas> neck;
+        std::unique_ptr<TabEditor> tab;
+        model::Id lastContextInstrument = model::invalidId;
+        void adoptSavedTabContext();
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FretboardView)
     };

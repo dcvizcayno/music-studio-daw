@@ -503,6 +503,12 @@ namespace ms::app
             if (! i.pluginState.empty())
                 set (o, "pluginState", utf8 (i.pluginState));
             set (o, "preset", utf8 (i.preset));
+            if (! i.tabTuning.empty())
+            {
+                set (o, "tabTuning", utf8 (i.tabTuning));
+                if (i.tabCapo != 0)
+                    set (o, "tabCapo", i.tabCapo);
+            }
             if (i.kind == model::InstrumentKind::synth && i.synth)
             {
                 // Studio Synth (ADR-0081): every parameter by id, so a song keeps its sound when presets change.
@@ -639,6 +645,16 @@ namespace ms::app
                     if (n.group != 0)          set (nv, "group", static_cast<int> (n.group));
                     if (n.slide)               set (nv, "slide", true);
                     if (n.porta)               set (nv, "porta", true);
+                    // Tablature (ADR-0205), only when set.
+                    if (n.tabString >= 0)      set (nv, "tabStr", static_cast<int> (n.tabString));
+                    if (n.tab.any())
+                    {
+                        auto t = obj();
+                        if (n.tab.flags != 0) set (t, "f", static_cast<int> (n.tab.flags));
+                        if (n.tab.bend != 0)  set (t, "b", static_cast<int> (n.tab.bend));
+                        if (n.tab.slide != 0) set (t, "s", static_cast<int> (n.tab.slide));
+                        set (nv, "tab", t);
+                    }
                     // Articulations (ADR-0106).
                     if (! n.articulation.empty()) set (nv, "art", utf8 (n.articulation));
                     if (n.articulationAddOns)
@@ -1511,6 +1527,8 @@ namespace ms::app
                 if (i.kind == model::InstrumentKind::plugin)
                     i.pluginState = pluginState (v["pluginState"]);
                 i.preset = v["preset"].isVoid() ? "keys" : str (v["preset"]);
+                i.tabTuning = str (v["tabTuning"]);
+                i.tabCapo = juce::jlimit (0, 12, static_cast<int> (num (v["tabCapo"], 0)));
                 if (const auto& so = v["synth"]; so.isObject() && i.kind == model::InstrumentKind::synth)
                 {
                     auto patch = model::synth::presetPatch (i.preset);
@@ -1645,6 +1663,14 @@ namespace ms::app
                                 n.group = static_cast<std::uint8_t> (juce::jlimit (0, model::noteGroups - 1, static_cast<int> (num (nv["group"], 0))));
                                 n.slide = flag (nv["slide"], false);
                                 n.porta = flag (nv["porta"], false);
+                                if (! nv["tabStr"].isVoid())
+                                    n.tabString = static_cast<std::int8_t> (juce::jlimit (-1, 11, static_cast<int> (num (nv["tabStr"], -1))));
+                                if (const auto& t = nv["tab"]; t.isObject())
+                                {
+                                    n.tab.flags = static_cast<std::uint8_t> (static_cast<int> (num (t["f"], 0)) & 0x7f);
+                                    n.tab.bend = static_cast<std::int8_t> (juce::jlimit (0, 2, static_cast<int> (num (t["b"], 0))));
+                                    n.tab.slide = static_cast<std::int8_t> (juce::jlimit (-1, 1, static_cast<int> (num (t["s"], 0))));
+                                }
                                 n.articulation = str (nv["art"]);
                                 if (const auto* addOns = nv["artAdd"].getArray())
                                 {

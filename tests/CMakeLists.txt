@@ -47,6 +47,7 @@ add_executable(ms_model_tests
     model/PaletteTests.cpp
     model/ArticulationsTests.cpp
     model/FretboardTests.cpp
+    model/TablatureTests.cpp
     model/RhythmEngineTests.cpp
     model/SongStarterTests.cpp
     model/VocalRiderModelTests.cpp
@@ -473,6 +474,7 @@ add_executable(ms_guitar_view_tests
     ${PROJECT_SOURCE_DIR}/src/app/views/ViewUtils.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/AutomationUi.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/FretboardView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/TabEditor.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/SongInfoDialog.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/PatternView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/InstrumentPicker.cpp

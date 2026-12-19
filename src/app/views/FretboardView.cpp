@@ -706,6 +706,18 @@ namespace ms::app
         neck = std::make_unique<NeckCanvas> (*this);
         addAndMakeVisible (*neck);
 
+        tab = std::make_unique<TabEditor> (studio, [this]
+        {
+            TabEditor::Context c;
+            c.tuning = &fb::builtInTunings()[static_cast<size_t> (tuningIndex)];
+            c.capo = capo;
+            c.instrument = targetInstrumentId();
+            c.stepBeats = currentStepBeats();
+            return c;
+        });
+        tab->onPrint = [this] { showPrintOptions(); };
+        addAndMakeVisible (*tab);
+
         studio.addListener (this);
         refreshChordAndVoicings();
         startTimerHz (30);
@@ -888,6 +900,11 @@ namespace ms::app
         // tablature and notation staves (ADR-0201).
         if (neck != nullptr)
             neck->setBounds (area.removeFromTop (std::min (area.getHeight(), neckCanvasHeight())));
+        if (tab != nullptr)
+        {
+            const auto strings = fb::builtInTunings()[static_cast<size_t> (tuningIndex)].stringCount();
+            tab->setBounds (area.removeFromTop (std::min (area.getHeight(), TabEditor::preferredHeight (strings))));
+        }
     }
 
     bool FretboardView::keyPressed (const juce::KeyPress& key)
@@ -915,13 +932,87 @@ namespace ms::app
     void FretboardView::projectChanged()
     {
         refreshChordAndVoicings();
+        if (tab != nullptr) tab->repaint();
         repaint();
     }
 
     void FretboardView::selectionChanged()
     {
+        adoptSavedTabContext();
         refreshChordAndVoicings();
+        if (tab != nullptr) tab->repaint();
         repaint();
+    }
+
+    void FretboardView::adoptSavedTabContext()
+    {
+        // When the target instrument changes and it has a saved tab tuning and capo, show those,
+        // so a saved fingering reopens as it was written. Viewing never edits the song.
+        const auto id = targetInstrumentId();
+        if (id == lastContextInstrument)
+            return;
+        lastContextInstrument = id;
+        if (const auto* inst = studio.project().findInstrument (id); inst != nullptr && ! inst->tabTuning.empty())
+        {
+            setTuningById (inst->tabTuning);
+            setCapo (inst->tabCapo);
+        }
+    }
+
+    void FretboardView::showPrintOptions()
+    {
+        auto* w = new juce::AlertWindow ("Print", "Choose what to print. The PDF opens in your viewer, ready to print.", juce::MessageBoxIconType::NoIcon, this);
+        auto opts = std::make_shared<GuitarPrintOptions>();
+        auto* notation = new juce::ToggleButton ("Notation (not available yet)");
+        notation->setEnabled (false);
+        auto* tabBox = new juce::ToggleButton ("Tablature");
+        tabBox->setToggleState (true, juce::dontSendNotification);
+        auto* lyricsBox = new juce::ToggleButton ("Lyrics");
+        lyricsBox->setToggleState (! studio.project().lyricsSheet.text.empty(), juce::dontSendNotification);
+        lyricsBox->setEnabled (! studio.project().lyricsSheet.text.empty());
+        for (auto* b : { notation, tabBox, lyricsBox })
+        {
+            b->setSize (300, 26);
+            w->addCustomComponent (b);
+        }
+        w->addButton ("Save PDF...", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        auto updateSave = [w, tabBox, lyricsBox]
+        {
+            if (auto* save = w->getButton ("Save PDF..."))
+                save->setEnabled (tabBox->getToggleState() || lyricsBox->getToggleState());   // all off: nothing to print
+        };
+        tabBox->onClick = updateSave;
+        lyricsBox->onClick = updateSave;
+        updateSave();
+        w->enterModalState (true, juce::ModalCallbackFunction::create (
+            [safe = juce::Component::SafePointer<FretboardView> (this), w, tabBox, lyricsBox] (int result)
+            {
+                const GuitarPrintOptions o { false, tabBox->getToggleState(), lyricsBox->getToggleState() };
+                std::unique_ptr<juce::AlertWindow> owned (w);
+                if (safe == nullptr || result != 1 || ! o.any())
+                    return;
+                auto& view = *safe;
+                const auto& song = view.studio.project();
+                auto pages = renderGuitarPrint (song, song.findPattern (view.studio.selectedPattern()), view.targetInstrumentId(),
+                                                fb::builtInTunings()[static_cast<size_t> (view.tuningIndex)], view.capo, o);
+                auto chooser = std::make_shared<juce::FileChooser> ("Save the printout as PDF", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+                                                                       .getChildFile ("Guitar tab.pdf"), "*.pdf");
+                chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+                                      [safe, chooser, pages = std::move (pages)] (const juce::FileChooser& fc)
+                                      {
+                                          const auto file = fc.getResult();
+                                          if (safe == nullptr || file == juce::File())
+                                              return;   // cancelled: nothing written
+                                          if (const auto r = writeGuitarPrintPdf (file.withFileExtension ("pdf"), pages); r.ok())
+                                          {
+                                              safe->studio.setMessage ("Saved " + file.getFileName() + ". Opening it for printing.");
+                                              file.withFileExtension ("pdf").startAsProcess();
+                                          }
+                                          else
+                                              safe->studio.setMessage ("Could not save the PDF: " + juce::String (r.message()));
+                                      });
+            }), false);
     }
 
     void FretboardView::transportChanged()
