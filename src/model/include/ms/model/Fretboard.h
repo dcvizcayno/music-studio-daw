@@ -100,4 +100,25 @@ namespace ms::model::fretboard
     [[nodiscard]] std::vector<Note> strumNotes (const Tuning&, const Voicing&, double startBeat, double lengthBeats,
                                                 double strumMs, double bpm, bool downstroke = true,
                                                 float velocity = 0.82f, int capo = 0);
+
+    /** Guitar dock neck size (ADR-0201): a display preference, never project data. */
+    enum class NeckSize { small = 0, medium = 1, large = 2 };
+
+    /** Logical pixels between adjacent strings for a neck size (12 / 15 / 20). */
+    [[nodiscard]] constexpr float neckStringSpacing (NeckSize s) noexcept
+    {
+        return s == NeckSize::small ? 12.0f : (s == NeckSize::large ? 20.0f : 15.0f);
+    }
+
+    /** Height of the strings area for a neck size and string count: the compact default is
+        90 px for six strings. Never below 48 px, so a 4-string neck stays legible. */
+    [[nodiscard]] constexpr float neckHeight (NeckSize s, int strings) noexcept
+    {
+        const float h = neckStringSpacing (s) * static_cast<float> (strings < 1 ? 1 : strings);
+        return h < 48.0f ? 48.0f : h;
+    }
+
+    /** Settings text <-> size ("small", "medium", "large"); unknown text gives medium. */
+    [[nodiscard]] const char* neckSizeId (NeckSize) noexcept;
+    [[nodiscard]] NeckSize neckSizeFromId (std::string_view) noexcept;
 }

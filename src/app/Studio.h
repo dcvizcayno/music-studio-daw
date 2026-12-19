@@ -17,6 +17,7 @@
 #include <ms/engine/PluginLoadMarker.h>
 #include <ms/engine/PluginPolicy.h>
 #include <ms/engine/PluginRemoval.h>
+#include <ms/model/Lyrics.h>
 #include <ms/model/Project.h>
 #include <ms/model/Recording.h>
 #include <ms/model/Scales.h>
@@ -805,6 +806,21 @@ namespace ms::app
         void newSong (bool demo, const model::SongInfo& info = {});
         /** Changes the song info as one undo step. */
         void setSongInfo (const model::SongInfo&);
+        /** Song info and the starting tempo committed together as one undo step (ADR-0202).
+            The tempo goes through Project::setTempo, the same command as the transport tempo,
+            so later tempo points and audio clip lengths behave exactly as there. Unchanged
+            values add no undo step. Returns true when anything changed. */
+        bool setSongInfoAndTempo (const model::SongInfo&, double startingBpm);
+        /** As above, plus the lyrics sheet text in the same undo step (ADR-0203). The sheet goes
+            through lyrics::setSheetText, so a locked sheet keeps its text whatever the draft says. */
+        bool setSongInfoTempoAndSheet (const model::SongInfo&, double startingBpm, const std::string& sheetText);
+        /** Changes the sheet text as one undo step; refused (false) while the sheet is locked. */
+        bool setLyricsSheetText (const std::string& text);
+        /** Locks or unlocks the sheet as one undo step. Locking first stores `textBeforeLock`
+            when given (the dialog's unsaved draft), so what is locked is what the user sees. */
+        bool setLyricsSheetLocked (bool locked, const std::string* textBeforeLock = nullptr);
+        /** Applies a placement plan to the lyrics lane as one undo step and shows the lane. */
+        int placeLyricsSheet (const model::lyrics::PlacementPlan&);
         /** The song info's key (ADR-0060), or nothing when the song has none yet. */
         [[nodiscard]] std::optional<model::scale::SongKey> songKey() const;
         /** Sets (or clears) the song info's key as one undo step. Notes stay where they are. */

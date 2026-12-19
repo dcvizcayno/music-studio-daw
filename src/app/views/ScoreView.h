@@ -4,6 +4,7 @@
 
 #include <ms/model/Notation.h>
 
+#include <map>
 #include <set>
 
 namespace ms::app
@@ -28,6 +29,10 @@ namespace ms::app
         /** Chord names drawn above the treble staff. */
         void setChords (std::vector<ChordSymbol>);
         [[nodiscard]] const std::vector<ChordSymbol>& chordSymbols() const noexcept { return chords; }
+        /** Syllables under the treble staff (ADR-0206), by the index of the note they belong to. */
+        struct LyricMark { juce::String text; bool hyphen = false; bool extend = false; bool stale = false; };
+        void setLyrics (std::map<int, LyricMark>);
+        [[nodiscard]] const std::map<int, LyricMark>& lyricMarks() const noexcept { return lyrics; }
         void setPalette (Palette);
         /** Lays out for a width (in pixels, zoom included) and returns the height the score needs. */
         int layoutFor (int width);
@@ -85,6 +90,7 @@ namespace ms::app
         juce::Font music;
         std::vector<System> systems;
         std::vector<ChordSymbol> chords;
+        std::map<int, LyricMark> lyrics;
         std::set<int> selection;
         float scale = 1.0f;
         bool panning = false;

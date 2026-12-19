@@ -2,9 +2,12 @@
 #include "../ProjectFile.h"
 #include "../ProjectPackages.h"
 
+#include <ms/model/Fretboard.h>
+#include <ms/model/LyricAlign.h>
 #include <ms/model/Scales.h>
 
 #include <algorithm>
+#include <cmath>
 
 namespace ms::app
 {
@@ -21,6 +24,7 @@ namespace ms::app
         constexpr int fieldHeight = labelHeight + space::xs + size::controlHeight;
         constexpr int headerHeight = 28;
         constexpr int introHeight = 72;
+        constexpr int previewHeight = 56;
         constexpr int footerHeight = size::controlHeight + 2 * space::lg;
         constexpr const char* defaultsKey = "songInfoDefaults";
         constexpr int firstYear = 1950;
@@ -33,6 +37,8 @@ namespace ms::app
             int n = 0;
             for (const auto& spec : model::songFields())
                 n += spec.group == g ? 1 : 0;
+            if (g == SongFieldGroup::song)
+                ++n;   // Starting BPM
             if (g == SongFieldGroup::song && newSong)
                 ++n;   // "Start from"
             return (n + columns - 1) / columns;
@@ -52,7 +58,8 @@ namespace ms::app
         if (! saved.isObject())
             return info;
         for (const auto& spec : model::songFields())
-            if (spec.kind == SongFieldKind::person || spec.field == SongField::author || spec.field == SongField::released)
+            if (spec.kind == SongFieldKind::person || spec.kind == SongFieldKind::optional
+                || spec.field == SongField::author || spec.field == SongField::released)
                 if (const auto& v = saved[spec.jsonKey]; v.isString())
                     info[spec.field] = s8 (v.toString());
         return model::sanitised (info);
@@ -62,11 +69,21 @@ namespace ms::app
     {
         if (props == nullptr)
             return;
+        const auto previous = juce::JSON::parse (props->getValue (defaultsKey));
         auto* o = new juce::DynamicObject();
         for (const auto& spec : model::songFields())
             if (spec.kind == SongFieldKind::person || spec.field == SongField::author || spec.field == SongField::released)
                 if (! info[spec.field].empty())
                     o->setProperty (spec.jsonKey, u (info[spec.field]));
+        // A deliberate blank stage name is remembered too (ADR-0202).
+        o->setProperty (model::songFieldSpec (SongField::stageName).jsonKey, u (info[SongField::stageName]));
+        // The album title is remembered only when it was shown and used, so choosing Single
+        // never wipes the last real album title.
+        const auto albumKey = model::songFieldSpec (SongField::albumTitle).jsonKey;
+        if (model::releaseNeedsAlbumTitle (info) && ! info[SongField::albumTitle].empty())
+            o->setProperty (albumKey, u (info[SongField::albumTitle]));
+        else if (previous.isObject() && previous[albumKey].isString())
+            o->setProperty (albumKey, previous[albumKey]);
         props->setValue (defaultsKey, juce::JSON::toString (juce::var (o), true));
         props->saveIfNeeded();
     }
@@ -95,14 +112,20 @@ namespace ms::app
             {
                 case SongFieldKind::text:
                 case SongFieldKind::person:
+                case SongFieldKind::optional:
                 {
                     auto& e = editors[static_cast<size_t> (spec.field)];
                     e.setFont (font (type::body));
                     e.setIndents (8, 6);
                     e.setInputRestrictions (static_cast<int> (model::maxSongFieldBytes));
                     e.setTitle (spec.label);
-                    e.setDescription ("Required");
-                    if (spec.kind == SongFieldKind::person)
+                    e.setDescription (spec.field == SongField::stageName ? "Optional"
+                                      : spec.field == SongField::albumTitle ? "Required for an Album or EP" : "Required");
+                    if (spec.field == SongField::stageName)
+                        e.setTextToShowWhenEmpty ("Optional, used as Album artist", colour::textFaint);
+                    else if (spec.field == SongField::albumTitle)
+                        e.setTextToShowWhenEmpty ("Album or EP name", colour::textFaint);
+                    else if (spec.kind == SongFieldKind::person)
                         e.setTextToShowWhenEmpty ("Name, or None", colour::textFaint);
                     else if (spec.field == SongField::author)
                         e.setTextToShowWhenEmpty ("Artist name as it should appear", colour::textFaint);
@@ -118,7 +141,7 @@ namespace ms::app
                         releaseBox.addItem (u (r), ++id);
                     releaseBox.setTextWhenNothingSelected ("Choose...");
                     releaseBox.setTitle (spec.label);
-                    releaseBox.onChange = [this] { refreshStatus(); };
+                    releaseBox.onChange = [this] { updateConditionalFields(); refreshStatus(); };
                     addField (spec.field, releaseBox);
                     break;
                 }
@@ -183,6 +206,26 @@ namespace ms::app
             addAndMakeVisible (startBox);
         }
 
+        // Starting BPM: a draft until Save / Create; the same command as the transport tempo.
+        bpmBox.setCaption ({});
+        bpmBox.setSuffix ("");
+        bpmBox.setTitle ("Starting BPM");
+        bpmBox.setTooltip ("Tempo at the start of the song: click to type, drag, or use - and +. Later tempo changes stay in place.");
+        bpmBox.onChange = [this] (double) { refreshStatus(); };
+        bpmDown.setLabel ({});
+        bpmDown.setTitle ("Slower");
+        bpmDown.setTooltip ("1 BPM slower");
+        bpmDown.onClick = [this] { setDraftBpm (std::round (bpmBox.getValue()) - 1.0); };
+        bpmUp.setLabel ({});
+        bpmUp.setTitle ("Faster");
+        bpmUp.setTooltip ("1 BPM faster");
+        bpmUp.onClick = [this] { setDraftBpm (std::round (bpmBox.getValue()) + 1.0); };
+        for (auto* c : std::initializer_list<juce::Component*> { &bpmDown, &bpmBox, &bpmUp })
+            bpmRow.addAndMakeVisible (*c);
+        addAndMakeVisible (bpmRow);
+        // New Song edits only its pending song: it starts from the default tempo, never the old song's.
+        setDraftBpm (mode == Mode::edit ? studio.project().bpm : model::Project {}.bpm);
+
         fillButton.setLabel ("Fill empty credits");
         fillButton.setFlat (true);
         fillButton.setTooltip ("Put the songwriter's name in every empty credit");
@@ -202,12 +245,80 @@ namespace ms::app
         for (auto* b : { &fillButton, &todayButton, &confirmButton, &cancelButton })
             addAndMakeVisible (*b);
 
+        // Lyrics tab (ADR-0203): one draft with the info; every text change passes the lock gate.
+        tabs.setTitle ("Song info sections");
+        tabs.onChange = [this] (int i) { showTab (i == 1 ? Tab::lyrics : Tab::info); };
+        addAndMakeVisible (tabs);
+        sheetEditor.setMultiLine (true, true);
+        sheetEditor.setReturnKeyStartsNewLine (true);
+        sheetEditor.setScrollbarsShown (true);
+        sheetEditor.setTabKeyUsedAsCharacter (false);
+        sheetEditor.setFont (font (type::body));
+        sheetEditor.setIndents (10, 8);
+        sheetEditor.setInputRestrictions (static_cast<int> (model::lyrics::maxSheetBytes));
+        sheetEditor.setTitle ("Lyrics sheet");
+        sheetEditor.setDescription ("The whole lyric. Use [Verse], [Chorus] headings to match the song's markers.");
+        sheetEditor.setTextToShowWhenEmpty ("Type or paste the lyrics. [Verse] / [Chorus] headings line up with markers when placed.",
+                                            colour::textFaint);
+        sheetEditor.onTextChange = [this]
+        {
+            // The shared gate: a locked sheet takes no edit, whatever path (typing, paste, cut, drop) it came from.
+            if (sheetLocked() && sheetEditor.getText() != lastSheetText)
+            {
+                sheetEditor.setText (lastSheetText, false);
+                status = "The lyrics are locked. Unlock them to edit.";
+                repaint();
+                return;
+            }
+            lastSheetText = sheetEditor.getText();
+            plan.reset();
+            refreshLyricsControls();
+        };
+        lockButton.onClick = [this] { setSheetLocked (! sheetLocked()); };
+        lockButton.setTooltip ("Lock the sheet against edits (copy still works). Unlock to edit again.");
+        copyButton.setLabel ("Copy");
+        placeButton.setLabel ("Place on lyrics lane...");
+        alignButton.setLabel ("Align to melody...");
+        useTimedButton.setLabel ("Use timed lyrics as sheet");
+        copyButton.setFlat (true);
+        copyButton.setTooltip ("Copy the lyrics sheet to the clipboard");
+        copyButton.onClick = [this] { copySheet(); };
+        placeButton.setTooltip ("Preview where each line goes on the lyrics lane before placing anything");
+        placeButton.onClick = [this] { previewPlacement(); };
+        applyPlaceButton.setToggleState (true, juce::dontSendNotification);
+        applyPlaceButton.onClick = [this] { (void) applyPlacement(); };
+        alignButton.setFlat (true);
+        alignButton.setTooltip ("Preview syllables under a melody's notes, then apply. The sheet itself never changes.");
+        alignButton.onClick = [this] { showAlignDialog(); };
+        useTimedButton.setFlat (true);
+        useTimedButton.setTooltip ("Copy the timed lyrics lane into this sheet (only stored when you Save)");
+        useTimedButton.onClick = [this] { (void) setDraftSheet (u (model::lyrics::legacySheetPreview (studio.project()))); };
+        barsBox.addItem ("1 bar per line", 1);
+        barsBox.addItem ("2 bars per line", 2);
+        barsBox.addItem ("4 bars per line", 4);
+        barsBox.setSelectedId (1, juce::dontSendNotification);
+        barsBox.setTitle ("Bars per line");
+        barsBox.onChange = [this] { if (plan) previewPlacement(); };
+        startBarBox.setCaption ({});
+        startBarBox.setTitle ("Start at bar");
+        startBarBox.setValue (1.0, false);
+        startBarBox.onChange = [this] (double) { if (plan) previewPlacement(); };
+        for (auto* c : std::initializer_list<juce::Component*> { &sheetEditor, &lockButton, &copyButton, &placeButton, &applyPlaceButton,
+                                                                  &alignButton, &useTimedButton, &barsBox, &startBarBox })
+            addChildComponent (*c);
+        if (mode == Mode::edit)
+        {
+            const auto& sheet = studio.project().lyricsSheet;
+            sheetEditor.setText (u (sheet.text), false);
+        }
+        lastSheetText = sheetEditor.getText();
+
         // Starting values: the song's own info, then the remembered names for anything empty.
         auto info = mode == Mode::edit ? studio.project().info : model::SongInfo {};
         const auto defaults = rememberedDefaults (settings);
         for (const auto& spec : model::songFields())
-            if (info[spec.field].empty())
-                info[spec.field] = defaults[spec.field];
+            if (info[spec.field].empty() && (spec.kind != SongFieldKind::optional || mode == Mode::newSong))
+                info[spec.field] = defaults[spec.field];   // an old song never gains a stage or album name by opening this
         if (mode == Mode::newSong)
             info[SongField::dateRecorded] = s8 (juce::Time::getCurrentTime().formatted ("%Y-%m-%d"));
         else if (info[SongField::title].empty() && studio.file() != juce::File())
@@ -218,6 +329,7 @@ namespace ms::app
                           + 3 * (headerHeight + space::sm) + 2 * space::sm   // headers, and the gaps between groups
                           + (rowsFor (SongFieldGroup::song, mode == Mode::newSong) + rowsFor (SongFieldGroup::credits, false)
                              + rowsFor (SongFieldGroup::performers, false)) * (fieldHeight + space::md)
+                          + previewHeight + space::md
                           + space::sm + footerHeight;
         setSize (dialogWidth, height);
         setWantsKeyboardFocus (false);
@@ -265,7 +377,8 @@ namespace ms::app
             switch (spec.kind)
             {
                 case SongFieldKind::text:
-                case SongFieldKind::person:  info[spec.field] = s8 (editors[static_cast<size_t> (spec.field)].getText()); break;
+                case SongFieldKind::person:
+                case SongFieldKind::optional: info[spec.field] = s8 (editors[static_cast<size_t> (spec.field)].getText()); break;
                 case SongFieldKind::release: info[spec.field] = s8 (releaseBox.getText()); break;
                 case SongFieldKind::key:     info[spec.field] = s8 (keyBox.getText()); break;
                 case SongFieldKind::date:    info[spec.field] = s8 (dateText()); break;
@@ -287,13 +400,43 @@ namespace ms::app
             switch (spec.kind)
             {
                 case SongFieldKind::text:
-                case SongFieldKind::person:  editors[static_cast<size_t> (spec.field)].setText (u (info[spec.field]), false); break;
+                case SongFieldKind::person:
+                case SongFieldKind::optional: editors[static_cast<size_t> (spec.field)].setText (u (info[spec.field]), false); break;
                 case SongFieldKind::release: select (releaseBox, model::releaseTypes(), info[spec.field]); break;
                 case SongFieldKind::key:     select (keyBox, model::songKeys(), info[spec.field]); break;
                 case SongFieldKind::date:    setDate (info[spec.field]); break;
             }
         }
+        updateConditionalFields();
         refreshStatus();
+    }
+
+    void SongInfoDialog::setDraftBpm (double bpm)
+    {
+        if (! std::isfinite (bpm))
+            return;
+        bpmBox.setValue (std::clamp (bpm, 20.0, 999.0), false);
+        refreshStatus();
+    }
+
+    juce::String SongInfoDialog::albumPreviewText() const
+    {
+        const auto info = currentInfo();
+        if (const auto tag = model::albumTag (info); ! tag.empty())
+            return u (tag);
+        return "Missing: " + u (model::albumTagMissing (info));
+    }
+
+    void SongInfoDialog::updateConditionalFields()
+    {
+        // Album title only for an Album or EP; its text stays as a hidden draft for a Single.
+        const auto needs = model::releaseNeedsAlbumTitle (currentInfo()) && tab == Tab::info;
+        auto& album = editors[static_cast<size_t> (SongField::albumTitle)];
+        if (album.isVisible() != needs)
+        {
+            album.setVisible (needs);
+            repaint();
+        }
     }
 
     void SongInfoDialog::fillEmptyCredits()
@@ -325,6 +468,8 @@ namespace ms::app
             status = juce::String (static_cast<int> (problems.size())) + " fields to fill";
         if (! problems.empty() && mode == Mode::edit)
             status << ". Save keeps what is filled in.";
+        if (mode == Mode::edit && std::abs (bpmBox.getValue() - studio.project().bpm) > 1.0e-9)
+            status << "  Tempo " << juce::String (studio.project().bpm, 1) << " -> " << juce::String (bpmBox.getValue(), 1) << " BPM on Save.";
         if (dayBox.getSelectedId() > 0 && monthBox.getSelectedId() > 0 && yearBox.getSelectedId() > 0 && dateText().isNotEmpty()
             && ! model::isIsoDate (s8 (dateText())))
             status = monthNames[monthBox.getSelectedId() - 1] + juce::String (" ") + juce::String (yearBox.getSelectedId())
@@ -336,6 +481,18 @@ namespace ms::app
     {
         const auto info = model::sanitised (currentInfo());
         const auto problems = model::songInfoProblems (currentInfo());
+        // Committing an Album or EP needs its title, in Edit too (ADR-0202). Other gaps in an
+        // old song may stay; only this rule is checked here so nothing else is forced.
+        const bool albumMissing = std::find (problems.begin(), problems.end(), SongField::albumTitle) != problems.end();
+        if (albumMissing && mode == Mode::edit)
+        {
+            showProblems = true;
+            refreshStatus();
+            status = "Album title is required for an Album or EP.";
+            editors[static_cast<size_t> (SongField::albumTitle)].grabKeyboardFocus();
+            repaint();
+            return false;
+        }
         // A new song needs every field. Editing later saves what is there, so the info can be
         // finished over time (songs from before song info existed open with it empty).
         if (! problems.empty() && mode == Mode::newSong)
@@ -378,11 +535,25 @@ namespace ms::app
                 else
                     studio.newSong (start == 2, info);
             }
+            // The new song's starting tempo: the pending song only, never the closed one.
+            if (std::abs (studio.project().bpm - bpmBox.getValue()) > 1.0e-9)
+            {
+                studio.project().setTempo (bpmBox.getValue());
+                studio.changed();
+            }
+            // The draft sheet and its lock belong to the new song (part of creating it, not an undo step).
+            if (sheetEditor.getText().isNotEmpty() || draftLocked)
+            {
+                (void) model::lyrics::setSheetText (studio.project(), s8 (sheetEditor.getText()));
+                (void) model::lyrics::setSheetLocked (studio.project(), draftLocked);
+                studio.changed();
+            }
             studio.setMessage ("New song: " + u (info[SongField::title]));
         }
         else
         {
-            studio.setSongInfo (info);
+            // Info, tempo and sheet in one undo step; a locked sheet keeps its stored text.
+            (void) studio.setSongInfoTempoAndSheet (info, bpmBox.getValue(), s8 (draftSheet()));
             const auto left = static_cast<int> (model::songInfoProblems (info).size());
             studio.setMessage (left == 0 ? juce::String ("Song info saved")
                                          : "Song info saved, " + juce::String (left) + (left == 1 ? " field" : " fields")
@@ -390,6 +561,269 @@ namespace ms::app
         }
         close();
         return true;
+    }
+
+    // Lyrics tab ------------------------------------------------------------------------------------------
+    void SongInfoDialog::setInfoControlsVisible (bool v)
+    {
+        for (const auto& f : fields)
+            if (f.id != SongField::albumTitle)
+                f.control->setVisible (v);
+        for (auto* c : std::initializer_list<juce::Component*> { &bpmRow, &fillButton, &todayButton })
+            c->setVisible (v);
+        startBox.setVisible (v && mode == Mode::newSong);
+        updateConditionalFields();
+    }
+
+    void SongInfoDialog::showTab (Tab t)
+    {
+        tab = t;
+        tabs.setSelected (t == Tab::lyrics ? 1 : 0, false);
+        setInfoControlsVisible (t == Tab::info);
+        for (auto* c : std::initializer_list<juce::Component*> { &sheetEditor, &lockButton, &copyButton, &placeButton,
+                                                                  &alignButton, &barsBox, &startBarBox })
+            c->setVisible (t == Tab::lyrics);
+        refreshLyricsControls();
+        if (t == Tab::lyrics && sheetEditor.isShowing())
+            sheetEditor.grabKeyboardFocus();
+        repaint();
+    }
+
+    bool SongInfoDialog::sheetLocked() const noexcept
+    {
+        return mode == Mode::edit ? studio.project().lyricsSheet.locked : draftLocked;
+    }
+
+    bool SongInfoDialog::setDraftSheet (const juce::String& text)
+    {
+        if (sheetLocked())
+        {
+            status = "The lyrics are locked. Unlock them to edit.";
+            repaint();
+            return false;
+        }
+        const auto clean = u (model::lyrics::cleanSheet (s8 (text)));
+        sheetEditor.setText (clean, true);   // onTextChange records it
+        return true;
+    }
+
+    void SongInfoDialog::setSheetLocked (bool locked)
+    {
+        if (mode == Mode::edit)
+        {
+            const auto draft = s8 (sheetEditor.getText());
+            (void) studio.setLyricsSheetLocked (locked, &draft);   // locking keeps what is on screen
+            sheetEditor.setText (u (studio.project().lyricsSheet.text), false);
+        }
+        else
+        {
+            draftLocked = locked;
+        }
+        lastSheetText = sheetEditor.getText();
+        status = locked ? "Lyrics locked. Copy and placement still work." : "Lyrics unlocked.";
+        refreshLyricsControls();
+        repaint();
+    }
+
+    void SongInfoDialog::copySheet()
+    {
+        juce::SystemClipboard::copyTextToClipboard (draftSheet());
+        status = "Lyrics copied.";
+        repaint();
+    }
+
+    void SongInfoDialog::previewPlacement()
+    {
+        const auto& song = studio.project();
+        const double beat = (std::round (startBarBox.getValue()) - 1.0) * song.beatsPerBar();
+        plan = model::lyrics::planPlacement (song, s8 (draftSheet()), beat, std::max (1, barsBox.getSelectedId()));
+        refreshLyricsControls();
+        repaint();
+    }
+
+    bool SongInfoDialog::applyPlacement()
+    {
+        if (! plan || plan->lines.empty() || mode != Mode::edit)
+            return false;
+        // Re-plan from the current song so a stale preview never writes over changed lanes.
+        const auto fresh = model::lyrics::planPlacement (studio.project(), s8 (draftSheet()), plan->startBeat, plan->barsPerLine);
+        if (fresh.displacedLines != plan->displacedLines || fresh.lines.size() != plan->lines.size())
+        {
+            plan = fresh;
+            status = "The lyrics lane changed. Check the new preview, then apply.";
+            refreshLyricsControls();
+            repaint();
+            return false;
+        }
+        const auto placed = studio.placeLyricsSheet (fresh);
+        status = juce::String (placed) + (placed == 1 ? " line" : " lines") + " placed on the lyrics lane (undo with Ctrl+Z).";
+        plan.reset();
+        refreshLyricsControls();
+        repaint();
+        return placed > 0;
+    }
+
+    juce::String SongInfoDialog::placementSummary() const
+    {
+        if (! plan)
+            return "Place on lyrics lane shows where every line goes before anything changes.";
+        const auto bpb = std::max (1.0, static_cast<double> (studio.project().beatsPerBar()));
+        juce::String s;
+        s << static_cast<int> (plan->lines.size()) << (plan->lines.size() == 1 ? " line" : " lines")
+          << ", bars " << juce::String (static_cast<int> (plan->startBeat / bpb) + 1) << " to "
+          << juce::String (static_cast<int> (std::ceil (plan->endBeat / bpb))) << ", " << plan->barsPerLine
+          << (plan->barsPerLine == 1 ? " bar" : " bars") << " per line, a free bar for each blank line.";
+        if (! plan->matchedHeadings.empty())
+        {
+            juce::StringArray names;
+            for (const auto& h : plan->matchedHeadings)
+                names.add ("[" + u (h) + "]");
+            s << "\nMatched to markers: " << names.joinIntoString (", ") << ".";
+        }
+        if (! plan->unmatchedHeadings.empty())
+        {
+            juce::StringArray names;
+            for (const auto& h : plan->unmatchedHeadings)
+                names.add ("[" + u (h) + "]");
+            s << "\nNo marker for " << names.joinIntoString (", ") << ": placed in order, the heading is never sung.";
+        }
+        if (! plan->overlongLines.empty())
+            s << "\n" << static_cast<int> (plan->overlongLines.size()) << " overlong line(s) will be cut at "
+              << static_cast<int> (model::lyrics::maxLineBytes) << " bytes.";
+        if (plan->displacedLines > 0)
+            s << "\nReplaces " << plan->displacedLines << " existing lane line(s) where these land.";
+        if (plan->unchangedLines > 0)
+            s << "\n" << plan->unchangedLines << " line(s) are already placed exactly; they are not duplicated.";
+        if (mode != Mode::edit)
+            s << "\nPlacement is available after the song is created.";
+        return s;
+    }
+
+    void SongInfoDialog::refreshLyricsControls()
+    {
+        const bool onLyrics = tab == Tab::lyrics;
+        const bool locked = sheetLocked();
+        sheetEditor.setReadOnly (locked);
+        sheetEditor.setCaretVisible (! locked);
+        lockButton.setLabel (locked ? "Unlock" : "Lock");
+        lockButton.setTitle (locked ? "Unlock lyrics" : "Lock lyrics");
+        lockButton.setToggleState (locked, juce::dontSendNotification);
+        const bool hasText = sheetEditor.getText().trim().isNotEmpty();
+        copyButton.setEnabled (hasText);
+        placeButton.setEnabled (hasText && mode == Mode::edit);
+        alignButton.setEnabled (hasText && mode == Mode::edit && ! alignCandidates().empty());
+        const bool legacy = mode == Mode::edit && ! hasText && ! locked && ! studio.project().lyrics.empty();
+        useTimedButton.setVisible (onLyrics && legacy);
+        const bool canApply = plan && ! plan->lines.empty() && ! plan->laneFull && mode == Mode::edit;
+        applyPlaceButton.setVisible (onLyrics && canApply);
+        if (canApply)
+            applyPlaceButton.setLabel (plan->displacedLines > 0 ? "Replace " + juce::String (plan->displacedLines) + " and place"
+                                                                : juce::String ("Apply placement"));
+    }
+
+    std::vector<model::Id> SongInfoDialog::alignCandidates() const
+    {
+        std::vector<model::Id> out;
+        const auto& song = studio.project();
+        if (const auto* pat = song.findPattern (studio.selectedPattern()))
+            for (const auto& inst : song.instruments)
+                if (const auto it = pat->notes.find (inst.id); it != pat->notes.end() && ! it->second.empty())
+                    out.push_back (inst.id);
+        return out;
+    }
+
+    juce::String SongInfoDialog::alignmentPreviewText (model::Id instrument, int fromLine) const
+    {
+        const auto& song = studio.project();
+        if (draftSheet() != u (song.lyricsSheet.text))
+            return "Save the lyrics sheet first: alignment uses the saved sheet.";
+        const auto plan = model::lyricalign::plan (song, instrument, studio.selectedPattern(), model::invalidId, fromLine);
+        juce::String t;
+        t << plan.tokens.size() << " syllables, " << plan.onsets.size() << " melody notes";
+        if (plan.chordOnsets > 0) t << ", " << plan.chordOnsets << " chords (the top note takes the syllable)";
+        t << ".\n";
+        if (plan.unassignedSyllables > 0) t << plan.unassignedSyllables << " syllables have no note here; they wait for another passage.\n";
+        if (plan.surplusNotes > 0) t << plan.surplusNotes << " notes get no syllable.\n";
+        if (plan.replacesExisting) t << "This replaces the earlier alignment for this melody in this pattern.\n";
+        t << "Correct a split by typing hyphens in the sheet (hap-py); type _ to hold a syllable over a note.\n\n";
+        int shown = 0;
+        for (size_t i = 0; i < plan.alignment.syllables.size() && shown < 48; ++i, ++shown)
+        {
+            const auto& syl = plan.alignment.syllables[i];
+            const auto& o = plan.onsets[i];
+            t << "Beat " << juce::String (o.beat + 1.0, 2) << "  " << u (model::fretboard::noteName (o.key)) << "  "
+              << (syl.extend ? juce::String ("(held)") : u (syl.text) + (syl.hyphen ? " -" : "")) << "\n";
+        }
+        return t;
+    }
+
+    bool SongInfoDialog::applyAlignment (model::Id instrument, int fromLine)
+    {
+        auto& song = studio.project();
+        if (mode != Mode::edit || draftSheet() != u (song.lyricsSheet.text))
+            return false;
+        const auto plan = model::lyricalign::plan (song, instrument, studio.selectedPattern(), model::invalidId, fromLine);
+        if (plan.alignment.syllables.empty())
+            return false;
+        studio.checkpoint();
+        model::lyricalign::apply (song, plan);
+        studio.changed();
+        studio.setMessage ("Aligned " + juce::String (static_cast<int> (plan.alignment.syllables.size())) + " syllables to the melody");
+        return true;
+    }
+
+    void SongInfoDialog::showAlignDialog()
+    {
+        const auto candidates = alignCandidates();
+        if (candidates.empty())
+            return;
+        auto* w = new juce::AlertWindow ("Align to melody", "Choose the melody and where in the sheet it starts. Nothing changes until you apply.",
+                                         juce::MessageBoxIconType::NoIcon, this);
+        juce::StringArray names;
+        for (const auto id : candidates)
+            if (const auto* inst = studio.project().findInstrument (id))
+                names.add (u (inst->name));
+        w->addComboBox ("melody", names, "Melody");
+        juce::StringArray lines;
+        std::vector<int> lineIndex;
+        {
+            const auto all = juce::StringArray::fromLines (u (studio.project().lyricsSheet.text));
+            for (int i = 0; i < all.size(); ++i)
+                if (all[i].trim().isNotEmpty())
+                {
+                    lines.add ("Line " + juce::String (i + 1) + ": " + all[i].substring (0, 40));
+                    lineIndex.push_back (i);
+                }
+        }
+        if (lines.isEmpty()) { lines.add ("Line 1"); lineIndex.push_back (0); }
+        w->addComboBox ("from", lines, "Start at");
+        auto* preview = new juce::TextEditor ("preview");
+        preview->setMultiLine (true);
+        preview->setReadOnly (true);
+        preview->setSize (460, 220);
+        w->addCustomComponent (preview);
+        auto refresh = [this, w, preview, candidates, lineIndex]
+        {
+            const auto mi = w->getComboBoxComponent ("melody")->getSelectedItemIndex();
+            const auto li = w->getComboBoxComponent ("from")->getSelectedItemIndex();
+            preview->setText (alignmentPreviewText (candidates[static_cast<size_t> (std::max (0, mi))], lineIndex[static_cast<size_t> (std::max (0, li))]), false);
+        };
+        w->getComboBoxComponent ("melody")->onChange = refresh;
+        w->getComboBoxComponent ("from")->onChange = refresh;
+        refresh();
+        w->addButton ("Apply", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        w->enterModalState (true, juce::ModalCallbackFunction::create (
+            [safe = juce::Component::SafePointer<SongInfoDialog> (this), w, preview, candidates, lineIndex] (int result)
+            {
+                std::unique_ptr<juce::AlertWindow> owned (w);
+                std::unique_ptr<juce::TextEditor> ownedPreview (preview);
+                if (safe == nullptr || result != 1)
+                    return;
+                const auto mi = std::max (0, w->getComboBoxComponent ("melody")->getSelectedItemIndex());
+                const auto li = std::max (0, w->getComboBoxComponent ("from")->getSelectedItemIndex());
+                (void) safe->applyAlignment (candidates[static_cast<size_t> (mi)], lineIndex[static_cast<size_t> (li)]);
+            }), false);
     }
 
     void SongInfoDialog::close()
@@ -425,15 +859,64 @@ namespace ms::app
             f.area = next();
             f.control->setBounds (f.area.withTrimmedTop (labelHeight + space::xs));
         }
+        if (group == SongFieldGroup::song)
+        {
+            bpmArea = next();
+            bpmRow.setBounds (bpmArea.withTrimmedTop (labelHeight + space::xs));
+            auto r = bpmRow.getLocalBounds();
+            const auto h = r.getHeight();
+            bpmDown.setBounds (r.removeFromLeft (h));
+            bpmUp.setBounds (r.removeFromRight (h));
+            r.reduce (space::xs, 0);
+            bpmBox.setBounds (r);
+        }
         if (group == SongFieldGroup::song && mode == Mode::newSong)
         {
             startArea = next();
             startBox.setBounds (startArea.withTrimmedTop (labelHeight + space::xs));
         }
+        if (group == SongFieldGroup::song)
+        {
+            area.removeFromTop (space::xs);
+            previewArea = area.removeFromTop (previewHeight);
+            area.removeFromTop (space::md);
+        }
     }
 
     void SongInfoDialog::resized()
     {
+        // Tabs sit at the right of the title row; both pages share the footer and its one draft.
+        tabs.setBounds (getLocalBounds().reduced (space::xl, 0).removeFromTop (introHeight).withTrimmedTop (space::lg)
+                            .removeFromTop (size::controlHeight).removeFromRight (240));
+        {
+            auto page = getLocalBounds().reduced (space::xl, 0);
+            page.removeFromTop (introHeight);
+            page.removeFromBottom (footerHeight + space::sm);
+            auto top = page.removeFromTop (size::controlHeight);
+            lockButton.setBounds (top.removeFromLeft (110));
+            top.removeFromLeft (space::sm);
+            copyButton.setBounds (top.removeFromLeft (90));
+            top.removeFromLeft (space::sm);
+            alignButton.setBounds (top.removeFromRight (190));
+            useTimedButton.setBounds (top.removeFromLeft (230));
+            page.removeFromTop (space::xs);
+            lyricsInfoArea = page.removeFromTop (labelHeight + space::xs);
+            previewTextArea = page.removeFromBottom (84);
+            page.removeFromBottom (space::sm);
+            auto row = page.removeFromBottom (size::controlHeight);
+            page.removeFromBottom (space::sm);
+            sheetArea = page;
+            sheetEditor.setBounds (sheetArea);
+            startBarLabel = row.removeFromLeft (84);
+            startBarBox.setBounds (row.removeFromLeft (80));
+            row.removeFromLeft (space::sm);
+            barsBox.setBounds (row.removeFromLeft (150));
+            row.removeFromLeft (space::sm);
+            applyPlaceButton.setBounds (row.removeFromRight (230));
+            row.removeFromRight (space::sm);
+            placeButton.setBounds (row.removeFromRight (210));
+        }
+
         auto area = getLocalBounds().reduced (space::xl, 0);
         area.removeFromTop (introHeight);
         layoutGroup (area, SongFieldGroup::song, songHeader);
@@ -478,6 +961,33 @@ namespace ms::app
                         : "Change anything, any time. Empty fields can be filled in later. Type None for a role nobody played.",
                     intro.removeFromTop (18), juce::Justification::centredLeft, true);
 
+        if (tab == Tab::lyrics)
+        {
+            g.setColour (colour::textDim);
+            g.setFont (font (type::label, Weight::medium));
+            juce::String note;
+            if (sheetLocked())
+                note = "Locked: copy and placement still work. Unlock to edit.";
+            else if (sheetEditor.getText().isEmpty() && ! studio.project().lyrics.empty() && mode == Mode::edit)
+                note = "This song has timed lyrics on the lane but no sheet yet. Nothing changes until you Save.";
+            else
+                note = "Separate from the timed lyrics lane. Headings like [Chorus] line up with markers when placed.";
+            g.drawText (note, lyricsInfoArea, juce::Justification::centredLeft, true);
+            g.drawText ("Start at bar", startBarLabel, juce::Justification::centredLeft, true);
+            if (! previewTextArea.isEmpty())
+            {
+                const auto card = previewTextArea.toFloat();
+                g.setColour (colour::raised);
+                g.fillRoundedRectangle (card, size::radius);
+                g.setColour (plan && plan->displacedLines > 0 ? colour::warning : colour::accent);
+                g.fillRoundedRectangle (card.withWidth (3.0f), 1.5f);
+                g.setColour (colour::text);
+                g.setFont (font (type::label));
+                g.drawFittedText (placementSummary(), previewTextArea.reduced (space::md, space::xs), juce::Justification::topLeft, 4);
+            }
+        }
+        else
+        {
         for (const auto& [header, title] : { std::pair { songHeader, "Song" }, std::pair { creditsHeader, "Credits" },
                                              std::pair { performersHeader, "Performers" } })
         {
@@ -489,13 +999,26 @@ namespace ms::app
         }
 
         const auto info = currentInfo();
+        const auto problems = model::songInfoProblems (info);
         for (const auto& f : fields)
         {
             const auto& spec = model::songFieldSpec (f.id);
+            if (! f.control->isVisible())
+                continue;   // the album title cell is empty for a Single
             auto label = f.area.withHeight (labelHeight);
             g.setColour (colour::textDim);
             g.setFont (font (type::label, Weight::medium));
-            g.drawText (spec.label, label, juce::Justification::centredLeft, true);
+            const auto labelText = f.id == SongField::stageName ? juce::String ("Stage name (optional)")
+                                 : f.id == SongField::albumTitle ? juce::String ("Album title (required)")
+                                 : juce::String (spec.label);
+            g.drawText (labelText, label, juce::Justification::centredLeft, true);
+            if (showProblems && f.id == SongField::albumTitle
+                && std::find (problems.begin(), problems.end(), SongField::albumTitle) != problems.end())
+            {
+                g.setColour (colour::danger);
+                g.setFont (font (type::caption, Weight::medium));
+                g.drawText ("Required", label, juce::Justification::centredRight, true);
+            }
             if (showProblems && f.control != &dateRow)   // the date row has Today there; its outline shows the problem
                 if (const auto problem = model::songFieldProblem (f.id, info[f.id]); ! problem.empty())
                 {
@@ -512,10 +1035,39 @@ namespace ms::app
             g.drawText ("Start from", startArea.withHeight (labelHeight), juce::Justification::centredLeft);
         }
 
+        // Starting BPM label: "Starting BPM" when the song has later tempo changes.
+        {
+            const bool hasMap = ! studio.project().tempoPoints.empty();
+            g.setColour (colour::textDim);
+            g.setFont (font (type::label, Weight::medium));
+            g.drawText (hasMap ? "Starting BPM (later changes stay)" : "Starting BPM", bpmArea.withHeight (labelHeight),
+                        juce::Justification::centredLeft, true);
+        }
+
+        // Album tag preview: the exact value every export writes (model::albumTag).
+        if (! previewArea.isEmpty())
+        {
+            const auto card = previewArea.toFloat();
+            g.setColour (colour::raised);
+            g.fillRoundedRectangle (card, size::radius);
+            g.setColour (colour::accent);
+            g.fillRoundedRectangle (card.withWidth (3.0f), 1.5f);
+            auto text = previewArea.reduced (space::md, space::xs);
+            g.setColour (colour::textDim);
+            g.setFont (font (type::caption, Weight::medium));
+            g.drawText ("Album tag preview", text.removeFromTop (18), juce::Justification::centredLeft);
+            const auto tag = model::albumTag (info);
+            g.setColour (tag.empty() ? colour::textDim : colour::text);
+            g.setFont (font (type::body, Weight::semibold));
+            g.drawText (albumPreviewText(), text, juce::Justification::centredLeft, true);
+        }
+
+        }   // info tab
+
         auto footer = getLocalBounds().removeFromBottom (footerHeight).reduced (space::xl, space::lg);
         g.setColour (colour::hairline);
         g.fillRect (0, footer.getY() - space::lg, getWidth(), 1);
-        const bool ready = model::isSongInfoComplete (info);
+        const bool ready = model::isSongInfoComplete (currentInfo());
         g.setColour (showProblems && ! ready ? colour::danger : colour::textDim);
         g.setFont (font (type::label, Weight::medium));
         g.drawText (status, footer.withTrimmedRight (260), juce::Justification::centredLeft, true);
@@ -523,12 +1075,13 @@ namespace ms::app
 
     void SongInfoDialog::paintOverChildren (juce::Graphics& g)
     {
-        if (! showProblems)
+        if (! showProblems || tab != Tab::info)
             return;
         const auto info = currentInfo();
         g.setColour (colour::danger);
+        const auto problems = model::songInfoProblems (info);
         for (const auto& f : fields)
-            if (! model::songFieldProblem (f.id, info[f.id]).empty())
+            if (f.control->isVisible() && std::find (problems.begin(), problems.end(), f.id) != problems.end())
                 g.drawRoundedRectangle (f.control->getBounds().toFloat().expanded (1.0f), size::radiusSmall + 1.0f, 1.5f);
     }
 }

@@ -47,6 +47,8 @@ add_executable(ms_model_tests
     model/PaletteTests.cpp
     model/ArticulationsTests.cpp
     model/FretboardTests.cpp
+    model/TablatureTests.cpp
+    model/LyricAlignTests.cpp
     model/RhythmEngineTests.cpp
     model/SongStarterTests.cpp
     model/VocalRiderModelTests.cpp
@@ -179,7 +181,7 @@ catch_discover_tests(ms_dsp_tests TEST_SPEC "~[a09]")
 catch_discover_tests(ms_dsp_tests TEST_SPEC "[a09]" PROPERTIES RUN_SERIAL TRUE)
 
 # Export: formats, normalizing, stems and the Release Check (offline renders, no device).
-add_executable(ms_export_tests app/ExportTests.cpp app/AnalysisTests.cpp app/MasterAnalysisTests.cpp app/FrequencyAnalysisTests.cpp app/VocalPitchTuneTests.cpp app/VocalRiderEndToEndTests.cpp app/VocalHarmonyServiceTests.cpp app/DawProjectExchangeTests.cpp app/PlayableInstrumentTests.cpp app/TranslateExportIsolationTests.cpp)
+add_executable(ms_export_tests app/ExportTests.cpp app/SongInfoTagTests.cpp app/AnalysisTests.cpp app/MasterAnalysisTests.cpp app/FrequencyAnalysisTests.cpp app/VocalPitchTuneTests.cpp app/VocalRiderEndToEndTests.cpp app/VocalHarmonyServiceTests.cpp app/DawProjectExchangeTests.cpp app/PlayableInstrumentTests.cpp app/TranslateExportIsolationTests.cpp)
 target_link_libraries(ms_export_tests PRIVATE ms_export ms_analysis_tools ms_songfile ms_audioedit Catch2::Catch2WithMain)
 catch_discover_tests(ms_export_tests)
 
@@ -459,3 +461,32 @@ if(MS_GM_SOUNDFONT)
     target_compile_definitions(ms_qa_tests PRIVATE MS_TEST_SOUNDFONT="${MS_GM_SOUNDFONT}")
 endif()
 catch_discover_tests(ms_qa_tests)
+
+# Guitar dock regression suite: wheel/transport isolation and neck sizes (ADR-0201, QA G01-G03).
+add_executable(ms_guitar_view_tests
+    app/GuitarViewTests.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/Studio.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioWorkflows.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioLaunch.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioProject.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioChains.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/AppLog.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/ui/LookAndFeel.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/ViewUtils.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/AutomationUi.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/FretboardView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/TabEditor.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/ScoreView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/SongInfoDialog.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/PatternView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/InstrumentPicker.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/GrooveView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/SynthEditor.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/ArticulationMapFile.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/ui/InstrumentIcons.cpp)
+target_link_libraries(ms_guitar_view_tests PRIVATE
+    ms_build_info ms_looks_ui ms_theme_manager ms_effect_picker ms_assistant_store ms_assistant
+    ms_analysis_tools ms_engine_juce ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys
+    ms_browser ms_guides ms_chains ms_model ms_dsp ms_juce ms_app_fonts ms_icon_data Catch2::Catch2WithMain)
+target_compile_definitions(ms_guitar_view_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+catch_discover_tests(ms_guitar_view_tests PROPERTIES RESOURCE_LOCK app_settings)

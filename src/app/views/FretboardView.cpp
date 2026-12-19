@@ -86,7 +86,7 @@ namespace ms::app
             const int strings = tuning.stringCount();
             const auto key = owner.activeSongKey();
             const auto bounds = getLocalBounds().toFloat().reduced (space::sm, space::xs);
-            if (bounds.getWidth() < 120.0f || bounds.getHeight() < 60.0f || strings <= 0)
+            if (bounds.getWidth() < 120.0f || bounds.getHeight() < 40.0f || strings <= 0)
                 return;
 
             const auto layout = computeLayout (bounds, strings);
@@ -321,6 +321,11 @@ namespace ms::app
                 return;
             }
 
+            // Only a primary (left) press plays or writes a note (ADR-0201). A wheel-button press,
+            // the back/forward buttons or a stray non-primary press from a trackpad used to reach
+            // this code and audition the fret under the pointer while the user was scrolling.
+            if (! isPrimaryPress (e))
+                return;
             const int midi = fb::midiAt (tuning, hit.string, hit.fret, owner.capo);
             if (midi < 0)
                 return;
@@ -334,7 +339,7 @@ namespace ms::app
 
         void mouseDrag (const juce::MouseEvent& e) override
         {
-            if (e.mods.isPopupMenu())
+            if (e.mods.isPopupMenu() || ! isPrimaryPress (e))
                 return;
             const auto hit = hitFret (e.position);
             updateHover (e.position);
@@ -356,6 +361,30 @@ namespace ms::app
             lastDragString = lastDragFret = -1;
             owner.releaseAuditionedNotes();
             repaint();
+        }
+
+        /** The wheel never plays, seeks or starts anything here (ADR-0201). The neck has nothing
+            to scroll, so the event goes on to the parent exactly as before, after releasing any
+            note a drag left sounding. */
+        void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+        {
+            ++wheelEvents;
+            if (lastDragString >= 0)
+            {
+                lastDragString = lastDragFret = -1;
+                owner.releaseAuditionedNotes();
+                repaint();
+            }
+            juce::Component::mouseWheelMove (e, w);
+        }
+
+        int wheelEvents = 0;
+
+        static bool isPrimaryPress (const juce::MouseEvent& e) noexcept
+        {
+            if (e.source.isTouch() || e.source.isPen())
+                return ! e.mods.isPopupMenu();
+            return e.mods.isLeftButtonDown() && ! e.mods.isMiddleButtonDown() && ! e.mods.isPopupMenu();
         }
 
     private:
@@ -389,14 +418,17 @@ namespace ms::app
             l.headstockW = 44.0f;
             l.openColW = 30.0f;
             const float fretNumH = 18.0f;
-            l.fretNumY = bounds.getBottom() - fretNumH;
             const float neckX = bounds.getX() + l.headstockW;
-            const float neckH = std::max (40.0f, bounds.getHeight() - fretNumH - 2.0f);
+            // The neck takes its measured size (ADR-0201), not whatever height the dock has, so
+            // drawing and hit-testing share one geometry and the space below stays free.
+            const float wanted = fb::neckHeight (owner.neckSizeValue, strings);
+            const float neckH = std::max (40.0f, std::min (wanted, bounds.getHeight() - fretNumH - 2.0f));
             l.neck = { neckX, bounds.getY(), std::max (80.0f, bounds.getWidth() - l.headstockW), neckH };
             l.openColX = neckX + l.openColW * 0.5f;
             l.nutX = neckX + l.openColW;
             l.fretSpanW = std::max (40.0f, l.neck.getRight() - l.nutX - 4.0f);
             l.stringStep = neckH / static_cast<float> (std::max (1, strings));
+            l.fretNumY = l.neck.getBottom() + 2.0f;
             return l;
         }
 
@@ -512,6 +544,7 @@ namespace ms::app
             customGrip.reset();
             clearGripButton.setEnabled (false);
             refreshChordAndVoicings();
+            resized();
             repaint();
         };
         addAndMakeVisible (tuningBox);
@@ -580,6 +613,21 @@ namespace ms::app
         strumBox.setSelectedId (2, juce::dontSendNotification);
         strumBox.setTooltip ("Strum stagger timing between strings");
         addAndMakeVisible (strumBox);
+
+        // Neck size (ADR-0201)
+        sizeBox.addItem ("Small", 1);
+        sizeBox.addItem ("Medium", 2);
+        sizeBox.addItem ("Large", 3);
+        sizeBox.setSelectedId (2, juce::dontSendNotification);
+        sizeBox.setTitle ("Neck size");
+        sizeBox.setTooltip ("Neck size: Small, Medium or Large (remembered)");
+        sizeBox.onChange = [this]
+        {
+            setNeckSize (static_cast<fb::NeckSize> (std::clamp (sizeBox.getSelectedId() - 1, 0, 2)));
+            if (onNeckSizeChanged)
+                onNeckSizeChanged (neckSizeValue);
+        };
+        addAndMakeVisible (sizeBox);
 
         pluckedButton.setTooltip ("Add or edit the built-in Modeled Plucked Strings instrument for this fretboard (F14)");
         pluckedButton.onClick = [this]
@@ -664,6 +712,18 @@ namespace ms::app
         neck = std::make_unique<NeckCanvas> (*this);
         addAndMakeVisible (*neck);
 
+        tab = std::make_unique<TabEditor> (studio, [this]
+        {
+            TabEditor::Context c;
+            c.tuning = &fb::builtInTunings()[static_cast<size_t> (tuningIndex)];
+            c.capo = capo;
+            c.instrument = targetInstrumentId();
+            c.stepBeats = currentStepBeats();
+            return c;
+        });
+        tab->onPrint = [this] { showPrintOptions(); };
+        addAndMakeVisible (*tab);
+
         studio.addListener (this);
         refreshChordAndVoicings();
         startTimerHz (30);
@@ -685,6 +745,7 @@ namespace ms::app
                 tuningIndex = static_cast<int> (i);
                 tuningBox.setSelectedId (static_cast<int> (i) + 1, juce::dontSendNotification);
                 refreshChordAndVoicings();
+                resized();
                 return;
             }
     }
@@ -701,6 +762,23 @@ namespace ms::app
         showScale = on;
         scaleToggle.setToggleState (on, juce::dontSendNotification);
         if (neck != nullptr) neck->repaint();
+    }
+
+    void FretboardView::setNeckSize (fb::NeckSize s)
+    {
+        neckSizeValue = s;
+        sizeBox.setSelectedId (static_cast<int> (s) + 1, juce::dontSendNotification);
+        resized();
+        repaint();
+    }
+
+    juce::Component* FretboardView::neckComponent() const noexcept { return neck.get(); }
+
+    int FretboardView::neckCanvasHeight() const noexcept
+    {
+        const auto& tuning = fb::builtInTunings()[static_cast<size_t> (tuningIndex)];
+        // strings + fret number rail + the canvas padding (see NeckCanvas::computeLayout)
+        return static_cast<int> (std::ceil (fb::neckHeight (neckSizeValue, tuning.stringCount()))) + 18 + 4 + 2 * space::xs;
     }
 
     void FretboardView::setManualChord (int rootPitchClass, model::harmony::Quality quality)
@@ -777,6 +855,7 @@ namespace ms::app
         place (writeToggle, 54);
         place (stepBox, 66);
         place (strumBox, 94);
+        place (sizeBox, 84);
         place (pluckedButton, 114);
 
         auto sub = area.removeFromTop (subBarHeight).reduced (space::sm, 4);
@@ -823,8 +902,15 @@ namespace ms::app
         placeSub (writeChordButton, 86);
         placeSub (clearGripButton, 76);
 
+        // The neck keeps its measured height at the top; the room below is reserved for the
+        // tablature and notation staves (ADR-0201).
         if (neck != nullptr)
-            neck->setBounds (area);
+            neck->setBounds (area.removeFromTop (std::min (area.getHeight(), neckCanvasHeight())));
+        if (tab != nullptr)
+        {
+            const auto strings = fb::builtInTunings()[static_cast<size_t> (tuningIndex)].stringCount();
+            tab->setBounds (area.removeFromTop (std::min (area.getHeight(), TabEditor::preferredHeight (strings))));
+        }
     }
 
     bool FretboardView::keyPressed (const juce::KeyPress& key)
@@ -852,13 +938,87 @@ namespace ms::app
     void FretboardView::projectChanged()
     {
         refreshChordAndVoicings();
+        if (tab != nullptr) tab->repaint();
         repaint();
     }
 
     void FretboardView::selectionChanged()
     {
+        adoptSavedTabContext();
         refreshChordAndVoicings();
+        if (tab != nullptr) tab->repaint();
         repaint();
+    }
+
+    void FretboardView::adoptSavedTabContext()
+    {
+        // When the target instrument changes and it has a saved tab tuning and capo, show those,
+        // so a saved fingering reopens as it was written. Viewing never edits the song.
+        const auto id = targetInstrumentId();
+        if (id == lastContextInstrument)
+            return;
+        lastContextInstrument = id;
+        if (const auto* inst = studio.project().findInstrument (id); inst != nullptr && ! inst->tabTuning.empty())
+        {
+            setTuningById (inst->tabTuning);
+            setCapo (inst->tabCapo);
+        }
+    }
+
+    void FretboardView::showPrintOptions()
+    {
+        auto* w = new juce::AlertWindow ("Print", "Choose what to print. The PDF opens in your viewer, ready to print.", juce::MessageBoxIconType::NoIcon, this);
+        auto opts = std::make_shared<GuitarPrintOptions>();
+        auto* notation = new juce::ToggleButton ("Notation (not available yet)");
+        notation->setEnabled (false);
+        auto* tabBox = new juce::ToggleButton ("Tablature");
+        tabBox->setToggleState (true, juce::dontSendNotification);
+        auto* lyricsBox = new juce::ToggleButton ("Lyrics");
+        lyricsBox->setToggleState (! studio.project().lyricsSheet.text.empty(), juce::dontSendNotification);
+        lyricsBox->setEnabled (! studio.project().lyricsSheet.text.empty());
+        for (auto* b : { notation, tabBox, lyricsBox })
+        {
+            b->setSize (300, 26);
+            w->addCustomComponent (b);
+        }
+        w->addButton ("Save PDF...", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        auto updateSave = [w, tabBox, lyricsBox]
+        {
+            if (auto* save = w->getButton ("Save PDF..."))
+                save->setEnabled (tabBox->getToggleState() || lyricsBox->getToggleState());   // all off: nothing to print
+        };
+        tabBox->onClick = updateSave;
+        lyricsBox->onClick = updateSave;
+        updateSave();
+        w->enterModalState (true, juce::ModalCallbackFunction::create (
+            [safe = juce::Component::SafePointer<FretboardView> (this), w, tabBox, lyricsBox] (int result)
+            {
+                const GuitarPrintOptions o { false, tabBox->getToggleState(), lyricsBox->getToggleState() };
+                std::unique_ptr<juce::AlertWindow> owned (w);
+                if (safe == nullptr || result != 1 || ! o.any())
+                    return;
+                auto& view = *safe;
+                const auto& song = view.studio.project();
+                auto pages = renderGuitarPrint (song, song.findPattern (view.studio.selectedPattern()), view.targetInstrumentId(),
+                                                fb::builtInTunings()[static_cast<size_t> (view.tuningIndex)], view.capo, o);
+                auto chooser = std::make_shared<juce::FileChooser> ("Save the printout as PDF", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+                                                                       .getChildFile ("Guitar tab.pdf"), "*.pdf");
+                chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+                                      [safe, chooser, pages = std::move (pages)] (const juce::FileChooser& fc)
+                                      {
+                                          const auto file = fc.getResult();
+                                          if (safe == nullptr || file == juce::File())
+                                              return;   // cancelled: nothing written
+                                          if (const auto r = writeGuitarPrintPdf (file.withFileExtension ("pdf"), pages); r.ok())
+                                          {
+                                              safe->studio.setMessage ("Saved " + file.getFileName() + ". Opening it for printing.");
+                                              file.withFileExtension ("pdf").startAsProcess();
+                                          }
+                                          else
+                                              safe->studio.setMessage ("Could not save the PDF: " + juce::String (r.message()));
+                                      });
+            }), false);
     }
 
     void FretboardView::transportChanged()
@@ -881,7 +1041,10 @@ namespace ms::app
                 if (now >= it->fireTimeMs)
                 {
                     if (instId != model::invalidId)
+                    {
                         studio.player().previewNote (instId, it->midiKey, 0.82f, it->noteOn);
+                        ++previewEvents;
+                    }
                     if (it->noteOn)
                     {
                         if (std::find (heldAuditionNotes.begin(), heldAuditionNotes.end(), it->midiKey) == heldAuditionNotes.end())
@@ -993,6 +1156,7 @@ namespace ms::app
         if (instId == model::invalidId || midiKey < 0 || midiKey > 127)
             return;
         studio.player().previewNote (instId, midiKey, velocity, noteOn);
+        ++previewEvents;
         if (noteOn)
         {
             if (std::find (heldAuditionNotes.begin(), heldAuditionNotes.end(), midiKey) == heldAuditionNotes.end())
@@ -1010,7 +1174,10 @@ namespace ms::app
         const auto instId = targetInstrumentId();
         if (instId != model::invalidId)
             for (int k : heldAuditionNotes)
+            {
                 studio.player().previewNote (instId, k, 0.0f, false);
+                ++previewEvents;
+            }
         heldAuditionNotes.clear();
         pendingPreviews.clear();
     }

@@ -257,4 +257,200 @@ namespace ms::model::lyrics
         }
         return out;
     }
+
+    // ---------------------------------------------------------------- Lyrics sheet (ADR-0203)
+
+    namespace
+    {
+        /** Length of the valid UTF-8 sequence at s[i], or 0 when it is not valid. */
+        size_t utf8Length (std::string_view s, size_t i) noexcept
+        {
+            const auto c = static_cast<unsigned char> (s[i]);
+            size_t n = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xe ? 3 : (c >> 3) == 0x1e ? 4 : 0;
+            if (n == 0 || i + n > s.size())
+                return 0;
+            for (size_t k = 1; k < n; ++k)
+                if ((static_cast<unsigned char> (s[i + k]) & 0xc0) != 0x80)
+                    return 0;
+            if (n == 2 && c < 0xc2) return 0;                                                   // overlong
+            if (n == 3)
+            {
+                const auto c1 = static_cast<unsigned char> (s[i + 1]);
+                if ((c == 0xe0 && c1 < 0xa0) || (c == 0xed && c1 >= 0xa0)) return 0;          // overlong, surrogate
+            }
+            if (n == 4)
+            {
+                const auto c1 = static_cast<unsigned char> (s[i + 1]);
+                if ((c == 0xf0 && c1 < 0x90) || c > 0xf4 || (c == 0xf4 && c1 >= 0x90)) return 0;
+            }
+            return n;
+        }
+
+        std::string trimmed (std::string_view v)
+        {
+            const auto b = v.find_first_not_of (" \t");
+            if (b == std::string_view::npos)
+                return {};
+            const auto e = v.find_last_not_of (" \t");
+            return std::string (v.substr (b, e - b + 1));
+        }
+    }
+
+    std::string cleanSheet (std::string_view in)
+    {
+        std::string out;
+        out.reserve (std::min (in.size(), maxSheetBytes));
+        for (size_t i = 0; i < in.size();)
+        {
+            const auto c = static_cast<unsigned char> (in[i]);
+            std::string piece;
+            size_t step = 1;
+            if (c == '\r')
+            {
+                piece = "\n";
+                if (i + 1 < in.size() && in[i + 1] == '\n')
+                    step = 2;
+            }
+            else if (c == '\n' || c == '\t')
+                piece = std::string (1, static_cast<char> (c));
+            else if (c < 0x20 || c == 0x7f)
+                piece.clear();   // other control characters are dropped
+            else if (const auto n = utf8Length (in, i); n > 0)
+            {
+                piece = std::string (in.substr (i, n));
+                step = n;
+            }
+            else
+                piece = "\xef\xbf\xbd";   // U+FFFD for a broken byte
+            if (out.size() + piece.size() > maxSheetBytes)
+                break;
+            out += piece;
+            i += step;
+        }
+        return out;
+    }
+
+    bool setSheetText (Project& p, std::string_view text)
+    {
+        if (p.lyricsSheet.locked)
+            return false;
+        auto clean = cleanSheet (text);
+        if (clean == p.lyricsSheet.text)
+            return false;
+        p.lyricsSheet.text = std::move (clean);
+        return true;
+    }
+
+    bool setSheetLocked (Project& p, bool locked)
+    {
+        if (p.lyricsSheet.locked == locked)
+            return false;
+        p.lyricsSheet.locked = locked;
+        return true;
+    }
+
+    std::string legacySheetPreview (const Project& p)
+    {
+        if (! p.lyricsSheet.text.empty())
+            return {};
+        return lyricsText (p);
+    }
+
+    std::string headingName (std::string_view line)
+    {
+        const auto t = trimmed (line);
+        if (t.size() < 3 || t.front() != '[' || t.back() != ']')
+            return {};
+        return trimmed (std::string_view (t).substr (1, t.size() - 2));
+    }
+
+    PlacementPlan planPlacement (const Project& p, std::string_view sheet, double beat, int barsPerLine)
+    {
+        PlacementPlan plan;
+        plan.barsPerLine = std::clamp (barsPerLine, 1, 16);
+        const double bar = std::max (1.0, static_cast<double> (p.beatsPerBar()));
+        const double lineLength = bar * plan.barsPerLine;
+        double at = std::isfinite (beat) ? std::max (0.0, beat) : 0.0;
+        plan.startBeat = at;
+        std::vector<bool> markerUsed (p.markers.size(), false);
+
+        size_t start = 0;
+        int lineNo = 0;
+        bool pendingGap = false;
+        while (start <= sheet.size())
+        {
+            auto end = sheet.find ('\n', start);
+            if (end == std::string_view::npos)
+                end = sheet.size();
+            const auto raw = sheet.substr (start, end - start);
+            ++lineNo;
+            const auto text = trimmed (raw);
+            if (const auto heading = headingName (raw); ! heading.empty())
+            {
+                // The next marker of that name at or after the current position, in song order.
+                bool matched = false;
+                for (size_t m = 0; m < p.markers.size(); ++m)
+                    if (! markerUsed[m] && p.markers[m].name == heading && p.markers[m].beat + 1.0e-9 >= at - (pendingGap ? bar : 0.0))
+                    {
+                        markerUsed[m] = true;
+                        at = p.markers[m].beat;
+                        matched = true;
+                        break;
+                    }
+                (matched ? plan.matchedHeadings : plan.unmatchedHeadings).push_back (heading);
+                pendingGap = false;   // the marker (or the heading) already separates the section
+            }
+            else if (text.empty())
+            {
+                if (! plan.lines.empty() && ! pendingGap)
+                {
+                    at += bar;   // a blank line leaves one bar free
+                    pendingGap = true;
+                }
+            }
+            else
+            {
+                if (text.size() > maxLineBytes)
+                    plan.overlongLines.push_back (lineNo);
+                plan.lines.push_back ({ at, lineLength, cleanLine (text) });
+                at += lineLength;
+                pendingGap = false;
+            }
+            if (end == sheet.size())
+                break;
+            start = end + 1;
+        }
+        plan.endBeat = at;
+        plan.laneFull = plan.lines.size() > Project::maxLyricLines;
+
+        for (const auto& existing : p.lyrics)
+        {
+            bool identical = false, overlaps = false;
+            for (const auto& l : plan.lines)
+            {
+                if (std::abs (existing.beat - l.beat) < 1.0e-6 && std::abs (existing.lengthBeats - l.lengthBeats) < 1.0e-6
+                    && existing.text == l.text)
+                {
+                    identical = true;
+                    break;
+                }
+                if (existing.beat < l.beat + l.lengthBeats - 1.0e-9 && l.beat < existing.beat + existing.lengthBeats - 1.0e-9)
+                    overlaps = true;
+            }
+            if (identical)
+                ++plan.unchangedLines;
+            else if (overlaps)
+                ++plan.displacedLines;
+        }
+        return plan;
+    }
+
+    int applyPlacement (Project& p, const PlacementPlan& plan)
+    {
+        int placed = 0;
+        for (const auto& l : plan.lines)
+            if (placeLine (p, l.beat, l.lengthBeats, l.text) != invalidId)
+                ++placed;
+        return placed;
+    }
 }

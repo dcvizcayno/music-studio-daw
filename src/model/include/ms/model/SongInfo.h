@@ -16,10 +16,13 @@ namespace ms::model
     {
         title, author, released, songwriter, beat, lyrics, produced, mastered, mixed,
         vocal, backgroundVocals, acousticGuitar, electricGuitar, keyboard, recordingEngineer,
-        key, dateRecorded
+        key, dateRecorded,
+        // Appended after the original 17 so saved indices never move (ADR-0202).
+        stageName,   ///< optional; exported as Album artist only. Author stays the Artist.
+        albumTitle   ///< required for an Album or EP release, ignored for a Single
     };
 
-    inline constexpr std::size_t songFieldCount = 17;
+    inline constexpr std::size_t songFieldCount = 19;
 
     /** How a field is entered and checked. */
     enum class SongFieldKind
@@ -28,7 +31,8 @@ namespace ms::model
         person,    ///< a name; "Fill empty credits" and remembered defaults apply
         release,   ///< one of releaseTypes()
         key,       ///< one of songKeys()
-        date       ///< ISO 8601 calendar date, YYYY-MM-DD
+        date,      ///< ISO 8601 calendar date, YYYY-MM-DD
+        optional   ///< free text that may stay blank; never filled by "Fill empty credits" (ADR-0202)
     };
 
     /** Which group the form shows a field in. */
@@ -94,4 +98,19 @@ namespace ms::model
         text used for comment tags. Roles marked as nobody (isNobody) are left out. Empty
         when there is nothing to list. */
     [[nodiscard]] std::string songCredits (const SongInfo&);
+
+    // Release tags (ADR-0202) ------------------------------------------------------------------
+
+    /** True when the release type is Album or EP, so an album title is needed. */
+    [[nodiscard]] bool releaseNeedsAlbumTitle (const SongInfo&);
+
+    /** The exact Album tag for the info, the one function behind the live preview and every
+        export: "Song title - Single" for a Single, "Album title - Song title" for an Album or
+        EP (ordinary hyphen, one space either side). Empty when the release type is not set or
+        a needed part is blank, so legacy songs never get fabricated text or a dangling "-". */
+    [[nodiscard]] std::string albumTag (const SongInfo&);
+
+    /** What albumTag() is missing ("Song title", "Album title", "Released"), or empty when it
+        has everything it needs. */
+    [[nodiscard]] std::string albumTagMissing (const SongInfo&);
 }

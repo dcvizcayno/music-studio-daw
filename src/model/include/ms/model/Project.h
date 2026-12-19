@@ -42,6 +42,43 @@ namespace ms::model
             && k != InstrumentKind::sampler && k != InstrumentKind::plucked;
     }
 
+    /** Guitar tablature techniques on a note (ADR-0205). Independent of `slide`/`porta`
+        (ADR-0068), which keep their existing playback meaning. */
+    struct TabTechnique
+    {
+        [[nodiscard]] bool operator== (const TabTechnique&) const = default;
+        enum Flag : std::uint8_t
+        {
+            hammerOn = 1, pullOff = 2, vibrato = 4, ghost = 8, dead = 16, palmMute = 32, release = 64
+        };
+        std::uint8_t flags = 0;
+        std::int8_t bend = 0;    ///< 0 none, 1 half (one semitone), 2 full (two semitones)
+        std::int8_t slide = 0;   ///< 0 none, 1 slide up into the next note, -1 slide down into it
+        [[nodiscard]] bool any() const noexcept { return flags != 0 || bend != 0 || slide != 0; }
+        [[nodiscard]] bool has (Flag f) const noexcept { return (flags & f) != 0; }
+    };
+
+    /** One approved syllable underlay (ADR-0206): the syllables of the lyrics sheet attached to
+        melody notes by their stable note ids, for one instrument in one pattern, optionally for
+        one clip occurrence (so verse 2 never overwrites verse 1 in a repeated pattern). */
+    struct LyricSyllable
+    {
+        [[nodiscard]] bool operator== (const LyricSyllable&) const = default;
+        Id note = invalidId;
+        std::string text;            ///< UTF-8, as displayed (punctuation kept)
+        bool hyphen = false;         ///< the word continues on the next syllable (draw a hyphen)
+        bool extend = false;         ///< held over this note from the previous syllable (extension line)
+    };
+    struct LyricAlignment
+    {
+        [[nodiscard]] bool operator== (const LyricAlignment&) const = default;
+        Id instrument = invalidId;
+        Id pattern = invalidId;
+        Id clip = invalidId;               ///< invalidId = every occurrence of the pattern
+        std::uint64_t sheetHash = 0;       ///< the sheet text it was approved against
+        std::vector<LyricSyllable> syllables;
+    };
+
     struct Note
     {
         [[nodiscard]] bool operator== (const Note&) const = default;
@@ -68,6 +105,10 @@ namespace ms::model
             instruments with an articulation map act on these; the ids are canonical, "strings.legato". */
         std::string articulation {};
         std::optional<std::vector<std::string>> articulationAddOns {};
+        /** Tablature (ADR-0205): the string the user pinned this note to (0 = lowest), or -1 to
+            let the fingering choose. MIDI `key` stays authoritative; the fret is derived. */
+        std::int8_t tabString = -1;
+        TabTechnique tab {};
     };
 
     /** The number of note colours (groups); each is a MIDI channel for plugins (ADR-0068). */
@@ -201,6 +242,10 @@ namespace ms::model
         InstrumentKind kind = InstrumentKind::synth;
         std::string pluginPath;     ///< UTF-8, only for InstrumentKind::plugin
         SharedBlob pluginState;     ///< the plugin's own saved state, base64 (COW, empty = its defaults)
+        /** Tablature context (ADR-0205): the fretboard tuning id ("" = none chosen yet, shown
+            as the instrument's default) and capo that saved string pins were made with. */
+        std::string tabTuning;
+        int tabCapo = 0;
         std::string preset = "keys";  ///< built-in synth sound: a synth::presets() id ("bass", "keys", "lead", "pad", "pluck" ...)
         /** Studio Synth (ADR-0081): the edited sound; empty = the preset as it ships. */
         std::optional<synth::Patch> synth;
@@ -243,6 +288,13 @@ namespace ms::model
         std::map<Id, std::vector<Note>> notes;          ///< instrument -> notes
         /** instrument -> controller (CC 0..127, pitchBendLane or programLane) -> points, sorted by beat. See Controls.h. */
         std::map<Id, std::map<int, std::vector<ControlPoint>>> controls;
+        /** Which instruments the rack shows for this pattern (ADR-0204). No value = a song from
+            before memberships: every instrument shows. A value (even empty) is the explicit set;
+            an instrument with steps, notes or controllers here always shows as well. */
+        std::optional<std::vector<Id>> members;
+        /** Optional role family id ("drums", "bass", "keys", "guitar", "vocals", "other"); empty
+            = none. Independent of membership; only used for the advisory destination check. */
+        std::string role;
 
         [[nodiscard]] double lengthBeats() const noexcept { return lengthSteps * beatsPerStep; }
     };
@@ -889,6 +941,18 @@ namespace ms::model
         [[nodiscard]] bool operator== (const LyricLine&) const = default;
     };
 
+    /** The song's lyrics sheet (ADR-0203): the whole lyric as the songwriter wrote it, multiline
+        UTF-8 with headings and blank lines, separate from the timed lyrics lane. While `locked`
+        the text is changed only after an explicit unlock (lyrics::setSheetText refuses). */
+    struct LyricsSheet
+    {
+        std::string text;
+        bool locked = false;
+
+        [[nodiscard]] bool operator== (const LyricsSheet&) const = default;
+        [[nodiscard]] bool empty() const noexcept { return text.empty() && ! locked; }
+    };
+
     /** A part written from the chord lane (ADR-0070): an instrument's notes in one pattern,
         rewritten when the chords change as long as nobody edited them by hand (`signature`
         is the fingerprint of the notes as last written). */
@@ -1091,6 +1155,8 @@ namespace ms::model
         int transpose = 0;                     ///< playback transpose of pitched instruments, -12..12 semitones (ADR-0074)
         std::vector<LyricLine> lyrics;         ///< the lyrics lane, sorted by beat (ADR-0076)
         bool lyricsLaneShown = false;          ///< the lyrics lane above the tracks (saved with the song)
+        LyricsSheet lyricsSheet;               ///< the lyrics sheet (ADR-0203), separate from the lane
+        std::vector<LyricAlignment> lyricAlignments;   ///< approved syllable underlays (ADR-0206)
         /** Guide steps ticked by hand (ADR-0077): guide id -> step ids. Steps with a check
             tick themselves from the song and are not stored. */
         std::map<std::string, std::vector<std::string>> guideTicks;

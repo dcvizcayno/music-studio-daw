@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "TabEditor.h"
 
 #include <ms/model/Fretboard.h>
 #include <ms/model/Harmony.h>
@@ -39,6 +40,22 @@ namespace ms::app
 
         std::function<void (model::Id instrument)> onOpenPluckedEditor;
 
+        /** Neck size (ADR-0201): Small, Medium (default, about 90 px for six strings) or Large.
+            A view preference; MainComponent saves it in the app settings. */
+        void setNeckSize (model::fretboard::NeckSize);
+        [[nodiscard]] model::fretboard::NeckSize neckSize() const noexcept { return neckSizeValue; }
+        std::function<void (model::fretboard::NeckSize)> onNeckSizeChanged;
+
+        /** Test hooks: the neck canvas, and how many preview note-ons/offs this view has sent. */
+        [[nodiscard]] juce::Component* neckComponent() const noexcept;
+        [[nodiscard]] int previewEventCount() const noexcept { return previewEvents; }
+        /** Height the neck canvas takes for the current size and tuning. */
+        [[nodiscard]] int neckCanvasHeight() const noexcept;
+        /** The editable tablature under the neck (ADR-0205). */
+        [[nodiscard]] TabEditor* tabEditor() const noexcept { return tab.get(); }
+        /** Opens the Print options (Notation, Tablature, Lyrics) and writes a PDF. */
+        void showPrintOptions();
+
     private:
         class NeckCanvas;
         friend class NeckCanvas;
@@ -70,6 +87,8 @@ namespace ms::app
         LabelMode labelMode = LabelMode::notes;
         bool showScale = true;
         bool writeMode = false;
+        model::fretboard::NeckSize neckSizeValue = model::fretboard::NeckSize::medium;
+        int previewEvents = 0;
         double writeCursorBeat = 0.0;
 
         // Chord & voicing state
@@ -98,6 +117,7 @@ namespace ms::app
         ui::PillToggle writeToggle { "Write", ui::colour::record };
         juce::ComboBox stepBox;
         juce::ComboBox strumBox;
+        juce::ComboBox sizeBox;
         juce::TextButton pluckedButton { "Plucked Strings" };
 
         // Sub-bar controls (chord selector, voicing chips, strum/write actions)
@@ -110,6 +130,9 @@ namespace ms::app
         std::vector<std::unique_ptr<juce::TextButton>> voicingButtons;
 
         std::unique_ptr<NeckCanvas> neck;
+        std::unique_ptr<TabEditor> tab;
+        model::Id lastContextInstrument = model::invalidId;
+        void adoptSavedTabContext();
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FretboardView)
     };

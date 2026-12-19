@@ -2,6 +2,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstdint>
+
 using namespace ms::model;
 
 TEST_CASE ("A pattern is empty until a step, note or controller is in it", "[patterns]")
@@ -116,4 +118,125 @@ TEST_CASE ("The piano roll opens on an instrument that has notes in the pattern 
     CHECK (patterns::instrumentWithNotes (p, pat) == bass);         // rack order
     CHECK (patterns::instrumentWithNotes (p, pat, lead) == lead);   // the selected one first
     CHECK (patterns::instrumentWithNotes (p, pat, kick) == bass);   // kick has no notes
+}
+
+// ---------------------------------------------------------------- Membership (ADR-0204, increment 4a)
+
+TEST_CASE ("R01: legacy patterns show every instrument; explicit ones show members plus data-bearing rows", "[patterns][membership][R01]")
+{
+    Project p;
+    const auto kick = p.addInstrument ("Kick", InstrumentKind::kick);
+    const auto keys = p.addInstrument ("Keys", InstrumentKind::synth);
+    const auto pat = p.addPattern ("Legacy");
+    CHECK (patterns::visibleInstruments (p, pat) == std::vector<Id> { kick, keys });
+
+    auto* pattern = p.findPattern (pat);
+    pattern->members = std::vector<Id> {};   // intentionally empty
+    CHECK (patterns::visibleInstruments (p, pat).empty());
+    pattern->notes[keys].push_back ({ p.newId(), 0.0, 1.0, 60 });
+    CHECK (patterns::visibleInstruments (p, pat) == std::vector<Id> { keys });   // never hide playable material
+    pattern->members = std::vector<Id> { kick, kick, 999999 };                  // duplicate and stale ids
+    CHECK (patterns::visibleInstruments (p, pat) == std::vector<Id> { kick, keys });
+}
+
+TEST_CASE ("R02: the first scoped addition snapshots legacy patterns; the new sound shows only in the target", "[patterns][membership][R02]")
+{
+    Project p;
+    const auto kick = p.addInstrument ("Kick", InstrumentKind::kick);
+    const auto a = p.addPattern ("A");
+    const auto b = p.addPattern ("B");
+    const auto piano = p.addInstrument ("Piano", InstrumentKind::synth);
+    REQUIRE (patterns::addMember (p, a, piano));
+    CHECK (patterns::visibleInstruments (p, a) == std::vector<Id> { kick, piano });
+    CHECK (patterns::visibleInstruments (p, b) == std::vector<Id> { kick });   // B keeps what it showed
+    REQUIRE (p.findPattern (b)->members.has_value());
+    CHECK_FALSE (patterns::addMember (p, a, piano));   // already there
+
+    // Also show in: membership only.
+    REQUIRE (patterns::addMember (p, b, piano));
+    CHECK (patterns::visibleInstruments (p, b) == std::vector<Id> { kick, piano });
+
+    // Hiding is refused while the row plays there.
+    p.findPattern (b)->steps[kick] = std::vector<std::uint8_t> (16, 0);
+    p.findPattern (b)->steps[kick][0] = 100;
+    CHECK (patterns::removeMember (p, b, kick) == patterns::RemoveResult::hasData);
+    CHECK (patterns::removeMember (p, b, piano) == patterns::RemoveResult::removed);
+    CHECK (p.findInstrument (piano) != nullptr);   // hiding never deletes the instrument
+}
+
+TEST_CASE ("R03: + makes a truly empty pattern and Clone makes an independent copy sharing the sounds", "[patterns][membership][R03]")
+{
+    Project p;
+    const auto kick = p.addInstrument ("Kick", InstrumentKind::kick);
+    const auto empty = patterns::addEmptyPattern (p);
+    REQUIRE (p.findPattern (empty)->members.has_value());
+    CHECK (patterns::visibleInstruments (p, empty).empty());
+
+    const auto src = p.addPattern ("Verse");
+    auto* s = p.findPattern (src);
+    s->role = "drums";
+    s->colour = 0xff112233u;
+    s->lengthSteps = 32;
+    s->timeSigNumerator = 6; s->timeSigDenominator = 8;
+    s->members = std::vector<Id> { kick };
+    s->steps[kick] = std::vector<std::uint8_t> (32, 0);
+    s->steps[kick][4] = 90;
+    s->notes[kick].push_back ({ p.newId(), 0.0, 0.5, 36 });
+    s->controls[kick][7].push_back ({ 0.0, 0.5f });
+    const auto instrumentsBefore = p.instruments.size();
+
+    const auto clone = patterns::clonePattern (p, src);
+    REQUIRE (clone != invalidId);
+    const auto* c = p.findPattern (clone);
+    const auto* original = p.findPattern (src);
+    CHECK (c->name == "Verse #2");
+    CHECK (c->role == "drums");
+    CHECK (c->colour == 0xff112233u);
+    CHECK (c->lengthSteps == 32);
+    CHECK (c->timeSigNumerator == 6);
+    CHECK (c->members == original->members);
+    CHECK (c->steps == original->steps);
+    CHECK (c->controls == original->controls);
+    REQUIRE (c->notes.at (kick).size() == 1);
+    CHECK (c->notes.at (kick)[0].id != original->notes.at (kick)[0].id);   // fresh event ids
+    CHECK (p.instruments.size() == instrumentsBefore);                     // sounds shared, not duplicated
+    // Independent: editing the clone leaves the source alone.
+    p.findPattern (clone)->steps[kick][4] = 0;
+    CHECK (p.findPattern (src)->steps[kick][4] == 90);
+    // Next number after an existing clone.
+    CHECK (p.findPattern (patterns::clonePattern (p, clone))->name == "Verse #3");
+}
+
+TEST_CASE ("R04: role families and the advisory destination check", "[patterns][roles][R04]")
+{
+    Project p;
+    Instrument ep; ep.kind = InstrumentKind::soundfont; ep.program = 4; ep.name = "Electric Piano 1";
+    Instrument kick; kick.kind = InstrumentKind::kick; kick.name = "Kick";
+    Instrument hat; hat.kind = InstrumentKind::hat;
+    Instrument clap; clap.kind = InstrumentKind::clap;
+    Instrument mystery; mystery.kind = InstrumentKind::plugin; mystery.name = "Untitled VST";
+    Instrument pad; pad.kind = InstrumentKind::synth; pad.preset = "pad";
+    CHECK (patterns::soundFamily (ep) == patterns::RoleFamily::keys);
+    CHECK (patterns::soundFamily (kick) == patterns::RoleFamily::drums);
+    CHECK (patterns::soundFamily (hat) == patterns::RoleFamily::drums);
+    CHECK (patterns::soundFamily (clap) == patterns::RoleFamily::drums);
+    CHECK (patterns::soundFamily (mystery) == patterns::RoleFamily::none);
+    CHECK (patterns::soundFamily (pad) == patterns::RoleFamily::none);   // ambiguous never redirects
+
+    const auto drums = p.addPattern ("Drums");
+    p.findPattern (drums)->role = "drums";
+    const auto keysA = p.addPattern ("Keys and Pianos");
+    p.findPattern (keysA)->role = "keys";
+    const auto open = p.addPattern ("No role");
+
+    const auto mismatch = patterns::checkDestination (p, drums, patterns::RoleFamily::keys);
+    CHECK (mismatch.verdict == patterns::DestinationCheck::Verdict::mismatch);
+    CHECK (mismatch.suggestions == std::vector<Id> { keysA });
+    CHECK (patterns::mismatchText ("Electric Piano 1", mismatch) == "Electric Piano 1 is a keys sound. You selected Drums.");
+    CHECK (patterns::checkDestination (p, open, patterns::RoleFamily::keys).verdict == patterns::DestinationCheck::Verdict::ok);
+    CHECK (patterns::checkDestination (p, drums, patterns::RoleFamily::none).verdict == patterns::DestinationCheck::Verdict::ok);
+    CHECK (patterns::checkDestination (p, drums, patterns::RoleFamily::drums).verdict == patterns::DestinationCheck::Verdict::ok);
+    const auto noSuggestion = patterns::checkDestination (p, drums, patterns::RoleFamily::guitar);
+    CHECK (noSuggestion.verdict == patterns::DestinationCheck::Verdict::mismatch);
+    CHECK (noSuggestion.suggestions.empty());   // only Add here and Cancel are offered
 }

@@ -19,6 +19,7 @@
 #include <ms/model/Controls.h>
 #include <ms/model/Editing.h>
 #include <ms/model/Scales.h>
+#include <ms/model/Tablature.h>
 #include <ms/model/Routing.h>
 #include <ms/model/Groove.h>
 
@@ -1946,8 +1947,11 @@ namespace ms::engine
                                 mapped->runtime = rt;
                                 mapped->map = &*owner->articulationMap;
                             }
-                        for (const auto& note : notes)
+                        for (const auto& rawNote : notes)
                         {
+                            // Tablature techniques (ADR-0205) shape a copy; plain notes are used as they are.
+                            const model::Note shaped = rawNote.tab.any() ? model::tab::shapedForPlayback (rawNote) : model::Note {};
+                            const auto& note = rawNote.tab.any() ? shaped : rawNote;
                             const int tag = mapped != nullptr ? static_cast<int> (mapped->notes.size()) : -1;
                             auto express = [&] (double at, expression::Type type, int key, int aux, int value)
                             {

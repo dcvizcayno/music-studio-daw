@@ -1,6 +1,10 @@
 #pragma once
 
 #include "Project.h"
+#include "Roles.h"
+
+#include <string_view>
+#include <vector>
 
 namespace ms::model::patterns
 {
@@ -30,4 +34,61 @@ namespace ms::model::patterns
         has notes there, otherwise the first instrument in rack order that has. invalidId when
         the pattern has no notes (it is steps only). */
     [[nodiscard]] Id instrumentWithNotes (const Project&, Id patternId, Id preferred = invalidId) noexcept;
+
+    // ------------------------------------------------------------ Membership (ADR-0204)
+
+    /** True when the instrument has steps on, notes or controller points in the pattern. */
+    [[nodiscard]] bool hasData (const Pattern&, Id instrument) noexcept;
+
+    /** The rows the rack shows for the pattern, in rack order: every instrument for a legacy
+        pattern; otherwise its members plus any instrument with data there (playable material is
+        never hidden). Stale and duplicate member ids are ignored. Empty for a missing pattern. */
+    [[nodiscard]] std::vector<Id> visibleInstruments (const Project&, Id patternId);
+
+    /** Turns every legacy pattern into an explicit one holding what it shows now, leaving out
+        `except` (an instrument just added). Call right before the first scoped addition, inside
+        the same undo step. Returns how many patterns changed. Opening a song never calls it. */
+    int materialiseLegacy (Project&, Id except = invalidId);
+
+    /** Shows the instrument in the pattern (materialising legacy patterns first). */
+    bool addMember (Project&, Id patternId, Id instrument);
+
+    enum class RemoveResult { removed, notMember, hasData, missing };
+    /** Hides the instrument from the pattern. Refused when it plays there (hasData). */
+    RemoveResult removeMember (Project&, Id patternId, Id instrument);
+
+    /** + : a new pattern with an explicit, empty membership. */
+    Id addEmptyPattern (Project&, std::string name = {});
+
+    /** Clone: an independent pattern right after the source with a new id and fresh note ids;
+        name "<name> #2" (next free number); role, colour, length, meter, membership, steps,
+        notes and controllers copied. Instruments, plugins, mixer tracks and clips are shared,
+        never duplicated. invalidId when the source is missing. */
+    Id clonePattern (Project&, Id patternId);
+
+    // ------------------------------------------------------------ Role families (ADR-0204)
+
+    enum class RoleFamily { none, drums, bass, keys, guitar, vocals, other };
+    [[nodiscard]] const char* familyId (RoleFamily) noexcept;      ///< "drums" ... "" for none
+    [[nodiscard]] const char* familyName (RoleFamily) noexcept;    ///< "Drums" ... shown to the user
+    /** The suggested pattern name for a family ("Drums", "Bass", "Keys and Pianos" ...). */
+    [[nodiscard]] const char* familyPatternName (RoleFamily) noexcept;
+    [[nodiscard]] RoleFamily familyFromId (std::string_view) noexcept;
+    [[nodiscard]] RoleFamily familyOf (roles::Role) noexcept;
+    /** A sound's family: its built-in kind or General MIDI program first, then its name;
+        none when unsure (a plugin with an unknown name, an untitled sample). */
+    [[nodiscard]] RoleFamily soundFamily (const Instrument&) noexcept;
+
+    /** The advisory destination check for adding a sound to a pattern. `mismatch` only when
+        both the sound and the pattern have a clear, different family; `suggestions` then lists
+        patterns whose role is the sound's family, in list order. */
+    struct DestinationCheck
+    {
+        enum class Verdict { ok, mismatch } verdict = Verdict::ok;
+        RoleFamily sound = RoleFamily::none, target = RoleFamily::none;
+        std::vector<Id> suggestions;
+    };
+    [[nodiscard]] DestinationCheck checkDestination (const Project&, Id targetPattern, RoleFamily sound);
+    /** The prompt line: "Electric Piano 1 is a keys sound. You selected Drums." */
+    [[nodiscard]] std::string mismatchText (std::string_view soundName, const DestinationCheck&);
 }

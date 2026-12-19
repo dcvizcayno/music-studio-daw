@@ -187,6 +187,42 @@ namespace ms::app
     using AudioTags = std::vector<std::pair<std::string, std::string>>;
     [[nodiscard]] AudioTags songTags (const model::SongInfo&);
 
+    /** The song-level values an export writes besides SongInfo (ADR-0202): one immutable value
+        built once per export and used for the mix, versions and every stem. */
+    struct ExportTagContext
+    {
+        std::optional<double> startBpm;   ///< tempo at beat 0; written as a whole number (rounded half away from zero)
+        std::string lyrics;               ///< canonical lyrics sheet text (increment 3); empty = none
+        [[nodiscard]] bool operator== (const ExportTagContext&) const = default;
+    };
+    [[nodiscard]] ExportTagContext exportTagContext (const model::Project&);
+
+    /** songTags plus ALBUM (model::albumTag), ALBUMARTIST (Stage name), BPM and LYRICS, added
+        just before ENCODER. Blank optional values are left out. A song without any SongInfo
+        stays untagged, as before (its BPM is not written either). */
+    [[nodiscard]] AudioTags songTags (const model::SongInfo&, const ExportTagContext&);
+
+    /** The integer BPM text written to TBPM / BPM ("90" for 90.4, "91" for 90.5). */
+    [[nodiscard]] std::string bpmTagText (double bpm);
+
+    /** Builds an ID3v2.3 tag (UTF-16 text frames with BOM, USLT for LYRICS) from `tags`. Only
+        the frames this app writes into a WAV are included: TIT2, TPE1, TPE2, TALB, TBPM. */
+    [[nodiscard]] juce::MemoryBlock buildWavId3Tag (const AudioTags&);
+
+    /** Writes an embedded "id3 " chunk at the end of a RIFF WAV (replacing any existing one),
+        keeping every other chunk, the audio bytes, padding and RIFF sizes valid. RF64 and files
+        that would exceed 4 GB are left untouched and reported as skipped (`skipped` = true). */
+    [[nodiscard]] core::Result writeWavId3Chunk (const juce::File&, const AudioTags&, bool* skipped = nullptr);
+
+    /** Replaces the Vorbis comment header of an Ogg Vorbis file with `tags` (Vorbis names, as
+        for FLAC), re-paging the comment and setup headers, renumbering later pages and
+        recomputing every changed page checksum. Audio packets are copied unchanged. */
+    [[nodiscard]] core::Result writeOggComments (const juce::File&, const AudioTags&);
+
+    /** Adds frames to the ID3v2.3/2.4 tag at the start of an MP3 (USLT lyrics, or any frames
+        LAME's command line cannot write), rewriting the file through a temporary copy. */
+    [[nodiscard]] core::Result appendMp3Id3Frames (const juce::File&, const AudioTags&);
+
     /** Result of independently parsing container metadata bytes (WAV RIFF LIST/INFO, FLAC VORBIS_COMMENT,
         Ogg Vorbis comment header, MP3 ID3v2.3/v2.4) without requiring FFmpeg. */
     struct ReadFileTagsResult
@@ -206,7 +242,8 @@ namespace ms::app
     [[nodiscard]] FileMetadataReport verifyExportedFileMetadata (const juce::File& file,
                                                                  ExportFormat format,
                                                                  const model::SongInfo& expectedInfo,
-                                                                 const std::string& outputLabel = "Mix");
+                                                                 const std::string& outputLabel = "Mix",
+                                                                 const ExportTagContext& context = {});
 
     /** Writes `tags` into a FLAC file as its VORBIS_COMMENT block, replacing any there,
         rewriting the file through a temporary copy. */

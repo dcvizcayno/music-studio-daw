@@ -24,7 +24,8 @@ TEST_CASE ("Every song info field is required", "[songinfo]")
 {
     SongInfo empty;
     CHECK (empty.empty());
-    CHECK (songInfoProblems (empty).size() == songFieldCount);
+    // Stage name is optional and a blank release needs no album title (ADR-0202).
+    CHECK (songInfoProblems (empty).size() == songFieldCount - 2);
 
     auto info = complete();
     CHECK (isSongInfoComplete (info));
@@ -32,6 +33,8 @@ TEST_CASE ("Every song info field is required", "[songinfo]")
 
     for (const auto& spec : songFields())
     {
+        if (spec.kind == SongFieldKind::optional)
+            continue;   // covered by the release tag cases below
         auto missing = info;
         missing[spec.field] = "   ";   // blank counts as missing
         const auto problems = songInfoProblems (missing);
@@ -130,4 +133,95 @@ TEST_CASE ("Song info is part of the project and its undo snapshots", "[songinfo
     p.info = complete();
     const auto copy = p;
     CHECK (copy.info == p.info);
+}
+
+// ADR-0202 --------------------------------------------------------------------------------------
+
+TEST_CASE ("New fields are appended after the original seventeen", "[songinfo][S01]")
+{
+    CHECK (static_cast<int> (SongField::dateRecorded) == 16);
+    CHECK (static_cast<int> (SongField::stageName) == 17);
+    CHECK (static_cast<int> (SongField::albumTitle) == 18);
+    CHECK (std::string (songFieldSpec (SongField::stageName).jsonKey) == "stageName");
+    CHECK (std::string (songFieldSpec (SongField::albumTitle).jsonKey) == "albumTitle");
+    CHECK (songFieldSpec (SongField::lyrics).kind == SongFieldKind::person);   // the lyricist credit is unchanged
+}
+
+TEST_CASE ("Stage name is optional and never filled as a credit", "[songinfo][S03]")
+{
+    auto info = complete();
+    CHECK (info[SongField::stageName].empty());
+    CHECK (isSongInfoComplete (info));
+    SongInfo fresh;
+    (void) fillEmptyPeople (fresh, "Somebody");
+    CHECK (fresh[SongField::stageName].empty());
+    CHECK (fresh[SongField::albumTitle].empty());
+    info[SongField::stageName] = "Danyel OZ";
+    info[SongField::albumTitle] = "Never Again";
+    const auto credits = songCredits (info);
+    CHECK (credits.find ("Stage name") == std::string::npos);
+    CHECK (credits.find ("Album title") == std::string::npos);
+}
+
+TEST_CASE ("Album title is required only for Album and EP", "[songinfo][S03]")
+{
+    auto info = complete();
+    info[SongField::released] = "Single";
+    CHECK (isSongInfoComplete (info));
+    for (const char* r : { "Album", "EP" })
+    {
+        info[SongField::released] = r;
+        info[SongField::albumTitle] = "   ";
+        const auto problems = songInfoProblems (info);
+        REQUIRE (problems.size() == 1);
+        CHECK (problems.front() == SongField::albumTitle);
+        info[SongField::albumTitle] = "Never Again";
+        CHECK (isSongInfoComplete (info));
+    }
+}
+
+TEST_CASE ("Album tag strings match the release rules exactly", "[songinfo][S04]")
+{
+    // Expected strings written out by hand, independent of the production code.
+    SongInfo info;
+    info[SongField::title] = "How\xe2\x80\x99" "d I Let You Go So Easy?";
+    info[SongField::albumTitle] = "Never Again";
+
+    info[SongField::released] = "Single";
+    CHECK (albumTag (info) == "How\xe2\x80\x99" "d I Let You Go So Easy? - Single");   // hidden album title ignored
+    info[SongField::released] = "EP";
+    CHECK (albumTag (info) == "Never Again - How\xe2\x80\x99" "d I Let You Go So Easy?");
+    info[SongField::released] = "Album";
+    CHECK (albumTag (info) == "Never Again - How\xe2\x80\x99" "d I Let You Go So Easy?");
+
+    // Whitespace is trimmed, never doubled around the hyphen.
+    info[SongField::albumTitle] = "  Never   Again ";
+    CHECK (albumTag (info) == "Never Again - How\xe2\x80\x99" "d I Let You Go So Easy?");
+}
+
+TEST_CASE ("Incomplete legacy info gives no album tag and names what is missing", "[songinfo][S07]")
+{
+    SongInfo info;
+    CHECK (albumTag (info).empty());
+    CHECK (albumTagMissing (info) == "Released");
+    info[SongField::released] = "Album";
+    CHECK (albumTagMissing (info) == "Song title");
+    info[SongField::title] = "Song";
+    CHECK (albumTag (info).empty());
+    CHECK (albumTagMissing (info) == "Album title");
+    info[SongField::released] = "Single";
+    CHECK (albumTag (info) == "Song - Single");
+    CHECK (albumTagMissing (info).empty());
+    info[SongField::released] = "Bootleg";   // not a release type: no tag rather than a guess
+    CHECK (albumTag (info).empty());
+}
+
+TEST_CASE ("Unicode stage name and album survive sanitising", "[songinfo][S05]")
+{
+    SongInfo info;
+    info[SongField::stageName] = "Jos\xc3\xa9 Pe\xc3\xb1" "a";
+    info[SongField::albumTitle] = "Ni\xc3\xb1o \xe2\x80\x94 Live";
+    const auto clean = sanitised (info);
+    CHECK (clean[SongField::stageName] == "Jos\xc3\xa9 Pe\xc3\xb1" "a");
+    CHECK (clean[SongField::albumTitle] == "Ni\xc3\xb1o \xe2\x80\x94 Live");
 }

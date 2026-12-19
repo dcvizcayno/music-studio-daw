@@ -15,6 +15,7 @@
 
 #include <ms/model/Harmony.h>
 #include <ms/model/Lyrics.h>
+#include <ms/model/Patterns.h>
 #include <ms/model/Takes.h>
 
 #include <functional>
@@ -502,6 +503,12 @@ namespace ms::app
             if (! i.pluginState.empty())
                 set (o, "pluginState", utf8 (i.pluginState));
             set (o, "preset", utf8 (i.preset));
+            if (! i.tabTuning.empty())
+            {
+                set (o, "tabTuning", utf8 (i.tabTuning));
+                if (i.tabCapo != 0)
+                    set (o, "tabCapo", i.tabCapo);
+            }
             if (i.kind == model::InstrumentKind::synth && i.synth)
             {
                 // Studio Synth (ADR-0081): every parameter by id, so a song keeps its sound when presets change.
@@ -594,6 +601,16 @@ namespace ms::app
             set (o, "lengthSteps", pat.lengthSteps);
             if (model::groove::hasOwnMeter (pat))
                 set (o, "timeSignature", juce::String (pat.timeSigNumerator) + "/" + juce::String (pat.timeSigDenominator));
+            // Membership (ADR-0204): absent = legacy (every instrument shows); an empty array is kept.
+            if (pat.members)
+            {
+                juce::Array<var> ids;
+                for (const auto id : *pat.members)
+                    ids.add (idText (id));
+                set (o, "members", ids);
+            }
+            if (! pat.role.empty())
+                set (o, "role", utf8 (pat.role));
 
             auto steps = obj();
             for (const auto& [inst, lane] : pat.steps)
@@ -628,6 +645,16 @@ namespace ms::app
                     if (n.group != 0)          set (nv, "group", static_cast<int> (n.group));
                     if (n.slide)               set (nv, "slide", true);
                     if (n.porta)               set (nv, "porta", true);
+                    // Tablature (ADR-0205), only when set.
+                    if (n.tabString >= 0)      set (nv, "tabStr", static_cast<int> (n.tabString));
+                    if (n.tab.any())
+                    {
+                        auto t = obj();
+                        if (n.tab.flags != 0) set (t, "f", static_cast<int> (n.tab.flags));
+                        if (n.tab.bend != 0)  set (t, "b", static_cast<int> (n.tab.bend));
+                        if (n.tab.slide != 0) set (t, "s", static_cast<int> (n.tab.slide));
+                        set (nv, "tab", t);
+                    }
                     // Articulations (ADR-0106).
                     if (! n.articulation.empty()) set (nv, "art", utf8 (n.articulation));
                     if (n.articulationAddOns)
@@ -1204,6 +1231,59 @@ namespace ms::app
         }
         if (p.lyricsLaneShown)
             set (root, "lyricsLaneShown", true);
+        // Lyrics sheet (optional key, ADR-0203): the whole lyric and its lock.
+        if (! p.lyricsSheet.empty())
+        {
+            auto so = obj();
+            set (so, "text", utf8 (p.lyricsSheet.text));
+            if (p.lyricsSheet.locked)
+                set (so, "locked", true);
+            set (root, "lyricsSheet", so);
+        }
+        // Syllable underlays (optional key, ADR-0206), by stable note ids.
+        if (! p.lyricAlignments.empty())
+        {
+            juce::Array<var> list;
+            for (const auto& a : p.lyricAlignments)
+            {
+                auto ao = obj();
+                set (ao, "instrument", idText (a.instrument));
+                set (ao, "pattern", idText (a.pattern));
+                if (a.clip != model::invalidId)
+                    set (ao, "clip", idText (a.clip));
+                set (ao, "sheetHash", juce::String::toHexString (static_cast<juce::int64> (a.sheetHash)));
+                juce::Array<var> syl;
+                // Note ids are issued afresh on load, so a syllable names its note by position in the
+                // instrument's list, with start and key to verify it on load.
+                const auto* pat = p.findPattern (a.pattern);
+                const std::vector<model::Note>* noteList = nullptr;
+                if (pat != nullptr)
+                    if (const auto it = pat->notes.find (a.instrument); it != pat->notes.end())
+                        noteList = &it->second;
+                for (const auto& s : a.syllables)
+                {
+                    auto so = obj();
+                    int index = -1;
+                    if (noteList != nullptr)
+                        for (size_t i = 0; i < noteList->size(); ++i)
+                            if ((*noteList)[i].id == s.note)
+                            {
+                                index = static_cast<int> (i);
+                                set (so, "start", (*noteList)[i].startBeat);
+                                set (so, "key", (*noteList)[i].key);
+                                break;
+                            }
+                    set (so, "i", index);
+                    set (so, "t", utf8 (s.text));
+                    if (s.hyphen) set (so, "h", true);
+                    if (s.extend) set (so, "x", true);
+                    syl.add (so);
+                }
+                set (ao, "syllables", syl);
+                list.add (ao);
+            }
+            set (root, "lyricAlignments", list);
+        }
         if (! p.guideTicks.empty())
         {
             auto guides = obj();
@@ -1491,6 +1571,8 @@ namespace ms::app
                 if (i.kind == model::InstrumentKind::plugin)
                     i.pluginState = pluginState (v["pluginState"]);
                 i.preset = v["preset"].isVoid() ? "keys" : str (v["preset"]);
+                i.tabTuning = str (v["tabTuning"]);
+                i.tabCapo = juce::jlimit (0, 12, static_cast<int> (num (v["tabCapo"], 0)));
                 if (const auto& so = v["synth"]; so.isObject() && i.kind == model::InstrumentKind::synth)
                 {
                     auto patch = model::synth::presetPatch (i.preset);
@@ -1580,6 +1662,18 @@ namespace ms::app
                     }
                 }
 
+                if (const auto* ids = v["members"].getArray())
+                {
+                    std::vector<model::Id> members;
+                    for (const auto& idv : *ids)
+                        if (const auto id = idFrom (idv); id != model::invalidId
+                            && std::find (members.begin(), members.end(), id) == members.end())
+                            members.push_back (id);
+                    pat.members = std::move (members);   // stale ids are dropped once instruments are known
+                }
+                if (const auto role = model::patterns::familyFromId (str (v["role"]).c_str()); role != model::patterns::RoleFamily::none)
+                    pat.role = model::patterns::familyId (role);
+
                 if (auto* steps = v["steps"].getDynamicObject())
                     for (const auto& prop : steps->getProperties())
                     {
@@ -1613,6 +1707,14 @@ namespace ms::app
                                 n.group = static_cast<std::uint8_t> (juce::jlimit (0, model::noteGroups - 1, static_cast<int> (num (nv["group"], 0))));
                                 n.slide = flag (nv["slide"], false);
                                 n.porta = flag (nv["porta"], false);
+                                if (! nv["tabStr"].isVoid())
+                                    n.tabString = static_cast<std::int8_t> (juce::jlimit (-1, 11, static_cast<int> (num (nv["tabStr"], -1))));
+                                if (const auto& t = nv["tab"]; t.isObject())
+                                {
+                                    n.tab.flags = static_cast<std::uint8_t> (static_cast<int> (num (t["f"], 0)) & 0x7f);
+                                    n.tab.bend = static_cast<std::int8_t> (juce::jlimit (0, 2, static_cast<int> (num (t["b"], 0))));
+                                    n.tab.slide = static_cast<std::int8_t> (juce::jlimit (-1, 1, static_cast<int> (num (t["s"], 0))));
+                                }
                                 n.articulation = str (nv["art"]);
                                 if (const auto* addOns = nv["artAdd"].getArray())
                                 {
@@ -2322,6 +2424,48 @@ namespace ms::app
                 (void) model::lyrics::placeLine (p, beat, length, str (v["text"]));
             }
         p.lyricsLaneShown = flag (root["lyricsLaneShown"], false);
+        // Pattern memberships naming instruments the song no longer has are cleaned, never widened.
+        for (auto& pat : p.patterns)
+            if (pat.members)
+                pat.members->erase (std::remove_if (pat.members->begin(), pat.members->end(),
+                                                    [&p] (model::Id id) { return p.findInstrument (id) == nullptr; }),
+                                    pat.members->end());
+        if (const auto& sheet = root["lyricsSheet"]; sheet.isObject())
+        {
+            // Loading is not an edit: the lock gate applies to user changes, not to the saved state.
+            p.lyricsSheet.text = model::lyrics::cleanSheet (str (sheet["text"]));
+            p.lyricsSheet.locked = flag (sheet["locked"], false);
+        }
+        if (const auto* list = root["lyricAlignments"].getArray())
+            for (const auto& av : *list)
+            {
+                model::LyricAlignment a;
+                a.instrument = idFrom (av["instrument"]);
+                a.pattern = idFrom (av["pattern"]);
+                a.clip = av["clip"].isVoid() ? model::invalidId : idFrom (av["clip"]);
+                a.sheetHash = static_cast<std::uint64_t> (av["sheetHash"].toString().getHexValue64());
+                if (p.findInstrument (a.instrument) == nullptr || p.findPattern (a.pattern) == nullptr)
+                    continue;   // nothing to attach to
+                const auto* pat = p.findPattern (a.pattern);
+                const auto it = pat->notes.find (a.instrument);
+                const std::vector<model::Note>* list = it != pat->notes.end() ? &it->second : nullptr;
+                if (const auto* syl = av["syllables"].getArray())
+                    for (const auto& sv : *syl)
+                    {
+                        // The note at the saved position, if it still has the saved start and key;
+                        // otherwise the syllable stays unattached (shown as needing review), never moved.
+                        model::Id note = model::invalidId;
+                        const auto index = static_cast<int> (num (sv["i"], -1));
+                        if (list != nullptr && index >= 0 && index < static_cast<int> (list->size()))
+                        {
+                            const auto& n = (*list)[static_cast<size_t> (index)];
+                            if (std::abs (n.startBeat - num (sv["start"], -1.0)) < 1.0e-6 && n.key == static_cast<int> (num (sv["key"], -1)))
+                                note = n.id;
+                        }
+                        a.syllables.push_back ({ note, str (sv["t"]), flag (sv["h"], false), flag (sv["x"], false) });
+                    }
+                p.lyricAlignments.push_back (std::move (a));
+            }
         {
             const auto sync = root["launchSync"].toString();
             p.launchSync = sync == "beat" ? model::LaunchQuantize::beat : sync == "off" ? model::LaunchQuantize::off : model::LaunchQuantize::bar;
