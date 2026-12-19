@@ -86,7 +86,7 @@ namespace ms::app
             const int strings = tuning.stringCount();
             const auto key = owner.activeSongKey();
             const auto bounds = getLocalBounds().toFloat().reduced (space::sm, space::xs);
-            if (bounds.getWidth() < 120.0f || bounds.getHeight() < 60.0f || strings <= 0)
+            if (bounds.getWidth() < 120.0f || bounds.getHeight() < 40.0f || strings <= 0)
                 return;
 
             const auto layout = computeLayout (bounds, strings);
@@ -321,6 +321,11 @@ namespace ms::app
                 return;
             }
 
+            // Only a primary (left) press plays or writes a note (ADR-0201). A wheel-button press,
+            // the back/forward buttons or a stray non-primary press from a trackpad used to reach
+            // this code and audition the fret under the pointer while the user was scrolling.
+            if (! isPrimaryPress (e))
+                return;
             const int midi = fb::midiAt (tuning, hit.string, hit.fret, owner.capo);
             if (midi < 0)
                 return;
@@ -334,7 +339,7 @@ namespace ms::app
 
         void mouseDrag (const juce::MouseEvent& e) override
         {
-            if (e.mods.isPopupMenu())
+            if (e.mods.isPopupMenu() || ! isPrimaryPress (e))
                 return;
             const auto hit = hitFret (e.position);
             updateHover (e.position);
@@ -356,6 +361,24 @@ namespace ms::app
             lastDragString = lastDragFret = -1;
             owner.releaseAuditionedNotes();
             repaint();
+        }
+
+        /** The wheel never plays, seeks or starts anything here (ADR-0201). The neck has nothing
+            to scroll, so the event goes on to the parent exactly as before, after releasing any
+            note a drag left sounding. */
+        void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+        {
+            ++wheelEvents;
+            juce::Component::mouseWheelMove (e, w);
+        }
+
+        int wheelEvents = 0;
+
+        static bool isPrimaryPress (const juce::MouseEvent& e) noexcept
+        {
+            if (e.source.isTouch() || e.source.isPen())
+                return ! e.mods.isPopupMenu();
+            return e.mods.isLeftButtonDown() && ! e.mods.isMiddleButtonDown() && ! e.mods.isPopupMenu();
         }
 
     private:
@@ -389,14 +412,17 @@ namespace ms::app
             l.headstockW = 44.0f;
             l.openColW = 30.0f;
             const float fretNumH = 18.0f;
-            l.fretNumY = bounds.getBottom() - fretNumH;
             const float neckX = bounds.getX() + l.headstockW;
-            const float neckH = std::max (40.0f, bounds.getHeight() - fretNumH - 2.0f);
+            // The neck takes its measured size (ADR-0201), not whatever height the dock has, so
+            // drawing and hit-testing share one geometry and the space below stays free.
+            const float wanted = fb::neckHeight (owner.neckSizeValue, strings);
+            const float neckH = std::max (40.0f, std::min (wanted, bounds.getHeight() - fretNumH - 2.0f));
             l.neck = { neckX, bounds.getY(), std::max (80.0f, bounds.getWidth() - l.headstockW), neckH };
             l.openColX = neckX + l.openColW * 0.5f;
             l.nutX = neckX + l.openColW;
             l.fretSpanW = std::max (40.0f, l.neck.getRight() - l.nutX - 4.0f);
             l.stringStep = neckH / static_cast<float> (std::max (1, strings));
+            l.fretNumY = l.neck.getBottom() + 2.0f;
             return l;
         }
 
@@ -512,6 +538,7 @@ namespace ms::app
             customGrip.reset();
             clearGripButton.setEnabled (false);
             refreshChordAndVoicings();
+            resized();
             repaint();
         };
         addAndMakeVisible (tuningBox);
@@ -580,6 +607,21 @@ namespace ms::app
         strumBox.setSelectedId (2, juce::dontSendNotification);
         strumBox.setTooltip ("Strum stagger timing between strings");
         addAndMakeVisible (strumBox);
+
+        // Neck size (ADR-0201)
+        sizeBox.addItem ("Small", 1);
+        sizeBox.addItem ("Medium", 2);
+        sizeBox.addItem ("Large", 3);
+        sizeBox.setSelectedId (2, juce::dontSendNotification);
+        sizeBox.setTitle ("Neck size");
+        sizeBox.setTooltip ("Neck size: Small, Medium or Large (remembered)");
+        sizeBox.onChange = [this]
+        {
+            setNeckSize (static_cast<fb::NeckSize> (std::clamp (sizeBox.getSelectedId() - 1, 0, 2)));
+            if (onNeckSizeChanged)
+                onNeckSizeChanged (neckSizeValue);
+        };
+        addAndMakeVisible (sizeBox);
 
         pluckedButton.setTooltip ("Add or edit the built-in Modeled Plucked Strings instrument for this fretboard (F14)");
         pluckedButton.onClick = [this]
@@ -685,6 +727,7 @@ namespace ms::app
                 tuningIndex = static_cast<int> (i);
                 tuningBox.setSelectedId (static_cast<int> (i) + 1, juce::dontSendNotification);
                 refreshChordAndVoicings();
+                resized();
                 return;
             }
     }
@@ -701,6 +744,23 @@ namespace ms::app
         showScale = on;
         scaleToggle.setToggleState (on, juce::dontSendNotification);
         if (neck != nullptr) neck->repaint();
+    }
+
+    void FretboardView::setNeckSize (fb::NeckSize s)
+    {
+        neckSizeValue = s;
+        sizeBox.setSelectedId (static_cast<int> (s) + 1, juce::dontSendNotification);
+        resized();
+        repaint();
+    }
+
+    juce::Component* FretboardView::neckComponent() const noexcept { return neck.get(); }
+
+    int FretboardView::neckCanvasHeight() const noexcept
+    {
+        const auto& tuning = fb::builtInTunings()[static_cast<size_t> (tuningIndex)];
+        // strings + fret number rail + the canvas padding (see NeckCanvas::computeLayout)
+        return static_cast<int> (std::ceil (fb::neckHeight (neckSizeValue, tuning.stringCount()))) + 18 + 4 + 2 * space::xs;
     }
 
     void FretboardView::setManualChord (int rootPitchClass, model::harmony::Quality quality)
@@ -777,6 +837,7 @@ namespace ms::app
         place (writeToggle, 54);
         place (stepBox, 66);
         place (strumBox, 94);
+        place (sizeBox, 84);
         place (pluckedButton, 114);
 
         auto sub = area.removeFromTop (subBarHeight).reduced (space::sm, 4);
@@ -823,8 +884,10 @@ namespace ms::app
         placeSub (writeChordButton, 86);
         placeSub (clearGripButton, 76);
 
+        // The neck keeps its measured height at the top; the room below is reserved for the
+        // tablature and notation staves (ADR-0201).
         if (neck != nullptr)
-            neck->setBounds (area);
+            neck->setBounds (area.removeFromTop (std::min (area.getHeight(), neckCanvasHeight())));
     }
 
     bool FretboardView::keyPressed (const juce::KeyPress& key)
@@ -881,7 +944,10 @@ namespace ms::app
                 if (now >= it->fireTimeMs)
                 {
                     if (instId != model::invalidId)
+                    {
                         studio.player().previewNote (instId, it->midiKey, 0.82f, it->noteOn);
+                        ++previewEvents;
+                    }
                     if (it->noteOn)
                     {
                         if (std::find (heldAuditionNotes.begin(), heldAuditionNotes.end(), it->midiKey) == heldAuditionNotes.end())
@@ -993,6 +1059,7 @@ namespace ms::app
         if (instId == model::invalidId || midiKey < 0 || midiKey > 127)
             return;
         studio.player().previewNote (instId, midiKey, velocity, noteOn);
+        ++previewEvents;
         if (noteOn)
         {
             if (std::find (heldAuditionNotes.begin(), heldAuditionNotes.end(), midiKey) == heldAuditionNotes.end())
@@ -1010,7 +1077,10 @@ namespace ms::app
         const auto instId = targetInstrumentId();
         if (instId != model::invalidId)
             for (int k : heldAuditionNotes)
+            {
                 studio.player().previewNote (instId, k, 0.0f, false);
+                ++previewEvents;
+            }
         heldAuditionNotes.clear();
         pendingPreviews.clear();
     }

@@ -452,6 +452,13 @@ namespace ms::app
                 dockShare[static_cast<size_t> (i)] = v >= 0.05 && v <= 0.98 ? v : 0.0;
             }
         }
+        // Guitar neck size is a view preference (ADR-0201), never project data.
+        fretboard.setNeckSize (model::fretboard::neckSizeFromId (appSettings->getValue ("guitarNeckSize", "medium").toStdString()));
+        fretboard.onNeckSizeChanged = [this] (model::fretboard::NeckSize size)
+        {
+            appSettings->setValue ("guitarNeckSize", juce::String (model::fretboard::neckSizeId (size)));
+            appSettings->saveIfNeeded();
+        };
         themeManager = std::make_unique<ThemeManager> (setup::themesRootFolder(), appSettings.get());
         ThemeManager::setGlobalInstance (themeManager.get());
         themeManager->onBroadcastLookChange = [this] { broadcastLookChange(); };

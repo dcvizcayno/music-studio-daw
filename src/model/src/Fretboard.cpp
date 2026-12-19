@@ -428,4 +428,22 @@ namespace ms::model::fretboard
         }
         return notes;
     }
+
+    const char* neckSizeId (NeckSize s) noexcept
+    {
+        switch (s)
+        {
+            case NeckSize::small: return "small";
+            case NeckSize::large: return "large";
+            case NeckSize::medium: break;
+        }
+        return "medium";
+    }
+
+    NeckSize neckSizeFromId (std::string_view id) noexcept
+    {
+        if (id == "small") return NeckSize::small;
+        if (id == "large") return NeckSize::large;
+        return NeckSize::medium;
+    }
 }
