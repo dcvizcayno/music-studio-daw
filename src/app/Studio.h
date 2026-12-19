@@ -420,6 +420,11 @@ namespace ms::app
         /** Imports a MIDI file as new tracks at `atBeat` (one undo step). `options` choose each
             part's sound, the target track and splitting; generalMidi is filled in here. */
         core::Result importMidi (const juce::File&, double atBeat, MidiImportOptions options = {});
+        /** Shared atomic MIDI import transaction for both Arrangement and Piano Roll (one undo step).
+            Revalidates `file` (when present) against `plan.scan`, commits exact previewed data, updates
+            selection, and rolls back cleanly on any error. */
+        core::Result importMidiPlan (const juce::File& file, const MidiImportPlan& plan,
+                                     const MidiImportPlanRequest& request, MidiImportResult* outResult = nullptr);
         /** True when the General MIDI sounds can play (a SoundFont is installed). */
         [[nodiscard]] bool generalMidiAvailable() const;
 
@@ -717,6 +722,8 @@ namespace ms::app
             a new track under the topmost one, playing to the master from the selection start (or
             the song start), and mutes the clips. Blocks while it renders. One undo step. */
         core::Result consolidate (const std::vector<model::Id>& clips, bool fromSongStart);
+        /** Merges 2+ selected Arrangement MIDI pattern clips into an independent clip in one atomic undo step. */
+        core::Result mergeMidiClips (const model::ClipMergeRequest& request, model::ClipMergeResult* outResult = nullptr);
         // Automation clips (ADR-0085), each one undo step
         /** A new automation clip for a control: a flat curve at the control's value now, four bars
             long, at the playhead's bar on the "Automation" track. Returns the clip. */

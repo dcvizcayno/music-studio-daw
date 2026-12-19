@@ -122,6 +122,8 @@ namespace ms::app
         /** Renders the selected clips to one audio clip and mutes them (Ctrl+Alt+C, with Shift
             from the song start). */
         void consolidateSelection (bool fromSongStart);
+        /** Opens Merge MIDI Clips... for the current Arrangement clip selection (MG-01..MG-05). */
+        void mergeMidiSelection();
         /** Shows or hides the picker panel (Alt+P): every pattern and audio file, to click and
             place, drag in, rename, colour or clean up. */
         void togglePicker();

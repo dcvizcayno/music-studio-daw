@@ -370,3 +370,512 @@ TEST_CASE ("The MIDI import can take or keep the tempo whatever the song holds (
     REQUIRE (empty.tempoPoints.size() == 1);
     CHECK_THAT (empty.tempoPoints[0].bpm, WithinAbs (75.0, 1e-6));
 }
+
+// ============================================================================================================
+// v5.1 Piano Roll MIDI Import & Shared Merge Plan Tests (Fixtures 01..10, A01..G02)
+// ============================================================================================================
+namespace
+{
+    // Exact C++ mirror of Mr-Music-Studio-MIDI-Fixtures.mjs so CI verifies all 10 synthetic fixtures deterministically.
+    struct SyntheticMidiFixtures
+    {
+        static constexpr int ppq = 480;
+
+        static void pushU16 (std::vector<std::uint8_t>& out, int n)
+        {
+            out.push_back (static_cast<std::uint8_t> ((n >> 8) & 0xff));
+            out.push_back (static_cast<std::uint8_t> (n & 0xff));
+        }
+
+        static void pushU32 (std::vector<std::uint8_t>& out, std::uint32_t n)
+        {
+            pushU16 (out, static_cast<int> ((n >> 16) & 0xffff));
+            pushU16 (out, static_cast<int> (n & 0xffff));
+        }
+
+        static void pushVlq (std::vector<std::uint8_t>& out, int n)
+        {
+            std::vector<std::uint8_t> bytes { static_cast<std::uint8_t> (n & 0x7f) };
+            while ((n >>= 7) > 0)
+                bytes.insert (bytes.begin(), static_cast<std::uint8_t> (0x80 | (n & 0x7f)));
+            out.insert (out.end(), bytes.begin(), bytes.end());
+        }
+
+        struct Ev
+        {
+            int tick = 0;
+            std::vector<std::uint8_t> bytes;
+        };
+
+        using TrackEvs = std::vector<Ev>;
+
+        static TrackEvs makePart (const std::string& label)
+        {
+            std::vector<std::uint8_t> b { 0xff, 0x03 };
+            pushVlq (b, static_cast<int> (label.size()));
+            for (char c : label) b.push_back (static_cast<std::uint8_t> (c));
+            return { { 0, std::move (b) } };
+        }
+
+        static void addNote (TrackEvs& tr, int ch1, int key, int tick, int dur, int vel, bool zeroOff = false)
+        {
+            tr.push_back ({ tick, { static_cast<std::uint8_t> (0x90 + ch1 - 1),
+                                    static_cast<std::uint8_t> (key),
+                                    static_cast<std::uint8_t> (vel) } });
+            tr.push_back ({ tick + dur, { static_cast<std::uint8_t> ((zeroOff ? 0x90 : 0x80) + ch1 - 1),
+                                          static_cast<std::uint8_t> (key),
+                                          static_cast<std::uint8_t> (zeroOff ? 0 : 48) } });
+        }
+
+        static std::vector<std::uint8_t> buildSmf (const std::vector<TrackEvs>& tracks, int type = 1, int division = ppq)
+        {
+            std::vector<std::uint8_t> out { 'M', 'T', 'h', 'd' };
+            pushU32 (out, 6);
+            pushU16 (out, type);
+            pushU16 (out, static_cast<int> (tracks.size()));
+            pushU16 (out, division);
+            for (const auto& evs : tracks)
+            {
+                auto sorted = evs;
+                std::stable_sort (sorted.begin(), sorted.end(), [] (const Ev& a, const Ev& b) { return a.tick < b.tick; });
+                std::vector<std::uint8_t> data;
+                int prev = 0;
+                for (const auto& e : sorted)
+                {
+                    pushVlq (data, e.tick - prev);
+                    data.insert (data.end(), e.bytes.begin(), e.bytes.end());
+                    prev = e.tick;
+                }
+                data.insert (data.end(), { 0x00, 0xff, 0x2f, 0x00 });
+                out.insert (out.end(), { 'M', 'T', 'r', 'k' });
+                pushU32 (out, static_cast<std::uint32_t> (data.size()));
+                out.insert (out.end(), data.begin(), data.end());
+            }
+            return out;
+        }
+
+        static std::vector<std::uint8_t> fixture01()
+        {
+            auto tempo = makePart ("Conductor");
+            tempo.push_back ({ 0, { 0xff, 0x51, 0x03, 7, 161, 32 } });
+            tempo.push_back ({ 0, { 0xff, 0x58, 0x04, 4, 2, 24, 8 } });
+            auto guitar = makePart ("Acoustic Guitar (steel)");
+            auto piano  = makePart ("Electric Piano 1");
+            auto drums  = makePart ("Drums");
+            guitar.push_back ({ 0, { 192, 25 } });
+            piano.push_back  ({ 0, { 193, 4 } });
+            const int gKeys[] { 40, 47, 52, 56, 59, 64 };
+            const int pKeys[] { 72, 76, 79, 83, 86 };
+            const int dKeys[] { 36, 42, 38, 42, 46 };
+            for (int b = 0; b < 58; ++b)
+            {
+                for (int i = 0; i < 12; ++i)
+                    addNote (guitar, 1, gKeys[i % 6], b * 1920 + i * 160, 160, 70 + i);
+                if (b % 3 == 0)
+                    addNote (guitar, 1, 35, b * 1920, 240, 92);
+            }
+            for (int i = 0; i < 20; ++i)
+                addNote (piano, 2, pKeys[i % 5], 216 * ppq + i * 384, 384, 83);
+            for (int i = 0; i < 10; ++i)
+                addNote (drums, 10, dKeys[i % 5], 228 * ppq + i * 192, 96, 108);
+            return buildSmf ({ tempo, guitar, piano, drums });
+        }
+
+        static std::vector<std::uint8_t> fixture02()
+        {
+            auto lead = makePart ("Leading rest");
+            addNote (lead, 1, 60, 960, 240, 100, true);
+            addNote (lead, 2, 67, 2880, 480, 90, false);
+            return buildSmf ({ lead }, 0);
+        }
+
+        static std::vector<std::uint8_t> fixture03()
+        {
+            auto tempo = makePart ("Conductor");
+            tempo.push_back ({ 0, { 0xff, 0x51, 0x03, 7, 161, 32 } });
+            auto first = makePart ("Keys"), second = makePart ("Keys");
+            first.push_back ({ 0, { 192, 0 } });
+            first.push_back ({ 0, { 176, 64, 127 } });
+            first.push_back ({ 720, { 224, 0, 80 } });
+            first.push_back ({ 1080, { 224, 0, 64 } });
+            first.push_back ({ 1440, { 176, 64, 0 } });
+            first.push_back ({ 1680, { 192, 4 } });
+            second.push_back ({ 0, { 176, 64, 0 } });
+            second.push_back ({ 720, { 224, 0, 48 } });
+            second.push_back ({ 1080, { 224, 0, 64 } });
+            addNote (first, 1, 60, 0, 480, 94);
+            addNote (first, 1, 65, 1920, 240, 87);
+            addNote (second, 1, 60, 240, 480, 70);
+            return buildSmf ({ tempo, first, second });
+        }
+
+        static std::vector<std::uint8_t> fixture04()
+        {
+            auto lng = makePart ("Overflow");
+            addNote (lng, 1, 60, 0, 480, 90);
+            addNote (lng, 1, 62, 1024 * ppq, 480, 90);
+            return buildSmf ({ lng }, 0);
+        }
+
+        static std::vector<std::uint8_t> fixtureMany (int count)
+        {
+            std::vector<TrackEvs> many;
+            for (int i = 0; i < count; ++i)
+            {
+                auto tr = makePart ("Part " + std::to_string (i + 1));
+                addNote (tr, 1, 36 + i, 0, 240, 80);
+                many.push_back (std::move (tr));
+            }
+            return buildSmf (many);
+        }
+
+        static std::vector<std::uint8_t> fixture07Smpte()
+        {
+            auto lead = makePart ("Leading rest");
+            addNote (lead, 1, 60, 960, 240, 100, true);
+            return buildSmf ({ lead }, 0, 0xe728);
+        }
+
+        static std::vector<std::uint8_t> fixture08Truncated()
+        {
+            auto f = fixture02();
+            f.resize (10);
+            return f;
+        }
+
+        static std::vector<std::uint8_t> fixture09Type2()
+        {
+            auto a = makePart ("A"), b = makePart ("B");
+            addNote (a, 1, 60, 0, 480, 90);
+            addNote (b, 1, 64, 0, 480, 90);
+            return buildSmf ({ a, b }, 2);
+        }
+
+        static std::vector<std::uint8_t> fixture10TempoMeter()
+        {
+            auto meter = makePart ("Meter and tempo");
+            meter.push_back ({ 0, { 0xff, 0x58, 0x04, 3, 2, 24, 8 } });
+            meter.push_back ({ 0, { 0xff, 0x51, 0x03, 7, 161, 32 } });         // 120 BPM
+            meter.push_back ({ 6 * ppq, { 0xff, 0x51, 0x03, 9, 39, 192 } });   // 100 BPM
+            auto metered = makePart ("Pulse");
+            for (int i = 0; i < 12; ++i)
+                addNote (metered, 1, 64, i * ppq, ppq, 75);
+            return buildSmf ({ meter, metered });
+        }
+    };
+}
+
+TEST_CASE ("Fixture 01 acceptance (A01/A02/B01/C01): 58-bar 746-note Keep instruments, 736-note One instrument, and merge parity", "[midi][import][fixture01]")
+{
+    const auto f01 = SyntheticMidiFixtures::fixture01();
+
+    // 1. Keep instruments at bar 5 (beat 16) on an eligible target track
+    {
+        model::Project song;
+        const auto targetTrack = song.addTrack ("MIDI 1", model::TrackKind::midi);
+        app::MidiImportPlanRequest req;
+        req.entry = app::MidiImportEntry::arrangement;
+        req.anchorBeat = 16.0;
+        req.outputMode = model::MidiOutputMode::oneClipKeepInstruments;
+        req.targetTrackId = targetTrack;
+        req.generalMidi = true;
+
+        app::MidiImportPlan plan;
+        REQUIRE (app::planMidiImportData (f01.data(), f01.size(), "01-Three-Parts", song, req, plan).ok());
+        REQUIRE (plan.valid);
+        CHECK (plan.totalNotes == 746);
+        CHECK (plan.usesTargetTrack);
+        CHECK (plan.trackCount == 0);
+        CHECK_THAT (plan.startBeat, WithinAbs (16.0, 1e-9));
+        CHECK_THAT (plan.endBeat, WithinAbs (248.0, 1e-9));
+        CHECK (plan.requiredSteps == 58 * 16);
+
+        app::MidiImportResult res;
+        REQUIRE (app::applyMidiImportPlan (song, plan, req, res).ok());
+        CHECK (song.tracks.size() == 1);   // no extra track created
+        CHECK (res.notes == 746);
+        REQUIRE (res.createdClipIds.size() == 1);
+        const auto* clip = song.findClip (res.createdClipIds.front());
+        REQUIRE (clip != nullptr);
+        CHECK_THAT (clip->startBeat, WithinAbs (16.0, 1e-9));
+        CHECK_THAT (clip->endBeat(), WithinAbs (248.0, 1e-9));
+
+        const auto* pat = song.findPattern (res.createdPatternIds.front());
+        REQUIRE (pat != nullptr);
+        CHECK (pat->lengthSteps == 58 * 16);
+        CHECK (pat->notes.size() == 3);
+
+        // Verify exact local & absolute entrance bars: guitar=0 (abs 16), piano=216 (bar 55 / abs 232), drums=228 (bar 58 / abs 244)
+        double guitarStart = -1.0, pianoStart = -1.0, drumsStart = -1.0;
+        for (const auto& [instId, nvec] : pat->notes)
+        {
+            if (nvec.size() == 716) guitarStart = nvec.front().startBeat;
+            if (nvec.size() == 20)  pianoStart  = nvec.front().startBeat;
+            if (nvec.size() == 10)  drumsStart  = nvec.front().startBeat;
+        }
+        CHECK_THAT (guitarStart, WithinAbs (0.0, 1e-9));
+        CHECK_THAT (pianoStart,  WithinAbs (216.0, 1e-9));
+        CHECK_THAT (drumsStart,  WithinAbs (228.0, 1e-9));
+    }
+
+    // 2. B01: One pitched instrument excludes 10 drum notes -> 736 notes; explicit include -> 746 notes
+    {
+        model::Project song;
+        const auto keys = song.addInstrument ("Grand Piano", model::InstrumentKind::synth);
+        app::MidiImportPlanRequest req;
+        req.entry = app::MidiImportEntry::arrangement;
+        req.outputMode = model::MidiOutputMode::oneClipOneInstrument;
+        req.targetInstrumentId = keys;
+        req.includeDrumsInPitched = false;
+        req.generalMidi = true;
+
+        app::MidiImportPlan plan;
+        REQUIRE (app::planMidiImportData (f01.data(), f01.size(), "01-Three-Parts", song, req, plan).ok());
+        REQUIRE (plan.valid);
+        CHECK (plan.totalNotes == 736);
+        CHECK (plan.excludedDrumNotes == 10);
+
+        app::MidiImportResult res;
+        REQUIRE (app::applyMidiImportPlan (song, plan, req, res).ok());
+        CHECK (res.notes == 736);
+        CHECK (res.excludedDrumNotes == 10);
+        const auto* pat = song.findPattern (res.createdPatternIds.front());
+        REQUIRE (pat != nullptr);
+        CHECK (pat->notes.at (keys).size() == 736);
+        CHECK (pat->controls.count (keys) == 0);   // program changes stripped so destination sound stays selected
+
+        // Explicit drum inclusion yields 746 notes
+        model::Project songAll;
+        const auto keysAll = songAll.addInstrument ("Grand Piano", model::InstrumentKind::synth);
+        req.targetInstrumentId = keysAll;
+        req.includeDrumsInPitched = true;
+        app::MidiImportPlan planAll;
+        REQUIRE (app::planMidiImportData (f01.data(), f01.size(), "01-Three-Parts", songAll, req, planAll).ok());
+        CHECK (planAll.totalNotes == 746);
+        CHECK (planAll.excludedDrumNotes == 0);
+    }
+
+    // 3. C01: Separate tracks import followed by ClipMerge matches Keep instruments timing (746 notes, 58 bars)
+    {
+        model::Project song;
+        app::MidiImportResult splitRes;
+        REQUIRE (app::importMidiData (f01.data(), f01.size(), "01-Three-Parts", song, 0.0, splitRes, true).ok());
+        REQUIRE (song.tracks.size() == 3);
+        std::vector<model::Id> splitClips;
+        for (const auto& t : song.tracks)
+            for (const auto& c : t.clips)
+                splitClips.push_back (c.id);
+        REQUIRE (splitClips.size() == 3);
+
+        model::ClipMergeRequest mreq;
+        mreq.clipIds = splitClips;
+        mreq.outputMode = model::MidiOutputMode::oneClipKeepInstruments;
+        const auto mplan = model::planClipMerge (song, mreq);
+        REQUIRE (mplan.valid);
+        CHECK (mplan.totalNotes == 746);
+        CHECK_THAT (mplan.originBeat, WithinAbs (0.0, 1e-9));
+        CHECK_THAT (mplan.lengthBeats, WithinAbs (232.0, 1e-9));
+
+        const auto mres = model::applyClipMerge (song, mplan, mreq);
+        REQUIRE (mres.ok);
+        CHECK (mres.notes == 746);
+        CHECK (mres.mutedClipIds.size() == 3);
+        const auto* mp = song.findPattern (mres.patternIds.front());
+        REQUIRE (mp != nullptr);
+        double pianoStart = -1.0, drumsStart = -1.0;
+        for (const auto& [instId, nvec] : mp->notes)
+        {
+            if (nvec.size() == 20) pianoStart = nvec.front().startBeat;
+            if (nvec.size() == 10) drumsStart = nvec.front().startBeat;
+        }
+        CHECK_THAT (pianoStart, WithinAbs (216.0, 1e-9));
+        CHECK_THAT (drumsStart, WithinAbs (228.0, 1e-9));
+    }
+}
+
+TEST_CASE ("Fixtures 02..10 acceptance (A03/A04/B02/E02/E03/G01/G02): validation, PartKey identity, alignment, conflicts and overflow", "[midi][import][fixtures]")
+{
+    // E02: Fixture 02 Type 0 with leading rest and Note On vel 0 close
+    {
+        const auto f02 = SyntheticMidiFixtures::fixture02();
+        model::Project song;
+        const auto inst = song.addInstrument ("Lead", model::InstrumentKind::synth);
+        const auto pat = song.addPattern ("Main");
+
+        // Normal drop at beat 8 -> onsets 10 and 14, first length 0.5, no Arrangement track created
+        app::MidiImportPlanRequest req;
+        req.entry = app::MidiImportEntry::pianoRoll;
+        req.anchorBeat = 8.0;
+        req.alignFirstNote = false;
+        req.targetPatternId = pat;
+        req.targetInstrumentId = inst;
+
+        app::MidiImportPlan plan;
+        REQUIRE (app::planMidiImportData (f02.data(), f02.size(), "02-Leading-Rest", song, req, plan).ok());
+        REQUIRE (plan.valid);
+        CHECK (plan.trackCount == 0);
+        CHECK (plan.totalNotes == 2);
+
+        app::MidiImportResult res;
+        REQUIRE (app::applyMidiImportPlan (song, plan, req, res).ok());
+        CHECK (song.tracks.empty());   // Piano Roll NEVER creates Arrangement tracks
+        const auto& notes = song.findPattern (pat)->notes.at (inst);
+        REQUIRE (notes.size() == 2);
+        CHECK_THAT (notes[0].startBeat, WithinAbs (10.0, 1e-9));
+        CHECK_THAT (notes[0].lengthBeats, WithinAbs (0.5, 1e-9));
+        CHECK_THAT (notes[1].startBeat, WithinAbs (14.0, 1e-9));
+
+        // Aligned drop at beat 8 -> onsets 8 and 12 (common offset = 2.0)
+        model::Project songAligned;
+        const auto instA = songAligned.addInstrument ("Lead", model::InstrumentKind::synth);
+        const auto patA = songAligned.addPattern ("Main");
+        req.targetPatternId = patA;
+        req.targetInstrumentId = instA;
+        req.alignFirstNote = true;
+        app::MidiImportPlan planA;
+        REQUIRE (app::planMidiImportData (f02.data(), f02.size(), "02-Leading-Rest", songAligned, req, planA).ok());
+        REQUIRE (app::applyMidiImportPlan (songAligned, planA, req, res).ok());
+        const auto& notesA = songAligned.findPattern (patA)->notes.at (instA);
+        REQUIRE (notesA.size() == 2);
+        CHECK_THAT (notesA[0].startBeat, WithinAbs (8.0, 1e-9));
+        CHECK_THAT (notesA[1].startBeat, WithinAbs (12.0, 1e-9));
+
+        // Channel 2 alone aligned -> starts at beat 8
+        model::Project songCh2;
+        const auto inst2 = songCh2.addInstrument ("Lead", model::InstrumentKind::synth);
+        const auto pat2 = songCh2.addPattern ("Main");
+        req.targetPatternId = pat2;
+        req.targetInstrumentId = inst2;
+        req.usePartFilter = true;
+        req.selectedParts = { planA.scan.parts[1].key };
+        app::MidiImportPlan planCh2;
+        REQUIRE (app::planMidiImportData (f02.data(), f02.size(), "02-Leading-Rest", songCh2, req, planCh2).ok());
+        REQUIRE (app::applyMidiImportPlan (songCh2, planCh2, req, res).ok());
+        const auto& notes2 = songCh2.findPattern (pat2)->notes.at (inst2);
+        REQUIRE (notes2.size() == 1);
+        CHECK (notes2[0].key == 67);
+        CHECK_THAT (notes2[0].startBeat, WithinAbs (8.0, 1e-9));
+    }
+
+    // A03 + B02: Fixture 03 identically named Keys tracks on channel 1 keep distinct PartKeys & warn on overlap/control conflicts
+    {
+        const auto f03 = SyntheticMidiFixtures::fixture03();
+        app::MidiScan scan;
+        REQUIRE (app::scanMidiData (f03.data(), f03.size(), "03-Same-Name", scan).ok());
+        REQUIRE (scan.parts.size() == 2);
+        CHECK (scan.parts[0].key != scan.parts[1].key);
+        CHECK (scan.parts[0].notes == 2);
+        CHECK (scan.parts[1].notes == 1);
+
+        model::Project song;
+        const auto keys = song.addInstrument ("Keys", model::InstrumentKind::synth);
+        app::MidiImportPlanRequest req;
+        req.entry = app::MidiImportEntry::arrangement;
+        req.outputMode = model::MidiOutputMode::oneClipOneInstrument;
+        req.targetInstrumentId = keys;
+        req.conflictPolicy = model::ConflictResolution::keepSourceIndex;
+        req.preferredConflictSource = 1;
+
+        app::MidiImportPlan plan;
+        REQUIRE (app::planMidiImportData (f03.data(), f03.size(), "03-Same-Name", song, req, plan).ok());
+        REQUIRE (plan.valid);
+        CHECK (plan.totalNotes == 3);
+        CHECK_FALSE (plan.keyOverlaps.empty());
+        CHECK (plan.conflicts.size() >= 2);   // CC64 and pitch bend disagree
+
+        app::MidiImportResult res;
+        REQUIRE (app::applyMidiImportPlan (song, plan, req, res).ok());
+        const auto* pat = song.findPattern (res.createdPatternIds.front());
+        REQUIRE (pat != nullptr);
+        CHECK (pat->notes.at (keys).size() == 3);   // all 3 notes survive (never silently deduplicated)
+        // With preferredConflictSource = 1 (second Keys track), CC64 at beat 0 is 0.0f
+        CHECK_THAT (pat->controls.at (keys).at (64).front().value, WithinAbs (0.0, 1e-5));
+    }
+
+    // G01: Fixture 04 over 4096 steps rejected by default, split into 2 sequential patterns in Piano Roll without adding tracks
+    {
+        const auto f04 = SyntheticMidiFixtures::fixture04();
+        model::Project song;
+        const auto inst = song.addInstrument ("Keys", model::InstrumentKind::synth);
+        const auto pat = song.addPattern ("Main");
+
+        app::MidiImportPlanRequest req;
+        req.entry = app::MidiImportEntry::pianoRoll;
+        req.targetPatternId = pat;
+        req.targetInstrumentId = inst;
+        req.overflowPolicy = model::OverflowPolicy::reject;
+        app::MidiImportPlan plan;
+        REQUIRE (app::planMidiImportData (f04.data(), f04.size(), "04-Overflow", song, req, plan).ok());
+        CHECK_FALSE (plan.valid);
+        CHECK (plan.exceedsPatternLimit);
+
+        req.overflowPolicy = model::OverflowPolicy::splitSequential;
+        REQUIRE (app::planMidiImportData (f04.data(), f04.size(), "04-Overflow", song, req, plan).ok());
+        REQUIRE (plan.valid);
+        CHECK (plan.chunkCount == 2);
+        app::MidiImportResult res;
+        REQUIRE (app::applyMidiImportPlan (song, plan, req, res).ok());
+        CHECK (song.tracks.empty());   // no Arrangement track created from Piano Roll!
+        CHECK (res.createdPatternIds.size() == 2);
+        CHECK (res.notes == 2);
+    }
+
+    // G02: Fixtures 05 (32 parts OK), 06 (33 parts refused clearly), 07 (SMPTE refused), 08 (truncated refused), 09 (Type 2 refused)
+    {
+        app::MidiScan scan;
+        const auto f05 = SyntheticMidiFixtures::fixtureMany (32);
+        REQUIRE (app::scanMidiData (f05.data(), f05.size(), "05-32", scan).ok());
+        CHECK (scan.parts.size() == 32);
+
+        const auto f06 = SyntheticMidiFixtures::fixtureMany (33);
+        const auto r06 = app::scanMidiData (f06.data(), f06.size(), "06-33", scan);
+        CHECK (r06.failed());
+        CHECK (r06.message().find ("32") != std::string::npos);
+
+        const auto f07 = SyntheticMidiFixtures::fixture07Smpte();
+        const auto r07 = app::scanMidiData (f07.data(), f07.size(), "07-SMPTE", scan);
+        CHECK (r07.failed());
+        CHECK (r07.message().find ("SMPTE") != std::string::npos);
+
+        const auto f08 = SyntheticMidiFixtures::fixture08Truncated();
+        CHECK (app::scanMidiData (f08.data(), f08.size(), "08-Trunc", scan).failed());
+
+        const auto f09 = SyntheticMidiFixtures::fixture09Type2();
+        const auto r09 = app::scanMidiData (f09.data(), f09.size(), "09-Type2", scan);
+        CHECK (r09.failed());
+        CHECK (r09.message().find ("Type 2") != std::string::npos);
+    }
+
+    // A04: Fixture 10 tempo at beat 8 without rewriting song meter
+    {
+        const auto f10 = SyntheticMidiFixtures::fixture10TempoMeter();
+        model::Project song;
+        song.bpm = 69.0;
+        song.timeSigNumerator = 4;
+        song.timeSigDenominator = 4;
+        song.setTempoPoint (4.0, 88.0);
+        const auto tr = song.addTrack ("Existing", model::TrackKind::midi);
+        const auto p = song.addPattern ("Existing");
+        (void) song.addPatternClip (tr, p, 0.0);
+
+        app::MidiImportPlanRequest req;
+        req.entry = app::MidiImportEntry::arrangement;
+        req.anchorBeat = 8.0;
+        req.tempo = app::MidiImportOptions::Tempo::useFile;
+
+        app::MidiImportPlan plan;
+        REQUIRE (app::planMidiImportData (f10.data(), f10.size(), "10-Tempo", song, req, plan).ok());
+        REQUIRE (plan.valid);
+        CHECK (plan.tempoWillAdopt);
+        CHECK (plan.willReplaceTempoPoints);
+
+        app::MidiImportResult res;
+        REQUIRE (app::applyMidiImportPlan (song, plan, req, res).ok());
+        CHECK_THAT (song.bpm, WithinAbs (120.0, 1e-4));
+        REQUIRE (song.tempoPoints.size() == 1);
+        CHECK_THAT (song.tempoPoints[0].beat, WithinAbs (14.0, 1e-9));
+        CHECK_THAT (song.tempoPoints[0].bpm, WithinAbs (100.0, 1e-4));
+        CHECK (song.timeSigNumerator == 4);   // no automatic meter rewrite
+        CHECK (song.timeSigDenominator == 4);
+    }
+}

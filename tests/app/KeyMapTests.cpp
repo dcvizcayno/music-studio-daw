@@ -353,3 +353,41 @@ TEST_CASE ("Command palette fuzzy filtering and ranking prioritize best matches"
     REQUIRE (it != actionItems.end());
     CHECK (it->shortcut == "F12");
 }
+
+TEST_CASE ("H02 MIDI import/export/merge actions preserve legacy bindings and support user overrides", "[keys][midi][h02]")
+{
+    ScopedOverrideReset guard;
+
+    // Legacy shortcuts remain intact in both layouts
+    for (const auto layout : { Layout::fl, Layout::classic })
+    {
+        CHECK (find (layout, Scope::global, key ('i', cmd)) == Action::importMidi);
+        CHECK (find (layout, Scope::pianoRoll, key ('m', cmd | shift)) == Action::exportMidi);
+    }
+    CHECK (find (Layout::fl, Scope::global, key ('m', cmd)) == Action::metronome);
+    CHECK (find (Layout::classic, Scope::global, key ('m', cmd)) == Action::addMarker);
+
+    // New actions are registered in actionId + catalog without conflicting defaults
+    CHECK (actionFromId ("importPatternMidi") == Action::importPatternMidi);
+    CHECK (actionFromId ("exportPatternMidi") == Action::exportPatternMidi);
+    CHECK (actionFromId ("mergeMidiClips") == Action::mergeMidiClips);
+    CHECK (keyFor (Layout::fl, Scope::pianoRoll, Action::importPatternMidi).isEmpty());
+    CHECK (keyFor (Layout::fl, Scope::pianoRoll, Action::exportPatternMidi).isEmpty());
+    CHECK (keyFor (Layout::fl, Scope::arrangement, Action::mergeMidiClips).isEmpty());
+
+    // User can bind all three without colliding across scopes and persist through JSON
+    setOverride (Scope::pianoRoll, Action::importPatternMidi, key ('i', cmd | shift));
+    setOverride (Scope::pianoRoll, Action::exportPatternMidi, key ('e', cmd | shift | alt));
+    setOverride (Scope::arrangement, Action::mergeMidiClips, key ('m', cmd | alt));
+
+    const auto json = serializeOverridesJson();
+    resetAllOverrides();
+    REQUIRE (deserializeOverridesJson (json));
+
+    for (const auto layout : { Layout::fl, Layout::classic })
+    {
+        CHECK (find (layout, Scope::pianoRoll, key ('i', cmd | shift)) == Action::importPatternMidi);
+        CHECK (find (layout, Scope::pianoRoll, key ('e', cmd | shift | alt)) == Action::exportPatternMidi);
+        CHECK (find (layout, Scope::arrangement, key ('m', cmd | alt)) == Action::mergeMidiClips);
+    }
+}

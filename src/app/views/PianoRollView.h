@@ -125,10 +125,14 @@ namespace ms::app
 
         // Piano roll tools (ADR-0068, PianoRollTools.cpp)
         void showToolsMenu();
+        void showMidiMenu();
         void showColourMenu();
         void openToolPanel (keys::Action);
         void showNoteProperties (model::Id note);
         void exportMidi();
+        void exportPatternMidi();
+        void importMidiFromChooser();
+        void openMidiImportDialog (const juce::File& file, double anchorBeat);
         void applyColourToSelection();
         void selectByColour();
         void cycleLane (int direction);
@@ -184,6 +188,7 @@ namespace ms::app
         ui::IconButton typingButton { "Musical typing", ui::icons::keys() };
         ui::IconButton stepButton { "Step record", ui::icons::record(), ui::colour::record };
         ui::IconButton toolsButton { "Tools", ui::icons::noteTools() };
+        ui::IconButton midiButton { "MIDI", ui::icons::keys() };
         ui::IconButton colourButton { "Note colour", ui::icons::noteColour() };
         int noteGroup = 0;                        ///< colour of new notes (0..15)
         bool drawSlides = false, drawPorta = false;   ///< new notes are slide or portamento notes

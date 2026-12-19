@@ -174,6 +174,8 @@ namespace ms::app::keys
                 { Action::lfoTool, "lfoTool" },
                 { Action::progressionTool, "progressionTool" },
                 { Action::exportMidi, "exportMidi" },
+                { Action::importPatternMidi, "importPatternMidi" },
+                { Action::exportPatternMidi, "exportPatternMidi" },
                 { Action::colourToSelection, "colourToSelection" },
                 { Action::selectByColour, "selectByColour" },
                 { Action::cycleLane, "cycleLane" },
@@ -196,6 +198,7 @@ namespace ms::app::keys
                 { Action::ungroupClips, "ungroupClips" },
                 { Action::consolidate, "consolidate" },
                 { Action::consolidateFromStart, "consolidateFromStart" },
+                { Action::mergeMidiClips, "mergeMidiClips" },
                 { Action::groupTracks, "groupTracks" },
                 { Action::ungroupTracks, "ungroupTracks" },
             };
@@ -669,7 +672,9 @@ namespace ms::app::keys
             { Scope::pianoRoll, Action::colourToSelection, "pianoRoll.colourToSelection", "Piano Roll", "Apply Colour to Selection" },
             { Scope::pianoRoll, Action::selectByColour, "pianoRoll.selectByColour", "Piano Roll", "Select Notes by Colour" },
             { Scope::pianoRoll, Action::cycleLane, "pianoRoll.cycleLane", "Piano Roll", "Cycle Controller Lane" },
-            { Scope::pianoRoll, Action::exportMidi, "pianoRoll.exportMidi", "Export", "Export Piano Roll as MIDI..." },
+            { Scope::pianoRoll, Action::exportMidi, "pianoRoll.exportMidi", "Export", "Export Piano Roll Instrument as MIDI..." },
+            { Scope::pianoRoll, Action::importPatternMidi, "pianoRoll.importPatternMidi", "Piano Roll", "Import MIDI File into Pattern..." },
+            { Scope::pianoRoll, Action::exportPatternMidi, "pianoRoll.exportPatternMidi", "Export", "Export Entire Pattern as MIDI..." },
 
             // Arrangement
             { Scope::arrangement, Action::duplicate, "arrangement.duplicate", "Arrangement", "Duplicate Clips" },
@@ -680,6 +685,7 @@ namespace ms::app::keys
             { Scope::arrangement, Action::ungroupTracks, "arrangement.ungroupTracks", "Arrangement", "Ungroup Tracks" },
             { Scope::arrangement, Action::consolidate, "arrangement.consolidate", "Arrangement", "Consolidate Selection to Audio" },
             { Scope::arrangement, Action::consolidateFromStart, "arrangement.consolidateFromStart", "Arrangement", "Consolidate from Song Start" },
+            { Scope::arrangement, Action::mergeMidiClips, "arrangement.mergeMidiClips", "Arrangement", "Merge MIDI Clips..." },
             { Scope::arrangement, Action::toolDraw, "arrangement.toolDraw", "Arrangement", "Pen Tool" },
             { Scope::arrangement, Action::toolPaint, "arrangement.toolPaint", "Arrangement", "Paint Tool" },
             { Scope::arrangement, Action::toolDelete, "arrangement.toolDelete", "Arrangement", "Eraser Tool" },

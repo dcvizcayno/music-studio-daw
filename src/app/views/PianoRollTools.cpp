@@ -2,6 +2,7 @@
 // properties, note colours, the chord stamp and MIDI export. The note maths lives in
 // model::notes (NoteTools.h); this file only gathers settings and applies them.
 
+#include "MidiImportDialog.h"
 #include "PianoRollView.h"
 
 #include "../MidiExport.h"
@@ -688,7 +689,7 @@ namespace ms::app
         const auto folder = studio.file().existsAsFile() ? studio.file().getParentDirectory()
                                                          : juce::File::getSpecialLocation (juce::File::userMusicDirectory);
         const auto name = juce::File::createLegalFileName (juce::String::fromUTF8 (p->name.c_str()) + " - " + juce::String::fromUTF8 (inst->name.c_str()));
-        midiChooser = std::make_unique<juce::FileChooser> ("Export the piano roll as MIDI", folder.getChildFile (name + ".mid"), "*.mid;*.midi");
+        midiChooser = std::make_unique<juce::FileChooser> ("Export instrument as MIDI", folder.getChildFile (name + ".mid"), "*.mid;*.midi");
         juce::Component::SafePointer<PianoRollView> safe (this);
         const auto patternId = p->id, instrumentId = inst->id;
         midiChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
@@ -697,10 +698,129 @@ namespace ms::app
             if (safe == nullptr || fc.getResult() == juce::File())
                 return;
             auto target = fc.getResult();
-            if (! target.hasFileExtension ("mid;midi"))
+            if (! isMidiFileExtension (target))
                 target = target.withFileExtension ("mid");
             const auto result = exportPianoRollMidi (safe->studio.project(), patternId, instrumentId, target);
-            safe->studio.setMessage (result.ok() ? "Exported " + target.getFileName() : juce::String (result.message()));
+            safe->studio.setMessage (result.ok() ? "Exported " + target.getFileName() : juce::String::fromUTF8 (result.message().c_str()));
+        });
+    }
+
+    void PianoRollView::exportPatternMidi()
+    {
+        const auto* p = pattern();
+        if (p == nullptr)
+        {
+            studio.setMessage ("Select a pattern to export the entire pattern as MIDI");
+            return;
+        }
+        const auto plan = planPatternMidiExport (studio.project(), p->id);
+        if (! plan.valid)
+        {
+            const juce::String msg = plan.blockers.empty()
+                                         ? "This pattern has no playable MIDI data to export."
+                                         : juce::String::fromUTF8 (plan.blockers.front().c_str());
+            studio.setMessage (msg);
+            return;
+        }
+
+        const auto folder = studio.file().existsAsFile() ? studio.file().getParentDirectory()
+                                                         : juce::File::getSpecialLocation (juce::File::userMusicDirectory);
+        const auto name = juce::File::createLegalFileName (juce::String::fromUTF8 (p->name.c_str()) + " (Pattern)");
+        midiChooser = std::make_unique<juce::FileChooser> ("Export entire pattern as MIDI (Type 1)", folder.getChildFile (name + ".mid"), "*.mid;*.midi");
+        juce::Component::SafePointer<PianoRollView> safe (this);
+        const auto patternId = p->id;
+        midiChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
+                                  [safe, patternId] (const juce::FileChooser& fc)
+        {
+            if (safe == nullptr || fc.getResult() == juce::File())
+                return;
+            auto target = fc.getResult();
+            if (! isMidiFileExtension (target))
+                target = target.withFileExtension ("mid");
+            PatternMidiExportPlan outPlan;
+            const auto result = ms::app::exportPatternMidi (safe->studio.project(), patternId, target, {}, &outPlan);
+            if (result.failed())
+            {
+                safe->studio.setMessage (juce::String::fromUTF8 (result.message().c_str()));
+                return;
+            }
+            juce::String msg = "Exported " + target.getFileName() + " (" + juce::String (static_cast<int> (outPlan.tracks.size()))
+                             + " tracks, " + juce::String (outPlan.totalNotes + outPlan.totalStepNotes) + " notes)";
+            if (! outPlan.warnings.empty())
+                msg << " · " << juce::String::fromUTF8 (outPlan.warnings.front().c_str());
+            safe->studio.setMessage (msg);
+        });
+    }
+
+    void PianoRollView::importMidiFromChooser()
+    {
+        const auto folder = studio.file().existsAsFile() ? studio.file().getParentDirectory()
+                                                         : juce::File::getSpecialLocation (juce::File::userMusicDirectory);
+        midiChooser = std::make_unique<juce::FileChooser> ("Import MIDI into Piano Roll", folder, "*.mid;*.midi");
+        juce::Component::SafePointer<PianoRollView> safe (this);
+        midiChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                  [safe] (const juce::FileChooser& fc)
+        {
+            if (safe == nullptr || fc.getResult() == juce::File())
+                return;
+            safe->openMidiImportDialog (fc.getResult(), 0.0);
+        });
+    }
+
+    void PianoRollView::openMidiImportDialog (const juce::File& file, double anchorBeat)
+    {
+        const auto patId = studio.selectedPattern();
+        const auto instId = studio.selectedInstrument();
+        model::Id activeClipId = model::invalidId;
+        if (const auto selClip = studio.selectedClip(); selClip != model::invalidId)
+        {
+            if (const auto* c = studio.project().findClip (selClip);
+                c != nullptr && c->kind == model::ClipKind::pattern && c->patternId == patId)
+                activeClipId = selClip;
+        }
+        const double cursorBeat = stepRecord ? stepCursor : pasteBeat;
+        juce::Component::SafePointer<PianoRollView> safe (this);
+        MidiImportDialog::showForPianoRoll (studio, file, patId, instId, activeClipId,
+                                            std::max (0.0, anchorBeat), cursorBeat,
+                                            [safe] (const MidiImportResult& res)
+        {
+            if (safe == nullptr)
+                return;
+            safe->selection.clear();
+            for (const auto id : res.addedNoteIds)
+                safe->selection.insert (id);
+            if (res.importedEndBeat > res.importedStartBeat)
+                safe->viewStart = std::max (0.0, res.importedStartBeat - 1.0);
+            safe->centreOnNotes();
+            safe->updateScrollBars();
+            safe->repaintNotes();
+        });
+    }
+
+    void PianoRollView::showMidiMenu()
+    {
+        using A = keys::Action;
+        const auto layout = studio.keyLayout();
+        auto label = [layout] (const juce::String& text, A action) { return keys::withKey (text, layout, keys::Scope::pianoRoll, action); };
+        const bool hasPattern = pattern() != nullptr;
+        const bool hasInst = studio.project().findInstrument (studio.selectedInstrument()) != nullptr;
+
+        juce::PopupMenu m;
+        m.addSectionHeader ("MIDI file");
+        m.addItem (static_cast<int> (A::importPatternMidi) + 1, label ("Import MIDI file...", A::importPatternMidi), true);
+        m.addSeparator();
+        m.addItem (static_cast<int> (A::exportMidi) + 1,
+                   label (hasPattern && hasInst ? "Export instrument as MIDI..." : "Export instrument as MIDI... (select pattern & instrument)", A::exportMidi),
+                   hasPattern && hasInst);
+        m.addItem (static_cast<int> (A::exportPatternMidi) + 1,
+                   label (hasPattern ? "Export entire pattern as MIDI..." : "Export entire pattern as MIDI... (select pattern)", A::exportPatternMidi),
+                   hasPattern);
+
+        juce::Component::SafePointer<PianoRollView> safe (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&midiButton), [safe] (int r)
+        {
+            if (safe != nullptr && r > 0)
+                safe->runTool (static_cast<keys::Action> (r - 1));
         });
     }
 
@@ -814,6 +934,16 @@ namespace ms::app
         m.addSubMenu ("Chord stamp (picks the Stamp tool)", stamp);
         m.addItem (static_cast<int> (A::progressionTool) + 1, label ("Chord progression and riff...", A::progressionTool));
         m.addSeparator();
+        {
+            juce::PopupMenu midiSub;
+            const bool hasPattern = pattern() != nullptr;
+            const bool hasInst = studio.project().findInstrument (studio.selectedInstrument()) != nullptr;
+            midiSub.addItem (static_cast<int> (A::importPatternMidi) + 1, label ("Import MIDI file...", A::importPatternMidi), true);
+            midiSub.addSeparator();
+            midiSub.addItem (static_cast<int> (A::exportMidi) + 1, label ("Export instrument as MIDI...", A::exportMidi), hasPattern && hasInst);
+            midiSub.addItem (static_cast<int> (A::exportPatternMidi) + 1, label ("Export entire pattern as MIDI...", A::exportPatternMidi), hasPattern);
+            m.addSubMenu ("MIDI", midiSub);
+        }
         m.addItem (static_cast<int> (A::exportMidi) + 1, label ("Export as MIDI file...", A::exportMidi));
 
         juce::Component::SafePointer<PianoRollView> safe (this);
@@ -866,6 +996,12 @@ namespace ms::app
             }
             case A::exportMidi:
                 exportMidi();
+                return true;
+            case A::importPatternMidi:
+                importMidiFromChooser();
+                return true;
+            case A::exportPatternMidi:
+                exportPatternMidi();
                 return true;
             case A::colourToSelection:
                 applyColourToSelection();

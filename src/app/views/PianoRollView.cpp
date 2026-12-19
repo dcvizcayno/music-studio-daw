@@ -162,7 +162,9 @@ namespace ms::app
     };
 
     // =================================================================================
-    class PianoRollView::Grid final : public juce::Component
+    class PianoRollView::Grid final : public juce::Component,
+                                      public juce::DragAndDropTarget,
+                                      public juce::FileDragAndDropTarget
     {
     public:
         explicit Grid (PianoRollView& o) : owner (o) { setWantsKeyboardFocus (true); }
@@ -418,6 +420,26 @@ namespace ms::app
                 const auto x = static_cast<float> (owner.beatToX (playheadBeat));
                 g.setColour (colour::playhead);
                 g.fillRect (x - 0.5f, 0.0f, 1.0f, static_cast<float> (getHeight()));
+            }
+
+            // MIDI drop anchor indicator (external file or Browser midi: drag)
+            if (midiDropBeat >= 0.0)
+            {
+                const auto x = static_cast<float> (owner.beatToX (midiDropBeat));
+                g.setColour (colour::accent);
+                g.fillRect (x - 1.0f, 0.0f, 2.0f, static_cast<float> (getHeight()));
+                const int barNum = static_cast<int> (std::floor (midiDropBeat / std::max (0.25, bpb) + 1.0e-9)) + 1;
+                const juce::String badge = "Drop MIDI · Bar " + juce::String (barNum);
+                const auto bw = std::max (110, juce::GlyphArrangement::getStringWidthInt (font (type::label, Weight::medium), badge) + 16);
+                const auto bx = std::clamp (static_cast<int> (x) + 6, 4, std::max (4, getWidth() - bw - 4));
+                const juce::Rectangle<int> pill (bx, 6, bw, 22);
+                g.setColour (colour::panel);
+                g.fillRoundedRectangle (pill.toFloat(), 4.0f);
+                g.setColour (colour::accent);
+                g.drawRoundedRectangle (pill.toFloat(), 4.0f, 1.0f);
+                g.setColour (colour::text);
+                g.setFont (font (type::label, Weight::medium));
+                g.drawText (badge, pill, juce::Justification::centred);
             }
         }
 
@@ -905,9 +927,102 @@ namespace ms::app
 
         void focusLost (FocusChangeType) override {}
 
+        // External file drag-and-drop (.mid / .midi) onto the visible note grid
+        bool isInterestedInFileDrag (const juce::StringArray& files) override
+        {
+            for (const auto& f : files)
+                if (isMidiFileExtension (juce::File (f)))
+                    return true;
+            return false;
+        }
+
+        void fileDragMove (const juce::StringArray&, int x, int) override
+        {
+            updateMidiDropBeat (x);
+        }
+
+        void fileDragExit (const juce::StringArray&) override
+        {
+            clearMidiDropBeat();
+        }
+
+        void filesDropped (const juce::StringArray& files, int x, int) override
+        {
+            const double beat = snappedDropBeat (x);
+            clearMidiDropBeat();
+            if (files.size() > 1)
+            {
+                owner.studio.setMessage ("Drop one MIDI file at a time onto the Piano Roll grid.");
+                return;
+            }
+            if (files.size() == 1)
+            {
+                const juce::File f (files[0]);
+                if (! isMidiFileExtension (f))
+                {
+                    owner.studio.setMessage ("Only .mid and .midi files can be dropped onto the Piano Roll.");
+                    return;
+                }
+                owner.openMidiImportDialog (f, beat);
+            }
+        }
+
+        // Browser midi: drag-and-drop onto the visible note grid
+        bool isInterestedInDragSource (const SourceDetails& d) override
+        {
+            return drag::kindOf (d.description) == "midi";
+        }
+
+        void itemDragMove (const SourceDetails& d) override
+        {
+            updateMidiDropBeat (d.localPosition.x);
+        }
+
+        void itemDragExit (const SourceDetails&) override
+        {
+            clearMidiDropBeat();
+        }
+
+        void itemDropped (const SourceDetails& d) override
+        {
+            const double beat = snappedDropBeat (d.localPosition.x);
+            clearMidiDropBeat();
+            if (drag::kindOf (d.description) == "midi")
+            {
+                const juce::File f (drag::payloadOf (d.description));
+                if (f.existsAsFile())
+                    owner.openMidiImportDialog (f, beat);
+            }
+        }
+
         double playheadBeat = -1.0;
+        double midiDropBeat = -1.0;
 
     private:
+        [[nodiscard]] double snappedDropBeat (int localX) const noexcept
+        {
+            const double raw = std::max (0.0, owner.xToBeat (static_cast<double> (localX)));
+            return std::max (0.0, snapBeat (raw, owner.snap, owner.barBeats()));
+        }
+
+        void updateMidiDropBeat (int localX)
+        {
+            const double b = snappedDropBeat (localX);
+            if (std::abs (b - midiDropBeat) > 1.0e-6)
+            {
+                midiDropBeat = b;
+                repaint();
+            }
+        }
+
+        void clearMidiDropBeat()
+        {
+            if (midiDropBeat >= 0.0)
+            {
+                midiDropBeat = -1.0;
+                repaint();
+            }
+        }
         enum class Mode { none, move, resize, erase, erasePending, marquee, paint, mute, slice };
 
         /** The instrument of the ghost note under p, if any (other instruments' visible notes). */
@@ -1499,6 +1614,12 @@ namespace ms::app
                                 "scale levels, LFO, chord stamp, chord progression and riff, MIDI export");
         toolsButton.onClick = [this] { showToolsMenu(); };
         addAndMakeVisible (toolsButton);
+
+        midiButton.setLabel ("MIDI");
+        midiButton.setTitle ("Piano Roll MIDI menu");
+        midiButton.setTooltip ("Import MIDI into this pattern, export the active instrument as MIDI, or export the entire pattern as a Type 1 MIDI file");
+        midiButton.onClick = [this] { showMidiMenu(); };
+        addAndMakeVisible (midiButton);
 
         colourButton.onClick = [this] { showColourMenu(); };
         addAndMakeVisible (colourButton);
@@ -2259,6 +2380,16 @@ namespace ms::app
         bar.removeFromLeft (space::sm);
         toolsButton.setBounds (bar.removeFromLeft (84));
         bar.removeFromLeft (space::xs);
+        // Show dedicated MIDI button beside Tools when toolbar width has room; in narrow docks,
+        // the same MIDI submenu remains reachable inside Tools without clipping Snap/Quantize/Scale.
+        const int rightReserve = 150 + space::sm + 104 + space::sm + 112 + space::sm + bar.getHeight() * 2 + space::xs + space::sm + 176 + space::sm;
+        const bool showMidiBtn = bar.getWidth() - rightReserve >= 74 + bar.getHeight() + 20 + space::sm;
+        midiButton.setVisible (showMidiBtn);
+        if (showMidiBtn)
+        {
+            midiButton.setBounds (bar.removeFromLeft (72));
+            bar.removeFromLeft (space::xs);
+        }
         colourButton.setBounds (bar.removeFromLeft (bar.getHeight() + 20));
         bar.removeFromLeft (space::sm);
         snapBox.setBounds (bar.removeFromRight (150));

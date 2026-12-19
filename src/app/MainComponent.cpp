@@ -91,7 +91,7 @@ namespace ms::app
         enum Command
         {
             cmdNew = 1, cmdOpen, cmdOpenSafe, cmdSave, cmdSaveAs, cmdImportAudio, cmdImportMidi, cmdExport, cmdClearRecent, cmdQuit, cmdSongInfo,
-            cmdUndo = 20, cmdRedo, cmdDelete, cmdSplit, cmdAddMarker, cmdSplitHands, cmdPhaseAlign, cmdVocalAlign, cmdSettings,
+            cmdUndo = 20, cmdRedo, cmdDelete, cmdSplit, cmdAddMarker, cmdSplitHands, cmdMergeMidiClips, cmdPhaseAlign, cmdVocalAlign, cmdSettings,
             cmdCut, cmdCopy, cmdPaste, cmdDuplicate, cmdSelectAll, cmdSelectAfter, cmdRippleDelete, cmdRipple,
             cmdToolSmart = 300, cmdToolRange, cmdToolRazor, cmdToolPen, cmdToolEraser,
             cmdAddAudioTrack = 320, cmdAddMidiTrack, cmdAddBusTrack, cmdAddFolder, cmdRemoveTrack,
@@ -695,8 +695,9 @@ namespace ms::app
                 setArrangementShown (1);
             switch (action)
             {
-                case keys::Action::duplicate:  arrangement.duplicateSelection(); return;
-                case keys::Action::selectAll:  arrangement.selectAllClips(); return;
+                case keys::Action::duplicate:      arrangement.duplicateSelection(); return;
+                case keys::Action::selectAll:      arrangement.selectAllClips(); return;
+                case keys::Action::mergeMidiClips: arrangement.mergeMidiSelection(); return;
                 case keys::Action::toolDraw:
                 case keys::Action::toolPaint:  arrangement.setTool (ArrangementView::Tool::pen); return;
                 case keys::Action::toolDelete: arrangement.setTool (ArrangementView::Tool::eraser); return;
@@ -2003,6 +2004,9 @@ namespace ms::app
             m.addItem (item (cmdRipple, "Ripple editing", {}, true, arrangement.rippleEnabled()));
             m.addItem (item (cmdAddMarker, "Add marker at the playhead", keyText (keys::Action::addMarker)));
             m.addItem (item (cmdSplitHands, "Split piano into left and right hands", {}, studio.project().findInstrument (studio.selectedInstrument()) != nullptr));
+            m.addItem (item (cmdMergeMidiClips, "Merge MIDI Clips...",
+                             keys::keyFor (studio.keyLayout(), keys::Scope::arrangement, keys::Action::mergeMidiClips),
+                             arrangement.selectedClips().size() >= 2));
             m.addItem (item (cmdPhaseAlign, "Phase Align (two mics)..."));
             m.addItem (item (cmdVocalAlign, "Vocal Align (lead to doubles)..."));
             m.addSeparator();
@@ -2205,8 +2209,9 @@ namespace ms::app
             case cmdRemoveTrack:   arrangement.removeSelectedTrack(); break;
             case cmdSplit:        if (arrangement.hasRange()) arrangement.splitRangeEdges(); else arrangement.splitAtPlayhead(); break;
             case cmdAddMarker:    studio.addMarker (studio.playhead()); break;
-            case cmdSplitHands:   studio.splitIntoHands (studio.selectedInstrument()); break;
-            case cmdPhaseAlign:   PhaseAlignDialog::open (studio, studio.selectedTrack()); break;
+            case cmdSplitHands:     studio.splitIntoHands (studio.selectedInstrument()); break;
+            case cmdMergeMidiClips: arrangement.mergeMidiSelection(); break;
+            case cmdPhaseAlign:     PhaseAlignDialog::open (studio, studio.selectedTrack()); break;
             case cmdVocalAlign:   VocalAlignDialog::open (studio, studio.selectedTrack()); break;
             case cmdSettings:     showSettings(); break;
             case cmdSetupAudio:   showSetup (SetupWindow::Page::audio); break;

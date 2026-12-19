@@ -883,6 +883,47 @@ namespace ms::app
         return core::Result::success();
     }
 
+    core::Result Studio::mergeMidiClips (const model::ClipMergeRequest& request, model::ClipMergeResult* outResult)
+    {
+        const auto plan = model::planClipMerge (song, request);
+        if (! plan.valid)
+        {
+            const auto err = core::Result::failure (plan.blockers.empty() ? "Cannot merge the selected MIDI clips." : plan.blockers.front());
+            setMessage (text (err.message()));
+            return err;
+        }
+
+        auto before = song;
+        const auto mixerBefore = song.mixer.size();
+        const auto merged = model::applyClipMerge (song, plan, request);
+        if (! merged.ok)
+        {
+            song = std::move (before);
+            attachToSong();
+            pushToEngine();
+            const auto err = core::Result::failure (merged.error.empty() ? "Merge failed." : merged.error);
+            setMessage (text (err.message()));
+            return err;
+        }
+
+        checkpointFrom (std::move (before));
+        if (song.mixer.size() > mixerBefore)
+            autoChainNewChannels (mixerBefore);
+
+        if (! merged.clipIds.empty())
+            selectClip (merged.clipIds.front());
+        if (! merged.patternIds.empty())
+            selectPattern (merged.patternIds.front());
+        if (merged.selectedInstrumentId != model::invalidId)
+            selectInstrument (merged.selectedInstrumentId);
+
+        if (outResult != nullptr)
+            *outResult = merged;
+
+        setMessage (text (merged.summary));
+        return core::Result::success();
+    }
+
     int Studio::splitPatternByChannel (model::Id patternId)
     {
         const auto* pattern = song.findPattern (patternId);
