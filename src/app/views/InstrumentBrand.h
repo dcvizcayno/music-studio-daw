@@ -11,6 +11,7 @@ namespace ms::app::instrumentBrand
     inline constexpr auto drums = "Mr Drums";
     inline constexpr auto bank = "Mr SoundBank";
     inline constexpr auto sampler = "Mr Sampler";
+    inline constexpr auto collection = "Mr Instruments";
 
     inline const char* forRack (model::InstrumentKind kind) noexcept
     {
@@ -19,6 +20,7 @@ namespace ms::app::instrumentBrand
         if (kind == K::plucked) return pluck;
         if (kind == K::sampler) return sampler;
         if (kind == K::soundfont) return bank;
+        if (kind == K::mrInstrument) return collection;
         if (model::isDrum (kind)) return drums;
         return "plugin";
     }
@@ -28,6 +30,7 @@ namespace ms::app::instrumentBrand
         if (spec.startsWith ("gm:")) return bank;  // Includes GM kits.
         if (spec.startsWith ("synth:")) return poly;
         if (spec.startsWith ("plucked:")) return pluck;
+        if (spec.startsWith ("mr:")) return collection;
         return isDrum ? drums : "";
     }
 

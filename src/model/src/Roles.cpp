@@ -179,6 +179,42 @@ namespace ms::model::roles
             case InstrumentKind::plucked:
                 if (inst.preset == "bass") return Role::bass;
                 return Role::acousticGuitar;
+            case InstrumentKind::mrInstrument:
+            {
+                const auto* def = inst.mrInstrument ? instruments::findLeadByFamily (inst.mrInstrument->familyId) : nullptr;
+                if (def != nullptr)
+                {
+                    using E = instruments::EditorFamily;
+                    switch (def->editor)
+                    {
+                        case E::concertPiano:     return Role::piano;
+                        case E::electricKeys:     return Role::keys;
+                        case E::organ:            return Role::organ;
+                        case E::acousticGuitar:   return Role::acousticGuitar;
+                        case E::electricGuitar:   return Role::electricGuitar;
+                        case E::bassGuitar:       return Role::bass;
+                        case E::sub808:
+                        case E::bassSynth:        return Role::synthBass;
+                        case E::drumKit:          return Role::drumBus;
+                        case E::percussion:
+                        case E::loopSlicer:       return Role::percussion;
+                        case E::bowedStrings:
+                        case E::orchestralLayers: return Role::strings;
+                        case E::pluckedVoices:
+                        case E::malletsBells:     return Role::pluck;
+                        case E::brass:            return Role::brass;
+                        case E::winds:            return Role::woodwind;
+                        case E::vocalEnsemble:    return Role::backingVocal;
+                        case E::leadSynth:
+                        case E::patternSynth:
+                        case E::chipSynth:
+                        case E::wavetable:        return Role::synthLead;
+                        case E::atmospheres:      return Role::pad;
+                        case E::soundDesign:      return Role::fx;
+                    }
+                }
+                return guessFromName (inst.name);
+            }
             case InstrumentKind::soundfont:
             {
                 if (inst.bank == 128) return Role::drumBus;
