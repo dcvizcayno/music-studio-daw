@@ -7,6 +7,7 @@
 #include <ms/dsp/Effects.h>
 #include <ms/model/DrumStyles.h>
 #include <ms/model/GeneralMidi.h>
+#include <ms/model/MrInstruments.h>
 #include <ms/model/SampleLibrary.h>
 
 #include <map>
@@ -1171,6 +1172,19 @@ namespace ms::app
                 for (const auto& kit : model::gm::kits())
                     collect (section, builtinItem (juce::String (model::gm::soundName (model::gm::drumBank, kit.program)),
                                                    "gm:" + juce::String (model::gm::drumBank) + ":" + juce::String (kit.program), "kit", true));
+                for (const auto& lead : model::instruments::leads())
+                {
+                    const bool isKit = lead.editor == model::instruments::EditorFamily::drumKit
+                                    || lead.editor == model::instruments::EditorFamily::percussion
+                                    || lead.editor == model::instruments::EditorFamily::loopSlicer;
+                    auto i = builtinItem (juce::String (lead.displayName) + " · " + lead.exampleName,
+                                          "mr:" + juce::String (lead.familyId),
+                                          juce::String (model::instruments::editorFamilyName (lead.editor)), isKit);
+                    i.detail = juce::String (instrumentBrand::collection) + " " + model::instruments::editorFamilyName (lead.editor)
+                             + " " + lead.tags;
+                    i.colour = juce::Colour (lead.colour);
+                    collect (section, i);
+                }
             }
             addSection ("Instruments", section);
         };

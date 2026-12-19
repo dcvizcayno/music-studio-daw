@@ -13,12 +13,13 @@ namespace ms::app::instrumentpicker
         "gm:<bank>:<program>"       a General MIDI sound or drum kit
         "plugin:<path>"             a plugin instrument file
         "sample:<path>"             a sampler channel playing an audio file (ADR-0065)
+        "mr:<familyId>"             a native Mr Instrument from the 65-lead collection (ADR-0207)
         "rack:<id>"                 an instrument already in the rack (only when `withRack`)
         "browse"                    ask for a plugin file first (resolve() turns it into "plugin:")
         "browseSample"              ask for an audio file first (resolve() turns it into "sample:") */
 
     /** Number of menu ids addItems() may use from `firstId`. */
-    inline constexpr int idCount = 2000;
+    inline constexpr int idCount = 2400;
 
     /** Adds the choices to `menu`: General MIDI sounds, built-in drums and synths, scanned plugin
         instruments, a plugin file, and (with `withRack`) the instruments already in the rack. */

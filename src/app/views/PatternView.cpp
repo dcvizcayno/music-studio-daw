@@ -42,6 +42,7 @@ namespace ms::app
         {
             if (k == model::InstrumentKind::plugin) return icons::plug();
             if (k == model::InstrumentKind::synth) return icons::keys();
+            if (k == model::InstrumentKind::mrInstrument) return icons::keys();
             if (k == model::InstrumentKind::plucked) return icons::wave();
             if (k == model::InstrumentKind::sampler) return icons::wave();
             return icons::drum();
@@ -481,7 +482,8 @@ namespace ms::app
 
         static constexpr int synthPresetItem = 10, maxSynthPresetItems = 20, synthEditItem = 32, drumStyleItem = 950,
                              articulationLoadItem = 33, articulationRemoveItem = 34,
-                             pluckedEditItem = 35, pluckedPresetItem = 850;
+                             pluckedEditItem = 35, pluckedPresetItem = 850,
+                             mrEditItem = 36, mrPresetItem = 860;
 
         void showMenu()
         {
@@ -514,6 +516,22 @@ namespace ms::app
                     plMenu.addItem (pluckedPresetItem + static_cast<int> (n), plPresets[n].name, true, inst->preset == plPresets[n].id);
                 m.addSubMenu (juce::String (instrumentBrand::pluck) + " presets", plMenu);
                 m.addItem (pluckedEditItem, juce::String ("Edit ") + instrumentBrand::pluck + "...");
+            }
+            if (inst->kind == model::InstrumentKind::mrInstrument)
+            {
+                const auto famId = inst->mrInstrument ? inst->mrInstrument->familyId : inst->preset;
+                const auto* def = model::instruments::findLeadByFamily (famId);
+                const auto presets = model::instruments::presetsForFamily (famId);
+                if (! presets.empty())
+                {
+                    juce::PopupMenu mrMenu;
+                    for (size_t n = 0; n < presets.size() && n < 16; ++n)
+                        mrMenu.addItem (mrPresetItem + static_cast<int> (n),
+                                        juce::String::fromUTF8 (presets[n].name.c_str()), true,
+                                        inst->mrInstrument && inst->mrInstrument->patchId == presets[n].patchId);
+                    m.addSubMenu (juce::String (def != nullptr ? def->displayName : instrumentBrand::collection) + " presets", mrMenu);
+                }
+                m.addItem (mrEditItem, juce::String ("Edit ") + (def != nullptr ? def->displayName : instrumentBrand::collection) + "...");
             }
             if (model::drums::hasStyles (inst->kind))
             {
@@ -744,6 +762,21 @@ namespace ms::app
                     owner.onOpenPlayableInstrument (instrumentId);
                 else if (r == pluckedEditItem && owner.onOpenPluckedEditor)
                     owner.onOpenPluckedEditor (instrumentId);
+                else if (r == mrEditItem && owner.onOpenMrInstrumentEditor)
+                    owner.onOpenMrInstrumentEditor (instrumentId);
+                else if (r >= mrPresetItem && r < mrPresetItem + 16)
+                {
+                    const auto famId = i->mrInstrument ? i->mrInstrument->familyId : i->preset;
+                    const auto presets = model::instruments::presetsForFamily (famId);
+                    const auto n = static_cast<size_t> (r - mrPresetItem);
+                    if (n < presets.size())
+                        edit ([pr = presets[n], famId] (model::Instrument& target)
+                        {
+                            if (! target.mrInstrument)
+                                target.mrInstrument = model::instruments::defaultStateForFamily (famId);
+                            model::instruments::applyPresetRespectingLocks (*target.mrInstrument, pr);
+                        });
+                }
                 else if (r >= pluckedPresetItem && r < pluckedPresetItem + static_cast<int> (dsp::plucked::presets().size()))
                 {
                     const auto& pr = dsp::plucked::presets()[static_cast<size_t> (r - pluckedPresetItem)];

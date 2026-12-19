@@ -298,7 +298,8 @@ target_sources(MusicStudio PRIVATE
     views/TransportBar.cpp
     views/MrSpectralDelayView.cpp
     views/MrGranularView.cpp
-    views/PluckedStringEditor.cpp)
+    views/PluckedStringEditor.cpp
+    views/MrInstrumentEditor.cpp)
 
 target_include_directories(MusicStudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(MusicStudio PRIVATE ms_build_info ms_looks_ui ms_theme_manager ms_effect_picker ms_ai_connections_ui ms_assistant_store ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys ms_browser ms_guides ms_chains ms_model ms_juce ms_app_fonts ms_icon_data)

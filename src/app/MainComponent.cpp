@@ -13,6 +13,7 @@
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Editing.h>
 #include "views/SynthEditor.h"
+#include "views/MrInstrumentEditor.h"
 #include "GuideLibrary.h"
 
 #include <ms/model/Beats.h>
@@ -367,6 +368,10 @@ namespace ms::app
         rack.onOpenPluckedEditor = [this] (model::Id instrument)
         {
             openPluckedStringEditor (instrument);
+        };
+        rack.onOpenMrInstrumentEditor = [this] (model::Id instrument)
+        {
+            openMrInstrumentEditor (instrument);
         };
         fretboard.onOpenPluckedEditor = [this] (model::Id instrument)
         {
@@ -1843,6 +1848,28 @@ namespace ms::app
                 safe->showDock (Dock::fretboard);
         };
         view->setSize (PluckedStringEditor::defaultWidth, PluckedStringEditor::defaultHeight);
+        d.content.setOwned (view);
+        d.launchAsync();
+    }
+
+    void MainComponent::openMrInstrumentEditor (model::Id instrumentId)
+    {
+        const auto* inst = studio.project().findInstrument (instrumentId);
+        const auto* def = (inst != nullptr && inst->mrInstrument)
+                              ? model::instruments::findLeadByFamily (inst->mrInstrument->familyId) : nullptr;
+        juce::DialogWindow::LaunchOptions d;
+        d.dialogTitle = def != nullptr ? juce::String (def->displayName)
+                                       : (inst != nullptr ? juce::String::fromUTF8 (inst->name.c_str()) : juce::String (instrumentBrand::collection));
+        d.dialogBackgroundColour = ui::colour::panel;
+        d.useNativeTitleBar = true;
+        d.resizable = true;
+        auto* view = new MrInstrumentEditor (studio, instrumentId);
+        view->onOpenFretboard = [safe = juce::Component::SafePointer<MainComponent> (this)]
+        {
+            if (safe != nullptr)
+                safe->showDock (Dock::fretboard);
+        };
+        view->setSize (MrInstrumentEditor::defaultWidth, MrInstrumentEditor::defaultHeight);
         d.content.setOwned (view);
         d.launchAsync();
     }

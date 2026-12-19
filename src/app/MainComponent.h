@@ -135,6 +135,7 @@ namespace ms::app
         void importDawProjectFile();
         void openPlayableInstrument (model::Id instrumentId);
         void openPluckedStringEditor (model::Id instrumentId);
+        void openMrInstrumentEditor (model::Id instrumentId);
         [[nodiscard]] juce::PopupMenu historyMenu();
         void saveTemplate();
         bool arrangementHidden = false, arrangementFull = false;
