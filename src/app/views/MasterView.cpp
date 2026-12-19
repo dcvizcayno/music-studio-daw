@@ -184,7 +184,9 @@ namespace ms::app
                                     {}, "Aim the checks at " + name + ", true peak under " + juce::String (t.maxTruePeak, 1) + " dBTP" });
               }
               return items;
-          }())
+          }()),
+          translatePanel (s),
+          lastSongGeneration (s.songGeneration())
     {
         targetChoice.onChange = [this] (int) { repaint(); };
         addAndMakeVisible (targetChoice);
@@ -221,16 +223,114 @@ namespace ms::app
         for (auto* b : std::initializer_list<juce::Component*> { &referenceButton, &refToggle, &measureButton, &versionsButton })
             addAndMakeVisible (b);
         refToggle.setEnabled (false);
+
+        openTranslateButton.setTitle ("Open Mr Translate");
+        openTranslateButton.setTooltip ("Open Mr Translate to audition your mix or reference on simulated playback devices (monitor only)");
+        openTranslateButton.setColour (juce::TextButton::buttonColourId, colour::accent);
+        openTranslateButton.setColour (juce::TextButton::textColourOffId, colour::onAccent);
+        openTranslateButton.setWantsKeyboardFocus (true);
+        openTranslateButton.onClick = [this]
+        {
+            if (studio.onOpenMrTranslate)
+                studio.onOpenMrTranslate();
+            else
+                openMrTranslate();
+        };
+        addAndMakeVisible (openTranslateButton);
+
+        translatePanel.onBackToVerify = [this] { closeMrTranslate(); };
+        translatePanel.onLoadReference = [this] { chooseReference(); };
+        translatePanel.onOpenHelp = [this] { if (onOpenStep) onOpenStep ("verify"); };
+        addChildComponent (translatePanel);
+
         studio.addListener (this);
     }
 
     MasterView::~MasterView()
     {
+        if (translateExpanded)
+            translatePanel.exitWorkspace (false);
         studio.removeListener (this);
         if (job != nullptr)
             job->cancel = true;   // the worker owns its own copy of the job
         if (playingReference)
             studio.stopPreview();
+    }
+
+    void MasterView::openMrTranslate()
+    {
+        if (translateExpanded)
+        {
+            translatePanel.toFront (true);
+            translatePanel.grabKeyboardFocus();
+            return;
+        }
+        const bool wasLegacyRef = playingReference;
+        if (playingReference)
+            playReference (false);
+
+        focusBeforeTranslate = juce::Component::getCurrentlyFocusedComponent();
+        translateExpanded = true;
+        checkRows.clear();
+        hoverStep = -1;
+
+        for (auto* c : std::initializer_list<juce::Component*> {
+                 &targetChoice, &referenceButton, &refToggle, &measureButton, &versionsButton, &openTranslateButton })
+            c->setVisible (false);
+
+        translatePanel.setVisible (true);
+        translatePanel.enterWorkspace (wasLegacyRef);
+        resized();
+        translatePanel.toFront (true);
+        translatePanel.grabKeyboardFocus();
+        if (onTranslateExpandedChanged)
+            onTranslateExpandedChanged (true);
+        repaint();
+    }
+
+    void MasterView::closeMrTranslate()
+    {
+        if (! translateExpanded)
+            return;
+        translateExpanded = false;
+        translatePanel.exitWorkspace (false);
+        translatePanel.setVisible (false);
+
+        for (auto* c : std::initializer_list<juce::Component*> {
+                 &targetChoice, &referenceButton, &refToggle, &measureButton, &versionsButton, &openTranslateButton })
+            c->setVisible (true);
+
+        if (onTranslateExpandedChanged)
+            onTranslateExpandedChanged (false);
+        resized();
+        repaint();
+
+        if (focusBeforeTranslate != nullptr && focusBeforeTranslate->isShowing() && focusBeforeTranslate->getWantsKeyboardFocus())
+            focusBeforeTranslate->grabKeyboardFocus();
+        else if (openTranslateButton.isShowing())
+            openTranslateButton.grabKeyboardFocus();
+        focusBeforeTranslate = nullptr;
+    }
+
+    void MasterView::visibilityChanged()
+    {
+        if (! isVisible() && translateExpanded)
+            closeMrTranslate();
+    }
+
+    void MasterView::syncSharedReferenceToStudio()
+    {
+        if (referenceAudio.getNumSamples() <= 0 || referenceRate <= 0.0)
+        {
+            studio.clearMasterReference();
+            translatePanel.syncReferenceAvailability();
+            return;
+        }
+        auto sharedAudio = std::make_shared<juce::AudioBuffer<float>> (referenceAudio);
+        const bool measured = master.valid && reference.valid;
+        const float gainDb = measured ? mm::matchGainDb (master, reference) : -3.0f;
+        studio.setMasterReference (juce::File(), referenceName, std::move (sharedAudio), referenceRate, gainDb, measured);
+        translatePanel.syncReferenceAvailability();
     }
 
     float MasterView::targetLufs() const
@@ -247,6 +347,13 @@ namespace ms::app
 
     void MasterView::projectChanged()
     {
+        const int gen = studio.songGeneration();
+        if (gen != lastSongGeneration)
+        {
+            lastSongGeneration = gen;
+            if (translateExpanded)
+                closeMrTranslate();
+        }
         if (master.valid)
             stale = true;
         repaint();
@@ -324,6 +431,11 @@ namespace ms::app
         master = std::move (m);
         stale = false;
         status = "Measured " + juce::String (master.seconds, 1) + " s through the master chain.";
+        if (referenceAudio.getNumSamples() > 0 && reference.valid)
+        {
+            studio.updateMasterReferenceMatchGain (mm::matchGainDb (master, reference), true);
+            translatePanel.syncReferenceAvailability();
+        }
         repaint();
     }
 
@@ -369,6 +481,7 @@ namespace ms::app
         referenceName = file.getFileNameWithoutExtension();
         referenceButton.setButtonText ("Ref: " + referenceName);
         refToggle.setEnabled (true);
+        syncSharedReferenceToStudio();
         repaint();
         return "Reference: " + file.getFileName() + ", " + db1 (reference.integratedLufs) + " LUFS.";
     }
@@ -381,6 +494,8 @@ namespace ms::app
         referenceName = {};
         referenceButton.setButtonText ("Reference...");
         refToggle.setEnabled (false);
+        studio.clearMasterReference();
+        translatePanel.syncReferenceAvailability();
         status = "Reference removed.";
         repaint();
     }
@@ -501,6 +616,37 @@ namespace ms::app
         versionsButton.setBounds (bar.removeFromRight (96));
         bar.removeFromRight (space::xs);
         measureButton.setBounds (bar.removeFromRight (88));
+
+        if (translateExpanded)
+        {
+            translatePanel.setBounds (getLocalBounds().withTrimmedTop (headerBarHeight));
+            return;
+        }
+
+        const auto checks = checksCardBounds();
+        if (checks.getHeight() >= 80 && checks.getWidth() >= 140)
+        {
+            auto actionRow = checks.reduced (space::md).removeFromBottom (30);
+            openTranslateButton.setBounds (actionRow.removeFromLeft (std::min (192, actionRow.getWidth())));
+            openTranslateButton.setVisible (true);
+        }
+        else
+        {
+            openTranslateButton.setVisible (false);
+        }
+    }
+
+    juce::Rectangle<int> MasterView::checksCardBounds() const
+    {
+        const auto rail = railArea();
+        auto cards = getLocalBounds();
+        cards.removeFromTop (rail.getBottom() + space::md);
+        cards = cards.withTrimmedLeft (space::lg).withTrimmedRight (space::lg).withTrimmedBottom (space::md);
+        if (cards.getHeight() < 80)
+            return {};
+        const auto w = cards.getWidth();
+        const auto checksW = std::min (420, w * 36 / 100);
+        return cards.removeFromRight (checksW);
     }
 
     juce::Rectangle<int> MasterView::railArea() const
@@ -524,6 +670,8 @@ namespace ms::app
 
     void MasterView::mouseDown (const juce::MouseEvent& e)
     {
+        if (translateExpanded)
+            return;
         const auto i = stepAt (e.getPosition());
         if (i >= 0 && onOpenStep)
             if (const auto* guide = masteringGuide())
@@ -532,6 +680,8 @@ namespace ms::app
 
     void MasterView::mouseMove (const juce::MouseEvent& e)
     {
+        if (translateExpanded)
+            return;
         const auto i = stepAt (e.getPosition());
         if (i != hoverStep)
         {
@@ -543,6 +693,8 @@ namespace ms::app
 
     juce::String MasterView::getTooltip()
     {
+        if (translateExpanded)
+            return {};
         const auto p = getMouseXYRelative();
         if (const auto i = stepAt (p); i >= 0)
             if (const auto* guide = masteringGuide())
@@ -568,6 +720,12 @@ namespace ms::app
     // ---------------------------------------------------------------------------------
     void MasterView::paint (juce::Graphics& g)
     {
+        if (translateExpanded)
+        {
+            g.fillAll (colour::canvas);
+            drawPanelHeader (g, getLocalBounds().removeFromTop (headerBarHeight), {});
+            return;
+        }
         g.fillAll (colour::panel);
         drawPanelHeader (g, getLocalBounds().removeFromTop (headerBarHeight), {});
 
@@ -842,6 +1000,16 @@ namespace ms::app
     {
         drawCard (g, area.toFloat(), colour::line, size::radius);
         auto r = area.reduced (space::md);
+        // Reserve footer row below the last systems check for the real focusable Open Mr Translate button.
+        auto translateFooter = r.removeFromBottom (34);
+        if (translateFooter.getWidth() > 212)
+        {
+            auto hintBox = translateFooter.withTrimmedLeft (200).withTrimmedTop (4);
+            g.setColour (colour::textDim);
+            g.setFont (font (type::caption));
+            g.drawFittedText ("Simulate playback devices", hintBox, juce::Justification::centredLeft, 1);
+        }
+
         g.setColour (colour::text);
         g.setFont (font (type::body, Weight::semibold));
         g.drawText ("Checks", r.removeFromTop (18), juce::Justification::centredLeft);

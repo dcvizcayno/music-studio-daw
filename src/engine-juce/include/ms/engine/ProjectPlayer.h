@@ -8,6 +8,7 @@
 #include <ms/dsp/Effects.h>
 #include <ms/dsp/Interpolation.h>
 #include <ms/dsp/Loudness.h>
+#include <ms/dsp/TranslateMonitor.h>
 #include <ms/model/Project.h>
 
 #include <juce_audio_basics/juce_audio_basics.h>
@@ -221,6 +222,14 @@ namespace ms::engine
             Clears automatically on the next setProject(). Preserves polarity inversion, smoothing,
             pre/post tap, PDC delay, and automation priority. */
         void setLiveSendLevel (int fromChannel, int toChannel, float level) noexcept;
+
+        /** Audio thread: exact DAW timeline spans recorded during the most recent process() call
+            (including tempo map segments and intra-block loop wraps) for monitor-only Mr Translate. */
+        [[nodiscard]] const dsp::TranslateBlockSpan* lastBlockSpans() const noexcept { return translateSpans.data(); }
+        [[nodiscard]] int lastBlockSpanCount() const noexcept { return translateSpanCount; }
+        /** Audio thread: bitmask of hardware output pairs (bit k = Out (2k+1)-(2k+2)) currently used by
+            channel direct-outs, so Mr Translate refuses colliding monitor pairs cleanly. */
+        [[nodiscard]] std::uint32_t lastDirectOutPairMask() const noexcept { return translateDirectOutMask; }
 
         /** Live spectrum (ADR-0080): the audio thread keeps the latest mono samples (left plus right,
             halved, after the fader) of one mixer channel, -1 for none. readSpectrum copies the latest
@@ -617,6 +626,10 @@ namespace ms::engine
         std::uint64_t lastEventsHash = 0;      // audio thread: the schedule hash of the last block played
         bool haveLastEventsHash = false;
         HostTransport blockTransport;            // audio thread: the song position plugins see this chunk
+        std::array<dsp::TranslateBlockSpan, dsp::translateMaxBlockSpans> translateSpans {};
+        int translateSpanCount = 0;
+        std::uint32_t translateDirectOutMask = 0;
+        void recordTranslateSpan (int sampleOffset, int numSamples, double startSeconds, bool isPlaying) noexcept;
         const float* const* blockInputs = nullptr;   // the current process() call's audio input
         int blockNumInputs = 0;
         double clickPhase = 0.0, clickEnv = 0.0, clickFreq = 1000.0;

@@ -1134,6 +1134,93 @@ namespace ms::app
         listeners.call (&Listener::transportChanged);
     }
 
+    void Studio::publishTranslateReferenceBuffer()
+    {
+        if (! masterRef.valid())
+        {
+            audio.engineProcessor().setTranslateReference (nullptr);
+            return;
+        }
+        auto buf = std::make_unique<dsp::TranslateReferenceBuffer>();
+        const auto& src = *masterRef.audio;
+        const int frames = src.getNumSamples();
+        const int chs = src.getNumChannels();
+        buf->left.assign (src.getReadPointer (0), src.getReadPointer (0) + frames);
+        const float* rPtr = (chs > 1) ? src.getReadPointer (1) : src.getReadPointer (0);
+        buf->right.assign (rPtr, rPtr + frames);
+        buf->sampleRate = masterRef.sampleRate;
+        buf->matchGainLinear = juce::Decibels::decibelsToGain (masterRef.matchGainDb);
+        buf->generation = masterRef.generation;
+        audio.engineProcessor().setTranslateReference (std::move (buf));
+    }
+
+    void Studio::setMasterReference (const juce::File& file, const juce::String& name,
+                                     std::shared_ptr<const juce::AudioBuffer<float>> audioBuf,
+                                     double sampleRate, float matchGainDb, bool matchMeasured)
+    {
+        ++masterRefGeneration;
+        masterRef.file = file;
+        masterRef.name = name;
+        masterRef.audio = std::move (audioBuf);
+        masterRef.sampleRate = sampleRate;
+        masterRef.matchGainDb = matchGainDb;
+        masterRef.matchMeasured = matchMeasured;
+        masterRef.generation = masterRefGeneration;
+        publishTranslateReferenceBuffer();
+    }
+
+    void Studio::updateMasterReferenceMatchGain (float matchGainDb, bool matchMeasured)
+    {
+        if (! masterRef.valid())
+            return;
+        if (std::abs (masterRef.matchGainDb - matchGainDb) < 0.01f && masterRef.matchMeasured == matchMeasured)
+            return;
+        ++masterRefGeneration;
+        masterRef.matchGainDb = matchGainDb;
+        masterRef.matchMeasured = matchMeasured;
+        masterRef.generation = masterRefGeneration;
+        publishTranslateReferenceBuffer();
+    }
+
+    void Studio::clearMasterReference()
+    {
+        ++masterRefGeneration;
+        masterRef = {};
+        if (translateState().source == dsp::TranslateSource::reference)
+        {
+            auto st = translateState();
+            st.source = dsp::TranslateSource::mix;
+            audio.engineProcessor().setTranslateState (st);
+        }
+        audio.engineProcessor().setTranslateReference (nullptr);
+    }
+
+    void Studio::setTranslatePreferences (TranslatePreferences prefs, bool persist)
+    {
+        translatePrefs = sanitizeTranslatePreferences (std::move (prefs));
+        if (persist && ! translatePrefsInMemory)
+        {
+            juce::PropertiesFile settings (setup::appSettingsOptions());
+            settings.setValue (setup::key::mrTranslateJson, serializeTranslatePreferences (translatePrefs));
+            settings.saveIfNeeded();
+        }
+    }
+
+    void Studio::setTranslateState (const dsp::TranslateControlState& state)
+    {
+        // Selecting Reference inside Mr Translate stops any legacy preview so two readers never sound together.
+        if (state.source == dsp::TranslateSource::reference && isPreviewing())
+            stopPreview();
+        audio.engineProcessor().setTranslateState (state);
+    }
+
+    void Studio::disengageTranslate()
+    {
+        audio.engineProcessor().disengageTranslate();
+        if (onTranslateDisengaged)
+            onTranslateDisengaged();
+    }
+
     // ---- Mix Snapshots (BL-3, ADR-0183) -----------------------------------------------------
 
     model::Id Studio::captureMixSnapshot (const juce::String& name)

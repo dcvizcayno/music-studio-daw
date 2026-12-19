@@ -51,6 +51,8 @@ namespace ms::app
         bool keyPressed (const juce::KeyPress&) override;
 
         void showDock (Dock);
+        /** Single common entry point for Mr Translate (Master > Verify and Control Room shortcut). */
+        void openMrTranslate();
         void toggleBrowser();
         void searchBrowser();   ///< Ctrl+F: shows the browser and puts the keyboard in its search
         void openCommandPalette(); ///< Ctrl+K / Cmd+K: searchable Command Palette (ADR-0182)
@@ -208,6 +210,13 @@ namespace ms::app
         };
         RoutingMaximizeState routingMaxState;
         void setRoutingMaximized (bool maximize, bool persistPreference = true);
+        struct TranslateDockState
+        {
+            bool saved = false;
+            double masterDockShare = 0.0;
+            bool dockLarge = false;
+        };
+        TranslateDockState translateDockState;
         bool browserVisible = true;
         bool assistantVisible = false;
         bool guidesVisible = false;

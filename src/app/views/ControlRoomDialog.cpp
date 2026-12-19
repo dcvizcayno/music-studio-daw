@@ -162,6 +162,21 @@ namespace ms::app
         });
         wireToggleBtn (cueDimButton, state.cueDim);
 
+        openTranslateButton.setTitle ("Open Mr Translate");
+        openTranslateButton.setTooltip ("Open monitor-only Mr Translate inside Master > Verify");
+        openTranslateButton.setColour (juce::TextButton::buttonColourId, colour::accent);
+        openTranslateButton.setColour (juce::TextButton::textColourOffId, colour::onAccent);
+        openTranslateButton.setWantsKeyboardFocus (true);
+        openTranslateButton.onClick = [this]
+        {
+            auto openFn = studio.onOpenMrTranslate;
+            if (closeCallback)
+                closeCallback();
+            if (openFn)
+                juce::MessageManager::callAsync (std::move (openFn));
+        };
+        addAndMakeVisible (openTranslateButton);
+
         closeButton.onClick = [this] { if (closeCallback) closeCallback(); };
         addAndMakeVisible (closeButton);
 
@@ -323,6 +338,7 @@ namespace ms::app
         cueLevelSlider.setBounds (rowCue.reduced (4, 0));
 
         auto bottom = r.removeFromBottom (30);
+        openTranslateButton.setBounds (bottom.removeFromLeft (168));
         closeButton.setBounds (bottom.removeFromRight (88));
     }
 }
