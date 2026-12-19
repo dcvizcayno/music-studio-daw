@@ -42,6 +42,12 @@ namespace ms::app
         /** Checks the form; when complete, applies it and closes the window. */
         bool confirm();
 
+        /** Starting tempo in the form's draft (ADR-0202); committed on Save/Create only. */
+        [[nodiscard]] double draftBpm() const noexcept { return bpmBox.getValue(); }
+        void setDraftBpm (double bpm);
+        /** The Album tag preview text, from model::albumTag (the export uses the same function). */
+        [[nodiscard]] juce::String albumPreviewText() const;
+
         /** Remembered defaults: author, release type and every credit from the last confirmed form. */
         [[nodiscard]] static model::SongInfo rememberedDefaults (juce::PropertiesFile*);
         static void remember (juce::PropertiesFile*, const model::SongInfo&);
@@ -77,7 +83,14 @@ namespace ms::app
         ui::IconButton cancelButton { "Cancel", ui::icons::stop() };
 
         std::vector<Field> fields;
-        juce::Rectangle<int> songHeader, creditsHeader, performersHeader, startArea;
+        juce::Rectangle<int> songHeader, creditsHeader, performersHeader, startArea, bpmArea, previewArea;
+
+        // Starting BPM (ADR-0202): the same validated Project::setTempo as the transport.
+        ui::DragNumber bpmBox { 20.0, 999.0, 0.1, 1 };
+        ui::IconButton bpmDown { "Slower", ui::icons::minus() };
+        ui::IconButton bpmUp { "Faster", ui::icons::plus() };
+        juce::Component bpmRow;
+        void updateConditionalFields();
         juce::String status;
         bool showProblems = false;
 

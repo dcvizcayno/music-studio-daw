@@ -25,6 +25,7 @@
 #include <ms/core/Paths.h>
 
 #include <algorithm>
+#include <cmath>
 
 namespace ms::app
 {
@@ -3752,6 +3753,22 @@ namespace ms::app
         checkpoint();
         song.info = clean;
         changed();
+    }
+
+    bool Studio::setSongInfoAndTempo (const model::SongInfo& info, double startingBpm)
+    {
+        const auto clean = model::sanitised (info);
+        const bool tempoValid = std::isfinite (startingBpm);
+        const auto newBpm = tempoValid ? std::clamp (startingBpm, 20.0, 999.0) : song.bpm;
+        const bool tempoChanges = tempoValid && std::abs (newBpm - song.bpm) > 1.0e-9;
+        if (clean == song.info && ! tempoChanges)
+            return false;
+        checkpoint();
+        song.info = clean;
+        if (tempoChanges)
+            song.setTempo (newBpm);
+        changed();
+        return true;
     }
 
     std::optional<model::scale::SongKey> Studio::songKey() const

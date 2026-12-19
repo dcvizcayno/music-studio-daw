@@ -179,7 +179,7 @@ catch_discover_tests(ms_dsp_tests TEST_SPEC "~[a09]")
 catch_discover_tests(ms_dsp_tests TEST_SPEC "[a09]" PROPERTIES RUN_SERIAL TRUE)
 
 # Export: formats, normalizing, stems and the Release Check (offline renders, no device).
-add_executable(ms_export_tests app/ExportTests.cpp app/AnalysisTests.cpp app/MasterAnalysisTests.cpp app/FrequencyAnalysisTests.cpp app/VocalPitchTuneTests.cpp app/VocalRiderEndToEndTests.cpp app/VocalHarmonyServiceTests.cpp app/DawProjectExchangeTests.cpp app/PlayableInstrumentTests.cpp app/TranslateExportIsolationTests.cpp)
+add_executable(ms_export_tests app/ExportTests.cpp app/SongInfoTagTests.cpp app/AnalysisTests.cpp app/MasterAnalysisTests.cpp app/FrequencyAnalysisTests.cpp app/VocalPitchTuneTests.cpp app/VocalRiderEndToEndTests.cpp app/VocalHarmonyServiceTests.cpp app/DawProjectExchangeTests.cpp app/PlayableInstrumentTests.cpp app/TranslateExportIsolationTests.cpp)
 target_link_libraries(ms_export_tests PRIVATE ms_export ms_analysis_tools ms_songfile ms_audioedit Catch2::Catch2WithMain)
 catch_discover_tests(ms_export_tests)
 

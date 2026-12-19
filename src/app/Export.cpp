@@ -7,6 +7,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <random>
@@ -151,6 +152,7 @@ namespace ms::app
                     else if (name == "ENGINEER") add (juce::WavAudioFormat::riffInfoEngineer, value);
                     else if (name == "COMMENT")  add (juce::WavAudioFormat::riffInfoComment2, value);
                     else if (name == "ENCODER")  add (juce::WavAudioFormat::riffInfoSoftware, value);
+                    else if (name == "ALBUM")    add (juce::WavAudioFormat::riffInfoProductName, value);   // IPRD
                 }
                 else if (format == ExportFormat::ogg)
                 {
@@ -159,6 +161,7 @@ namespace ms::app
                     else if (name == "DATE")     add (juce::OggVorbisAudioFormat::id3date, value);
                     else if (name == "COMMENT")  add (juce::OggVorbisAudioFormat::id3comment, value);
                     else if (name == "ENCODER")  add (juce::OggVorbisAudioFormat::encoderName, value);
+                    else if (name == "ALBUM")    add (juce::OggVorbisAudioFormat::id3album, value);
                 }
             }
             return m;
@@ -366,7 +369,8 @@ namespace ms::app
                 return core::Result::failure ("Cannot write " + target.getFullPathName().toStdString());
             const auto bits = integerBits (o);
             const auto expectedInfo = model::sanitised (song.info);
-            auto tags = songTags (expectedInfo);
+            const auto tagContext = exportTagContext (song);
+            auto tags = songTags (expectedInfo, tagContext);
             if (effectiveFault == MetadataTestFault::dropAllTags)
                 tags.clear();
             else if (effectiveFault == MetadataTestFault::corruptTitle)
@@ -458,7 +462,20 @@ namespace ms::app
             }
 
             if (o.format == ExportFormat::wav && ! tags.empty())
+            {
                 if (auto r = relocateWavInfoAfterData (temp.getFile()); r.failed())
+                    return r;
+                // Windows Explorer reads Unicode titles from an ID3 chunk, not from RIFF INFO (ADR-0202).
+                if (auto r = writeWavId3Chunk (temp.getFile(), tags, nullptr); r.failed())
+                    return r;
+            }
+
+            if (o.format == ExportFormat::ogg && ! tags.empty())
+                if (auto r = writeOggComments (temp.getFile(), tags); r.failed())
+                    return r;
+
+            if (o.format == ExportFormat::mp3 && ! tags.empty())
+                if (auto r = appendMp3Id3Frames (temp.getFile(), tags); r.failed())
                     return r;
 
             if (o.format == ExportFormat::flac && ! tags.empty())
@@ -469,7 +486,7 @@ namespace ms::app
                 temp.getFile().replaceWithData ("BAD!", 4);
 
             // Stage 1 verification (off UI/audio threads, BEFORE overwriting any existing master!).
-            auto preCheck = verifyExportedFileMetadata (temp.getFile(), o.format, expectedInfo, outputLabel);
+            auto preCheck = verifyExportedFileMetadata (temp.getFile(), o.format, expectedInfo, outputLabel, tagContext);
             preCheck.file = target;
             if ((preCheck.criticalMismatch || preCheck.status == MetadataVerificationStatus::unverified)
                 && ! o.allowUnverifiedWrite)
@@ -490,7 +507,7 @@ namespace ms::app
                 return core::Result::failure ("Could not replace " + target.getFullPathName().toStdString());
 
             // Stage 2 verification: reopen the actual delivered destination file to confirm delivery.
-            auto finalCheck = verifyExportedFileMetadata (target, o.format, expectedInfo, outputLabel);
+            auto finalCheck = verifyExportedFileMetadata (target, o.format, expectedInfo, outputLabel, tagContext);
             if (metaOut != nullptr)
                 *metaOut = finalCheck;
             if ((finalCheck.criticalMismatch || finalCheck.status == MetadataVerificationStatus::unverified)
@@ -926,6 +943,45 @@ namespace ms::app
         return tags;
     }
 
+    std::string bpmTagText (double bpm)
+    {
+        if (! std::isfinite (bpm) || bpm <= 0.0)
+            return {};
+        return std::to_string (static_cast<long long> (std::llround (bpm)));   // half away from zero
+    }
+
+    ExportTagContext exportTagContext (const model::Project& song)
+    {
+        ExportTagContext c;
+        c.startBpm = song.bpm;   // tempo points all sit after beat 0, so this is the starting tempo
+        return c;
+    }
+
+    AudioTags songTags (const model::SongInfo& raw, const ExportTagContext& context)
+    {
+        using F = model::SongField;
+        auto tags = songTags (raw);
+        if (tags.empty())
+            return tags;   // untagged-export policy: no Song Info, no tags at all (ADR-0058)
+        const auto info = model::sanitised (raw);
+        AudioTags extra;
+        if (const auto album = model::albumTag (info); ! album.empty())
+            extra.emplace_back ("ALBUM", album);
+        if (const auto& stage = info[F::stageName]; ! stage.empty())
+            extra.emplace_back ("ALBUMARTIST", stage);   // Author stays ARTIST; stage name never invents itself
+        if (context.startBpm)
+            if (const auto bpm = bpmTagText (*context.startBpm); ! bpm.empty())
+                extra.emplace_back ("BPM", bpm);
+        if (! context.lyrics.empty())
+            extra.emplace_back ("LYRICS", context.lyrics);
+        // Insert before ENCODER, which stays last.
+        auto at = tags.end();
+        if (! tags.empty() && tags.back().first == "ENCODER")
+            at = std::prev (tags.end());
+        tags.insert (at, extra.begin(), extra.end());
+        return tags;
+    }
+
     namespace
     {
         constexpr std::uint8_t flacStreamInfo = 0, flacVorbisComment = 4;
@@ -1123,6 +1179,10 @@ namespace ms::app
             else if (name == "COMMENT")     args.addArray ({ "--tc", v });
             else if (name == "ENCODER")     args.addArray ({ "--tv", "TSSE=" + v });
             else if (name == "PERFORMER")   performers.add (v);
+            else if (name == "ALBUM")       args.addArray ({ "--tl", v });
+            else if (name == "ALBUMARTIST") args.addArray ({ "--tv", "TPE2=" + v });
+            else if (name == "BPM")         args.addArray ({ "--tv", "TBPM=" + v });
+            else if (name == "LYRICS")      continue;   // USLT is added after encoding (appendMp3Id3Frames)
             else                            args.addArray ({ "--tv", "TXXX=" + u (name) + "=" + v });   // RELEASETYPE, PRODUCER, MIXER, ENGINEER
         }
         if (! performers.isEmpty())
@@ -1479,6 +1539,16 @@ namespace ms::app
                         : std::string();
                     out.tags.emplace_back ("COMM", val);
                 }
+                else if (frameId == "USLT" && frameSize >= 5)
+                {
+                    const auto enc = payload[0];
+                    const size_t descStart = 4;
+                    const size_t term = findId3Terminator (enc, payload + descStart, frameSize - descStart);
+                    const size_t termBytes = (enc == 1 || enc == 2) ? 2 : 1;
+                    const size_t valStart = descStart + term + termBytes;
+                    out.tags.emplace_back ("USLT", valStart < frameSize
+                        ? decodeId3String (enc, payload + valStart, frameSize - valStart) : std::string());
+                }
                 else if (frameId[0] == 'T' && frameSize >= 2)
                 {
                     const auto enc = payload[0];
@@ -1489,6 +1559,448 @@ namespace ms::app
             out.ok = true;
             return out;
         }
+    }
+
+    // ------------------------------------------------------------------------- Embedded ID3, Ogg comments (ADR-0202)
+    namespace
+    {
+        void putBE32 (juce::MemoryOutputStream& out, std::uint32_t v)
+        {
+            const std::uint8_t b[4] { static_cast<std::uint8_t> (v >> 24), static_cast<std::uint8_t> (v >> 16),
+                                      static_cast<std::uint8_t> (v >> 8), static_cast<std::uint8_t> (v) };
+            out.write (b, 4);
+        }
+
+        void putSyncSafe (std::uint8_t* p, std::uint32_t v)
+        {
+            p[0] = static_cast<std::uint8_t> ((v >> 21) & 0x7f);
+            p[1] = static_cast<std::uint8_t> ((v >> 14) & 0x7f);
+            p[2] = static_cast<std::uint8_t> ((v >> 7) & 0x7f);
+            p[3] = static_cast<std::uint8_t> (v & 0x7f);
+        }
+
+        std::uint32_t syncSafe (const std::uint8_t* p) noexcept
+        {
+            return (static_cast<std::uint32_t> (p[0] & 0x7f) << 21) | (static_cast<std::uint32_t> (p[1] & 0x7f) << 14)
+                 | (static_cast<std::uint32_t> (p[2] & 0x7f) << 7) | static_cast<std::uint32_t> (p[3] & 0x7f);
+        }
+
+        /** UTF-16LE with a BOM: ID3v2.3 text encoding 1, which Windows reads for every script. */
+        void putUtf16 (juce::MemoryOutputStream& out, const std::string& utf8, bool terminate)
+        {
+            out.writeByte (static_cast<char> (0xff));
+            out.writeByte (static_cast<char> (0xfe));
+            const auto text = juce::String::fromUTF8 (utf8.c_str());
+            const auto units = text.toUTF16();
+            for (auto* p = units.getAddress(); *p != 0; ++p)
+                out.writeShort (static_cast<short> (*p));   // JUCE streams write little-endian
+            if (terminate)
+                out.writeShort (0);
+        }
+
+        void putFrame (juce::MemoryOutputStream& out, const char* id, const juce::MemoryBlock& body, int version)
+        {
+            out.write (id, 4);
+            if (version == 4)
+            {
+                std::uint8_t sz[4];
+                putSyncSafe (sz, static_cast<std::uint32_t> (body.getSize()));
+                out.write (sz, 4);
+            }
+            else
+            {
+                putBE32 (out, static_cast<std::uint32_t> (body.getSize()));
+            }
+            out.writeShort (0);
+            out.write (body.getData(), body.getSize());
+        }
+
+        juce::MemoryBlock textFrameBody (const std::string& value)
+        {
+            juce::MemoryOutputStream b;
+            b.writeByte (1);
+            putUtf16 (b, value, false);
+            return b.getMemoryBlock();
+        }
+
+        std::string toLf (const std::string& value)
+        {
+            std::string lf;
+            lf.reserve (value.size());
+            for (size_t i = 0; i < value.size(); ++i)
+                if (value[i] != '\r')
+                    lf.push_back (value[i]);
+                else if (i + 1 >= value.size() || value[i + 1] != '\n')
+                    lf.push_back ('\n');
+            return lf;
+        }
+
+        juce::MemoryBlock lyricsFrameBody (const std::string& value)
+        {
+            juce::MemoryOutputStream b;
+            b.writeByte (1);
+            b.write ("XXX", 3);              // language not known
+            putUtf16 (b, {}, true);          // empty content descriptor
+            putUtf16 (b, toLf (value), false);
+            return b.getMemoryBlock();
+        }
+
+        juce::MemoryBlock framesFor (const AudioTags& tags, bool withLyrics, int version)
+        {
+            juce::MemoryOutputStream frames;
+            for (const auto& [name, value] : tags)
+            {
+                if (value.empty())
+                    continue;
+                const char* id = nullptr;
+                if (name == "TITLE")            id = "TIT2";
+                else if (name == "ARTIST")      id = "TPE1";
+                else if (name == "ALBUMARTIST") id = "TPE2";
+                else if (name == "ALBUM")       id = "TALB";
+                else if (name == "BPM")         id = "TBPM";
+                else if (name == "LYRICS" && withLyrics)
+                {
+                    putFrame (frames, "USLT", lyricsFrameBody (value), version);
+                    continue;
+                }
+                if (id != nullptr)
+                    putFrame (frames, id, textFrameBody (value), version);
+            }
+            return frames.getMemoryBlock();
+        }
+
+        juce::MemoryBlock id3TagFrom (const juce::MemoryBlock& frames)
+        {
+            juce::MemoryOutputStream tag;
+            std::uint8_t header[10] { 'I', 'D', '3', 3, 0, 0, 0, 0, 0, 0 };
+            putSyncSafe (header + 6, static_cast<std::uint32_t> (frames.getSize()));
+            tag.write (header, 10);
+            tag.write (frames.getData(), frames.getSize());
+            return tag.getMemoryBlock();
+        }
+
+        // Ogg page checksum: CRC-32, polynomial 0x04c11db7, not reflected, initial value 0.
+        std::uint32_t oggCrc (const std::uint8_t* data, size_t size)
+        {
+            static const auto table = []
+            {
+                std::array<std::uint32_t, 256> t {};
+                for (std::uint32_t i = 0; i < 256; ++i)
+                {
+                    auto r = i << 24;
+                    for (int k = 0; k < 8; ++k)
+                        r = (r & 0x80000000u) != 0 ? (r << 1) ^ 0x04c11db7u : (r << 1);
+                    t[i] = r;
+                }
+                return t;
+            }();
+            std::uint32_t crc = 0;
+            for (size_t i = 0; i < size; ++i)
+                crc = (crc << 8) ^ table[((crc >> 24) ^ data[i]) & 0xffu];
+            return crc;
+        }
+
+        struct OggPage
+        {
+            size_t offset = 0, headerSize = 0, bodySize = 0;
+            std::vector<std::uint8_t> lacing;
+        };
+
+        bool parseOggPages (const std::uint8_t* d, size_t size, std::vector<OggPage>& pages)
+        {
+            size_t pos = 0;
+            while (pos < size)
+            {
+                if (pos + 27 > size || std::memcmp (d + pos, "OggS", 4) != 0)
+                    return false;
+                OggPage p;
+                p.offset = pos;
+                const size_t segs = d[pos + 26];
+                if (pos + 27 + segs > size)
+                    return false;
+                p.lacing.assign (d + pos + 27, d + pos + 27 + segs);
+                p.headerSize = 27 + segs;
+                for (auto l : p.lacing)
+                    p.bodySize += l;
+                if (pos + p.headerSize + p.bodySize > size)
+                    return false;
+                pos += p.headerSize + p.bodySize;
+                pages.push_back (std::move (p));
+            }
+            return ! pages.empty();
+        }
+
+        void writeLE32At (std::uint8_t* p, std::uint32_t v) noexcept
+        {
+            p[0] = static_cast<std::uint8_t> (v);
+            p[1] = static_cast<std::uint8_t> (v >> 8);
+            p[2] = static_cast<std::uint8_t> (v >> 16);
+            p[3] = static_cast<std::uint8_t> (v >> 24);
+        }
+
+        core::Result replaceFileWith (const juce::File& file, const void* data, size_t size, const char* what)
+        {
+            juce::TemporaryFile temp (file);
+            if (! temp.getFile().replaceWithData (data, size))
+                return core::Result::failure (std::string ("Could not write the ") + what + " (is the disk full?).");
+            if (! temp.overwriteTargetFileWithTemporary())
+                return core::Result::failure ("Could not replace " + file.getFullPathName().toStdString());
+            return core::Result::success();
+        }
+    }
+
+    juce::MemoryBlock buildWavId3Tag (const AudioTags& tags)
+    {
+        const auto frames = framesFor (tags, false, 3);
+        if (frames.getSize() == 0)
+            return {};
+        return id3TagFrom (frames);
+    }
+
+    core::Result writeWavId3Chunk (const juce::File& file, const AudioTags& tags, bool* skipped)
+    {
+        if (skipped != nullptr)
+            *skipped = false;
+        const auto tag = buildWavId3Tag (tags);
+        if (tag.getSize() == 0)
+            return core::Result::success();
+
+        struct Span { juce::int64 offset, size; };
+        std::vector<Span> keep;
+        {
+            auto in = file.createInputStream();
+            if (in == nullptr)
+                return core::Result::failure ("Could not open the WAV file to add its ID3 tag.");
+            const auto fileSize = in->getTotalLength();
+            char hdr[12] {};
+            if (fileSize < 12 || in->read (hdr, 12) != 12 || std::memcmp (hdr, "RIFF", 4) != 0
+                || std::memcmp (hdr + 8, "WAVE", 4) != 0)
+            {
+                if (skipped != nullptr)
+                    *skipped = true;   // RF64 or not RIFF: left exactly as written, INFO only
+                return core::Result::success();
+            }
+            juce::int64 pos = 12;
+            while (pos + 8 <= fileSize)
+            {
+                in->setPosition (pos);
+                std::uint8_t ch[8] {};
+                if (in->read (ch, 8) != 8)
+                    break;
+                const auto payload = static_cast<juce::int64> (readLE32 (ch + 4));
+                auto span = 8 + payload + (payload & 1);
+                if (pos + span > fileSize)
+                    span = fileSize - pos;
+                const bool isId3 = std::memcmp (ch, "id3 ", 4) == 0 || std::memcmp (ch, "ID3 ", 4) == 0;
+                if (! isId3)
+                    keep.push_back ({ pos, span });
+                pos += span;
+            }
+        }
+
+        juce::int64 body = 4;
+        for (const auto& k : keep)
+            body += k.size + (k.size & 1);
+        const auto tagChunk = 8 + static_cast<juce::int64> (tag.getSize() + (tag.getSize() & 1));
+        if (body + tagChunk > static_cast<juce::int64> (0xFFFFFFF0LL))
+        {
+            if (skipped != nullptr)
+                *skipped = true;
+            return core::Result::success();
+        }
+
+        juce::TemporaryFile temp (file);
+        {
+            auto in = file.createInputStream();
+            auto out = temp.getFile().createOutputStream();
+            if (in == nullptr || out == nullptr)
+                return core::Result::failure ("Could not rewrite the WAV file for its ID3 tag.");
+            out->write ("RIFF", 4);
+            out->writeInt (static_cast<int> (static_cast<std::uint32_t> (body + tagChunk)));
+            out->write ("WAVE", 4);
+            std::vector<char> buf (1 << 16);
+            for (const auto& k : keep)
+            {
+                in->setPosition (k.offset);
+                auto remaining = k.size;
+                while (remaining > 0)
+                {
+                    const auto want = static_cast<int> (std::min<juce::int64> (remaining, static_cast<juce::int64> (buf.size())));
+                    if (in->read (buf.data(), want) != want || ! out->write (buf.data(), static_cast<size_t> (want)))
+                        return core::Result::failure ("Could not copy the WAV audio while adding its ID3 tag.");
+                    remaining -= want;
+                }
+                if ((k.size & 1) != 0)
+                    out->writeByte (0);
+            }
+            out->write ("id3 ", 4);
+            out->writeInt (static_cast<int> (tag.getSize()));
+            out->write (tag.getData(), tag.getSize());
+            if ((tag.getSize() & 1) != 0)
+                out->writeByte (0);
+            out->flush();
+            if (out->getStatus().failed())
+                return core::Result::failure ("Could not write the WAV ID3 tag (is the disk full?).");
+        }
+        if (! temp.overwriteTargetFileWithTemporary())
+            return core::Result::failure ("Could not replace " + file.getFullPathName().toStdString());
+        return core::Result::success();
+    }
+
+    core::Result writeOggComments (const juce::File& file, const AudioTags& tags)
+    {
+        juce::MemoryBlock bytes;
+        if (! file.loadFileAsData (bytes) || bytes.getSize() < 27)
+            return core::Result::failure ("Could not read the Ogg file to tag it.");
+        const auto* d = static_cast<const std::uint8_t*> (bytes.getData());
+        std::vector<OggPage> pages;
+        if (! parseOggPages (d, bytes.getSize(), pages))
+            return core::Result::failure ("The Ogg file is not valid, so it was not tagged.");
+        if (pages[0].lacing.size() != 1)
+            return core::Result::failure ("Unexpected Ogg identification page; the file was not re-tagged.");
+
+        // The comment and setup packets follow the identification page and end on a page boundary.
+        std::vector<std::vector<std::uint8_t>> packets (1);
+        size_t headerPages = 1;
+        for (size_t pi = 1; pi < pages.size() && packets.size() < 3; ++pi)
+        {
+            const auto& p = pages[pi];
+            size_t at = p.offset + p.headerSize;
+            for (size_t si = 0; si < p.lacing.size(); ++si)
+            {
+                if (packets.size() >= 3)
+                    return core::Result::failure ("The Ogg headers share a page with audio; the file was not re-tagged.");
+                packets.back().insert (packets.back().end(), d + at, d + at + p.lacing[si]);
+                at += p.lacing[si];
+                if (p.lacing[si] < 255)
+                    packets.emplace_back();
+            }
+            headerPages = pi + 1;
+        }
+        if (packets.size() != 3 || ! packets[2].empty() || packets[0].size() < 11 || packets[0][0] != 3
+            || std::memcmp (packets[0].data() + 1, "vorbis", 6) != 0 || packets[1].empty() || packets[1][0] != 5)
+            return core::Result::failure ("Could not find the Vorbis comment and setup headers.");
+
+        const auto& oldComment = packets[0];
+        const auto vendorLen = static_cast<size_t> (readLE32 (oldComment.data() + 7));
+        if (11 + vendorLen > oldComment.size())
+            return core::Result::failure ("Malformed Vorbis comment vendor.");
+        juce::MemoryOutputStream comment;
+        comment.writeByte (3);
+        comment.write ("vorbis", 6);
+        comment.write (oldComment.data() + 7, 4 + vendorLen);
+        std::uint32_t count = 0;
+        for (const auto& t : tags)
+            if (! t.second.empty())
+                ++count;
+        putLittle32 (comment, count);
+        for (const auto& [name, value] : tags)
+        {
+            if (value.empty())
+                continue;
+            const auto entry = name + "=" + value;
+            putLittle32 (comment, static_cast<std::uint32_t> (entry.size()));
+            comment.write (entry.data(), entry.size());
+        }
+        comment.writeByte (1);
+        const auto& setup = packets[1];
+
+        const auto serial = readLE32 (d + pages[0].offset + 14);
+        juce::MemoryOutputStream out;
+        out.write (d + pages[0].offset, pages[0].headerSize + pages[0].bodySize);   // identification page as is
+
+        std::vector<std::uint8_t> payload (static_cast<const std::uint8_t*> (comment.getData()),
+                                           static_cast<const std::uint8_t*> (comment.getData()) + comment.getDataSize());
+        payload.insert (payload.end(), setup.begin(), setup.end());
+        std::vector<std::uint8_t> laces;
+        auto lace = [&laces] (size_t n)
+        {
+            while (n >= 255) { laces.push_back (255); n -= 255; }
+            laces.push_back (static_cast<std::uint8_t> (n));
+        };
+        lace (comment.getDataSize());
+        lace (setup.size());
+
+        std::uint32_t sequence = 1;
+        size_t segAt = 0, bodyAt = 0;
+        bool continued = false;
+        while (segAt < laces.size())
+        {
+            const auto n = std::min<size_t> (255, laces.size() - segAt);
+            size_t bodySize = 0;
+            for (size_t i = 0; i < n; ++i)
+                bodySize += laces[segAt + i];
+            std::vector<std::uint8_t> page (27 + n + bodySize, 0);
+            std::memcpy (page.data(), "OggS", 4);
+            page[5] = continued ? 1 : 0;
+            writeLE32At (page.data() + 14, serial);
+            writeLE32At (page.data() + 18, sequence++);
+            page[26] = static_cast<std::uint8_t> (n);
+            std::memcpy (page.data() + 27, laces.data() + segAt, n);
+            std::memcpy (page.data() + 27 + n, payload.data() + bodyAt, bodySize);
+            writeLE32At (page.data() + 22, oggCrc (page.data(), page.size()));
+            out.write (page.data(), page.size());
+            continued = laces[segAt + n - 1] == 255;
+            segAt += n;
+            bodyAt += bodySize;
+        }
+
+        for (size_t pi = headerPages; pi < pages.size(); ++pi)
+        {
+            const auto& p = pages[pi];
+            std::vector<std::uint8_t> page (d + p.offset, d + p.offset + p.headerSize + p.bodySize);
+            writeLE32At (page.data() + 18, sequence++);
+            writeLE32At (page.data() + 22, 0);
+            writeLE32At (page.data() + 22, oggCrc (page.data(), page.size()));
+            out.write (page.data(), page.size());
+        }
+        return replaceFileWith (file, out.getData(), out.getDataSize(), "Ogg tags");
+    }
+
+    core::Result appendMp3Id3Frames (const juce::File& file, const AudioTags& tags)
+    {
+        AudioTags wanted;
+        for (const auto& t : tags)
+            if (t.first == "LYRICS" && ! t.second.empty())
+                wanted.push_back (t);
+        if (wanted.empty())
+            return core::Result::success();
+
+        juce::MemoryBlock bytes;
+        if (! file.loadFileAsData (bytes) || bytes.getSize() < 10)
+            return core::Result::failure ("Could not read the MP3 to add its lyrics.");
+        const auto* d = static_cast<const std::uint8_t*> (bytes.getData());
+        juce::MemoryOutputStream out;
+        if (std::memcmp (d, "ID3", 3) == 0 && (d[3] == 3 || d[3] == 4) && (d[5] & 0xc0) == 0)
+        {
+            const int version = d[3];
+            const auto tagSize = static_cast<size_t> (syncSafe (d + 6));
+            if (10 + tagSize > bytes.getSize())
+                return core::Result::failure ("The MP3 ID3 tag is truncated.");
+            size_t end = 10;
+            while (end + 10 <= 10 + tagSize && d[end] != 0)
+            {
+                const auto fs = version == 4 ? static_cast<size_t> (syncSafe (d + end + 4)) : static_cast<size_t> (readBE32 (d + end + 4));
+                if (end + 10 + fs > 10 + tagSize)
+                    break;
+                end += 10 + fs;
+            }
+            const auto extra = framesFor (wanted, true, version);
+            std::uint8_t header[10];
+            std::memcpy (header, d, 10);
+            putSyncSafe (header + 6, static_cast<std::uint32_t> ((end - 10) + extra.getSize()));
+            out.write (header, 10);
+            out.write (d + 10, end - 10);
+            out.write (extra.getData(), extra.getSize());
+            out.write (d + 10 + tagSize, bytes.getSize() - 10 - tagSize);   // audio frames unchanged
+        }
+        else
+        {
+            const auto tag = id3TagFrom (framesFor (wanted, true, 3));
+            out.write (tag.getData(), tag.getSize());
+            out.write (d, bytes.getSize());
+        }
+        return replaceFileWith (file, out.getData(), out.getDataSize(), "MP3 lyrics");
     }
 
     ReadFileTagsResult readExportedFileTags (const juce::File& file, std::optional<ExportFormat> expectedFormat)
@@ -1594,6 +2106,16 @@ namespace ms::app
                         }
                     }
                 }
+                else if ((id == "id3 " || id == "ID3 ") && chunkSize >= 10 && chunkSize <= 4 * 1024 * 1024)
+                {
+                    juce::MemoryBlock id3Data;
+                    if (in->readIntoMemoryBlock (id3Data, static_cast<juce::pointer_sized_int> (chunkSize)) == static_cast<size_t> (chunkSize))
+                    {
+                        const auto id3 = readMp3Id3v2Tags (static_cast<const std::uint8_t*> (id3Data.getData()), id3Data.getSize());
+                        for (const auto& [k, v] : id3.tags)
+                            out.tags.emplace_back ("ID3:" + k, v);
+                    }
+                }
                 in->setPosition (chunkStart + chunkSize + (chunkSize & 1));
             }
             out.ok = true;
@@ -1693,7 +2215,8 @@ namespace ms::app
     FileMetadataReport verifyExportedFileMetadata (const juce::File& file,
                                                    ExportFormat format,
                                                    const model::SongInfo& expectedRaw,
-                                                   const std::string& outputLabel)
+                                                   const std::string& outputLabel,
+                                                   const ExportTagContext& context)
     {
         using F = model::SongField;
         FileMetadataReport rep;
@@ -1806,6 +2329,11 @@ namespace ms::app
         const auto mixed = roleOrEmpty (F::mixed);
         const auto mastered = roleOrEmpty (F::mastered);
         const auto engineer = roleOrEmpty (F::recordingEngineer);
+        // ADR-0202 additions: written by this app for every format, never critical.
+        const auto album = model::albumTag (info);
+        const auto& stageName = info[F::stageName];
+        const auto bpm = context.startBpm ? bpmTagText (*context.startBpm) : std::string();
+        const auto& lyricsSheet = context.lyrics;
 
         if (format == ExportFormat::wav)
         {
@@ -1816,6 +2344,12 @@ namespace ms::app
             checkDedicated ("Lyrics", lyricist, "IWRI", false);
             checkDedicated ("Produced", producer, "IPRO", false);
             checkDedicated ("Recording engineer", engineer, "IENG", false);
+            checkDedicated ("Album", album, "IPRD", false);
+            checkDedicated ("Song title (ID3)", title, "ID3:TIT2", false);
+            checkDedicated ("Author (ID3)", artist, "ID3:TPE1", false);
+            checkDedicated ("Album (ID3)", album, "ID3:TALB", false);
+            checkDedicated ("Album artist (ID3)", stageName, "ID3:TPE2", false);
+            checkDedicated ("BPM (ID3)", bpm, "ID3:TBPM", false);
             checkInComments ("Key", "Key", key);
             checkInComments ("Released", "Released", released);
             checkInComments ("Beat", "Beat", beat);
@@ -1837,6 +2371,10 @@ namespace ms::app
             checkDedicated ("Produced", producer, "PRODUCER", false);
             checkDedicated ("Mixed", mixed, "MIXER", false);
             checkDedicated ("Recording engineer", engineer, "ENGINEER", false);
+            checkDedicated ("Album", album, "ALBUM", false);
+            checkDedicated ("Album artist", stageName, "ALBUMARTIST", false);
+            checkDedicated ("BPM", bpm, "BPM", false);
+            checkDedicated ("Lyrics sheet", lyricsSheet, "LYRICS", false);
             checkInComments ("Beat", "Beat", beat);
             checkInComments ("Mastered", "Mastered", mastered);
 
@@ -1865,6 +2403,9 @@ namespace ms::app
             checkDedicated ("Song title", title, "TITLE", true);
             checkDedicated ("Author", artist, "ARTIST", true);
             checkDedicated ("Date recorded", date, "DATE", false);
+            checkDedicated ("Album", album, "ALBUM", false);
+            checkDedicated ("Album artist", stageName, "ALBUMARTIST", false);
+            checkDedicated ("BPM", bpm, "BPM", false);
             checkInComments ("Key", "Key", key);
             checkInComments ("Released", "Released", released);
             checkInComments ("Songwriter / composer", "Songwriter / composer", composer);
@@ -1905,6 +2446,10 @@ namespace ms::app
             checkDedicated ("Produced", producer, "TXXX:PRODUCER", false);
             checkDedicated ("Mixed", mixed, "TXXX:MIXER", false);
             checkDedicated ("Recording engineer", engineer, "TXXX:ENGINEER", false);
+            checkDedicated ("Album", album, "TALB", false);
+            checkDedicated ("Album artist", stageName, "TPE2", false);
+            checkDedicated ("BPM", bpm, "TBPM", false);
+            checkDedicated ("Lyrics sheet", lyricsSheet, "USLT", false);
             checkInComments ("Beat", "Beat", beat);
             checkInComments ("Mastered", "Mastered", mastered);
 

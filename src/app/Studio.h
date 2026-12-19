@@ -805,6 +805,11 @@ namespace ms::app
         void newSong (bool demo, const model::SongInfo& info = {});
         /** Changes the song info as one undo step. */
         void setSongInfo (const model::SongInfo&);
+        /** Song info and the starting tempo committed together as one undo step (ADR-0202).
+            The tempo goes through Project::setTempo, the same command as the transport tempo,
+            so later tempo points and audio clip lengths behave exactly as there. Unchanged
+            values add no undo step. Returns true when anything changed. */
+        bool setSongInfoAndTempo (const model::SongInfo&, double startingBpm);
         /** The song info's key (ADR-0060), or nothing when the song has none yet. */
         [[nodiscard]] std::optional<model::scale::SongKey> songKey() const;
         /** Sets (or clears) the song info's key as one undo step. Notes stay where they are. */

@@ -5,6 +5,7 @@
 #include <ms/model/Scales.h>
 
 #include <algorithm>
+#include <cmath>
 
 namespace ms::app
 {
@@ -21,6 +22,7 @@ namespace ms::app
         constexpr int fieldHeight = labelHeight + space::xs + size::controlHeight;
         constexpr int headerHeight = 28;
         constexpr int introHeight = 72;
+        constexpr int previewHeight = 56;
         constexpr int footerHeight = size::controlHeight + 2 * space::lg;
         constexpr const char* defaultsKey = "songInfoDefaults";
         constexpr int firstYear = 1950;
@@ -33,6 +35,8 @@ namespace ms::app
             int n = 0;
             for (const auto& spec : model::songFields())
                 n += spec.group == g ? 1 : 0;
+            if (g == SongFieldGroup::song)
+                ++n;   // Starting BPM
             if (g == SongFieldGroup::song && newSong)
                 ++n;   // "Start from"
             return (n + columns - 1) / columns;
@@ -52,7 +56,8 @@ namespace ms::app
         if (! saved.isObject())
             return info;
         for (const auto& spec : model::songFields())
-            if (spec.kind == SongFieldKind::person || spec.field == SongField::author || spec.field == SongField::released)
+            if (spec.kind == SongFieldKind::person || spec.kind == SongFieldKind::optional
+                || spec.field == SongField::author || spec.field == SongField::released)
                 if (const auto& v = saved[spec.jsonKey]; v.isString())
                     info[spec.field] = s8 (v.toString());
         return model::sanitised (info);
@@ -62,11 +67,21 @@ namespace ms::app
     {
         if (props == nullptr)
             return;
+        const auto previous = juce::JSON::parse (props->getValue (defaultsKey));
         auto* o = new juce::DynamicObject();
         for (const auto& spec : model::songFields())
             if (spec.kind == SongFieldKind::person || spec.field == SongField::author || spec.field == SongField::released)
                 if (! info[spec.field].empty())
                     o->setProperty (spec.jsonKey, u (info[spec.field]));
+        // A deliberate blank stage name is remembered too (ADR-0202).
+        o->setProperty (model::songFieldSpec (SongField::stageName).jsonKey, u (info[SongField::stageName]));
+        // The album title is remembered only when it was shown and used, so choosing Single
+        // never wipes the last real album title.
+        const auto albumKey = model::songFieldSpec (SongField::albumTitle).jsonKey;
+        if (model::releaseNeedsAlbumTitle (info) && ! info[SongField::albumTitle].empty())
+            o->setProperty (albumKey, u (info[SongField::albumTitle]));
+        else if (previous.isObject() && previous[albumKey].isString())
+            o->setProperty (albumKey, previous[albumKey]);
         props->setValue (defaultsKey, juce::JSON::toString (juce::var (o), true));
         props->saveIfNeeded();
     }
@@ -95,14 +110,20 @@ namespace ms::app
             {
                 case SongFieldKind::text:
                 case SongFieldKind::person:
+                case SongFieldKind::optional:
                 {
                     auto& e = editors[static_cast<size_t> (spec.field)];
                     e.setFont (font (type::body));
                     e.setIndents (8, 6);
                     e.setInputRestrictions (static_cast<int> (model::maxSongFieldBytes));
                     e.setTitle (spec.label);
-                    e.setDescription ("Required");
-                    if (spec.kind == SongFieldKind::person)
+                    e.setDescription (spec.field == SongField::stageName ? "Optional"
+                                      : spec.field == SongField::albumTitle ? "Required for an Album or EP" : "Required");
+                    if (spec.field == SongField::stageName)
+                        e.setTextToShowWhenEmpty ("Optional, used as Album artist", colour::textFaint);
+                    else if (spec.field == SongField::albumTitle)
+                        e.setTextToShowWhenEmpty ("Album or EP name", colour::textFaint);
+                    else if (spec.kind == SongFieldKind::person)
                         e.setTextToShowWhenEmpty ("Name, or None", colour::textFaint);
                     else if (spec.field == SongField::author)
                         e.setTextToShowWhenEmpty ("Artist name as it should appear", colour::textFaint);
@@ -118,7 +139,7 @@ namespace ms::app
                         releaseBox.addItem (u (r), ++id);
                     releaseBox.setTextWhenNothingSelected ("Choose...");
                     releaseBox.setTitle (spec.label);
-                    releaseBox.onChange = [this] { refreshStatus(); };
+                    releaseBox.onChange = [this] { updateConditionalFields(); refreshStatus(); };
                     addField (spec.field, releaseBox);
                     break;
                 }
@@ -183,6 +204,26 @@ namespace ms::app
             addAndMakeVisible (startBox);
         }
 
+        // Starting BPM: a draft until Save / Create; the same command as the transport tempo.
+        bpmBox.setCaption ({});
+        bpmBox.setSuffix ("");
+        bpmBox.setTitle ("Starting BPM");
+        bpmBox.setTooltip ("Tempo at the start of the song: click to type, drag, or use - and +. Later tempo changes stay in place.");
+        bpmBox.onChange = [this] (double) { refreshStatus(); };
+        bpmDown.setLabel ({});
+        bpmDown.setTitle ("Slower");
+        bpmDown.setTooltip ("1 BPM slower");
+        bpmDown.onClick = [this] { setDraftBpm (std::round (bpmBox.getValue()) - 1.0); };
+        bpmUp.setLabel ({});
+        bpmUp.setTitle ("Faster");
+        bpmUp.setTooltip ("1 BPM faster");
+        bpmUp.onClick = [this] { setDraftBpm (std::round (bpmBox.getValue()) + 1.0); };
+        for (auto* c : std::initializer_list<juce::Component*> { &bpmDown, &bpmBox, &bpmUp })
+            bpmRow.addAndMakeVisible (*c);
+        addAndMakeVisible (bpmRow);
+        // New Song edits only its pending song: it starts from the default tempo, never the old song's.
+        setDraftBpm (mode == Mode::edit ? studio.project().bpm : model::Project {}.bpm);
+
         fillButton.setLabel ("Fill empty credits");
         fillButton.setFlat (true);
         fillButton.setTooltip ("Put the songwriter's name in every empty credit");
@@ -206,8 +247,8 @@ namespace ms::app
         auto info = mode == Mode::edit ? studio.project().info : model::SongInfo {};
         const auto defaults = rememberedDefaults (settings);
         for (const auto& spec : model::songFields())
-            if (info[spec.field].empty())
-                info[spec.field] = defaults[spec.field];
+            if (info[spec.field].empty() && (spec.kind != SongFieldKind::optional || mode == Mode::newSong))
+                info[spec.field] = defaults[spec.field];   // an old song never gains a stage or album name by opening this
         if (mode == Mode::newSong)
             info[SongField::dateRecorded] = s8 (juce::Time::getCurrentTime().formatted ("%Y-%m-%d"));
         else if (info[SongField::title].empty() && studio.file() != juce::File())
@@ -218,6 +259,7 @@ namespace ms::app
                           + 3 * (headerHeight + space::sm) + 2 * space::sm   // headers, and the gaps between groups
                           + (rowsFor (SongFieldGroup::song, mode == Mode::newSong) + rowsFor (SongFieldGroup::credits, false)
                              + rowsFor (SongFieldGroup::performers, false)) * (fieldHeight + space::md)
+                          + previewHeight + space::md
                           + space::sm + footerHeight;
         setSize (dialogWidth, height);
         setWantsKeyboardFocus (false);
@@ -265,7 +307,8 @@ namespace ms::app
             switch (spec.kind)
             {
                 case SongFieldKind::text:
-                case SongFieldKind::person:  info[spec.field] = s8 (editors[static_cast<size_t> (spec.field)].getText()); break;
+                case SongFieldKind::person:
+                case SongFieldKind::optional: info[spec.field] = s8 (editors[static_cast<size_t> (spec.field)].getText()); break;
                 case SongFieldKind::release: info[spec.field] = s8 (releaseBox.getText()); break;
                 case SongFieldKind::key:     info[spec.field] = s8 (keyBox.getText()); break;
                 case SongFieldKind::date:    info[spec.field] = s8 (dateText()); break;
@@ -287,13 +330,43 @@ namespace ms::app
             switch (spec.kind)
             {
                 case SongFieldKind::text:
-                case SongFieldKind::person:  editors[static_cast<size_t> (spec.field)].setText (u (info[spec.field]), false); break;
+                case SongFieldKind::person:
+                case SongFieldKind::optional: editors[static_cast<size_t> (spec.field)].setText (u (info[spec.field]), false); break;
                 case SongFieldKind::release: select (releaseBox, model::releaseTypes(), info[spec.field]); break;
                 case SongFieldKind::key:     select (keyBox, model::songKeys(), info[spec.field]); break;
                 case SongFieldKind::date:    setDate (info[spec.field]); break;
             }
         }
+        updateConditionalFields();
         refreshStatus();
+    }
+
+    void SongInfoDialog::setDraftBpm (double bpm)
+    {
+        if (! std::isfinite (bpm))
+            return;
+        bpmBox.setValue (std::clamp (bpm, 20.0, 999.0), false);
+        refreshStatus();
+    }
+
+    juce::String SongInfoDialog::albumPreviewText() const
+    {
+        const auto info = currentInfo();
+        if (const auto tag = model::albumTag (info); ! tag.empty())
+            return u (tag);
+        return "Missing: " + u (model::albumTagMissing (info));
+    }
+
+    void SongInfoDialog::updateConditionalFields()
+    {
+        // Album title only for an Album or EP; its text stays as a hidden draft for a Single.
+        const auto needs = model::releaseNeedsAlbumTitle (currentInfo());
+        auto& album = editors[static_cast<size_t> (SongField::albumTitle)];
+        if (album.isVisible() != needs)
+        {
+            album.setVisible (needs);
+            repaint();
+        }
     }
 
     void SongInfoDialog::fillEmptyCredits()
@@ -325,6 +398,8 @@ namespace ms::app
             status = juce::String (static_cast<int> (problems.size())) + " fields to fill";
         if (! problems.empty() && mode == Mode::edit)
             status << ". Save keeps what is filled in.";
+        if (mode == Mode::edit && std::abs (bpmBox.getValue() - studio.project().bpm) > 1.0e-9)
+            status << "  Tempo " << juce::String (studio.project().bpm, 1) << " -> " << juce::String (bpmBox.getValue(), 1) << " BPM on Save.";
         if (dayBox.getSelectedId() > 0 && monthBox.getSelectedId() > 0 && yearBox.getSelectedId() > 0 && dateText().isNotEmpty()
             && ! model::isIsoDate (s8 (dateText())))
             status = monthNames[monthBox.getSelectedId() - 1] + juce::String (" ") + juce::String (yearBox.getSelectedId())
@@ -336,6 +411,18 @@ namespace ms::app
     {
         const auto info = model::sanitised (currentInfo());
         const auto problems = model::songInfoProblems (currentInfo());
+        // Committing an Album or EP needs its title, in Edit too (ADR-0202). Other gaps in an
+        // old song may stay; only this rule is checked here so nothing else is forced.
+        const bool albumMissing = std::find (problems.begin(), problems.end(), SongField::albumTitle) != problems.end();
+        if (albumMissing && mode == Mode::edit)
+        {
+            showProblems = true;
+            refreshStatus();
+            status = "Album title is required for an Album or EP.";
+            editors[static_cast<size_t> (SongField::albumTitle)].grabKeyboardFocus();
+            repaint();
+            return false;
+        }
         // A new song needs every field. Editing later saves what is there, so the info can be
         // finished over time (songs from before song info existed open with it empty).
         if (! problems.empty() && mode == Mode::newSong)
@@ -378,11 +465,17 @@ namespace ms::app
                 else
                     studio.newSong (start == 2, info);
             }
+            // The new song's starting tempo: the pending song only, never the closed one.
+            if (std::abs (studio.project().bpm - bpmBox.getValue()) > 1.0e-9)
+            {
+                studio.project().setTempo (bpmBox.getValue());
+                studio.changed();
+            }
             studio.setMessage ("New song: " + u (info[SongField::title]));
         }
         else
         {
-            studio.setSongInfo (info);
+            (void) studio.setSongInfoAndTempo (info, bpmBox.getValue());   // one undo step for both
             const auto left = static_cast<int> (model::songInfoProblems (info).size());
             studio.setMessage (left == 0 ? juce::String ("Song info saved")
                                          : "Song info saved, " + juce::String (left) + (left == 1 ? " field" : " fields")
@@ -425,10 +518,27 @@ namespace ms::app
             f.area = next();
             f.control->setBounds (f.area.withTrimmedTop (labelHeight + space::xs));
         }
+        if (group == SongFieldGroup::song)
+        {
+            bpmArea = next();
+            bpmRow.setBounds (bpmArea.withTrimmedTop (labelHeight + space::xs));
+            auto r = bpmRow.getLocalBounds();
+            const auto h = r.getHeight();
+            bpmDown.setBounds (r.removeFromLeft (h));
+            bpmUp.setBounds (r.removeFromRight (h));
+            r.reduce (space::xs, 0);
+            bpmBox.setBounds (r);
+        }
         if (group == SongFieldGroup::song && mode == Mode::newSong)
         {
             startArea = next();
             startBox.setBounds (startArea.withTrimmedTop (labelHeight + space::xs));
+        }
+        if (group == SongFieldGroup::song)
+        {
+            area.removeFromTop (space::xs);
+            previewArea = area.removeFromTop (previewHeight);
+            area.removeFromTop (space::md);
         }
     }
 
@@ -489,13 +599,26 @@ namespace ms::app
         }
 
         const auto info = currentInfo();
+        const auto problems = model::songInfoProblems (info);
         for (const auto& f : fields)
         {
             const auto& spec = model::songFieldSpec (f.id);
+            if (! f.control->isVisible())
+                continue;   // the album title cell is empty for a Single
             auto label = f.area.withHeight (labelHeight);
             g.setColour (colour::textDim);
             g.setFont (font (type::label, Weight::medium));
-            g.drawText (spec.label, label, juce::Justification::centredLeft, true);
+            const auto labelText = f.id == SongField::stageName ? juce::String ("Stage name (optional)")
+                                 : f.id == SongField::albumTitle ? juce::String ("Album title (required)")
+                                 : juce::String (spec.label);
+            g.drawText (labelText, label, juce::Justification::centredLeft, true);
+            if (showProblems && f.id == SongField::albumTitle
+                && std::find (problems.begin(), problems.end(), SongField::albumTitle) != problems.end())
+            {
+                g.setColour (colour::danger);
+                g.setFont (font (type::caption, Weight::medium));
+                g.drawText ("Required", label, juce::Justification::centredRight, true);
+            }
             if (showProblems && f.control != &dateRow)   // the date row has Today there; its outline shows the problem
                 if (const auto problem = model::songFieldProblem (f.id, info[f.id]); ! problem.empty())
                 {
@@ -510,6 +633,33 @@ namespace ms::app
             g.setColour (colour::textDim);
             g.setFont (font (type::label, Weight::medium));
             g.drawText ("Start from", startArea.withHeight (labelHeight), juce::Justification::centredLeft);
+        }
+
+        // Starting BPM label: "Starting BPM" when the song has later tempo changes.
+        {
+            const bool hasMap = ! studio.project().tempoPoints.empty();
+            g.setColour (colour::textDim);
+            g.setFont (font (type::label, Weight::medium));
+            g.drawText (hasMap ? "Starting BPM (later changes stay)" : "Starting BPM", bpmArea.withHeight (labelHeight),
+                        juce::Justification::centredLeft, true);
+        }
+
+        // Album tag preview: the exact value every export writes (model::albumTag).
+        if (! previewArea.isEmpty())
+        {
+            const auto card = previewArea.toFloat();
+            g.setColour (colour::raised);
+            g.fillRoundedRectangle (card, size::radius);
+            g.setColour (colour::accent);
+            g.fillRoundedRectangle (card.withWidth (3.0f), 1.5f);
+            auto text = previewArea.reduced (space::md, space::xs);
+            g.setColour (colour::textDim);
+            g.setFont (font (type::caption, Weight::medium));
+            g.drawText ("Album tag preview", text.removeFromTop (18), juce::Justification::centredLeft);
+            const auto tag = model::albumTag (info);
+            g.setColour (tag.empty() ? colour::textDim : colour::text);
+            g.setFont (font (type::body, Weight::semibold));
+            g.drawText (albumPreviewText(), text, juce::Justification::centredLeft, true);
         }
 
         auto footer = getLocalBounds().removeFromBottom (footerHeight).reduced (space::xl, space::lg);
@@ -527,8 +677,9 @@ namespace ms::app
             return;
         const auto info = currentInfo();
         g.setColour (colour::danger);
+        const auto problems = model::songInfoProblems (info);
         for (const auto& f : fields)
-            if (! model::songFieldProblem (f.id, info[f.id]).empty())
+            if (f.control->isVisible() && std::find (problems.begin(), problems.end(), f.id) != problems.end())
                 g.drawRoundedRectangle (f.control->getBounds().toFloat().expanded (1.0f), size::radiusSmall + 1.0f, 1.5f);
     }
 }

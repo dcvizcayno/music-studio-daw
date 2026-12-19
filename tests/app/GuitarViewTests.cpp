@@ -249,3 +249,29 @@ TEST_CASE ("G03 Neck sizes: compact default, monotonic, shared geometry, persist
     CHECK (view.neckComponent()->getHeight() <= guitarH);
     CHECK (studio.project().info.empty());   // a view preference never edits the song
 }
+
+// Increment 2 (S02): the Song info dialog's Save commits Song info and starting BPM as one undo step.
+TEST_CASE ("S02 Song info and starting BPM save as one undo step and keep later tempo changes", "[songinfo][S02]")
+{
+    ScopedJuceGui gui;
+    Studio studio;
+    auto& song = studio.project();
+    song.bpm = 100.0;
+    song.tempoPoints = { { 32.0, 140.0 } };
+    const auto beforeInfo = song.info;
+
+    auto info = song.info;
+    info[model::SongField::title] = "Quiet Harbor";
+    info[model::SongField::stageName] = "Stage Test";
+    REQUIRE (studio.setSongInfoAndTempo (info, 92.5));
+    CHECK (song.bpm == 92.5);
+    CHECK (song.info[model::SongField::title] == "Quiet Harbor");
+    REQUIRE (song.tempoPoints.size() == 1);
+    CHECK (song.tempoPoints.front().bpm == 140.0);   // later changes stay
+
+    CHECK_FALSE (studio.setSongInfoAndTempo (info, 92.5));   // nothing changed: no extra undo step
+
+    REQUIRE (studio.undo());
+    CHECK (studio.project().bpm == 100.0);
+    CHECK (studio.project().info == beforeInfo);
+}

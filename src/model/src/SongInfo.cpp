@@ -28,6 +28,8 @@ namespace ms::model
             { SongField::recordingEngineer, "Recording engineer",                 "recordingEngineer", K::person,  G::credits },
             { SongField::key,               "Key",                                "key",               K::key,     G::song },
             { SongField::dateRecorded,      "Date recorded",                      "dateRecorded",      K::date,    G::song },
+            { SongField::stageName,         "Stage name",                         "stageName",         K::optional, G::song },
+            { SongField::albumTitle,        "Album title",                        "albumTitle",        K::optional, G::song },
         } };
 
         // The table is indexed by the enum: keep them in the same order.
@@ -143,6 +145,8 @@ namespace ms::model
     std::string songFieldProblem (SongField f, std::string_view value)
     {
         const auto& spec = songFieldSpec (f);
+        if (spec.kind == K::optional)
+            return {};   // blank is allowed; the album title rule needs the release, see songInfoProblems
         if (cleanSongText (value).empty())
             return spec.kind == K::person ? "Required. Type None if nobody did this." : "Required.";
         switch (spec.kind)
@@ -151,7 +155,8 @@ namespace ms::model
             case K::key:     return contains (songKeys(), value) ? std::string() : "Choose a key.";
             case K::date:    return isIsoDate (value) ? std::string() : "Choose a real date.";
             case K::text:
-            case K::person:  break;
+            case K::person:
+            case K::optional: break;
         }
         return {};
     }
@@ -160,8 +165,16 @@ namespace ms::model
     {
         std::vector<SongField> out;
         for (const auto& spec : specs)
+        {
+            if (spec.field == SongField::albumTitle)
+            {
+                if (releaseNeedsAlbumTitle (info) && cleanSongText (info[spec.field]).empty())
+                    out.push_back (spec.field);
+                continue;
+            }
             if (! songFieldProblem (spec.field, info[spec.field]).empty())
                 out.push_back (spec.field);
+        }
         return out;
     }
 
@@ -210,7 +223,8 @@ namespace ms::model
         std::string out;
         for (const auto& spec : specs)
         {
-            if (spec.field == SongField::title || spec.field == SongField::author)
+            if (spec.field == SongField::title || spec.field == SongField::author
+                || spec.kind == K::optional)   // stage name and album title have their own tags
                 continue;
             const auto v = cleanSongText (info[spec.field]);
             if (v.empty() || isNobody (v))
@@ -223,5 +237,33 @@ namespace ms::model
             out += v;
         }
         return out;
+    }
+
+    bool releaseNeedsAlbumTitle (const SongInfo& info)
+    {
+        const auto r = cleanSongText (info[SongField::released]);
+        return r == "Album" || r == "EP";
+    }
+
+    std::string albumTagMissing (const SongInfo& info)
+    {
+        const auto release = cleanSongText (info[SongField::released]);
+        if (release.empty() || ! contains (releaseTypes(), release))
+            return "Released";
+        if (cleanSongText (info[SongField::title]).empty())
+            return "Song title";
+        if (releaseNeedsAlbumTitle (info) && cleanSongText (info[SongField::albumTitle]).empty())
+            return "Album title";
+        return {};
+    }
+
+    std::string albumTag (const SongInfo& info)
+    {
+        if (! albumTagMissing (info).empty())
+            return {};
+        const auto title = cleanSongText (info[SongField::title]);
+        if (! releaseNeedsAlbumTitle (info))
+            return title + " - Single";
+        return cleanSongText (info[SongField::albumTitle]) + " - " + title;
     }
 }
