@@ -77,8 +77,9 @@ namespace ms::dsp
         r = static_cast<float> (outR);
     }
 
-    TranslateMonitor::TranslateMonitor() noexcept
+    TranslateMonitor::TranslateMonitor()
     {
+        rings = std::make_unique<AnalysisRings>();
         scratchL.resize (2048, 0.0f);
         scratchR.resize (2048, 0.0f);
         updateWeightingCoeffs();
@@ -256,14 +257,16 @@ namespace ms::dsp
     void TranslateMonitor::writeAnalysisSample (float monL, float monR, float mL, float mR,
                                                 float rL, float rR, bool refValid) noexcept
     {
+        if (rings == nullptr)
+            return;
         const auto pos = ringWritePos.load (std::memory_order_relaxed);
         const auto idx = static_cast<std::size_t> (pos & (analysisRingCapacity - 1));
-        ringMonL[idx] = monL;
-        ringMonR[idx] = monR;
-        ringMixL[idx] = mL;
-        ringMixR[idx] = mR;
-        ringRefL[idx] = rL;
-        ringRefR[idx] = rR;
+        rings->monL[idx] = monL;
+        rings->monR[idx] = monR;
+        rings->mixL[idx] = mL;
+        rings->mixR[idx] = mR;
+        rings->refL[idx] = rL;
+        rings->refR[idx] = rR;
         ringRefValid.store (refValid, std::memory_order_relaxed);
         ringWritePos.store (pos + 1, std::memory_order_release);
     }
@@ -544,7 +547,7 @@ namespace ms::dsp
 
     int TranslateMonitor::readAnalysisTap (AnalysisTap& dst, int count) const
     {
-        if (count <= 0)
+        if (count <= 0 || rings == nullptr)
             return 0;
         const int n = std::min (count, analysisRingCapacity);
         const auto head = ringWritePos.load (std::memory_order_acquire);
@@ -563,12 +566,12 @@ namespace ms::dsp
         for (int i = 0; i < available; ++i)
         {
             const auto idx = static_cast<std::size_t> ((start + static_cast<std::uint64_t> (i)) & (analysisRingCapacity - 1));
-            dst.monitoredL[static_cast<std::size_t> (i)] = ringMonL[idx];
-            dst.monitoredR[static_cast<std::size_t> (i)] = ringMonR[idx];
-            dst.mixL[static_cast<std::size_t> (i)] = ringMixL[idx];
-            dst.mixR[static_cast<std::size_t> (i)] = ringMixR[idx];
-            dst.refL[static_cast<std::size_t> (i)] = ringRefL[idx];
-            dst.refR[static_cast<std::size_t> (i)] = ringRefR[idx];
+            dst.monitoredL[static_cast<std::size_t> (i)] = rings->monL[idx];
+            dst.monitoredR[static_cast<std::size_t> (i)] = rings->monR[idx];
+            dst.mixL[static_cast<std::size_t> (i)] = rings->mixL[idx];
+            dst.mixR[static_cast<std::size_t> (i)] = rings->mixR[idx];
+            dst.refL[static_cast<std::size_t> (i)] = rings->refL[idx];
+            dst.refR[static_cast<std::size_t> (i)] = rings->refR[idx];
         }
         dst.hasReference = ringRefValid.load (std::memory_order_relaxed);
         dst.sampleRate = sampleRate;

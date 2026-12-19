@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace ms::dsp
@@ -98,7 +99,7 @@ namespace ms::dsp
     public:
         static constexpr int analysisRingCapacity = 16384;
 
-        TranslateMonitor() noexcept;
+        TranslateMonitor();
 
         /** Message/device thread: pre-allocates scratch buffers and initializes filter/smoothing constants. */
         void prepare (double sampleRate, int maximumBlockSize);
@@ -237,13 +238,18 @@ namespace ms::dsp
         std::vector<float> scratchL;
         std::vector<float> scratchR;
 
-        // Lock-free SPSC analysis ring (power-of-two capacity)
-        std::array<float, analysisRingCapacity> ringMonL {};
-        std::array<float, analysisRingCapacity> ringMonR {};
-        std::array<float, analysisRingCapacity> ringMixL {};
-        std::array<float, analysisRingCapacity> ringMixR {};
-        std::array<float, analysisRingCapacity> ringRefL {};
-        std::array<float, analysisRingCapacity> ringRefR {};
+        // Lock-free SPSC analysis ring (power-of-two capacity, heap-allocated once in ctor
+        // so EngineProcessor/Studio stay compact on Windows' 1 MB default thread stack).
+        struct AnalysisRings
+        {
+            std::array<float, analysisRingCapacity> monL {};
+            std::array<float, analysisRingCapacity> monR {};
+            std::array<float, analysisRingCapacity> mixL {};
+            std::array<float, analysisRingCapacity> mixR {};
+            std::array<float, analysisRingCapacity> refL {};
+            std::array<float, analysisRingCapacity> refR {};
+        };
+        std::unique_ptr<AnalysisRings> rings;
         std::atomic<std::uint64_t> ringWritePos { 0 };
         std::atomic<bool> ringRefValid { false };
     };

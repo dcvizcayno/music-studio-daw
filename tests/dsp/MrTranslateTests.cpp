@@ -69,6 +69,8 @@ namespace
 
 TEST_CASE ("Mr Translate factory presets match exact v5.1 specification table", "[dsp][translate][dsp01]")
 {
+    static_assert (sizeof (ms::dsp::TranslateMonitor) < 4096,
+                   "Keep TranslateMonitor compact on the stack so Studio fits inside Windows' 1 MB thread stack.");
     const auto& presets = ms::dsp::translateFactoryPresets();
     REQUIRE (presets.size() == 8u);
 
