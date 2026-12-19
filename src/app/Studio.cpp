@@ -3345,6 +3345,71 @@ namespace ms::app
         return result;
     }
 
+    core::Result Studio::importMidiPlan (const juce::File& file, const MidiImportPlan& plan,
+                                         const MidiImportPlanRequest& request, MidiImportResult* outResult)
+    {
+        if (! plan.valid || ! plan.payload)
+        {
+            const auto err = core::Result::failure (plan.blockers.empty() ? "MIDI import plan is not valid." : plan.blockers.front());
+            setMessage (juce::String::fromUTF8 (err.message().c_str()));
+            return err;
+        }
+
+        // Revalidate source file hasn't changed on disk since preview was computed.
+        if (file != juce::File())
+        {
+            MidiScan freshScan;
+            if (const auto sr = scanMidiFile (file, freshScan); sr.failed())
+            {
+                setMessage (juce::String::fromUTF8 (sr.message().c_str()));
+                return sr;
+            }
+            if (freshScan.scanId != plan.scan.scanId || freshScan.fileSizeBytes != plan.scan.fileSizeBytes)
+            {
+                const auto stale = core::Result::failure ("The MIDI file changed on disk since preview. Please refresh and confirm again.");
+                setMessage (juce::String::fromUTF8 (stale.message().c_str()));
+                return stale;
+            }
+        }
+
+        auto before = song;
+        const auto mixerBefore = song.mixer.size();
+        MidiImportResult info;
+        auto req = request;
+        req.generalMidi = generalMidiAvailable();
+        auto result = applyMidiImportPlan (song, plan, req, info);
+        if (result.failed())
+        {
+            song = std::move (before);
+            attachToSong();
+            pushToEngine();
+            setMessage (juce::String::fromUTF8 (result.message().c_str()));
+            return result;
+        }
+
+        checkpointFrom (std::move (before));
+        if (song.mixer.size() > mixerBefore)
+            autoChainNewChannels (mixerBefore);
+
+        if (info.selectedClipId != model::invalidId)
+            selectClip (info.selectedClipId);
+        if (info.selectedPatternId != model::invalidId)
+            selectPattern (info.selectedPatternId);
+        if (info.selectedInstrumentId != model::invalidId)
+            selectInstrument (info.selectedInstrumentId);
+
+        if (outResult != nullptr)
+            *outResult = info;
+
+        juce::String text = juce::String::fromUTF8 (info.summary.c_str());
+        if (text.isEmpty())
+            text = "Imported " + juce::String (info.notes) + " notes";
+        if (info.tempoAdopted)
+            text << " · tempo " << juce::String (song.bpm, 1) << " BPM";
+        setMessage (text);
+        return result;
+    }
+
     // Track freeze ---------------------------------------------------------------------
     juce::File Studio::freezeFolder()
     {

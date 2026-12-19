@@ -47,7 +47,7 @@ namespace ms::app::keys
         toolDraw, toolPaint, toolDelete, toolMute, toolSlice, toolSelect, toolZoom,
         // Piano roll tools (ADR-0068)
         quickLegato, quickChop, chopTool, glueNotes, arpeggiateTool, strumTool, flamTool, limitTool, flipTool,
-        randomizeTool, scaleLevelsTool, lfoTool, progressionTool, exportMidi, colourToSelection, selectByColour, cycleLane,
+        randomizeTool, scaleLevelsTool, lfoTool, progressionTool, exportMidi, importPatternMidi, exportPatternMidi, colourToSelection, selectByColour, cycleLane,
         // Rack
         routeToFreeMixerTracks, cloneChannels, moveChannelUp, moveChannelDown, groupChannels, rotateLeft, rotateRight,
         // Browser (ADR-0066)
@@ -55,7 +55,7 @@ namespace ms::app::keys
         // Mixer (ADR-0069)
         renameMixerChannel, moveMixerChannelLeft, moveMixerChannelRight,
         // Arrangement and recording (ADR-0072)
-        stepEdit, pickerPanel, groupClips, ungroupClips, consolidate, consolidateFromStart,
+        stepEdit, pickerPanel, groupClips, ungroupClips, consolidate, consolidateFromStart, mergeMidiClips,
         // Track groups (ADR-0090)
         groupTracks, ungroupTracks
     };

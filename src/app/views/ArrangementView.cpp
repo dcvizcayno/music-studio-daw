@@ -1,4 +1,5 @@
 #include "ArrangementView.h"
+#include "MidiMergeDialog.h"
 #include "EffectEditor.h"
 #include <ms/dsp/Effects.h>
 
@@ -3775,6 +3776,7 @@ namespace ms::app
                     case A::ungroupClips: return owner.ungroupSelection();
                     case A::consolidate:          owner.consolidateSelection (false); return true;
                     case A::consolidateFromStart: owner.consolidateSelection (true); return true;
+                    case A::mergeMidiClips:       owner.mergeMidiSelection(); return true;
                     default: break;
                 }
             }
@@ -4128,6 +4130,11 @@ namespace ms::app
                 m.addSubMenu ("Put in launcher slot", slots, model::launch::canHold (song, *clip));
             }
             const bool canConsolidate = clip->takeGroup == model::invalidId && clip->kind != model::ClipKind::automation;
+            const auto mergeSelection = owner.isClipSelected (clipId) ? owner.clipSelection : std::vector<model::Id> { clipId };
+            const auto mergePreview = model::planClipMerge (song, model::ClipMergeRequest { mergeSelection });
+            const bool canMergeMidi = mergeSelection.size() >= 2 && mergePreview.valid;
+            m.addItem (19, "Merge MIDI Clips..." + groupKey (keys::Action::mergeMidiClips),
+                       canMergeMidi || mergeSelection.size() >= 2);
             m.addItem (14, "Consolidate to audio" + groupKey (keys::Action::consolidate), canConsolidate);
             m.addItem (15, "Consolidate to audio from the song start", canConsolidate);
             m.addSeparator();
@@ -4169,6 +4176,12 @@ namespace ms::app
                     if (! owner.isClipSelected (clipId))
                         owner.setSelection ({ clipId });
                     owner.consolidateSelection (r == 15);
+                }
+                else if (r == 19)
+                {
+                    if (! owner.isClipSelected (clipId))
+                        owner.setSelection ({ clipId });
+                    owner.mergeMidiSelection();
                 }
                 else if (r == 10)
                 {
@@ -5375,6 +5388,28 @@ namespace ms::app
         const auto result = studio.consolidate (clips, fromSongStart);
         if (result.failed())
             studio.setMessage ("Consolidate: " + juce::String::fromUTF8 (result.message().c_str()));
+    }
+
+    void ArrangementView::mergeMidiSelection()
+    {
+        auto clips = clipSelection;
+        if (clips.empty() && studio.selectedClip() != model::invalidId)
+            clips.push_back (studio.selectedClip());
+        if (clips.size() < 2)
+        {
+            studio.setMessage ("Select at least two editable MIDI pattern clips to merge.");
+            return;
+        }
+        juce::Component::SafePointer<ArrangementView> safe (this);
+        MidiMergeDialog::show (studio, std::move (clips), [safe] (const model::ClipMergeResult& res, bool openPianoRoll)
+        {
+            if (safe == nullptr)
+                return;
+            if (! res.clipIds.empty())
+                safe->setSelection (res.clipIds);
+            if (openPianoRoll && ! res.patternIds.empty() && safe->onOpenPattern)
+                safe->onOpenPattern (res.patternIds.front());
+        });
     }
 
     void ArrangementView::togglePicker()

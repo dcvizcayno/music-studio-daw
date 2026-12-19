@@ -260,6 +260,7 @@ target_sources(MusicStudio PRIVATE
     views/VocalAlignDialog.cpp
     views/SongInfoDialog.cpp
     views/MidiImportDialog.cpp
+    views/MidiMergeDialog.cpp
     views/AutomationUi.cpp
     views/ChannelPanel.cpp
     views/MixerView.cpp

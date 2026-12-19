@@ -51,7 +51,8 @@ add_executable(ms_model_tests
     model/SongStarterTests.cpp
     model/VocalRiderModelTests.cpp
     model/VocalHarmonyTests.cpp
-    model/ThemeCodecTests.cpp)
+    model/ThemeCodecTests.cpp
+    model/MidiMergeTests.cpp)
 target_link_libraries(ms_model_tests PRIVATE ms_model Catch2::Catch2WithMain)
 target_compile_definitions(ms_model_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 catch_discover_tests(ms_model_tests)
@@ -357,6 +358,27 @@ target_link_libraries(ms_v51_plugins_ui_tests PRIVATE
     ms_browser ms_guides ms_chains ms_model ms_dsp ms_juce ms_app_fonts ms_icon_data Catch2::Catch2WithMain)
 target_compile_definitions(ms_v51_plugins_ui_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 catch_discover_tests(ms_v51_plugins_ui_tests PROPERTIES RESOURCE_LOCK app_settings)
+
+# Piano Roll MIDI Import/Export & Arrangement MIDI Merge Studio + Dialog integration suite.
+add_executable(ms_midi_workflow_tests
+    app/MidiWorkflowIntegrationTests.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/Studio.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioWorkflows.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioLaunch.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioProject.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioChains.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/AppLog.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/ui/LookAndFeel.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/ViewUtils.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/AutomationUi.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MidiImportDialog.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MidiMergeDialog.cpp)
+target_link_libraries(ms_midi_workflow_tests PRIVATE
+    ms_build_info ms_looks_ui ms_theme_manager ms_effect_picker ms_assistant_store ms_assistant
+    ms_analysis_tools ms_engine_juce ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys
+    ms_browser ms_guides ms_chains ms_model ms_dsp ms_juce ms_app_fonts ms_icon_data Catch2::Catch2WithMain)
+target_compile_definitions(ms_midi_workflow_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+catch_discover_tests(ms_midi_workflow_tests PROPERTIES RESOURCE_LOCK app_settings)
 
 # Measured checks for "Test Scripts Music Studio DAW.md", one test per script case (tag [qa]).
 # Video cases read fixtures from $MS_QA_VIDEO and skip without FFmpeg; MS_QA_OUT collects measurements.
