@@ -181,6 +181,35 @@ namespace ms::app
                         guides.expandStep (static_cast<int> (i));
         };
         masterView.onExport = [this] { runGuideAction ("openExport"); };
+        masterView.onTranslateExpandedChanged = [this] (bool expanded)
+        {
+            const auto masterIdx = static_cast<size_t> (Dock::master);
+            if (expanded)
+            {
+                if (! translateDockState.saved)
+                {
+                    translateDockState.saved = true;
+                    translateDockState.masterDockShare = dockShare[masterIdx];
+                    translateDockState.dockLarge = dockLarge;
+                }
+                const double currentShare = dockShare[masterIdx] > 0.0 ? dockShare[masterIdx] : (dockLarge ? 0.70 : 0.50);
+                if (currentShare < 0.72)
+                {
+                    dockShare[masterIdx] = 0.78;
+                    if (currentDock == Dock::master)
+                        applyDockSplit();
+                }
+            }
+            else if (translateDockState.saved)
+            {
+                dockShare[masterIdx] = translateDockState.masterDockShare;
+                dockLarge = translateDockState.dockLarge;
+                translateDockState.saved = false;
+                if (currentDock == Dock::master)
+                    applyDockSplit();
+            }
+        };
+        studio.onOpenMrTranslate = [this] { openMrTranslate(); };
         dockHolder.addAndMakeVisible (dockTabs);
         dockHolder.addAndMakeVisible (maximiseDock);
         dockHolder.onResize = [this]
@@ -465,8 +494,19 @@ namespace ms::app
         EffectEditor::closeAll();
     }
 
+    void MainComponent::openMrTranslate()
+    {
+        if (currentDock != Dock::master)
+            showDock (Dock::master);
+        if (auto* top = getTopLevelComponent())
+            top->toFront (true);
+        masterView.openMrTranslate();
+    }
+
     void MainComponent::showDock (Dock d)
     {
+        if (d != Dock::master && masterView.isMrTranslateOpen())
+            masterView.closeMrTranslate();
         if (d != Dock::routing && routingMaxState.active)
             setRoutingMaximized (false, false);
         if (arrangementFull)

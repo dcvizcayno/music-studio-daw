@@ -56,6 +56,11 @@ namespace ms::engine
     {
         [[maybe_unused]] auto ignored = setInstrument (nullptr);
         stopRecording();
+        translateMonitor.disengage();
+        (void) translateMonitor.swapReferenceBuffer (nullptr);
+        (void) waitForAudioThreadToLeave();
+        ownedTranslateRef.reset();
+        retiredTranslateRefs.clear();
     }
 
     void EngineProcessor::prepare (double sampleRate, int maximumBlockSize, int numInputChannels, int /*numOutputChannels*/)
@@ -73,6 +78,7 @@ namespace ms::engine
         midiBlock.ensureSize (midiBlockBytes);
         instrumentBuffer.setSize (2, maximumBlockSize);
         controlRoomBus.prepare (sampleRate);
+        translateMonitor.prepare (sampleRate, maximumBlockSize);
         guard.prepare (sampleRate);
         player.prepare (sampleRate, maximumBlockSize);
 
@@ -122,6 +128,8 @@ namespace ms::engine
     void EngineProcessor::release()
     {
         stopRecording();
+        translateMonitor.disengage();
+        translateMonitor.reset();
         if (inputHistoryBuffer.isEnabled())
             inputHistoryBuffer.markDeviceDiscontinuity (dsp::InputGapReason::deviceRestarted);
         if (ownedInstrument != nullptr)
@@ -297,10 +305,25 @@ namespace ms::engine
         // 4. Round-trip latency probe (impulse on output 1, listening on input 1).
         detector.processBlock (numInputs > 0 && inputs != nullptr ? inputs[0] : nullptr, outputs[0], numSamples);
 
-        // 4b. Isolated Control Room / Monitor Bus (P2-1, ADR-0175): Room-EQ, Dim, Mute, Mono,
-        //     Swap/Invert, Speaker A/B/C switching, and pre-Room-EQ Cue Mix. Never affects
-        //     offline export, stems, or track freeze (which render via ProjectPlayer directly).
-        controlRoomBus.process (outputs, numOutputs, numSamples);
+        // 4b. Isolated Control Room / Monitor Bus (P2-1, ADR-0175) & Monitor-only Mr Translate (ADR-0200):
+        //     Cue tap runs pre-Translate; Translate runs on validated isolated speaker feed only,
+        //     strictly before Room-EQ/Dim/Mute/Mono/Speaker Trim; recording or latency probe disengages
+        //     Translate cleanly before modifying any audio. Never instantiated in offline export or freeze.
+        dsp::TranslateBlockContext translateCtx;
+        translateCtx.spans = player.lastBlockSpans();
+        translateCtx.numSpans = player.lastBlockSpanCount();
+        translateCtx.directOutPairMask = player.lastDirectOutPairMask();
+        if (recording.load (std::memory_order_acquire))
+        {
+            translateCtx.inhibitForSafety = true;
+            translateCtx.inhibitReason = dsp::TranslateSafetyReason::recording;
+        }
+        else if (detector.state() != RoundTripState::idle)
+        {
+            translateCtx.inhibitForSafety = true;
+            translateCtx.inhibitReason = dsp::TranslateSafetyReason::latencyProbe;
+        }
+        controlRoomBus.process (outputs, numOutputs, numSamples, &translateMonitor, translateCtx);
 
         // 5. Output guard: nothing over 0 dBFS, no NaN or infinity, and a runaway signal is
         //    faded to silence (ADR-0122). Transparent at normal levels.
@@ -435,6 +458,9 @@ namespace ms::engine
             writerFirst = firstInput;
         }
 
+        // Disengage monitor-only Mr Translate before the first recorded block (ISO08).
+        translateMonitor.disengage();
+
         recordStartBeat.store (noRecordStart);
         recording.store (true, std::memory_order_release);
         return core::Result::success();
@@ -457,8 +483,36 @@ namespace ms::engine
 
     void EngineProcessor::startRoundTripMeasurement()
     {
+        // Disengage monitor-only Mr Translate before arming the round-trip latency probe (ISO09).
+        translateMonitor.disengage();
         if (isPrepared())
             detector.arm (preparedSampleRate);
+    }
+
+    void EngineProcessor::setTranslateReference (std::unique_ptr<dsp::TranslateReferenceBuffer> buffer)
+    {
+        const auto retireAfter = translateMonitor.processedBlockCount();
+        const auto* nextRaw = buffer.get();
+        (void) translateMonitor.swapReferenceBuffer (nextRaw);
+        if (ownedTranslateRef != nullptr)
+            retiredTranslateRefs.emplace_back (std::move (ownedTranslateRef), retireAfter);
+        ownedTranslateRef = std::move (buffer);
+        collectTranslateGarbage();
+    }
+
+    void EngineProcessor::collectTranslateGarbage()
+    {
+        if (retiredTranslateRefs.empty())
+            return;
+        const bool stopped = ! isPrepared();
+        const auto currentBlock = translateMonitor.processedBlockCount();
+        retiredTranslateRefs.erase (
+            std::remove_if (retiredTranslateRefs.begin(), retiredTranslateRefs.end(),
+                            [stopped, currentBlock] (const auto& entry)
+                            {
+                                return stopped || currentBlock > entry.second;
+                            }),
+            retiredTranslateRefs.end());
     }
 
     double EngineProcessor::lastRoundTripMilliseconds() const noexcept

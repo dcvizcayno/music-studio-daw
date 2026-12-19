@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MrTranslatePanel.h"
 #include "ViewUtils.h"
 
 #include <ms/model/Mastering.h>
@@ -25,10 +26,19 @@ namespace ms::app
 
         void paint (juce::Graphics&) override;
         void resized() override;
+        void visibilityChanged() override;
         void mouseDown (const juce::MouseEvent&) override;
         void mouseMove (const juce::MouseEvent&) override;
         void mouseExit (const juce::MouseEvent&) override;
         juce::String getTooltip() override;
+
+        /** Opens (or focuses) the in-place monitor-only Mr Translate workspace (ADR-0200). */
+        void openMrTranslate();
+        /** Closes Mr Translate, disengages monitor audition, restores Verify dashboard and focus. */
+        void closeMrTranslate();
+        [[nodiscard]] bool isMrTranslateOpen() const noexcept { return translateExpanded; }
+        [[nodiscard]] juce::TextButton& openTranslateButtonComponent() noexcept { return openTranslateButton; }
+        [[nodiscard]] MrTranslatePanel& translatePanelComponent() noexcept { return translatePanel; }
 
         /** Starts measuring the song (ignored while a measure runs). */
         void measure();
@@ -48,6 +58,8 @@ namespace ms::app
         std::function<void (const std::string& stepId)> onOpenStep;
         /** "Export..." for a single file: the normal export dialog. */
         std::function<void()> onExport;
+        /** Notifies MainComponent when Mr Translate expands/collapses so dock height can expand & restore. */
+        std::function<void (bool expanded)> onTranslateExpandedChanged;
 
     private:
         class VersionsPanel;
@@ -64,7 +76,9 @@ namespace ms::app
         [[nodiscard]] float targetLufs() const;
         [[nodiscard]] float ceilingDbtp() const;
         [[nodiscard]] juce::Rectangle<int> railArea() const;
+        [[nodiscard]] juce::Rectangle<int> checksCardBounds() const;
         [[nodiscard]] int stepAt (juce::Point<int>) const;
+        void syncSharedReferenceToStudio();
 
         void paintRail (juce::Graphics&, juce::Rectangle<int>);
         void paintLoudness (juce::Graphics&, juce::Rectangle<int>);
@@ -75,6 +89,11 @@ namespace ms::app
         ui::Segmented targetChoice;
         juce::TextButton referenceButton { "Reference..." }, measureButton { "Measure" }, versionsButton { "Versions..." };
         ui::IconButton refToggle { "Play the reference", ui::icons::listen() };
+        juce::TextButton openTranslateButton { "Open Mr Translate  ->" };
+        MrTranslatePanel translatePanel;
+        bool translateExpanded = false;
+        int lastSongGeneration = 0;
+        juce::Component::SafePointer<juce::Component> focusBeforeTranslate;
 
         model::mastering::Measure master, reference;
         juce::String referenceName;

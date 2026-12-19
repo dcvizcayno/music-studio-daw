@@ -130,6 +130,9 @@ namespace ms::app
                 }
             }
             audio.engineProcessor().setControlRoom (controlRoomConfig);
+            // Monitor-only Mr Translate per-machine preferences (ADR-0200). Live source & Active never persist.
+            if (const auto trJson = settings.getValue (setup::key::mrTranslateJson); trJson.isNotEmpty())
+                translatePrefs = parseTranslatePreferences (trJson);
         }
         if (audio.openSavedDevice (8, 8, savedDevice.get()).failed() && audio.openDefaultDevice (2, 8).failed())
         {
@@ -404,6 +407,7 @@ namespace ms::app
         }
         sampleScanner.reset();
         similarityJob.reset();
+        disengageTranslate();
         if (isRecording())
             audio.stopRecording();
         audio.closeDevice();
@@ -2739,6 +2743,13 @@ namespace ms::app
 
     void Studio::previewBuffer (const juce::AudioBuffer<float>& source, double sampleRate, double startSeconds, float gainDb)
     {
+        // Coordinate both Ref controls so legacy preview and Mr Translate Reference are never audible together.
+        if (translateState().source == dsp::TranslateSource::reference)
+        {
+            auto st = translateState();
+            st.source = dsp::TranslateSource::mix;
+            audio.engineProcessor().setTranslateState (st);
+        }
         const auto start = juce::jlimit (0, source.getNumSamples(), static_cast<int> (std::max (0.0, startSeconds) * sampleRate));
         const auto frames = source.getNumSamples() - start;
         if (sampleRate <= 0.0 || frames <= 0 || source.getNumChannels() == 0)
@@ -2800,6 +2811,8 @@ namespace ms::app
             listeners.call ([] (Listener& l) { l.transportChanged(); });
             return;
         }
+        // Disengage monitor-only Mr Translate before starting audio or pattern recording (ISO08).
+        disengageTranslate();
         if (patternPlay)
         {
             startPatternRecording();   // FL: in Pattern mode, notes go into the selected pattern (ADR-0072)
@@ -3682,6 +3695,7 @@ namespace ms::app
     void Studio::replaceProject (model::Project&& p, juce::var chatsForSong)
     {
         abandonPerformance();
+        disengageTranslate();
         audio.projectPlayer().clearPitchTuneAudition();
         audio.projectPlayer().clearVocalRiderPreview();
         audio.projectPlayer().stop();
@@ -3859,6 +3873,7 @@ namespace ms::app
     void Studio::timerCallback()
     {
         audio.projectPlayer().collectGarbage();
+        audio.engineProcessor().collectTranslateGarbage();
         if (audio.projectPlayer().latencyChanged())
             pushToEngine();   // a plugin or Oversample/Linear phase changed its latency: redo delay compensation
         if (audio.projectPlayer().sampleRateInUse() != loggerRate)

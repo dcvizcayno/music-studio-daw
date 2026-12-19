@@ -74,6 +74,7 @@ namespace ms::app
         juce::Label cueLevelReadout;
         juce::TextButton cueDimButton { "Cue Dim -18 dB" };
 
+        juce::TextButton openTranslateButton { "Open Mr Translate" };
         juce::TextButton closeButton { "Close" };
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ControlRoomDialog)

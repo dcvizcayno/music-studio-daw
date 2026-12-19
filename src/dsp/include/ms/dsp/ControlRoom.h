@@ -1,5 +1,7 @@
 #pragma once
 
+#include <ms/dsp/TranslateMonitor.h>
+
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -74,6 +76,15 @@ namespace ms::dsp
             Monitor Level/Dim/Mute, and Speaker A/B/C routing across `outputs[0..numOutputs-1]`.
             When `enabled == false` and `cueEnabled == false`, leaves `outputs` bit-exact untouched. */
         void process (float* const* outputs, int numOutputs, int numSamples) noexcept;
+
+        /** Audio thread overload integrating monitor-only Mr Translate (ADR-0200):
+            1. Performer Cue Mix tap runs FIRST on untouched Master (pre-Translate, pre-Room-EQ).
+            2. Mr Translate runs ONLY on the validated isolated speaker feed (refusing Cue/direct-out
+               collisions, recording, or latency-probe safety inhibits cleanly before block 0).
+            3. Control Room Room-EQ / Swap / Invert / Host Mono / Dim / Mute / Speaker Trim run
+               AFTER Mr Translate when Control Room is enabled (skipped when Control Room is OFF). */
+        void process (float* const* outputs, int numOutputs, int numSamples,
+                      TranslateMonitor* translate, const TranslateBlockContext& ctx) noexcept;
 
     private:
         struct Biquad

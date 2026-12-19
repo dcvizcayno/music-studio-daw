@@ -90,6 +90,7 @@ add_executable(ms_engine_tests
     engine/PluginTransportTests.cpp
     engine/ProjectPlayerTests.cpp
     engine/RealTimeSafetyTests.cpp
+    engine/TranslateIsolationTests.cpp
     engine/SoundFontTests.cpp
     engine/StudioSynthTests.cpp
     engine/DrumStyleTests.cpp
@@ -147,6 +148,7 @@ add_executable(ms_dsp_tests
     dsp/MrEqTests.cpp
     dsp/MrToneEqTests.cpp
     dsp/MrToneShaperTests.cpp
+    dsp/MrTranslateTests.cpp
     dsp/MrTremoloTests.cpp
     dsp/MrTunerTests.cpp
     dsp/MrUtilityTests.cpp
@@ -177,7 +179,7 @@ catch_discover_tests(ms_dsp_tests TEST_SPEC "~[a09]")
 catch_discover_tests(ms_dsp_tests TEST_SPEC "[a09]" PROPERTIES RUN_SERIAL TRUE)
 
 # Export: formats, normalizing, stems and the Release Check (offline renders, no device).
-add_executable(ms_export_tests app/ExportTests.cpp app/AnalysisTests.cpp app/MasterAnalysisTests.cpp app/FrequencyAnalysisTests.cpp app/VocalPitchTuneTests.cpp app/VocalRiderEndToEndTests.cpp app/VocalHarmonyServiceTests.cpp app/DawProjectExchangeTests.cpp app/PlayableInstrumentTests.cpp)
+add_executable(ms_export_tests app/ExportTests.cpp app/AnalysisTests.cpp app/MasterAnalysisTests.cpp app/FrequencyAnalysisTests.cpp app/VocalPitchTuneTests.cpp app/VocalRiderEndToEndTests.cpp app/VocalHarmonyServiceTests.cpp app/DawProjectExchangeTests.cpp app/PlayableInstrumentTests.cpp app/TranslateExportIsolationTests.cpp)
 target_link_libraries(ms_export_tests PRIVATE ms_export ms_analysis_tools ms_songfile ms_audioedit Catch2::Catch2WithMain)
 catch_discover_tests(ms_export_tests)
 
@@ -187,7 +189,7 @@ target_link_libraries(ms_video_tests PRIVATE ms_video ms_songfile Catch2::Catch2
 catch_discover_tests(ms_video_tests)
 
 # Setup settings: folders, buffer readouts, wireless device warning; stored credentials (audit H8).
-add_executable(ms_setup_tests app/SetupSettingsTests.cpp app/SecretsTests.cpp)
+add_executable(ms_setup_tests app/SetupSettingsTests.cpp app/SecretsTests.cpp app/TranslatePreferencesTests.cpp)
 target_link_libraries(ms_setup_tests PRIVATE ms_setup Catch2::Catch2WithMain)
 catch_discover_tests(ms_setup_tests)
 
@@ -418,6 +420,36 @@ target_link_libraries(ms_routing_bench PRIVATE
     ms_analysis_tools ms_engine_juce ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys
     ms_browser ms_guides ms_chains ms_model ms_dsp ms_juce ms_app_fonts ms_icon_data)
 target_compile_definitions(ms_routing_bench PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+
+# Mr Translate UI & UX integration regression suite (UX01..UX07, ADR-0200).
+add_executable(ms_translate_view_tests
+    app/MrTranslateViewTests.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/Studio.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioWorkflows.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioLaunch.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioProject.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioChains.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/TranslationAnalysis.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/AppLog.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/ui/LookAndFeel.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/ViewUtils.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/AutomationUi.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MasterView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrTranslatePanel.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/ControlRoomDialog.cpp)
+target_link_libraries(ms_translate_view_tests PRIVATE
+    ms_build_info ms_looks_ui ms_theme_manager ms_effect_picker ms_assistant_store ms_assistant
+    ms_analysis_tools ms_engine_juce ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys
+    ms_browser ms_guides ms_chains ms_model ms_dsp ms_juce ms_app_fonts ms_icon_data Catch2::Catch2WithMain)
+target_compile_definitions(ms_translate_view_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+catch_discover_tests(ms_translate_view_tests PROPERTIES RESOURCE_LOCK app_settings)
+
+# Mr Translate offline audio-callback benchmark harness (standalone executable, not a CTest case).
+add_executable(ms_translate_bench
+    app/TranslateBenchmarks.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/TranslationAnalysis.cpp)
+target_link_libraries(ms_translate_bench PRIVATE ms_engine_juce ms_dsp ms_model ms_core ms_juce)
+target_include_directories(ms_translate_bench PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
 
 # Measured checks for "Test Scripts Music Studio DAW.md", one test per script case (tag [qa]).
 # Video cases read fixtures from $MS_QA_VIDEO and skip without FFmpeg; MS_QA_OUT collects measurements.

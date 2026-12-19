@@ -10,6 +10,7 @@
 #include "SetupSettings.h"
 #include "SampleLibraryFile.h"
 #include "SignalChainFile.h"
+#include "TranslatePreferences.h"
 
 #include <ms/engine/JuceAudioEngine.h>
 #include <ms/engine/PluginCatalog.h>
@@ -589,6 +590,49 @@ namespace ms::app
         // applied strictly on the live audio output path and never leaking into offline export or stems.
         [[nodiscard]] dsp::ControlRoomState controlRoom() const noexcept { return controlRoomConfig; }
         void setControlRoom (dsp::ControlRoomState state);
+
+        // Monitor-only Mr Translate (ADR-0200): shared reference coordinator, per-machine A/B & user
+        // preset preferences (never dirtying the song or song undo), and live monitor state.
+        struct MasterReference
+        {
+            juce::File file;
+            juce::String name;
+            std::shared_ptr<const juce::AudioBuffer<float>> audio;
+            double sampleRate = 48000.0;
+            float matchGainDb = -3.0f;       ///< -3.0 dB fallback until measured loudness match completes
+            bool matchMeasured = false;
+            std::uint64_t generation = 0;
+
+            [[nodiscard]] bool valid() const noexcept
+            {
+                return audio != nullptr && audio->getNumSamples() > 0 && sampleRate > 0.0;
+            }
+        };
+
+        [[nodiscard]] const MasterReference& masterReference() const noexcept { return masterRef; }
+        void setMasterReference (const juce::File& file, const juce::String& name,
+                                 std::shared_ptr<const juce::AudioBuffer<float>> audioBuf,
+                                 double sampleRate, float matchGainDb = -3.0f, bool matchMeasured = false);
+        void updateMasterReferenceMatchGain (float matchGainDb, bool matchMeasured);
+        void clearMasterReference();
+
+        [[nodiscard]] const TranslatePreferences& translatePreferences() const noexcept { return translatePrefs; }
+        void setTranslatePreferences (TranslatePreferences prefs, bool persist = true);
+        void keepTranslatePrefsInMemory() noexcept { translatePrefsInMemory = true; }
+
+        void setTranslateState (const dsp::TranslateControlState& state);
+        [[nodiscard]] dsp::TranslateControlState translateState() const noexcept { return audio.engineProcessor().translateState(); }
+        void disengageTranslate();
+        [[nodiscard]] dsp::TranslateTelemetry translateTelemetry() const noexcept { return audio.engineProcessor().translateTelemetry(); }
+        int readTranslateAnalysisTap (dsp::TranslateMonitor::AnalysisTap& dst, int count) const
+        {
+            return audio.engineProcessor().readTranslateAnalysisTap (dst, count);
+        }
+
+        /** Single common coordinator to open/focus Mr Translate from Master > Verify or Control Room. */
+        std::function<void()> onOpenMrTranslate;
+        /** Notified whenever Studio disengages Mr Translate for safety (record, project change, etc.). */
+        std::function<void()> onTranslateDisengaged;
         [[nodiscard]] bool isPlaying() const noexcept { return audio.projectPlayer().isPlaying(); }
         [[nodiscard]] bool isRecording() const noexcept { return recordingTrack != model::invalidId || patternRecording; }
 
@@ -1071,6 +1115,11 @@ namespace ms::app
         // Retrospective input history state (P3-F01)
         InputHistorySettings inputHistoryConfig;
         dsp::ControlRoomState controlRoomConfig;
+        TranslatePreferences translatePrefs;
+        bool translatePrefsInMemory = false;
+        MasterReference masterRef;
+        std::uint64_t masterRefGeneration = 0;
+        void publishTranslateReferenceBuffer();
         juce::String lastInputHistoryDeviceKey;
         void applyInputHistory();
         void pollInputHistory();

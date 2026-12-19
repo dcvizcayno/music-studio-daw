@@ -444,6 +444,7 @@ namespace ms::engine
         std::vector<AudioClipPlay> audioClips;
         std::vector<InstrumentSlot> instruments;
         std::array<ChannelState, ProjectPlayer::numChannels> channels {};
+        std::uint32_t directOutPairMask = 0;   // bit k = hardware output pair k used by a channel direct-out
         std::vector<int> order;   // channels 1..N in mixing order (sources before buses)
         std::vector<AutomationPlay> automation;
         struct MonitorFeed
@@ -1085,6 +1086,8 @@ namespace ms::engine
             state.gain = panGains (c == 0 ? model::PanLaw::linear0dB : snap->panLaw, state.volume * state.vcaGain, state.pan);
             state.mono = mc.mono;
             state.directOut = c > 0 ? std::clamp (mc.directOut, -1, 32) : 0;
+            if (state.directOut >= 1 && state.directOut <= 32)
+                snap->directOutPairMask |= (1u << static_cast<unsigned> (state.directOut - 1));
             state.output = c > 0 && graph.hasEdge (c, mc.output) ? mc.output : 0;
             {
                 auto eq = mc.eq;
@@ -2467,6 +2470,35 @@ namespace ms::engine
     }
 
     // ---------------------------------------------------------------------------------
+    void ProjectPlayer::recordTranslateSpan (int sampleOffset, int numSamples, double startSeconds, bool isPlaying) noexcept
+    {
+        if (numSamples <= 0)
+            return;
+        if (translateSpanCount > 0)
+        {
+            auto& prev = translateSpans[static_cast<std::size_t> (translateSpanCount - 1)];
+            if (prev.playing == isPlaying && prev.sampleOffset + prev.numSamples == sampleOffset)
+            {
+                const double expectedSec = prev.playing && sampleRate > 0.0
+                                               ? prev.startSeconds + static_cast<double> (prev.numSamples) / sampleRate
+                                               : prev.startSeconds;
+                if (std::abs (expectedSec - startSeconds) < 1.0e-7)
+                {
+                    prev.numSamples += numSamples;
+                    return;
+                }
+            }
+        }
+        if (translateSpanCount < dsp::translateMaxBlockSpans)
+        {
+            auto& sp = translateSpans[static_cast<std::size_t> (translateSpanCount++)];
+            sp.sampleOffset = sampleOffset;
+            sp.numSamples = numSamples;
+            sp.startSeconds = startSeconds;
+            sp.playing = isPlaying;
+        }
+    }
+
     // Audio thread
 
     void ProjectPlayer::process (float* const* outputs, int numOutputs, int numSamples, const juce::MidiBuffer& liveMidi,
@@ -2477,7 +2509,9 @@ namespace ms::engine
         // (export, freeze, bounce) come through here too.
         const juce::ScopedNoDenormals noDenormals;
         blockFaulted = false;
+        translateSpanCount = 0;
         auto* snap = current.load (std::memory_order_acquire);
+        translateDirectOutMask = (snap != nullptr) ? snap->directOutPairMask : 0u;
         deviceOutputs.store (numOutputs, std::memory_order_relaxed);
         blockInputs = inputs;
         blockNumInputs = inputs != nullptr ? numInputs : 0;
@@ -3235,10 +3269,14 @@ namespace ms::engine
             if (songSamples <= 0)
             {
                 // Still counting in: the playhead waits.
+                recordTranslateSpan (offset, n, snap.secondsAt (from), false);
             }
             else if (snap.loop && from < snap.loopEnd && to >= snap.loopEnd - 1.0e-9)
             {
+                if (start > 0)
+                    recordTranslateSpan (offset, start, snap.secondsAt (from), false);
                 const auto firstSamples = std::clamp (static_cast<int> (std::ceil ((snap.loopEnd - from) / beatsPerSample - 1.0e-9)), 0, songSamples);
+                recordTranslateSpan (offset + start, firstSamples, snap.secondsAt (from), true);
                 scheduleSegment (snap, from, snap.loopEnd, start, beatsPerSample);
                 renderAudioClipsLoop (from, start, firstSamples, beatsPerSample);
                 renderMetronome (from, snap.loopEnd, start, beatsPerSample, snap.beatsPerBar);
@@ -3262,6 +3300,7 @@ namespace ms::engine
                 const auto restEnd = snap.loopStart + rest * wrapBeatsPerSample;
                 if (rest > 0)
                 {
+                    recordTranslateSpan (offset + start + firstSamples, rest, snap.secondsAt (snap.loopStart), true);
                     scheduleSegment (snap, snap.loopStart, restEnd, start + firstSamples, wrapBeatsPerSample);
                     renderAudioClipsLoop (snap.loopStart, start + firstSamples, rest, wrapBeatsPerSample);
                     renderMetronome (snap.loopStart, restEnd, start + firstSamples, wrapBeatsPerSample, snap.beatsPerBar);
@@ -3270,6 +3309,9 @@ namespace ms::engine
             }
             else
             {
+                if (start > 0)
+                    recordTranslateSpan (offset, start, snap.secondsAt (from), false);
+                recordTranslateSpan (offset + start, songSamples, snap.secondsAt (from), true);
                 scheduleSegment (snap, from, to, start, beatsPerSample);
                 renderAudioClipsLoop (from, start, songSamples, beatsPerSample);
                 renderMetronome (from, to, start, beatsPerSample, snap.beatsPerBar);
@@ -3287,6 +3329,7 @@ namespace ms::engine
         {
             // Stopped: the looper clock restarts with the next play. A recording that was
             // capturing is dropped; one only finishing its latency tail is complete.
+            recordTranslateSpan (offset, n, snap.secondsAt (playhead.load (std::memory_order_relaxed)), false);
             loopXfade.remaining = 0;
             looperRunning = false;
             if (auto* rec = loopRecording.load (std::memory_order_acquire))

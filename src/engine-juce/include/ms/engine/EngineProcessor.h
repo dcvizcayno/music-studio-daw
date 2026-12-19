@@ -88,6 +88,19 @@ namespace ms::engine
         void setControlRoom (const dsp::ControlRoomState& state) noexcept { controlRoomBus.setState (state); }
         [[nodiscard]] dsp::ControlRoomState controlRoomState() const noexcept { return controlRoomBus.state(); }
 
+        // Monitor-only Mr Translate (ADR-0200): strictly isolated inside ControlRoom on the live
+        // speaker path; never affects Cue, direct-outs, recording, latency probe, export, or stems.
+        void setTranslateState (const dsp::TranslateControlState& state) noexcept { translateMonitor.setControlState (state); }
+        [[nodiscard]] dsp::TranslateControlState translateState() const noexcept { return translateMonitor.controlState(); }
+        void disengageTranslate() noexcept { translateMonitor.disengage(); }
+        void setTranslateReference (std::unique_ptr<dsp::TranslateReferenceBuffer> buffer);
+        void collectTranslateGarbage();
+        [[nodiscard]] dsp::TranslateTelemetry translateTelemetry() const noexcept { return translateMonitor.telemetry(); }
+        int readTranslateAnalysisTap (dsp::TranslateMonitor::AnalysisTap& dst, int count) const
+        {
+            return translateMonitor.readAnalysisTap (dst, count);
+        }
+
         void startRoundTripMeasurement();
         [[nodiscard]] RoundTripState roundTripState() const noexcept { return detector.state(); }
         [[nodiscard]] double lastRoundTripMilliseconds() const noexcept;
@@ -131,8 +144,11 @@ namespace ms::engine
         std::atomic<bool> monitoring { false };
         core::RoundTripDetector detector;
         PeakHold inputPeaks, outputPeaks;
-        dsp::ControlRoom controlRoomBus;   // audio thread; isolated live monitor bus before guard
-        dsp::OutputGuard guard;            // audio thread; last stage before the device
+        dsp::ControlRoom controlRoomBus;         // audio thread; isolated live monitor bus before guard
+        dsp::TranslateMonitor translateMonitor;  // audio thread; strictly monitor-only inside ControlRoom (ADR-0200)
+        dsp::OutputGuard guard;                  // audio thread; last stage before the device
+        std::unique_ptr<dsp::TranslateReferenceBuffer> ownedTranslateRef; // message thread
+        std::vector<std::pair<std::unique_ptr<dsp::TranslateReferenceBuffer>, std::uint64_t>> retiredTranslateRefs; // message thread
 
         /** False when the audio thread is still inside process() after the timeout (a stalled device). */
         [[nodiscard]] bool waitForAudioThreadToLeave() const noexcept;

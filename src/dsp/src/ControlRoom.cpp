@@ -219,21 +219,29 @@ namespace ms::dsp
 
     void ControlRoom::process (float* const* outputs, int numOutputs, int numSamples) noexcept
     {
+        static const TranslateBlockContext emptyCtx {};
+        process (outputs, numOutputs, numSamples, nullptr, emptyCtx);
+    }
+
+    void ControlRoom::process (float* const* outputs, int numOutputs, int numSamples,
+                               TranslateMonitor* translate, const TranslateBlockContext& ctx) noexcept
+    {
         if (outputs == nullptr || numOutputs <= 0 || numSamples <= 0 || outputs[0] == nullptr)
             return;
 
         const bool crEnabled = aEnabled.load (std::memory_order_relaxed);
         const bool cueEnabled = aCueEnabled.load (std::memory_order_relaxed);
-        if (! crEnabled && ! cueEnabled)
+        const bool translateWants = (translate != nullptr) && translate->wantsProcessing();
+        if (! crEnabled && ! cueEnabled && ! translateWants)
             return;   // bit-transparent unity passthrough when off
 
         float* masterL = outputs[0];
         float* masterR = (numOutputs > 1 && outputs[1] != nullptr) ? outputs[1] : nullptr;
 
-        // 1. Performer Cue Mix tap: strictly PRE-Room-EQ, PRE-Dim/Mute/Mono, routed to an independent pair.
+        // 1. Performer Cue Mix tap: strictly PRE-Translate, PRE-Room-EQ, PRE-Dim/Mute/Mono.
+        const int cuePair = aCueOutputPair.load (std::memory_order_relaxed);
         if (cueEnabled)
         {
-            const int cuePair = aCueOutputPair.load (std::memory_order_relaxed);
             const int cL = cuePair * 2;
             const int cR = cL + 1;
             if (cL >= 2 && cR < numOutputs && outputs[cL] != nullptr && outputs[cR] != nullptr)
@@ -253,103 +261,235 @@ namespace ms::dsp
             }
         }
 
-        if (! crEnabled)
+        if (! crEnabled && ! translateWants)
             return;
 
-        // 2. Control Room Monitor Bus: Room-EQ -> Swap/Invert/Mono -> Monitor Level/Dim/Mute/Speaker Trim -> Speaker Pair
-        const int spk = std::clamp (aActiveSpeaker.load (std::memory_order_relaxed), 0, 2);
-        const int requestedPair = aSpeakerPair[static_cast<size_t> (spk)].load (std::memory_order_relaxed);
-        const float spkTrimDb = aSpeakerTrimDb[static_cast<size_t> (spk)].load (std::memory_order_relaxed);
-
-        // Graceful fallback to Out 1-2 if the chosen speaker pair exceeds hardware outputs.
-        const bool canRouteToPair = (requestedPair > 0)
-                                    && (requestedPair * 2 + 1 < numOutputs)
-                                    && (outputs[requestedPair * 2] != nullptr)
-                                    && (outputs[requestedPair * 2 + 1] != nullptr);
-        const int effPair = canRouteToPair ? requestedPair : 0;
-
-        if (effPair != prevEffectivePair)
+        // Resolve active speaker pair before validating Mr Translate isolation.
+        int effPair = 0;
+        float spkTrimDb = 0.0f;
+        if (crEnabled)
         {
-            // Brief fade from 0 on speaker-pair switch prevents any relay-style step pop.
-            curMonitorGain = 0.0f;
-            prevEffectivePair = effPair;
+            const int spk = std::clamp (aActiveSpeaker.load (std::memory_order_relaxed), 0, 2);
+            const int requestedPair = aSpeakerPair[static_cast<size_t> (spk)].load (std::memory_order_relaxed);
+            spkTrimDb = aSpeakerTrimDb[static_cast<size_t> (spk)].load (std::memory_order_relaxed);
+
+            // Graceful fallback to Out 1-2 if the chosen speaker pair exceeds hardware outputs.
+            const bool canRouteToPair = (requestedPair > 0)
+                                        && (requestedPair * 2 + 1 < numOutputs)
+                                        && (outputs[requestedPair * 2] != nullptr)
+                                        && (outputs[requestedPair * 2 + 1] != nullptr);
+            effPair = canRouteToPair ? requestedPair : 0;
         }
 
-        const bool mute = aMute.load (std::memory_order_relaxed);
-        const bool dim = aDim.load (std::memory_order_relaxed);
-        const float targetGain = mute
-                                     ? 0.0f
-                                     : dbToLin (aMonitorLevelDb.load (std::memory_order_relaxed) + spkTrimDb)
-                                           * (dim ? dbToLin (aDimDb.load (std::memory_order_relaxed)) : 1.0f);
-        const float targetMono = aMono.load (std::memory_order_relaxed) ? 1.0f : 0.0f;
-        const bool swapLR = aSwapLR.load (std::memory_order_relaxed);
-        const bool invL = aInvertLeft.load (std::memory_order_relaxed);
-        const float targetEq = aRoomEqEnabled.load (std::memory_order_relaxed) ? 1.0f : 0.0f;
-
-        if (targetEq > 0.0f || curEqMix > 1.0e-5f)
+        // Validate Mr Translate safety & output-pair isolation before touching monitor audio.
+        bool runTranslate = false;
+        if (translateWants)
         {
-            updateEqCoefficients (aLowFreqHz.load (std::memory_order_relaxed),
-                                  aLowGainDb.load (std::memory_order_relaxed),
-                                  aMidFreqHz.load (std::memory_order_relaxed),
-                                  aMidQ.load (std::memory_order_relaxed),
-                                  aMidGainDb.load (std::memory_order_relaxed),
-                                  aHighFreqHz.load (std::memory_order_relaxed),
-                                  aHighGainDb.load (std::memory_order_relaxed));
-        }
+            const bool cueConflict = cueEnabled && (cuePair == effPair) && (cuePair * 2 + 1 < numOutputs);
+            const bool directOutConflict = (effPair >= 0 && effPair < 32)
+                                        && ((ctx.directOutPairMask & (1u << static_cast<unsigned> (effPair))) != 0u);
+            const bool pairUnavailable = (effPair == 0)
+                                      ? (outputs[0] == nullptr)
+                                      : (effPair * 2 + 1 >= numOutputs
+                                         || outputs[effPair * 2] == nullptr
+                                         || outputs[effPair * 2 + 1] == nullptr);
 
-        float* dstL = (effPair == 0) ? masterL : outputs[effPair * 2];
-        float* dstR = (effPair == 0) ? masterR : outputs[effPair * 2 + 1];
-
-        for (int i = 0; i < numSamples; ++i)
-        {
-            curMonitorGain += smoothAlpha * (targetGain - curMonitorGain);
-            curMonoMix += smoothAlpha * (targetMono - curMonoMix);
-            curEqMix += smoothAlpha * (targetEq - curEqMix);
-
-            float l = masterL[i];
-            float r = masterR != nullptr ? masterR[i] : l;
-
-            // Room-EQ with click-free bypass crossfade
-            if (curEqMix > 1.0e-5f)
+            if (ctx.inhibitForSafety)
             {
-                float eqL = l;
-                float eqR = r;
-                lowShelf.processSample (eqL, eqR);
-                midBell.processSample (eqL, eqR);
-                highShelf.processSample (eqL, eqR);
-                l += (eqL - l) * curEqMix;
-                r += (eqR - r) * curEqMix;
+                translate->notifySafetyDisengage (ctx.inhibitReason != TranslateSafetyReason::none
+                                                      ? ctx.inhibitReason
+                                                      : TranslateSafetyReason::recording);
             }
-
-            if (swapLR)
-                std::swap (l, r);
-            if (invL)
-                l = -l;
-
-            if (curMonoMix > 1.0e-5f)
+            else if (cueConflict)
             {
-                const float m = 0.5f * (l + r);
-                l += (m - l) * curMonoMix;
-                r += (m - r) * curMonoMix;
+                translate->notifySafetyDisengage (TranslateSafetyReason::outputPairConflictCue);
             }
-
-            l *= curMonitorGain;
-            r *= curMonitorGain;
-
-            if (effPair == 0)
+            else if (directOutConflict)
             {
-                dstL[i] = l;
-                if (dstR != nullptr)
-                    dstR[i] = r;
+                translate->notifySafetyDisengage (TranslateSafetyReason::outputPairConflictDirectOut);
+            }
+            else if (pairUnavailable)
+            {
+                translate->notifySafetyDisengage (TranslateSafetyReason::outputPairUnavailable);
             }
             else
             {
-                dstL[i] = l;
-                dstR[i] = r;
-                // Silence Out 1-2 so Speaker A and Speaker B/C never sound simultaneously.
-                masterL[i] = 0.0f;
-                if (masterR != nullptr)
-                    masterR[i] = 0.0f;
+                runTranslate = true;
+            }
+        }
+
+        if (! crEnabled && ! runTranslate)
+            return;
+
+        // 2. Control Room Monitor Bus setup (only active when crEnabled == true).
+        float targetGain = 1.0f;
+        float targetMono = 0.0f;
+        bool swapLR = false;
+        bool invL = false;
+        float targetEq = 0.0f;
+        float* dstL = masterL;
+        float* dstR = masterR;
+
+        if (crEnabled)
+        {
+            if (effPair != prevEffectivePair)
+            {
+                // Brief fade from 0 on speaker-pair switch prevents any relay-style step pop.
+                curMonitorGain = 0.0f;
+                prevEffectivePair = effPair;
+            }
+
+            const bool mute = aMute.load (std::memory_order_relaxed);
+            const bool dim = aDim.load (std::memory_order_relaxed);
+            targetGain = mute
+                             ? 0.0f
+                             : dbToLin (aMonitorLevelDb.load (std::memory_order_relaxed) + spkTrimDb)
+                                   * (dim ? dbToLin (aDimDb.load (std::memory_order_relaxed)) : 1.0f);
+            targetMono = aMono.load (std::memory_order_relaxed) ? 1.0f : 0.0f;
+            swapLR = aSwapLR.load (std::memory_order_relaxed);
+            invL = aInvertLeft.load (std::memory_order_relaxed);
+            targetEq = aRoomEqEnabled.load (std::memory_order_relaxed) ? 1.0f : 0.0f;
+
+            if (targetEq > 0.0f || curEqMix > 1.0e-5f)
+            {
+                updateEqCoefficients (aLowFreqHz.load (std::memory_order_relaxed),
+                                      aLowGainDb.load (std::memory_order_relaxed),
+                                      aMidFreqHz.load (std::memory_order_relaxed),
+                                      aMidQ.load (std::memory_order_relaxed),
+                                      aMidGainDb.load (std::memory_order_relaxed),
+                                      aHighFreqHz.load (std::memory_order_relaxed),
+                                      aHighGainDb.load (std::memory_order_relaxed));
+            }
+
+            dstL = (effPair == 0) ? masterL : outputs[effPair * 2];
+            dstR = (effPair == 0) ? masterR : outputs[effPair * 2 + 1];
+        }
+
+        const int maxChunk = (runTranslate && translate->scratchCapacity() > 0)
+                                 ? translate->scratchCapacity()
+                                 : numSamples;
+        const bool hostMonoOn = crEnabled && (targetMono > 0.5f);
+
+        for (int offset = 0; offset < numSamples; offset += maxChunk)
+        {
+            const int chunk = std::min (maxChunk, numSamples - offset);
+            bool translateModified = false;
+            float* srcL = masterL + offset;
+            float* srcR = (masterR != nullptr) ? (masterR + offset) : nullptr;
+
+            if (runTranslate)
+            {
+                float* sL = translate->scratchLeft();
+                float* sR = translate->scratchRight();
+                for (int i = 0; i < chunk; ++i)
+                {
+                    sL[i] = srcL[i];
+                    sR[i] = (srcR != nullptr) ? srcR[i] : srcL[i];
+                }
+
+                TranslateBlockSpan shiftedSpans[translateMaxBlockSpans];
+                TranslateBlockContext chunkCtx = ctx;
+                if (offset > 0 && ctx.spans != nullptr && ctx.numSpans > 0)
+                {
+                    int outCount = 0;
+                    for (int s = 0; s < ctx.numSpans && outCount < translateMaxBlockSpans; ++s)
+                    {
+                        const auto& sp = ctx.spans[s];
+                        const int spStart = sp.sampleOffset;
+                        const int spEnd = sp.sampleOffset + sp.numSamples;
+                        const int ovStart = std::max (spStart, offset);
+                        const int ovEnd = std::min (spEnd, offset + chunk);
+                        if (ovEnd > ovStart)
+                        {
+                            auto& dst = shiftedSpans[outCount++];
+                            dst.sampleOffset = ovStart - offset;
+                            dst.numSamples = ovEnd - ovStart;
+                            dst.startSeconds = sp.startSeconds + static_cast<double> (ovStart - spStart) / sampleRate;
+                            dst.playing = sp.playing;
+                        }
+                    }
+                    chunkCtx.spans = shiftedSpans;
+                    chunkCtx.numSpans = outCount;
+                }
+
+                translateModified = translate->processMonitorBlock (sL, sR, chunk, chunkCtx, hostMonoOn);
+
+                if (! crEnabled)
+                {
+                    if (translateModified)
+                    {
+                        for (int i = 0; i < chunk; ++i)
+                        {
+                            masterL[offset + i] = sL[i];
+                            if (masterR != nullptr)
+                                masterR[offset + i] = sR[i];
+                        }
+                    }
+                    continue;
+                }
+
+                if (translateModified)
+                {
+                    srcL = sL;
+                    srcR = sR;
+                }
+            }
+
+            if (! crEnabled)
+                continue;
+
+            for (int i = 0; i < chunk; ++i)
+            {
+                curMonitorGain += smoothAlpha * (targetGain - curMonitorGain);
+                curMonoMix += smoothAlpha * (targetMono - curMonoMix);
+                curEqMix += smoothAlpha * (targetEq - curEqMix);
+
+                float l = srcL[i];
+                float r = srcR != nullptr ? srcR[i] : l;
+
+                // Room-EQ with click-free bypass crossfade
+                if (curEqMix > 1.0e-5f)
+                {
+                    float eqL = l;
+                    float eqR = r;
+                    lowShelf.processSample (eqL, eqR);
+                    midBell.processSample (eqL, eqR);
+                    highShelf.processSample (eqL, eqR);
+                    l += (eqL - l) * curEqMix;
+                    r += (eqR - r) * curEqMix;
+                }
+
+                if (swapLR)
+                    std::swap (l, r);
+                if (invL)
+                    l = -l;
+
+                if (curMonoMix > 1.0e-5f)
+                {
+                    const float m = 0.5f * (l + r);
+                    l += (m - l) * curMonoMix;
+                    r += (m - r) * curMonoMix;
+                }
+
+                l *= curMonitorGain;
+                r *= curMonitorGain;
+
+                const int outIdx = offset + i;
+                if (effPair == 0)
+                {
+                    dstL[outIdx] = l;
+                    if (dstR != nullptr)
+                        dstR[outIdx] = r;
+                }
+                else
+                {
+                    dstL[outIdx] = l;
+                    dstR[outIdx] = r;
+                    // Silence Out 1-2 so Speaker A and Speaker B/C never sound simultaneously.
+                    masterL[outIdx] = 0.0f;
+                    if (masterR != nullptr)
+                        masterR[outIdx] = 0.0f;
+                }
             }
         }
     }

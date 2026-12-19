@@ -6,9 +6,9 @@ ms_enable_warnings(ms_songfile)
 
 # Per-user Setup settings (app.settings keys, folders) and stored credentials (audit H8),
 # separate so tests can use them.
-add_library(ms_setup STATIC SetupSettings.cpp Secrets.cpp)
+add_library(ms_setup STATIC SetupSettings.cpp Secrets.cpp TranslatePreferences.cpp)
 target_include_directories(ms_setup PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(ms_setup PUBLIC ms_juce)
+target_link_libraries(ms_setup PUBLIC ms_dsp ms_juce)
 if(WIN32)
     target_link_libraries(ms_setup PRIVATE crypt32)   # DPAPI
 endif()
@@ -203,6 +203,7 @@ target_sources(MusicStudio PRIVATE
     StudioLaunch.cpp
     StudioProject.cpp
     StudioChains.cpp
+    TranslationAnalysis.cpp
     ui/LookAndFeel.cpp
     ui/PluginChrome.cpp
     views/ViewUtils.cpp
@@ -279,6 +280,7 @@ target_sources(MusicStudio PRIVATE
     views/LyricsLane.cpp
     views/GuidePanel.cpp
     views/MasterView.cpp
+    views/MrTranslatePanel.cpp
     views/StageView.cpp
     views/FrequencyView.cpp
     views/ChainsView.cpp
