@@ -228,7 +228,10 @@ namespace ms::app
                 return;
             }
 
-            // 37 chromatic keys (22 white keys, 3 octaves + top C)
+            // 37 chromatic keys (22 white keys, 3 octaves + top C): natural ivory/ebony polarity in dark and light Looks
+            const bool lightTheme = colour::canvas.getPerceivedBrightness() > 0.5f;
+            const auto whiteKeyFill = lightTheme ? juce::Colour (0xffffffff) : juce::Colour (0xffe6ebf2);
+            const auto blackKeyFill = lightTheme ? juce::Colour (0xff222730) : juce::Colour (0xff151820);
             const int startNote = baseOctave * 12;
             const int whiteCount = 22;
             const float ww = b.getWidth() / static_cast<float> (whiteCount);
@@ -240,9 +243,9 @@ namespace ms::app
                 if (black) continue;
                 const int note = startNote + i;
                 const auto kr = juce::Rectangle<float> (b.getX() + static_cast<float> (wIdx) * ww, b.getY(), ww - 1.0f, b.getHeight());
-                g.setColour (heldNote == note ? colour::accent : colour::text.withAlpha (0.88f));
+                g.setColour (heldNote == note ? colour::accent : whiteKeyFill);
                 g.fillRect (kr);
-                g.setColour (colour::canvas);
+                g.setColour (colour::lineStrong);
                 g.drawRect (kr, 1.0f);
                 ++wIdx;
             }
@@ -255,7 +258,7 @@ namespace ms::app
                 const int note = startNote + i;
                 const float bw = ww * 0.62f;
                 const auto kr = juce::Rectangle<float> (b.getX() + static_cast<float> (wIdx) * ww - bw * 0.5f, b.getY(), bw, b.getHeight() * 0.62f);
-                g.setColour (heldNote == note ? colour::accent : colour::panel);
+                g.setColour (heldNote == note ? colour::accent : blackKeyFill);
                 g.fillRoundedRectangle (kr, 2.0f);
                 g.setColour (colour::lineStrong);
                 g.drawRoundedRectangle (kr, 2.0f, 1.0f);

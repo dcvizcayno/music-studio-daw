@@ -408,6 +408,9 @@ namespace ms::dsp::mrinstruments
     {
         sampleRate = std::clamp (sr, 8000.0, 192000.0);
         postFilter.prepare (sampleRate);
+        stringPool.assign (static_cast<size_t> (maxVoices * stringBufSize), 0.0f);
+        for (int i = 0; i < maxVoices; ++i)
+            voices[static_cast<size_t> (i)].voiceIndex = i;
 
         const size_t echoMax = static_cast<size_t> (std::ceil (sampleRate * 2.1)) + 16;
         echoBufL.assign (echoMax, 0.0f);
@@ -584,14 +587,14 @@ namespace ms::dsp::mrinstruments
         v.fltStage = EnvStage::attack;
 
         // Modeled strings waveguide excitation
-        if (live.engine == EngineType::modeledStrings)
+        if (live.engine == EngineType::modeledStrings && stringPool.size() >= static_cast<size_t> (maxVoices * stringBufSize))
         {
+            float* sbuf = stringPool.data() + static_cast<size_t> (v.voiceIndex) * static_cast<size_t> (stringBufSize);
             const float delayLen = std::clamp (static_cast<float> (sampleRate) / std::max (24.0f, targetHz),
-                                               4.0f, static_cast<float> (v.stringBuf.size() - 4));
+                                               4.0f, static_cast<float> (stringBufSize - 4));
             v.stringLen = delayLen;
-            v.stringPos = 0;
             v.stringLp = 0.0f;
-            const int N = static_cast<int> (std::ceil (delayLen));
+            const int N = std::clamp (static_cast<int> (std::ceil (delayLen)), 4, stringBufSize - 2);
             const float pickPos = std::clamp (0.08f + live.macros[2] * 0.40f, 0.06f, 0.48f);
             const int combShift = std::max (1, static_cast<int> (delayLen * pickPos));
             const float bright = 0.35f + 0.65f * velocity * (0.4f + 0.6f * live.macros[0]);
@@ -600,11 +603,13 @@ namespace ms::dsp::mrinstruments
             {
                 const float raw = nextNoise (v.rng);
                 prev = prev + bright * (raw - prev);
-                v.stringBuf[static_cast<size_t> (i)] = prev;
+                sbuf[static_cast<size_t> (i)] = prev;
             }
             // Pick-position comb shaping
             for (int i = N - 1; i >= combShift; --i)
-                v.stringBuf[static_cast<size_t> (i)] -= 0.72f * v.stringBuf[static_cast<size_t> (i - combShift)];
+                sbuf[static_cast<size_t> (i)] -= 0.72f * sbuf[static_cast<size_t> (i - combShift)];
+            // Place write pointer right after excitation so sample 0 reads index 0..N-1 immediately.
+            v.stringPos = N % stringBufSize;
         }
 
         // Multisample zone lookup (if real cleared zones are loaded)
@@ -732,9 +737,16 @@ namespace ms::dsp::mrinstruments
         const float dt = 1.0f / fs;
         v.age += dt;
 
-        // Smooth pitch glide
-        const float glideRate = 1.0f - std::exp (-dt / std::max (0.004f, 0.004f + live.macros[3] * 0.14f));
-        v.freqHz += (v.targetFreqHz - v.freqHz) * glideRate;
+        // Smooth pitch glide (skip exp() when already converged to target frequency)
+        if (std::abs (v.targetFreqHz - v.freqHz) > 1.0e-3f)
+        {
+            const float glideRate = 1.0f - std::exp (-dt / std::max (0.004f, 0.004f + live.macros[3] * 0.14f));
+            v.freqHz += (v.targetFreqHz - v.freqHz) * glideRate;
+        }
+        else
+        {
+            v.freqHz = v.targetFreqHz;
+        }
         const float bendMult = (pitchBendSemis != 0.0f) ? std::pow (2.0f, pitchBendSemis / 12.0f) : 1.0f;
         const float freq = std::clamp (v.freqHz * bendMult, 18.0f, fs * 0.44f);
         const float inc = freq * dt;
@@ -812,21 +824,24 @@ namespace ms::dsp::mrinstruments
         {
             case EngineType::modeledStrings:
             {
-                const int bufSz = static_cast<int> (v.stringBuf.size());
+                if (stringPool.size() < static_cast<size_t> (maxVoices * stringBufSize))
+                    break;
+                float* sbuf = stringPool.data() + static_cast<size_t> (v.voiceIndex) * static_cast<size_t> (stringBufSize);
+                const int bufSz = stringBufSize;
                 const float curLen = std::clamp (fs / std::max (24.0f, freq), 4.0f, static_cast<float> (bufSz - 4));
                 const float readPos = static_cast<float> (v.stringPos) - curLen;
                 const float wrapped = readPos < 0.0f ? readPos + static_cast<float> (bufSz) : readPos;
                 const int i0 = static_cast<int> (wrapped) % bufSz;
                 const int i1 = (i0 + 1) % bufSz;
                 const float frac = wrapped - std::floor (wrapped);
-                const float delayed = v.stringBuf[static_cast<size_t> (i0)] + frac * (v.stringBuf[static_cast<size_t> (i1)] - v.stringBuf[static_cast<size_t> (i0)]);
+                const float delayed = sbuf[static_cast<size_t> (i0)] + frac * (sbuf[static_cast<size_t> (i1)] - sbuf[static_cast<size_t> (i0)]);
 
                 // Palm mute & damping
                 const float muteAmt = (live.family == FamilyArchetype::pluckedVoices) ? live.macros[1] : live.macros[3];
                 const float damp = std::clamp (0.14f + (1.0f - muteAmt) * 0.72f, 0.08f, 0.92f);
                 const float decay = (v.ampStage == EnvStage::release) ? 0.965f : (0.9965f - muteAmt * 0.018f);
                 v.stringLp = sanitize (v.stringLp + damp * (delayed - v.stringLp));
-                v.stringBuf[static_cast<size_t> (v.stringPos)] = sanitize (v.stringLp * decay);
+                sbuf[static_cast<size_t> (v.stringPos)] = sanitize (v.stringLp * decay);
                 v.stringPos = (v.stringPos + 1) % bufSz;
 
                 // Body resonance + bass sub/growl or guitar pickup

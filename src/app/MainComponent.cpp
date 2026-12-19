@@ -6771,6 +6771,30 @@ namespace ms::app
                 }
             }
 
+            // 158-159: Native Mr Instruments Collection editor (ADR-0207, P03 Mr Pocket)
+            {
+                const auto mrId = studio.project().addInstrument ("Mr Pocket", model::InstrumentKind::mrInstrument);
+                if (auto* inst = studio.project().findInstrument (mrId))
+                {
+                    inst->preset = "mr.pocket";
+                    inst->mrInstrument = model::instruments::defaultStateForFamily ("mr.pocket");
+                }
+                studio.changed();
+                auto editor = std::make_unique<MrInstrumentEditor> (studio, mrId);
+                for (const auto& pair : std::array<std::pair<const char*, const char*>, 2> {{
+                        { "158-v5-mr-instruments-editor-studio-night", "studio-night" },
+                        { "159-v5-mr-instruments-editor-porcelain", "porcelain" } }})
+                {
+                    setLook (pair.second, false);
+                    editor->setSize (MrInstrumentEditor::defaultWidth, MrInstrumentEditor::defaultHeight);
+                    addAndMakeVisible (*editor);
+                    editor->setCentrePosition (getLocalBounds().getCentre());
+                    editor->sendLookAndFeelChange();
+                    saveImage (pair.first, editor->createComponentSnapshot (editor->getLocalBounds()));
+                    removeChildComponent (editor.get());
+                }
+            }
+
             studio.project() = songBefore;
             studio.changed();
             setLook (lookBefore, false);

@@ -9,6 +9,7 @@
 namespace ms::dsp::mrinstruments
 {
     inline constexpr int maxVoices = 24;
+    inline constexpr int stringBufSize = 4096;
     inline constexpr int macroCount = 8;
     inline constexpr int postFilterCount = 22;
     inline constexpr int scopeSamples = 256;
@@ -222,8 +223,8 @@ namespace ms::dsp::mrinstruments
             float svfIc1 = 0.0f, svfIc2 = 0.0f;
             float stealRamp = 1.0f;
             float stealTail = 0.0f;
-            // Modeled string waveguide state (preallocated fixed ring, zero alloc on noteOn)
-            std::array<float, 4096> stringBuf {};
+            // Modeled string waveguide state (indexed into engine's preallocated stringPool)
+            int voiceIndex = 0;
             int stringPos = 0;
             float stringLen = 100.0f;
             float stringLp = 0.0f;
@@ -248,6 +249,7 @@ namespace ms::dsp::mrinstruments
 
         std::shared_ptr<const std::vector<SharedSampleZone>> activeZones;
         std::array<Voice, maxVoices> voices {};
+        std::vector<float> stringPool;
         int lastPlayedKey = -1;
         bool sustainPedal = false;
         float pitchBendSemis = 0.0f;

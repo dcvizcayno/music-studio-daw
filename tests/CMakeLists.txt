@@ -497,6 +497,7 @@ catch_discover_tests(ms_guitar_view_tests PROPERTIES RESOURCE_LOCK app_settings)
 # Native Mr Instruments collection integration & v5.1 UI suite (ADR-0207, B11, I02-I18).
 add_executable(ms_mr_instruments_tests
     app/MrInstrumentsViewTests.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/AutomationUi.cpp
     ${PROJECT_SOURCE_DIR}/src/app/Studio.cpp
     ${PROJECT_SOURCE_DIR}/src/app/StudioWorkflows.cpp
     ${PROJECT_SOURCE_DIR}/src/app/StudioLaunch.cpp

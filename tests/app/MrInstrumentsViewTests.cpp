@@ -92,7 +92,7 @@ TEST_CASE ("I04/I05/I11/I13: MrInstrumentEditor hover-wheel, A/B, section locks,
     REQUIRE (mc != nullptr);
     const auto b = mc->getLocalBounds().toFloat();
     const float v0 = editor.macroValue (0);
-    const juce::MouseWheelDetails up { 0.0f, 1.0f, false, false, false, false };
+    const juce::MouseWheelDetails up { 0.0f, 1.0f, false, false, false };
     const auto now = juce::Time::getCurrentTime();
     for (const auto pt : { juce::Point<float> (b.getCentreX(), 8.0f),          // label
                            juce::Point<float> (b.getCentreX(), b.getCentreY()), // center

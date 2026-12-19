@@ -12,7 +12,8 @@ namespace mi = ms::model::instruments;
 TEST_CASE ("I01: 258-row MrInstruments inventory validates counts, phases, 24 editor families and 22 post-filters", "[mrinstruments][I01]")
 {
     const auto val = mi::validateRegistry();
-    INFO (val.errors.empty() ? std::string ("ok") : val.errors.front());
+    const std::string firstErr = val.errors.empty() ? std::string ("ok") : val.errors.front();
+    INFO (firstErr);
     REQUIRE (val.ok);
 
     const auto c = mi::inventoryCounts();

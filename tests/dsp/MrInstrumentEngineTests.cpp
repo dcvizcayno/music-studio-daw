@@ -143,9 +143,9 @@ TEST_CASE ("I06/I10/I14: MIDI edge cases, CC64 sustain, choke, FX modes, sleep/w
     CHECK (eng.activeVoiceCount() == 3);   // held by CC64 sustain
     CHECK (peakOf (L) > 0.001f);
 
-    // Release pedal + let tails decay -> returns to sleep
+    // Release pedal + let echo & reverb tails decay below -100 dBFS -> returns to sleep
     eng.setSustainPedal (false);
-    for (int b = 0; b < 600; ++b)
+    for (int b = 0; b < 1600; ++b)
     {
         std::fill (L.begin(), L.end(), 0.0f);
         std::fill (R.begin(), R.end(), 0.0f);

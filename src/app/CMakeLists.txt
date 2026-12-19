@@ -310,6 +310,10 @@ target_compile_definitions(MusicStudio PRIVATE MS_VERSION_STRING="${PROJECT_VERS
 if(UNIX AND NOT APPLE)
     target_link_options(MusicStudio PRIVATE -static-libstdc++ -static-libgcc)
 endif()
+if(MSVC)
+    # Match Linux/macOS 8 MB main-thread stack so --screenshots and deep UI scenes never overflow Windows' 1 MB default.
+    target_link_options(MusicStudio PRIVATE /STACK:8388608)
+endif()
 
 ms_enable_warnings(MusicStudio)
 
