@@ -2,6 +2,8 @@
 
 #include "ViewUtils.h"
 
+#include <optional>
+
 namespace ms::app::instrumentpicker
 {
     /** The instrument choices shared by the rack's "Instrument" button and the arrangement's
@@ -36,4 +38,8 @@ namespace ms::app::instrumentpicker
         its id, or invalidId. Sets a status message when a plugin or the General MIDI sounds
         cannot load. Takes no undo checkpoint: the caller owns the undo step. */
     model::Id addFromSpec (Studio&, const juce::String& spec);
+
+    /** What addFromSpec would add, without touching the song (ADR-0204 destination check):
+        kind, preset, General MIDI bank/program and a display name. Nothing for "rack:", "browse". */
+    [[nodiscard]] std::optional<model::Instrument> probe (const juce::String& spec);
 }

@@ -15,6 +15,7 @@
 
 #include <ms/model/Harmony.h>
 #include <ms/model/Lyrics.h>
+#include <ms/model/Patterns.h>
 #include <ms/model/Takes.h>
 
 #include <functional>
@@ -594,6 +595,16 @@ namespace ms::app
             set (o, "lengthSteps", pat.lengthSteps);
             if (model::groove::hasOwnMeter (pat))
                 set (o, "timeSignature", juce::String (pat.timeSigNumerator) + "/" + juce::String (pat.timeSigDenominator));
+            // Membership (ADR-0204): absent = legacy (every instrument shows); an empty array is kept.
+            if (pat.members)
+            {
+                juce::Array<var> ids;
+                for (const auto id : *pat.members)
+                    ids.add (idText (id));
+                set (o, "members", ids);
+            }
+            if (! pat.role.empty())
+                set (o, "role", utf8 (pat.role));
 
             auto steps = obj();
             for (const auto& [inst, lane] : pat.steps)
@@ -1589,6 +1600,18 @@ namespace ms::app
                     }
                 }
 
+                if (const auto* ids = v["members"].getArray())
+                {
+                    std::vector<model::Id> members;
+                    for (const auto& idv : *ids)
+                        if (const auto id = idFrom (idv); id != model::invalidId
+                            && std::find (members.begin(), members.end(), id) == members.end())
+                            members.push_back (id);
+                    pat.members = std::move (members);   // stale ids are dropped once instruments are known
+                }
+                if (const auto role = model::patterns::familyFromId (str (v["role"]).c_str()); role != model::patterns::RoleFamily::none)
+                    pat.role = model::patterns::familyId (role);
+
                 if (auto* steps = v["steps"].getDynamicObject())
                     for (const auto& prop : steps->getProperties())
                     {
@@ -2331,6 +2354,12 @@ namespace ms::app
                 (void) model::lyrics::placeLine (p, beat, length, str (v["text"]));
             }
         p.lyricsLaneShown = flag (root["lyricsLaneShown"], false);
+        // Pattern memberships naming instruments the song no longer has are cleaned, never widened.
+        for (auto& pat : p.patterns)
+            if (pat.members)
+                pat.members->erase (std::remove_if (pat.members->begin(), pat.members->end(),
+                                                    [&p] (model::Id id) { return p.findInstrument (id) == nullptr; }),
+                                    pat.members->end());
         if (const auto& sheet = root["lyricsSheet"]; sheet.isObject())
         {
             // Loading is not an edit: the lock gate applies to user changes, not to the saved state.

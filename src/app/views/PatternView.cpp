@@ -24,7 +24,10 @@ namespace ms::app
         constexpr int headerBarHeight = size::panelHeaderHeight + 4;
         constexpr int rowHeight = size::rackRowHeight;
         constexpr int nameWidth = 132;
-        constexpr int controlsWidth = 4 + 24 + nameWidth + 2 * 30 + 34 + 12;
+        constexpr int pianoButtonWidth = 24;   ///< the row's Piano Roll button (ADR-0204)
+        constexpr int controlsWidth = 4 + 24 + nameWidth + pianoButtonWidth + 2 * 30 + 34 + 12;
+        constexpr int patternListWidth = 184;
+        constexpr int patternRowHeight = 30;
         constexpr int stepWidth = 24;
         constexpr int stepGap = 3;
         constexpr int groupGap = 6;
@@ -70,6 +73,20 @@ namespace ms::app
                 addAndMakeVisible (*k);
                 k->onDragStart = [this] { owner.studio.checkpoint(); };
             }
+            // Always-visible Piano Roll button (ADR-0204): opens this pattern's notes for this row, even when empty.
+            pianoButton.setLabel ({});
+            pianoButton.setFlat (true);
+            pianoButton.onClick = [this]
+            {
+                // Guard against a stale row: act only when this instrument still shows in the selected pattern.
+                const auto visible = model::patterns::visibleInstruments (owner.studio.project(), owner.studio.selectedPattern());
+                if (std::find (visible.begin(), visible.end(), instrumentId) == visible.end())
+                    return;
+                owner.selectOnly (instrumentId);
+                if (owner.onOpenPianoRoll)
+                    owner.onOpenPianoRoll (instrumentId);
+            };
+            addAndMakeVisible (pianoButton);
             volume.onValueChange = [this] { liveEdit ([this] (model::Instrument& i) { i.volume = static_cast<float> (volume.getValue()); }); };
             pan.onValueChange = [this] { liveEdit ([this] (model::Instrument& i) { i.pan = static_cast<float> (pan.getValue()); }); };
             refresh();
@@ -81,6 +98,12 @@ namespace ms::app
             if (inst == nullptr)
                 return;
             muteButton.setToggleState (! inst->muted, juce::dontSendNotification);
+            {
+                const auto* pattern = owner.studio.project().findPattern (owner.studio.selectedPattern());
+                const auto where = pattern != nullptr ? juce::String::fromUTF8 (pattern->name.c_str()) : juce::String ("this pattern");
+                pianoButton.setTitle ("Piano Roll: " + juce::String::fromUTF8 (inst->name.c_str()));
+                pianoButton.setTooltip ("Open " + juce::String::fromUTF8 (inst->name.c_str()) + " in the Piano Roll for " + where);
+            }
             volume.setValue (inst->volume, juce::dontSendNotification);
             pan.setValue (inst->pan, juce::dontSendNotification);
             repaint();
@@ -225,6 +248,7 @@ namespace ms::app
             auto r = getLocalBounds().withTrimmedLeft (4).withTrimmedBottom (1);
             muteButton.setBounds (r.removeFromLeft (24).withSizeKeepingCentre (14, 14));
             r.removeFromLeft (nameWidth + 4);
+            pianoButton.setBounds (r.removeFromLeft (pianoButtonWidth).withSizeKeepingCentre (pianoButtonWidth - 2, pianoButtonWidth - 2));
             volume.setBounds (r.removeFromLeft (30).reduced (2, 4));
             pan.setBounds (r.removeFromLeft (30).reduced (2, 4));
         }
@@ -841,6 +865,7 @@ namespace ms::app
 
         PatternView& owner;
         model::Id instrumentId;
+        ui::IconButton pianoButton { "Open in the Piano Roll", ui::icons::piano() };
         PillToggle muteButton { "", colour::success };
         Knob volume { 0.0, 1.25, 0.8 }, pan { -1.0, 1.0, 0.0, colour::solo };
         bool painting = false, lengthDrag = false;
@@ -859,17 +884,17 @@ namespace ms::app
         void rebuild()
         {
             auto& song = owner.studio.project();
-            bool same = song.instruments.size() == ids.size();
-            for (size_t i = 0; same && i < ids.size(); ++i)
-                same = ids[i] == song.instruments[i].id;
-            if (! same)
+            // The rows of the selected pattern (ADR-0204), rebuilt whenever membership or selection
+            // changes, even when the global instrument count does not.
+            const auto wanted = owner.visibleRows();
+            if (wanted != ids)
             {
                 rows.clear();
                 ids.clear();
-                for (const auto& inst : song.instruments)
+                for (const auto id : wanted)
                 {
-                    rows.push_back (std::make_unique<Row> (owner, inst.id));
-                    ids.push_back (inst.id);
+                    rows.push_back (std::make_unique<Row> (owner, id));
+                    ids.push_back (id);
                     addAndMakeVisible (*rows.back());
                 }
             }
@@ -915,6 +940,8 @@ namespace ms::app
                 r->repaint();
         }
 
+        [[nodiscard]] const std::vector<model::Id>& rowIds() const noexcept { return ids; }
+
     private:
         PatternView& owner;
         std::vector<std::unique_ptr<Row>> rows;
@@ -922,9 +949,118 @@ namespace ms::app
     };
 
     // =================================================================================
+    /** The Rack's pattern list (ADR-0204): coloured rows with name, instrument count, role and
+        a selected outline. Click selects; right-click: rename, role, move, delete. */
+    class PatternView::PatternList final : public juce::Component
+    {
+    public:
+        explicit PatternList (PatternView& o) : owner (o)
+        {
+            setWantsKeyboardFocus (true);
+            setTitle ("Patterns");
+            setDescription ("Up and Down choose a pattern");
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            const auto& song = owner.studio.project();
+            g.fillAll (colour::panel);
+            int y = 0;
+            for (const auto& p : song.patterns)
+            {
+                auto r = juce::Rectangle<int> (0, y, getWidth(), patternRowHeight).reduced (space::xs, 2);
+                const bool selected = p.id == owner.studio.selectedPattern();
+                g.setColour (selected ? colour::controlHover : colour::control);
+                g.fillRoundedRectangle (r.toFloat(), size::radiusSmall);
+                if (selected)
+                {
+                    g.setColour (colour::accent);
+                    g.drawRoundedRectangle (r.toFloat().reduced (0.75f), size::radiusSmall, 1.5f);
+                }
+                const auto c = contentColour (p.colour);
+                g.setColour (c);
+                g.fillRoundedRectangle (r.removeFromLeft (4).toFloat(), 2.0f);
+                r.removeFromLeft (space::sm);
+                const auto count = static_cast<int> (model::patterns::visibleInstruments (song, p.id).size());
+                g.setFont (monoFont (type::caption));
+                g.setColour (colour::textDim);
+                g.drawText (juce::String (count), r.removeFromRight (22).withTrimmedRight (space::xs), juce::Justification::centredRight);
+                const auto role = model::patterns::familyFromId (p.role);
+                if (role != model::patterns::RoleFamily::none)
+                {
+                    g.setFont (font (type::caption, Weight::medium));
+                    g.drawText (model::patterns::familyName (role), r.removeFromRight (52), juce::Justification::centredRight, true);
+                }
+                g.setColour (colour::text);
+                g.setFont (font (type::label, selected ? Weight::semibold : Weight::medium));
+                g.drawText (juce::String::fromUTF8 (p.name.c_str()), r, juce::Justification::centredLeft, true);
+                y += patternRowHeight;
+            }
+            if (hasKeyboardFocus (false))
+            {
+                g.setColour (colour::accent);
+                g.drawRect (getLocalBounds(), 1);
+            }
+        }
+
+        model::Id patternAt (int y) const
+        {
+            const auto& list = owner.studio.project().patterns;
+            const auto i = y / patternRowHeight;
+            return y >= 0 && i < static_cast<int> (list.size()) ? list[static_cast<size_t> (i)].id : model::invalidId;
+        }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            const auto id = patternAt (e.y);
+            if (id == model::invalidId)
+                return;
+            owner.studio.selectPattern (id);
+            if (e.mods.isPopupMenu())
+                owner.showPatternRowMenu (id);
+        }
+
+        bool keyPressed (const juce::KeyPress& k) override
+        {
+            if (k == juce::KeyPress::upKey || k == juce::KeyPress::downKey)
+            {
+                const auto next = model::patterns::neighbour (owner.studio.project(), owner.studio.selectedPattern(), k == juce::KeyPress::upKey ? -1 : 1);
+                if (next != model::invalidId)
+                    owner.studio.selectPattern (next);
+                return true;
+            }
+            return false;
+        }
+
+        void focusGained (FocusChangeType) override { repaint(); }
+        void focusLost (FocusChangeType) override { repaint(); }
+
+        void refresh()
+        {
+            setSize (getWidth(), std::max (getParentHeight(), static_cast<int> (owner.studio.project().patterns.size()) * patternRowHeight));
+            repaint();
+        }
+
+    private:
+        PatternView& owner;
+    };
+
+    // =================================================================================
     PatternView::PatternView (Studio& s) : studio (s)
     {
         rows = std::make_unique<Rows> (*this);
+        patternList = std::make_unique<PatternList> (*this);
+        addAndMakeVisible (*patternList);
+        addPatternButton.setLabel ("Pattern");
+        addPatternButton.setTooltip ("A new, empty pattern (no instruments until you add them)");
+        addPatternButton.onClick = [this] { addEmptyPattern(); };
+        clonePatternButton.setLabel ("Clone");
+        clonePatternButton.onClick = [this] { cloneSelectedPattern(); };
+        for (auto* b : { &addPatternButton, &clonePatternButton })
+        {
+            b->setFlat (true);
+            addAndMakeVisible (*b);
+        }
         viewport.setViewedComponent (rows.get(), false);
         viewport.setScrollBarsShown (true, true);
         viewport.setScrollBarThickness (10);
@@ -984,7 +1120,7 @@ namespace ms::app
         {
             auto& song = studio.project();
             studio.checkpoint();
-            const auto id = song.addPattern ("Pattern " + std::to_string (song.patterns.size() + 1));
+            const auto id = model::patterns::addEmptyPattern (song);   // + makes a truly empty pattern (ADR-0204)
             studio.selectPattern (id);
         };
         addInstrumentButton.setLabel ("Instrument");
@@ -1024,7 +1160,16 @@ namespace ms::app
 
     void PatternView::paint (juce::Graphics& g)
     {
-        drawPanelHeader (g, getLocalBounds().removeFromTop (headerBarHeight), {});
+        auto r = getLocalBounds();
+        drawPanelHeader (g, r.removeFromTop (headerBarHeight), {});
+        // The pattern list column (ADR-0204) and its divider.
+        const auto left = r.removeFromLeft (patternList != nullptr ? patternList->getRight() : 0);
+        g.setColour (colour::panel);
+        g.fillRect (left);
+        g.setColour (colour::hairline);
+        g.fillRect (left.getRight() - 1, left.getY(), 1, left.getHeight());
+        g.setColour (colour::canvas);
+        g.fillRect (r);
     }
 
     void PatternView::resized()
@@ -1052,6 +1197,15 @@ namespace ms::app
                 bar.removeFromRight (space::xs);
                 button->setBounds (bar.removeFromRight (w));
             }
+        }
+        // The pattern list on the left (ADR-0204), with + and Clone above it.
+        {
+            auto left = r.removeFromLeft (std::min (patternListWidth, getWidth() / 3));
+            auto buttons = left.removeFromTop (size::controlHeight + 2 * space::xs).reduced (space::xs);
+            addPatternButton.setBounds (buttons.removeFromLeft (buttons.getWidth() / 2).reduced (1, 0));
+            clonePatternButton.setBounds (buttons.reduced (1, 0));
+            patternList->setBounds (left.withTrimmedRight (1));
+            patternList->refresh();
         }
         viewport.setBounds (r);
         rows->rebuild();
@@ -1089,12 +1243,14 @@ namespace ms::app
     {
         refreshHeader();
         rows->rebuild();
+        patternList->refresh();
     }
 
     void PatternView::selectionChanged()
     {
         refreshHeader();
         rows->rebuild();
+        patternList->refresh();
     }
 
     int PatternView::computePlayingStep() const
@@ -1196,9 +1352,185 @@ namespace ms::app
 
     void PatternView::addInstrument (const juce::String& spec)
     {
+        addInstrumentTo (spec, studio.selectedPattern(), true);
+    }
+
+    std::vector<model::Id> PatternView::visibleRows() const
+    {
+        const auto& song = studio.project();
+        if (song.findPattern (studio.selectedPattern()) == nullptr)
+        {
+            std::vector<model::Id> all;
+            for (const auto& i : song.instruments)
+                all.push_back (i.id);
+            return all;
+        }
+        return model::patterns::visibleInstruments (song, studio.selectedPattern());
+    }
+
+    void PatternView::addInstrumentTo (const juce::String& spec, model::Id pattern, bool checkRole)
+    {
+        if (checkRole && studio.project().findPattern (pattern) != nullptr && ! spec.startsWith ("rack:"))
+            if (const auto probe = instrumentpicker::probe (spec))
+            {
+                const auto check = model::patterns::checkDestination (studio.project(), pattern, model::patterns::soundFamily (*probe));
+                if (check.verdict == model::patterns::DestinationCheck::Verdict::mismatch)
+                {
+                    pendingAdd = PendingAdd { spec, pattern, check, probe->name };
+                    prompt = std::make_unique<juce::AlertWindow> ("Add to which pattern?", destinationPromptText(), juce::MessageBoxIconType::QuestionIcon, this);
+                    const auto choices = destinationPromptChoices();
+                    for (int i = 0; i < choices.size(); ++i)
+                        prompt->addButton (choices[i], i + 1, i == choices.size() - 1 ? juce::KeyPress (juce::KeyPress::escapeKey) : juce::KeyPress());
+                    prompt->enterModalState (true, juce::ModalCallbackFunction::create (
+                        [safe = juce::Component::SafePointer<PatternView> (this)] (int result)
+                        {
+                            if (safe != nullptr && safe->pendingAdd)
+                                safe->answerDestinationPrompt (result - 1);
+                        }), false);
+                    return;
+                }
+            }
+        finishAdd (spec, pattern);
+    }
+
+    void PatternView::finishAdd (const juce::String& spec, model::Id pattern)
+    {
+        studio.checkpoint();   // one undo step: the sound, its membership and any legacy snapshot
+        const auto id = instrumentpicker::addFromSpec (studio, spec);
+        if (id == model::invalidId)
+            return;
+        if (studio.project().findPattern (pattern) != nullptr)
+        {
+            (void) model::patterns::addMember (studio.project(), pattern, id);
+            studio.changed();
+            if (studio.selectedPattern() != pattern)
+                studio.selectPattern (pattern);   // the destination is selected after a redirect
+        }
+        studio.selectInstrument (id);
+    }
+
+    juce::String PatternView::destinationPromptText() const
+    {
+        if (! pendingAdd)
+            return {};
+        auto text = juce::String::fromUTF8 (model::patterns::mismatchText (pendingAdd->soundName, pendingAdd->check).c_str());
+        if (pendingAdd->check.suggestions.empty())
+            text << "\nNo pattern has the " << model::patterns::familyName (pendingAdd->check.sound) << " role yet.";
+        return text;
+    }
+
+    juce::StringArray PatternView::destinationPromptChoices() const
+    {
+        juce::StringArray out;
+        if (! pendingAdd)
+            return out;
+        for (const auto id : pendingAdd->check.suggestions)
+            if (const auto* p = studio.project().findPattern (id))
+                out.add ("Add to " + juce::String::fromUTF8 (p->name.c_str()));
+        out.add ("Add here anyway");
+        out.add ("Cancel");
+        return out;
+    }
+
+    void PatternView::answerDestinationPrompt (int choice)
+    {
+        if (! pendingAdd)
+            return;
+        const auto pending = *pendingAdd;
+        pendingAdd.reset();
+        if (prompt != nullptr)
+        {
+            prompt->exitModalState (0);
+            prompt.reset();
+        }
+        const auto suggestions = static_cast<int> (pending.check.suggestions.size());
+        if (choice >= 0 && choice < suggestions)
+        {
+            if (studio.project().findPattern (pending.check.suggestions[static_cast<size_t> (choice)]) != nullptr)
+                finishAdd (pending.spec, pending.check.suggestions[static_cast<size_t> (choice)]);
+        }
+        else if (choice == suggestions && studio.project().findPattern (pending.pattern) != nullptr)
+            finishAdd (pending.spec, pending.pattern);
+        // Cancel (or a pattern that vanished meanwhile): nothing added, no undo step.
+    }
+
+    void PatternView::addEmptyPattern()
+    {
         studio.checkpoint();
-        if (const auto id = instrumentpicker::addFromSpec (studio, spec); id != model::invalidId)
-            studio.selectInstrument (id);
+        const auto id = model::patterns::addEmptyPattern (studio.project());
+        studio.changed();
+        studio.selectPattern (id);
+    }
+
+    void PatternView::cloneSelectedPattern()
+    {
+        if (studio.project().findPattern (studio.selectedPattern()) == nullptr)
+            return;
+        studio.checkpoint();
+        const auto id = model::patterns::clonePattern (studio.project(), studio.selectedPattern());
+        studio.changed();
+        if (id != model::invalidId)
+        {
+            studio.selectPattern (id);
+            studio.setMessage ("Cloned: " + juce::String::fromUTF8 (studio.project().findPattern (id)->name.c_str())
+                               + " (same instruments, its own steps and notes)");
+        }
+    }
+
+    void PatternView::setPatternRole (model::Id pattern, const std::string& familyId)
+    {
+        auto* p = studio.project().findPattern (pattern);
+        if (p == nullptr || p->role == familyId)
+            return;
+        studio.checkpoint();
+        p->role = familyId;
+        studio.changed();
+    }
+
+    void PatternView::showPatternRowMenu (model::Id pattern)
+    {
+        const auto* p = studio.project().findPattern (pattern);
+        if (p == nullptr)
+            return;
+        juce::PopupMenu roles;
+        roles.addItem (100, "None", true, p->role.empty());
+        int i = 101;
+        for (const auto f : { model::patterns::RoleFamily::drums, model::patterns::RoleFamily::bass, model::patterns::RoleFamily::keys,
+                              model::patterns::RoleFamily::guitar, model::patterns::RoleFamily::vocals, model::patterns::RoleFamily::other })
+            roles.addItem (i++, model::patterns::familyName (f), true, p->role == model::patterns::familyId (f));
+        juce::PopupMenu m;
+        m.addItem (1, "Rename...");
+        m.addSubMenu ("Role", roles);
+        m.addItem (2, "Clone");
+        m.addSeparator();
+        m.addItem (3, "Move up", model::patterns::neighbour (studio.project(), pattern, -1) != model::invalidId);
+        m.addItem (4, "Move down", model::patterns::neighbour (studio.project(), pattern, 1) != model::invalidId);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (patternList.get()),
+                         [safe = juce::Component::SafePointer<PatternView> (this), pattern] (int r)
+                         {
+                             if (safe == nullptr || r == 0)
+                                 return;
+                             auto& view = *safe;
+                             if (r == 1) { view.showPatternMenu(); return; }   // the existing rename flow
+                             if (r == 2) { view.cloneSelectedPattern(); return; }
+                             if (r == 3 || r == 4)
+                             {
+                                 auto& list = view.studio.project().patterns;
+                                 const auto it = std::find_if (list.begin(), list.end(), [pattern] (const model::Pattern& x) { return x.id == pattern; });
+                                 const auto other = r == 3 ? std::prev (it) : std::next (it);
+                                 view.studio.checkpoint();
+                                 std::iter_swap (it, other);
+                                 view.studio.changed();
+                                 return;
+                             }
+                             if (r >= 100)
+                             {
+                                 static const model::patterns::RoleFamily order[] { model::patterns::RoleFamily::none, model::patterns::RoleFamily::drums,
+                                     model::patterns::RoleFamily::bass, model::patterns::RoleFamily::keys, model::patterns::RoleFamily::guitar,
+                                     model::patterns::RoleFamily::vocals, model::patterns::RoleFamily::other };
+                                 view.setPatternRole (pattern, model::patterns::familyId (order[r - 100]));
+                             }
+                         });
     }
 
     bool PatternView::isInterestedInDragSource (const SourceDetails& d)
@@ -1240,8 +1572,8 @@ namespace ms::app
             return model::invalidId;
         const auto inRows = rows->getLocalPoint (this, posInView);
         const auto index = inRows.y / rowHeight;
-        const auto& list = studio.project().instruments;
-        return inRows.y >= 0 && index < static_cast<int> (list.size()) ? list[static_cast<size_t> (index)].id : model::invalidId;
+        const auto& list = rows->rowIds();   // the same visible sequence the rows draw (ADR-0204)
+        return inRows.y >= 0 && index < static_cast<int> (list.size()) ? list[static_cast<size_t> (index)] : model::invalidId;
     }
 
     void PatternView::dropSample (const juce::File& file, juce::Point<int> posInView)
@@ -1412,11 +1744,21 @@ namespace ms::app
             {
                 studio.checkpoint();
                 model::Id last = model::invalidId;
+                std::vector<model::Id> copies;
                 for (auto it = chosen.rbegin(); it != chosen.rend(); ++it)   // from the bottom, so each copy sits under its original
-                    if (const auto copy = model::rack::clone (song, *it); copy != model::invalidId && last == model::invalidId)
-                        last = copy;
+                    if (const auto copy = model::rack::clone (song, *it); copy != model::invalidId)
+                    {
+                        copies.push_back (copy);
+                        if (last == model::invalidId)
+                            last = copy;
+                    }
+                // The copies show in the selected pattern, like their originals (ADR-0204).
+                if (song.findPattern (studio.selectedPattern()) != nullptr)
+                    for (const auto copy : copies)
+                        (void) model::patterns::addMember (song, studio.selectedPattern(), copy);
                 if (chosen.size() == 1 && last != model::invalidId)
                     selectOnly (last);
+                studio.changed();
                 break;
             }
             case keys::Action::moveChannelUp:

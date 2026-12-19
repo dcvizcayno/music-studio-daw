@@ -306,4 +306,50 @@ namespace ms::app::instrumentpicker
             studio.autoChainNewChannels (mixerBefore);   // its role's chain and bus (ADR-0093)
         return id;
     }
+
+    std::optional<model::Instrument> probe (const juce::String& spec)
+    {
+        model::Instrument inst;
+        if (spec.startsWith ("sample:"))
+        {
+            inst.kind = model::InstrumentKind::sampler;
+            inst.name = juce::File (spec.fromFirstOccurrenceOf ("sample:", false, false)).getFileNameWithoutExtension().toStdString();
+        }
+        else if (spec.startsWith ("plugin:"))
+        {
+            inst.kind = model::InstrumentKind::plugin;
+            inst.name = juce::File (spec.fromFirstOccurrenceOf ("plugin:", false, false)).getFileNameWithoutExtension().toStdString();
+        }
+        else if (spec.startsWith ("gm:"))
+        {
+            const auto parts = juce::StringArray::fromTokens (spec.fromFirstOccurrenceOf ("gm:", false, false), ":", {});
+            inst.kind = model::InstrumentKind::soundfont;
+            inst.bank = parts[0].getIntValue() == model::gm::drumBank ? model::gm::drumBank : 0;
+            inst.program = juce::jlimit (0, 127, parts[1].getIntValue());
+            inst.name = model::gm::soundName (inst.bank, inst.program);
+        }
+        else if (spec.startsWith ("plucked:"))
+        {
+            inst.kind = model::InstrumentKind::plucked;
+            inst.preset = spec.fromFirstOccurrenceOf ("plucked:", false, false).toStdString();
+            inst.name = "Plucked Strings";
+            for (const auto& pr : dsp::plucked::presets())
+                if (inst.preset == pr.id) { inst.name = pr.name; break; }
+        }
+        else if (spec.startsWith ("synth:"))
+        {
+            inst.kind = model::InstrumentKind::synth;
+            inst.preset = spec.fromFirstOccurrenceOf ("synth:", false, false).toStdString();
+            const auto* known = model::synth::findPreset (inst.preset);
+            inst.name = inst.preset == "bass" ? std::string ("Bass synth") : known != nullptr ? std::string (known->name) : std::string ("Keys");
+        }
+        else if (const auto kind = model::instrumentKindFromString (spec.upToFirstOccurrenceOf (":", false, false).toStdString()))
+        {
+            inst.kind = *kind;
+            inst.name = spec.toStdString();
+        }
+        else
+            return std::nullopt;
+        return inst;
+    }
 }

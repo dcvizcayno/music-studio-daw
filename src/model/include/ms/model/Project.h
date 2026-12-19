@@ -243,6 +243,13 @@ namespace ms::model
         std::map<Id, std::vector<Note>> notes;          ///< instrument -> notes
         /** instrument -> controller (CC 0..127, pitchBendLane or programLane) -> points, sorted by beat. See Controls.h. */
         std::map<Id, std::map<int, std::vector<ControlPoint>>> controls;
+        /** Which instruments the rack shows for this pattern (ADR-0204). No value = a song from
+            before memberships: every instrument shows. A value (even empty) is the explicit set;
+            an instrument with steps, notes or controllers here always shows as well. */
+        std::optional<std::vector<Id>> members;
+        /** Optional role family id ("drums", "bass", "keys", "guitar", "vocals", "other"); empty
+            = none. Independent of membership; only used for the advisory destination check. */
+        std::string role;
 
         [[nodiscard]] double lengthBeats() const noexcept { return lengthSteps * beatsPerStep; }
     };

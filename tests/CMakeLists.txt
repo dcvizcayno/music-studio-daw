@@ -473,7 +473,13 @@ add_executable(ms_guitar_view_tests
     ${PROJECT_SOURCE_DIR}/src/app/views/ViewUtils.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/AutomationUi.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/FretboardView.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/views/SongInfoDialog.cpp)
+    ${PROJECT_SOURCE_DIR}/src/app/views/SongInfoDialog.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/PatternView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/InstrumentPicker.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/GrooveView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/SynthEditor.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/ArticulationMapFile.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/ui/InstrumentIcons.cpp)
 target_link_libraries(ms_guitar_view_tests PRIVATE
     ms_build_info ms_looks_ui ms_theme_manager ms_effect_picker ms_assistant_store ms_assistant
     ms_analysis_tools ms_engine_juce ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys

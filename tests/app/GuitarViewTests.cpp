@@ -385,3 +385,135 @@ TEST_CASE ("Evidence: Song info dialog tabs and Guitar neck sizes rendered to PN
         save (view, "guitar-neck-" + juce::String (std::string (model::fretboard::neckSizeId (size))) + ".png");
     }
 }
+
+// ---------------------------------------------------------------- Rack patterns (ADR-0204, increment 4)
+
+#include "../../src/app/views/PatternView.h"
+#include <ms/model/Patterns.h>
+
+TEST_CASE ("R05: the Rack shows only the selected pattern's rows and clicks map to the visible order", "[rack][R05]")
+{
+    const juce::ScopedJuceInitialiser_GUI gui;
+    ms::app::Studio studio;
+    auto& song = studio.project();
+    song.instruments.clear();
+    song.patterns.clear();
+    const auto kick = song.addInstrument ("Kick", ms::model::InstrumentKind::kick);
+    const auto keys = song.addInstrument ("Keys", ms::model::InstrumentKind::synth);
+    const auto drums = song.addPattern ("Drums");
+    const auto piano = song.addPattern ("Keys and Pianos");
+    song.findPattern (drums)->members = std::vector<ms::model::Id> { kick };
+    song.findPattern (piano)->members = std::vector<ms::model::Id> { keys };
+    studio.selectPattern (piano);
+    studio.changed();
+
+    ms::app::PatternView view (studio);
+    view.setSize (1100, 400);
+    CHECK (view.visibleRows() == std::vector<ms::model::Id> { keys });
+
+    std::vector<ms::model::Id> opened;
+    view.onOpenPianoRoll = [&] (ms::model::Id id) { opened.push_back (id); };
+    studio.selectPattern (drums);
+    CHECK (view.visibleRows() == std::vector<ms::model::Id> { kick });
+
+    // Clone keeps the clone independent and selects it.
+    view.cloneSelectedPattern();
+    const auto clone = studio.selectedPattern();
+    CHECK (clone != drums);
+    CHECK (studio.project().findPattern (clone)->name == "Drums #2");
+    CHECK (view.visibleRows() == std::vector<ms::model::Id> { kick });
+    studio.undo();
+    CHECK (studio.project().findPattern (clone) == nullptr);   // one undo step
+
+    // + makes an empty pattern.
+    view.addEmptyPattern();
+    CHECK (view.visibleRows().empty());
+}
+
+TEST_CASE ("R06: adding a keys sound to a Drums pattern asks first; each answer behaves", "[rack][R06]")
+{
+    const juce::ScopedJuceInitialiser_GUI gui;
+    ms::app::Studio studio;
+    auto& song = studio.project();
+    song.instruments.clear();
+    song.patterns.clear();
+    const auto drums = song.addPattern ("Drums");
+    song.findPattern (drums)->role = "drums";
+    song.findPattern (drums)->members = std::vector<ms::model::Id> {};
+    const auto keysPattern = song.addPattern ("Keys and Pianos");
+    song.findPattern (keysPattern)->role = "keys";
+    song.findPattern (keysPattern)->members = std::vector<ms::model::Id> {};
+    studio.selectPattern (drums);
+    studio.changed();
+    ms::app::PatternView view (studio);
+    view.setSize (1100, 400);
+
+    // Cancel: nothing added.
+    view.addInstrumentTo ("gm:0:4", drums);
+    REQUIRE (view.hasDestinationPrompt());
+    CHECK (view.destinationPromptText() == "Electric Piano 1 is a keys sound. You selected Drums.");
+    CHECK (view.destinationPromptChoices() == juce::StringArray { "Add to Keys and Pianos", "Add here anyway", "Cancel" });
+    view.answerDestinationPrompt (2);
+    CHECK (studio.project().instruments.empty());
+
+    // Redirect: lands only in Keys and Pianos, which becomes selected.
+    view.addInstrumentTo ("gm:0:4", drums);
+    view.answerDestinationPrompt (0);
+    REQUIRE (studio.project().instruments.size() == 1);
+    const auto ep = studio.project().instruments.front().id;
+    CHECK (studio.selectedPattern() == keysPattern);
+    CHECK (ms::model::patterns::visibleInstruments (studio.project(), keysPattern) == std::vector<ms::model::Id> { ep });
+    CHECK (ms::model::patterns::visibleInstruments (studio.project(), drums).empty());
+
+    // Add here anyway: lands in Drums.
+    view.addInstrumentTo ("gm:0:4", drums);
+    view.answerDestinationPrompt (1);
+    CHECK (ms::model::patterns::visibleInstruments (studio.project(), drums).size() == 1);
+
+    // A matching sound never prompts.
+    view.addInstrumentTo ("kick", drums);
+    CHECK_FALSE (view.hasDestinationPrompt());
+    CHECK (ms::model::patterns::visibleInstruments (studio.project(), drums).size() == 2);
+}
+
+TEST_CASE ("Evidence: Rack pattern list, scoped rows and Piano Roll buttons rendered to PNG", "[.evidence]")
+{
+    const juce::ScopedJuceInitialiser_GUI gui;
+    const auto dir = juce::SystemStats::getEnvironmentVariable ("MS_UI_EVIDENCE_DIR", {});
+    if (dir.isEmpty())
+        return;
+    ms::app::Studio studio;
+    auto& song = studio.project();
+    song.instruments.clear();
+    song.patterns.clear();
+    const auto kick = song.addInstrument ("Kick", ms::model::InstrumentKind::kick);
+    const auto snare = song.addInstrument ("Snare", ms::model::InstrumentKind::snare);
+    const auto hat = song.addInstrument ("Closed hat", ms::model::InstrumentKind::hat);
+    const auto ep = song.addInstrument ("Electric Piano 1", ms::model::InstrumentKind::synth);
+    const auto bass = song.addInstrument ("Bass synth", ms::model::InstrumentKind::synth);
+    const auto drums = song.addPattern ("Drums");
+    const auto keysP = song.addPattern ("Keys and Pianos");
+    const auto bassP = song.addPattern ("Bass");
+    song.findPattern (drums)->members = std::vector<ms::model::Id> { kick, snare, hat };
+    song.findPattern (drums)->role = "drums";
+    song.findPattern (keysP)->members = std::vector<ms::model::Id> { ep };
+    song.findPattern (keysP)->role = "keys";
+    song.findPattern (bassP)->members = std::vector<ms::model::Id> { bass };
+    song.findPattern (bassP)->role = "bass";
+    auto& lane = song.findPattern (drums)->steps[kick];
+    lane.assign (16, 0);
+    for (int i = 0; i < 16; i += 4) lane[static_cast<size_t> (i)] = 110;
+    studio.selectPattern (drums);
+    studio.changed();
+    ms::app::PatternView view (studio);
+    view.setSize (1200, 260);
+    for (auto [pattern, name] : { std::pair { drums, "rack-drums.png" }, std::pair { keysP, "rack-keys.png" } })
+    {
+        studio.selectPattern (pattern);
+        const auto img = view.createComponentSnapshot (view.getLocalBounds(), true, 2.0f);
+        juce::File f = juce::File (dir).getChildFile (name);
+        f.deleteFile();
+        juce::FileOutputStream out (f);
+        juce::PNGImageFormat().writeImageToStream (img, out);
+    }
+}

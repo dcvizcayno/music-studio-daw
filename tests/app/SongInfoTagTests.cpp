@@ -343,3 +343,27 @@ TEST_CASE ("L06/E04: the saved lyrics sheet round-trips and becomes FLAC LYRICS 
     for (const auto& [k, v] : app::readExportedFileTags (wav, app::ExportFormat::wav).tags)
         CHECK (v.find ("let you go") == std::string::npos);
 }
+
+TEST_CASE ("R07: pattern membership and role round-trip; old songs stay legacy", "[projectfile][rack][R07]")
+{
+    TempDir tmp;
+    model::Project s;
+    const auto kick = s.addInstrument ("Kick", model::InstrumentKind::kick);
+    const auto keys = s.addInstrument ("Keys", model::InstrumentKind::synth);
+    const auto legacy = s.addPattern ("Legacy");
+    const auto empty = s.addPattern ("Empty");
+    const auto drums = s.addPattern ("Drums");
+    s.findPattern (empty)->members = std::vector<model::Id> {};
+    s.findPattern (drums)->members = std::vector<model::Id> { kick };
+    s.findPattern (drums)->role = "drums";
+    const auto file = tmp.dir.getChildFile ("rack.mmsong");
+    REQUIRE (app::saveProject (s, file).ok());
+    model::Project back;
+    REQUIRE (app::loadProject (file, back).ok());
+    CHECK_FALSE (back.findPattern (legacy)->members.has_value());   // never widened or migrated
+    REQUIRE (back.findPattern (empty)->members.has_value());
+    CHECK (back.findPattern (empty)->members->empty());
+    CHECK (back.findPattern (drums)->members == std::vector<model::Id> { kick });
+    CHECK (back.findPattern (drums)->role == "drums");
+    CHECK (back.findInstrument (keys) != nullptr);
+}

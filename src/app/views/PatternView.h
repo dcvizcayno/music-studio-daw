@@ -4,6 +4,7 @@
 
 #include <ms/model/Patterns.h>
 
+#include <optional>
 #include <set>
 
 namespace ms::app
@@ -37,6 +38,24 @@ namespace ms::app
         void fillLengthBox (int currentSteps);
         void showMeterMenu();
         void addInstrument (const juce::String& spec);
+        /** The one destination path for new sounds (ADR-0204): + Instrument, browser sounds and
+            plugin drops. `pattern` is captured when the gesture starts. With `checkRole`, a clear
+            role mismatch asks first (Add to <suggestion> / Add here anyway / Cancel); nothing is
+            added until the user answers. The new instrument shows only in its destination. */
+        void addInstrumentTo (const juce::String& spec, model::Id pattern, bool checkRole = true);
+        [[nodiscard]] bool hasDestinationPrompt() const noexcept { return pendingAdd.has_value(); }
+        [[nodiscard]] juce::String destinationPromptText() const;
+        [[nodiscard]] juce::StringArray destinationPromptChoices() const;
+        /** Answers the prompt: a suggestion index, then "Add here anyway", then "Cancel". */
+        void answerDestinationPrompt (int choice);
+
+        /** The instrument rows shown for the selected pattern, in rack order (patterns::visibleInstruments). */
+        [[nodiscard]] std::vector<model::Id> visibleRows() const;
+        /** The pattern list's + and Clone (ADR-0204). */
+        void addEmptyPattern();
+        void cloneSelectedPattern();
+        void setPatternRole (model::Id pattern, const std::string& familyId);
+        void showPatternRowMenu (model::Id pattern);
         void showAddInstrumentMenu (juce::Component* target);
         /** The pattern box's menu (ADR-0087): rename, open in the piano roll. */
         void showPatternMenu();
@@ -58,6 +77,7 @@ namespace ms::app
     private:
         class Row;
         class Rows;
+        class PatternList;
 
         void projectChanged() override;
         void selectionChanged() override;
@@ -89,6 +109,19 @@ namespace ms::app
         ui::IconButton meterButton { "Time signature", ui::icons::metronome() };
         bool updatingHeader = false;
         std::set<model::Id> multi;   // Shift-click selection
+        std::unique_ptr<PatternList> patternList;
+        ui::IconButton addPatternButton { "New empty pattern", ui::icons::plus() };
+        ui::IconButton clonePatternButton { "Clone pattern: an independent copy that shares the instruments", ui::icons::split() };
+        struct PendingAdd
+        {
+            juce::String spec;
+            model::Id pattern = model::invalidId;
+            model::patterns::DestinationCheck check;
+            std::string soundName;
+        };
+        std::optional<PendingAdd> pendingAdd;
+        std::unique_ptr<juce::AlertWindow> prompt;
+        void finishAdd (const juce::String& spec, model::Id pattern);
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (PatternView)
     };
