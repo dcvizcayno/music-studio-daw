@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "views/InstrumentBrand.h"
 #include "views/ChainsView.h"
 #include "views/GrooveView.h"
 #include "views/EffectPresetView.h"
@@ -1040,7 +1041,7 @@ namespace ms::app
                 studio.checkpoint();
                 id = song.addInstrument ("Synth", model::InstrumentKind::synth);
                 studio.changed();
-                studio.setMessage ("Added a Studio Synth to the rack (Ctrl+Z undoes it)");
+                studio.setMessage (juce::String ("Added ") + instrumentBrand::poly + " to the rack (Ctrl+Z undoes it)");
             }
             studio.selectInstrument (id);
             juce::Component::SafePointer<MainComponent> safe (this);
@@ -1818,7 +1819,7 @@ namespace ms::app
     void MainComponent::openPlayableInstrument (model::Id instrumentId)
     {
         juce::DialogWindow::LaunchOptions d;
-        d.dialogTitle = "Playable Instrument & Auto-Sampler";
+        d.dialogTitle = juce::String (instrumentBrand::sampler) + " & Auto-Sampler";
         d.dialogBackgroundColour = ui::colour::panel;
         d.useNativeTitleBar = true;
         d.resizable = true;
@@ -1831,7 +1832,7 @@ namespace ms::app
     void MainComponent::openPluckedStringEditor (model::Id instrumentId)
     {
         juce::DialogWindow::LaunchOptions d;
-        d.dialogTitle = "Modeled Plucked Strings";
+        d.dialogTitle = instrumentBrand::pluck;
         d.dialogBackgroundColour = ui::colour::panel;
         d.useNativeTitleBar = true;
         d.resizable = false;
