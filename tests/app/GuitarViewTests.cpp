@@ -275,3 +275,113 @@ TEST_CASE ("S02 Song info and starting BPM save as one undo step and keep later 
     CHECK (studio.project().bpm == 100.0);
     CHECK (studio.project().info == beforeInfo);
 }
+
+// Increment 3 (L02): the Studio commands keep the lock; locking keeps the on-screen draft; placement is one undo step.
+TEST_CASE ("L02/L05 Studio lyrics sheet lock, save path and placement undo", "[lyrics][sheet][L02][L05]")
+{
+    ScopedJuceGui gui;
+    Studio studio;
+    REQUIRE (studio.setLyricsSheetText ("Draft one"));
+    const std::string onScreen = "Draft two";
+    REQUIRE (studio.setLyricsSheetLocked (true, &onScreen));
+    CHECK (studio.project().lyricsSheet.text == "Draft two");
+    CHECK (studio.project().lyricsSheet.locked);
+
+    CHECK_FALSE (studio.setLyricsSheetText ("bypass"));
+    auto info = studio.project().info;
+    info[model::SongField::title] = "Quiet Harbor";
+    REQUIRE (studio.setSongInfoTempoAndSheet (info, studio.project().bpm, "stale draft from the dialog"));
+    CHECK (studio.project().lyricsSheet.text == "Draft two");   // info saved, sheet untouched
+    CHECK (studio.project().info[model::SongField::title] == "Quiet Harbor");
+
+    REQUIRE (studio.setLyricsSheetLocked (false));
+    REQUIRE (studio.setLyricsSheetText ("Line A\nLine B"));
+
+    const auto lanesBefore = studio.project().lyrics.size();
+    const auto plan = model::lyrics::planPlacement (studio.project(), studio.project().lyricsSheet.text, 0.0, 1);
+    REQUIRE (studio.placeLyricsSheet (plan) == 2);
+    CHECK (studio.project().lyrics.size() == lanesBefore + 2);
+    CHECK (studio.project().lyricsLaneShown);
+    REQUIRE (studio.undo());
+    CHECK (studio.project().lyrics.size() == lanesBefore);
+    CHECK (studio.project().lyricsSheet.text == "Line A\nLine B");   // the sheet never syncs from the lane
+}
+
+// Increment 3: the dialog's editor cannot change a locked sheet by any path and the tab switch keeps one draft.
+#include "views/SongInfoDialog.h"
+TEST_CASE ("L02 Song info dialog Lyrics tab: lock gate on the editor, copy while locked, one draft across tabs", "[lyrics][sheet][dialog][L02]")
+{
+    ScopedJuceGui gui;
+    Studio studio;
+    SongInfoDialog dialog (studio, nullptr, SongInfoDialog::Mode::edit);
+    dialog.setBounds (0, 0, 820, dialog.getHeight());
+    dialog.showTab (SongInfoDialog::Tab::lyrics);
+    REQUIRE (dialog.setDraftSheet ("[Verse]\nFirst line"));
+    dialog.showTab (SongInfoDialog::Tab::info);
+    dialog.showTab (SongInfoDialog::Tab::lyrics);
+    CHECK (dialog.draftSheet() == "[Verse]\nFirst line");   // one draft across tab changes
+
+    dialog.setSheetLocked (true);
+    CHECK (studio.project().lyricsSheet.text == "[Verse]\nFirst line");   // locking stores what is shown
+    CHECK (dialog.sheetTextEditor().isReadOnly());
+    CHECK_FALSE (dialog.setDraftSheet ("replaced"));
+    // A stale callback or programmatic paste with notification is rolled back by the gate.
+    dialog.sheetTextEditor().setText ("pasted over", true);
+    CHECK (dialog.draftSheet() == "[Verse]\nFirst line");   // even before the async change message arrives
+    dialog.sheetTextEditor().onTextChange();   // the change message (or a stale callback) arrives
+    CHECK (dialog.sheetTextEditor().getText() == "[Verse]\nFirst line");   // the gate rolled the editor back
+    CHECK (studio.project().lyricsSheet.text == "[Verse]\nFirst line");
+    dialog.copySheet();
+    CHECK (juce::SystemClipboard::getTextFromClipboard() == "[Verse]\nFirst line");
+
+    dialog.previewPlacement();
+    REQUIRE (dialog.placementPreview().has_value());
+    CHECK (dialog.placementPreview()->lines.size() == 1);
+    CHECK (dialog.placementSummary().contains ("1 line"));
+}
+
+// Screenshots for review (run with MS_UI_EVIDENCE_DIR set; hidden from the normal run).
+TEST_CASE ("Evidence: Song info dialog tabs and Guitar neck sizes rendered to PNG", "[.evidence]")
+{
+    ScopedJuceGui gui;
+    const auto dir = juce::SystemStats::getEnvironmentVariable ("MS_UI_EVIDENCE_DIR", {});
+    if (dir.isEmpty())
+        return;
+    auto save = [&dir] (juce::Component& c, const juce::String& name)
+    {
+        const auto img = c.createComponentSnapshot (c.getLocalBounds(), true, 2.0f);
+        juce::File f = juce::File (dir).getChildFile (name);
+        f.deleteFile();
+        juce::FileOutputStream out (f);
+        juce::PNGImageFormat().writeImageToStream (img, out);
+    };
+    Studio studio;
+    auto& song = studio.project();
+    song.info[model::SongField::title] = "Quiet Harbor";
+    song.info[model::SongField::author] = "Test Author";
+    song.info[model::SongField::released] = "EP";
+    song.info[model::SongField::albumTitle] = "Small Hours";
+    song.info[model::SongField::stageName] = "Stage Test";
+    song.markers.clear();   // markers stay sorted by beat
+    song.markers.push_back ({ song.newId(), 0.0, "Verse" });
+    song.markers.push_back ({ song.newId(), 16.0, "Chorus" });
+    {
+        SongInfoDialog dialog (studio, nullptr, SongInfoDialog::Mode::edit);
+        dialog.setBounds (0, 0, 820, dialog.getHeight());
+        save (dialog, "songinfo-tab-info.png");
+        dialog.showTab (SongInfoDialog::Tab::lyrics);
+        (void) dialog.setDraftSheet (juce::String::fromUTF8 ("[Verse]\nHow\xe2\x80\x99" "d I let the harbor go\nLights along the water\n\n[Chorus]\nSmall hours, quiet harbor\n[Bridge]\nOne more line"));
+        dialog.previewPlacement();
+        save (dialog, "songinfo-tab-lyrics-preview.png");
+        dialog.setSheetLocked (true);
+        save (dialog, "songinfo-tab-lyrics-locked.png");
+    }
+    addGuitar (studio);
+    for (const auto size : { model::fretboard::NeckSize::small, model::fretboard::NeckSize::medium, model::fretboard::NeckSize::large })
+    {
+        FretboardView view (studio);
+        view.setNeckSize (size);
+        view.setBounds (0, 0, 1280, 300);
+        save (view, "guitar-neck-" + juce::String (std::string (model::fretboard::neckSizeId (size))) + ".png");
+    }
+}

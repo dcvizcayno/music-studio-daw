@@ -2,11 +2,13 @@
 
 #include "ViewUtils.h"
 
+#include <ms/model/Lyrics.h>
 #include <ms/model/SongInfo.h>
 
 #include <array>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace ms::app
 {
@@ -47,6 +49,26 @@ namespace ms::app
         void setDraftBpm (double bpm);
         /** The Album tag preview text, from model::albumTag (the export uses the same function). */
         [[nodiscard]] juce::String albumPreviewText() const;
+
+        // Lyrics tab (ADR-0203) ------------------------------------------------------------------
+        enum class Tab { info = 0, lyrics = 1 };
+        void showTab (Tab);
+        [[nodiscard]] Tab currentTab() const noexcept { return tab; }
+        /** The lyrics sheet in the draft (unsaved edits included). */
+        [[nodiscard]] juce::String draftSheet() const { return sheetLocked() ? lastSheetText : sheetEditor.getText(); }
+        /** Types into the draft through the same gate as the editor: refused while locked. */
+        bool setDraftSheet (const juce::String&);
+        [[nodiscard]] bool sheetLocked() const noexcept;
+        /** Lock or unlock (Edit: one undo step on the song; New song: part of the draft). */
+        void setSheetLocked (bool);
+        /** Copies the draft sheet to the clipboard (allowed while locked). */
+        void copySheet();
+        /** Builds the placement preview from the draft; Apply places it (one undo step). */
+        void previewPlacement();
+        bool applyPlacement();
+        [[nodiscard]] const std::optional<model::lyrics::PlacementPlan>& placementPreview() const noexcept { return plan; }
+        [[nodiscard]] juce::String placementSummary() const;
+        [[nodiscard]] juce::TextEditor& sheetTextEditor() noexcept { return sheetEditor; }
 
         /** Remembered defaults: author, release type and every credit from the last confirmed form. */
         [[nodiscard]] static model::SongInfo rememberedDefaults (juce::PropertiesFile*);
@@ -91,6 +113,25 @@ namespace ms::app
         ui::IconButton bpmUp { "Faster", ui::icons::plus() };
         juce::Component bpmRow;
         void updateConditionalFields();
+        void setInfoControlsVisible (bool);
+        void refreshLyricsControls();
+
+        Tab tab = Tab::info;
+        ui::Segmented tabs { { { "Song info", {}, "Title, credits, performers and tempo" },
+                               { "Lyrics", {}, "The lyrics sheet: lock it, copy it, place it on the lyrics lane" } } };
+        juce::TextEditor sheetEditor;
+        juce::String lastSheetText;   ///< what the gate last accepted (restored if a locked edit slips through)
+        bool draftLocked = false;     ///< New song only: the lock to apply after the song is made
+        ui::IconButton lockButton { "Lock", ui::icons::check() };
+        ui::IconButton copyButton { "Copy", ui::icons::details() };
+        ui::IconButton placeButton { "Place on lyrics lane...", ui::icons::lyrics() };
+        ui::IconButton applyPlaceButton { "Apply placement", ui::icons::check() };
+        ui::IconButton alignButton { "Align to melody...", ui::icons::score() };
+        ui::IconButton useTimedButton { "Use timed lyrics as sheet", ui::icons::history() };
+        juce::ComboBox barsBox;
+        ui::DragNumber startBarBox { 1.0, 999.0, 1.0, 0 };
+        std::optional<model::lyrics::PlacementPlan> plan;
+        juce::Rectangle<int> sheetArea, lyricsInfoArea, previewTextArea, startBarLabel, barsLabel;
         juce::String status;
         bool showProblems = false;
 

@@ -1,6 +1,7 @@
 // Increment 2 (ADR-0202): Album tag, Album artist, starting BPM and Unicode titles in every export format.
 // Expected strings are written out literally here, never built with the production helpers.
 #include "Export.h"
+#include "ProjectFile.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -295,4 +296,50 @@ TEST_CASE ("E03: MP3 tags: LAME arguments for album, album artist and BPM, and U
     REQUIRE (file.loadFileAsData (mb));
     REQUIRE (mb.getSize() > sizeof (audio));
     CHECK (std::memcmp (static_cast<const std::uint8_t*> (mb.getData()) + mb.getSize() - sizeof (audio), audio, sizeof (audio)) == 0);
+}
+
+TEST_CASE ("L06/E04: the saved lyrics sheet round-trips and becomes FLAC LYRICS and MP3 USLT, never a comment", "[export][tags][songinfo][lyrics]")
+{
+    TempDir tmp;
+    auto s = song ("Single", "Quiet Harbor", "", "");
+    const std::string sheet = "[Verse]\nHow\xe2\x80\x99" "d I let you go\n\n[Chorus]\n\xe6\x9c\x88\xe3\x81\xae\xe5\x85\x89 \xf0\x9f\x8e\xb8\n";
+    s.lyricsSheet.text = sheet;
+    s.lyricsSheet.locked = true;
+
+    // Save and reopen: text, blank lines and lock survive.
+    const auto songFile = tmp.dir.getChildFile ("lyrics.mmsong");
+    REQUIRE (app::saveProject (s, songFile).ok());
+    model::Project back;
+    REQUIRE (app::loadProject (songFile, back).ok());
+    CHECK (back.lyricsSheet.text == sheet);
+    CHECK (back.lyricsSheet.locked);
+
+    // An old song without the key loads with no sheet.
+    model::Project plain = model::Project::createDemo();
+    const auto plainFile = tmp.dir.getChildFile ("plain.mmsong");
+    REQUIRE (app::saveProject (plain, plainFile).ok());
+    model::Project plainBack;
+    REQUIRE (app::loadProject (plainFile, plainBack).ok());
+    CHECK (plainBack.lyricsSheet.empty());
+
+    const auto file = tmp.dir.getChildFile ("lyrics.flac");
+    const auto out = app::exportSong (s, file, shortWindow (app::ExportFormat::flac));
+    INFO (out.result.message());
+    REQUIRE (out.result.ok());
+    const auto read = app::readExportedFileTags (file, app::ExportFormat::flac);
+    CHECK (first (read.tags, "LYRICS") == sheet);
+    CHECK (first (read.tags, "LYRICIST").find ("How") == std::string::npos);
+    CHECK (first (read.tags, "COMMENT").find ("How") == std::string::npos);
+    const auto check = app::verifyExportedFileMetadata (file, app::ExportFormat::flac, s.info, "Mix", app::exportTagContext (s));
+    CHECK (std::find (check.missingOrMismatched.begin(), check.missingOrMismatched.end(), "Lyrics sheet") == check.missingOrMismatched.end());
+
+    // Ogg has no lyric requirement: no LYRICS comment there.
+    const auto ogg = tmp.dir.getChildFile ("lyrics.ogg");
+    REQUIRE (app::exportSong (s, ogg, shortWindow (app::ExportFormat::ogg)).result.ok());
+    CHECK (count (app::readExportedFileTags (ogg, app::ExportFormat::ogg).tags, "LYRICS") == 0);
+    // WAV: no lyrics in INFO or the ID3 chunk.
+    const auto wav = tmp.dir.getChildFile ("lyrics.wav");
+    REQUIRE (app::exportSong (s, wav, shortWindow (app::ExportFormat::wav)).result.ok());
+    for (const auto& [k, v] : app::readExportedFileTags (wav, app::ExportFormat::wav).tags)
+        CHECK (v.find ("let you go") == std::string::npos);
 }

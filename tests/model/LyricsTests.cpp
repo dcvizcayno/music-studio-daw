@@ -73,3 +73,93 @@ TEST_CASE ("Pasted lyrics take bars, blank lines leave a gap, text comes back wi
     (void) p.addMarker (12.0, "Chorus");
     CHECK (lyrics::lyricsText (p) == "[Verse]\nOne\nTwo\n\n[Chorus]\nThree\n");
 }
+
+// ---------------------------------------------------------------- Lyrics sheet (ADR-0203, increment 3)
+
+TEST_CASE ("L01: the sheet keeps punctuation, headings, blank lines and Unicode; line endings become LF", "[lyrics][sheet][L01]")
+{
+    const std::string text = "[Verse 1]\r\nHow\xe2\x80\x99" "d I \xe2\x80\x94 \"go\"?\r\n\r\n\r\n[Chorus]\n\xe6\x9c\x88\xe3\x81\xae\xe5\x85\x89 \xf0\x9f\x8e\xb8\tend\r";
+    const std::string expected = "[Verse 1]\nHow\xe2\x80\x99" "d I \xe2\x80\x94 \"go\"?\n\n\n[Chorus]\n\xe6\x9c\x88\xe3\x81\xae\xe5\x85\x89 \xf0\x9f\x8e\xb8\tend\n";
+    CHECK (lyrics::cleanSheet (text) == expected);
+    CHECK (lyrics::cleanSheet (std::string ("a\x01" "b\x7f" "c", 5)) == "abc");
+    CHECK (lyrics::cleanSheet ("bad \xff byte") == "bad \xef\xbf\xbd byte");
+    const std::string longText (lyrics::maxSheetBytes + 50, 'x');
+    CHECK (lyrics::cleanSheet (longText).size() == lyrics::maxSheetBytes);
+}
+
+TEST_CASE ("L02: a locked sheet refuses every edit until it is unlocked", "[lyrics][sheet][L02]")
+{
+    Project p;
+    CHECK (lyrics::setSheetText (p, "First draft"));
+    CHECK_FALSE (lyrics::setSheetText (p, "First draft"));   // unchanged
+    CHECK (lyrics::setSheetLocked (p, true));
+    for (const auto* attempt : { "typed", "", "First draft pasted", "First" })   // type, cut all, paste, delete
+        CHECK_FALSE (lyrics::setSheetText (p, attempt));
+    CHECK (p.lyricsSheet.text == "First draft");
+    CHECK_FALSE (lyrics::setSheetLocked (p, true));
+    CHECK (lyrics::setSheetLocked (p, false));
+    CHECK (lyrics::setSheetText (p, "Second draft"));
+    CHECK (p.lyricsSheet.text == "Second draft");
+}
+
+TEST_CASE ("L03: legacy songs preview the lane without storing a sheet", "[lyrics][sheet][L03]")
+{
+    Project p;
+    (void) lyrics::placeLine (p, 0.0, 4.0, "Old timed line");
+    CHECK (lyrics::legacySheetPreview (p) == "Old timed line\n");
+    CHECK (p.lyricsSheet.text.empty());
+    (void) lyrics::setSheetText (p, "New sheet");
+    CHECK (lyrics::legacySheetPreview (p).empty());
+    CHECK (p.lyrics.size() == 1);   // timed lines untouched
+}
+
+TEST_CASE ("L04: placement plans headings onto markers, leaves gaps and never sings a heading", "[lyrics][sheet][L04]")
+{
+    Project p;   // 4/4
+    p.markers.push_back ({ p.newId(), 0.0, "Verse" });
+    p.markers.push_back ({ p.newId(), 32.0, "Chorus" });
+    p.markers.push_back ({ p.newId(), 64.0, "Verse" });
+    p.markers.push_back ({ p.newId(), 96.0, "Chorus" });
+    const std::string sheet = "[Verse]\nOne\nTwo\n\n[Chorus]\nThree\n[Verse]\nFour\n[Bridge]\nFive\n[Chorus]\nSix";
+    const auto plan = lyrics::planPlacement (p, sheet, 0.0, 1);
+    REQUIRE (plan.lines.size() == 6);
+    CHECK (plan.lines[0].beat == 0.0);
+    CHECK (plan.lines[1].beat == 4.0);
+    CHECK (plan.lines[2].beat == 32.0);   // first Chorus marker
+    CHECK (plan.lines[3].beat == 64.0);   // second Verse marker, in song order
+    CHECK (plan.lines[4].beat == 68.0);   // [Bridge] has no marker: continues in order
+    CHECK (plan.lines[5].beat == 96.0);   // second Chorus
+    for (const auto& l : plan.lines)
+        CHECK (l.text.find ('[') == std::string::npos);
+    CHECK (plan.unmatchedHeadings == std::vector<std::string> { "Bridge" });
+    CHECK (plan.matchedHeadings.size() == 4);
+
+    // Without markers a blank line leaves one free bar.
+    Project q;
+    const auto gap = lyrics::planPlacement (q, "A\n\nB", 0.0, 2);
+    REQUIRE (gap.lines.size() == 2);
+    CHECK (gap.lines[1].beat == 12.0);   // 2 bars + 1 free bar
+}
+
+TEST_CASE ("L05: applying twice never duplicates; displaced lines are counted before applying", "[lyrics][sheet][L05]")
+{
+    Project p;
+    (void) lyrics::placeLine (p, 2.0, 4.0, "Existing");
+    auto plan = lyrics::planPlacement (p, "One\nTwo", 0.0, 1);
+    CHECK (plan.displacedLines == 1);
+    CHECK (lyrics::applyPlacement (p, plan) == 2);
+    REQUIRE (p.lyrics.size() == 2);
+    CHECK (p.lyrics[0].text == "One");
+    CHECK (p.lyrics[1].text == "Two");
+
+    const auto again = lyrics::planPlacement (p, "One\nTwo", 0.0, 1);
+    CHECK (again.displacedLines == 0);
+    CHECK (again.unchangedLines == 2);
+    (void) lyrics::applyPlacement (p, again);
+    CHECK (p.lyrics.size() == 2);
+
+    std::string overlong (lyrics::maxLineBytes + 10, 'y');
+    const auto cut = lyrics::planPlacement (p, overlong, 0.0, 1);
+    CHECK (cut.overlongLines == std::vector<int> { 1 });
+    CHECK (cut.lines.front().text.size() <= lyrics::maxLineBytes);
+}

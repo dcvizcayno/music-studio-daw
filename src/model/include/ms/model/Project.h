@@ -889,6 +889,18 @@ namespace ms::model
         [[nodiscard]] bool operator== (const LyricLine&) const = default;
     };
 
+    /** The song's lyrics sheet (ADR-0203): the whole lyric as the songwriter wrote it, multiline
+        UTF-8 with headings and blank lines, separate from the timed lyrics lane. While `locked`
+        the text is changed only after an explicit unlock (lyrics::setSheetText refuses). */
+    struct LyricsSheet
+    {
+        std::string text;
+        bool locked = false;
+
+        [[nodiscard]] bool operator== (const LyricsSheet&) const = default;
+        [[nodiscard]] bool empty() const noexcept { return text.empty() && ! locked; }
+    };
+
     /** A part written from the chord lane (ADR-0070): an instrument's notes in one pattern,
         rewritten when the chords change as long as nobody edited them by hand (`signature`
         is the fingerprint of the notes as last written). */
@@ -1091,6 +1103,7 @@ namespace ms::model
         int transpose = 0;                     ///< playback transpose of pitched instruments, -12..12 semitones (ADR-0074)
         std::vector<LyricLine> lyrics;         ///< the lyrics lane, sorted by beat (ADR-0076)
         bool lyricsLaneShown = false;          ///< the lyrics lane above the tracks (saved with the song)
+        LyricsSheet lyricsSheet;               ///< the lyrics sheet (ADR-0203), separate from the lane
         /** Guide steps ticked by hand (ADR-0077): guide id -> step ids. Steps with a check
             tick themselves from the song and are not stored. */
         std::map<std::string, std::vector<std::string>> guideTicks;

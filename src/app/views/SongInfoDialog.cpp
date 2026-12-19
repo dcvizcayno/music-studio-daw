@@ -243,6 +243,74 @@ namespace ms::app
         for (auto* b : { &fillButton, &todayButton, &confirmButton, &cancelButton })
             addAndMakeVisible (*b);
 
+        // Lyrics tab (ADR-0203): one draft with the info; every text change passes the lock gate.
+        tabs.setTitle ("Song info sections");
+        tabs.onChange = [this] (int i) { showTab (i == 1 ? Tab::lyrics : Tab::info); };
+        addAndMakeVisible (tabs);
+        sheetEditor.setMultiLine (true, true);
+        sheetEditor.setReturnKeyStartsNewLine (true);
+        sheetEditor.setScrollbarsShown (true);
+        sheetEditor.setTabKeyUsedAsCharacter (false);
+        sheetEditor.setFont (font (type::body));
+        sheetEditor.setIndents (10, 8);
+        sheetEditor.setInputRestrictions (static_cast<int> (model::lyrics::maxSheetBytes));
+        sheetEditor.setTitle ("Lyrics sheet");
+        sheetEditor.setDescription ("The whole lyric. Use [Verse], [Chorus] headings to match the song's markers.");
+        sheetEditor.setTextToShowWhenEmpty ("Type or paste the lyrics. [Verse] / [Chorus] headings line up with markers when placed.",
+                                            colour::textFaint);
+        sheetEditor.onTextChange = [this]
+        {
+            // The shared gate: a locked sheet takes no edit, whatever path (typing, paste, cut, drop) it came from.
+            if (sheetLocked() && sheetEditor.getText() != lastSheetText)
+            {
+                sheetEditor.setText (lastSheetText, false);
+                status = "The lyrics are locked. Unlock them to edit.";
+                repaint();
+                return;
+            }
+            lastSheetText = sheetEditor.getText();
+            plan.reset();
+            refreshLyricsControls();
+        };
+        lockButton.onClick = [this] { setSheetLocked (! sheetLocked()); };
+        lockButton.setTooltip ("Lock the sheet against edits (copy still works). Unlock to edit again.");
+        copyButton.setLabel ("Copy");
+        placeButton.setLabel ("Place on lyrics lane...");
+        alignButton.setLabel ("Align to melody...");
+        useTimedButton.setLabel ("Use timed lyrics as sheet");
+        copyButton.setFlat (true);
+        copyButton.setTooltip ("Copy the lyrics sheet to the clipboard");
+        copyButton.onClick = [this] { copySheet(); };
+        placeButton.setTooltip ("Preview where each line goes on the lyrics lane before placing anything");
+        placeButton.onClick = [this] { previewPlacement(); };
+        applyPlaceButton.setToggleState (true, juce::dontSendNotification);
+        applyPlaceButton.onClick = [this] { (void) applyPlacement(); };
+        alignButton.setFlat (true);
+        alignButton.setTooltip ("Align syllables to melody notes (needs the guitar and melody note models; not available yet)");
+        alignButton.setEnabled (false);
+        useTimedButton.setFlat (true);
+        useTimedButton.setTooltip ("Copy the timed lyrics lane into this sheet (only stored when you Save)");
+        useTimedButton.onClick = [this] { (void) setDraftSheet (u (model::lyrics::legacySheetPreview (studio.project()))); };
+        barsBox.addItem ("1 bar per line", 1);
+        barsBox.addItem ("2 bars per line", 2);
+        barsBox.addItem ("4 bars per line", 4);
+        barsBox.setSelectedId (1, juce::dontSendNotification);
+        barsBox.setTitle ("Bars per line");
+        barsBox.onChange = [this] { if (plan) previewPlacement(); };
+        startBarBox.setCaption ({});
+        startBarBox.setTitle ("Start at bar");
+        startBarBox.setValue (1.0, false);
+        startBarBox.onChange = [this] (double) { if (plan) previewPlacement(); };
+        for (auto* c : std::initializer_list<juce::Component*> { &sheetEditor, &lockButton, &copyButton, &placeButton, &applyPlaceButton,
+                                                                  &alignButton, &useTimedButton, &barsBox, &startBarBox })
+            addChildComponent (*c);
+        if (mode == Mode::edit)
+        {
+            const auto& sheet = studio.project().lyricsSheet;
+            sheetEditor.setText (u (sheet.text), false);
+        }
+        lastSheetText = sheetEditor.getText();
+
         // Starting values: the song's own info, then the remembered names for anything empty.
         auto info = mode == Mode::edit ? studio.project().info : model::SongInfo {};
         const auto defaults = rememberedDefaults (settings);
@@ -360,7 +428,7 @@ namespace ms::app
     void SongInfoDialog::updateConditionalFields()
     {
         // Album title only for an Album or EP; its text stays as a hidden draft for a Single.
-        const auto needs = model::releaseNeedsAlbumTitle (currentInfo());
+        const auto needs = model::releaseNeedsAlbumTitle (currentInfo()) && tab == Tab::info;
         auto& album = editors[static_cast<size_t> (SongField::albumTitle)];
         if (album.isVisible() != needs)
         {
@@ -471,11 +539,19 @@ namespace ms::app
                 studio.project().setTempo (bpmBox.getValue());
                 studio.changed();
             }
+            // The draft sheet and its lock belong to the new song (part of creating it, not an undo step).
+            if (sheetEditor.getText().isNotEmpty() || draftLocked)
+            {
+                (void) model::lyrics::setSheetText (studio.project(), s8 (sheetEditor.getText()));
+                (void) model::lyrics::setSheetLocked (studio.project(), draftLocked);
+                studio.changed();
+            }
             studio.setMessage ("New song: " + u (info[SongField::title]));
         }
         else
         {
-            (void) studio.setSongInfoAndTempo (info, bpmBox.getValue());   // one undo step for both
+            // Info, tempo and sheet in one undo step; a locked sheet keeps its stored text.
+            (void) studio.setSongInfoTempoAndSheet (info, bpmBox.getValue(), s8 (draftSheet()));
             const auto left = static_cast<int> (model::songInfoProblems (info).size());
             studio.setMessage (left == 0 ? juce::String ("Song info saved")
                                          : "Song info saved, " + juce::String (left) + (left == 1 ? " field" : " fields")
@@ -483,6 +559,163 @@ namespace ms::app
         }
         close();
         return true;
+    }
+
+    // Lyrics tab ------------------------------------------------------------------------------------------
+    void SongInfoDialog::setInfoControlsVisible (bool v)
+    {
+        for (const auto& f : fields)
+            if (f.id != SongField::albumTitle)
+                f.control->setVisible (v);
+        for (auto* c : std::initializer_list<juce::Component*> { &bpmRow, &fillButton, &todayButton })
+            c->setVisible (v);
+        startBox.setVisible (v && mode == Mode::newSong);
+        updateConditionalFields();
+    }
+
+    void SongInfoDialog::showTab (Tab t)
+    {
+        tab = t;
+        tabs.setSelected (t == Tab::lyrics ? 1 : 0, false);
+        setInfoControlsVisible (t == Tab::info);
+        for (auto* c : std::initializer_list<juce::Component*> { &sheetEditor, &lockButton, &copyButton, &placeButton,
+                                                                  &alignButton, &barsBox, &startBarBox })
+            c->setVisible (t == Tab::lyrics);
+        refreshLyricsControls();
+        if (t == Tab::lyrics && sheetEditor.isShowing())
+            sheetEditor.grabKeyboardFocus();
+        repaint();
+    }
+
+    bool SongInfoDialog::sheetLocked() const noexcept
+    {
+        return mode == Mode::edit ? studio.project().lyricsSheet.locked : draftLocked;
+    }
+
+    bool SongInfoDialog::setDraftSheet (const juce::String& text)
+    {
+        if (sheetLocked())
+        {
+            status = "The lyrics are locked. Unlock them to edit.";
+            repaint();
+            return false;
+        }
+        const auto clean = u (model::lyrics::cleanSheet (s8 (text)));
+        sheetEditor.setText (clean, true);   // onTextChange records it
+        return true;
+    }
+
+    void SongInfoDialog::setSheetLocked (bool locked)
+    {
+        if (mode == Mode::edit)
+        {
+            const auto draft = s8 (sheetEditor.getText());
+            (void) studio.setLyricsSheetLocked (locked, &draft);   // locking keeps what is on screen
+            sheetEditor.setText (u (studio.project().lyricsSheet.text), false);
+        }
+        else
+        {
+            draftLocked = locked;
+        }
+        lastSheetText = sheetEditor.getText();
+        status = locked ? "Lyrics locked. Copy and placement still work." : "Lyrics unlocked.";
+        refreshLyricsControls();
+        repaint();
+    }
+
+    void SongInfoDialog::copySheet()
+    {
+        juce::SystemClipboard::copyTextToClipboard (draftSheet());
+        status = "Lyrics copied.";
+        repaint();
+    }
+
+    void SongInfoDialog::previewPlacement()
+    {
+        const auto& song = studio.project();
+        const double beat = (std::round (startBarBox.getValue()) - 1.0) * song.beatsPerBar();
+        plan = model::lyrics::planPlacement (song, s8 (draftSheet()), beat, std::max (1, barsBox.getSelectedId()));
+        refreshLyricsControls();
+        repaint();
+    }
+
+    bool SongInfoDialog::applyPlacement()
+    {
+        if (! plan || plan->lines.empty() || mode != Mode::edit)
+            return false;
+        // Re-plan from the current song so a stale preview never writes over changed lanes.
+        const auto fresh = model::lyrics::planPlacement (studio.project(), s8 (draftSheet()), plan->startBeat, plan->barsPerLine);
+        if (fresh.displacedLines != plan->displacedLines || fresh.lines.size() != plan->lines.size())
+        {
+            plan = fresh;
+            status = "The lyrics lane changed. Check the new preview, then apply.";
+            refreshLyricsControls();
+            repaint();
+            return false;
+        }
+        const auto placed = studio.placeLyricsSheet (fresh);
+        status = juce::String (placed) + (placed == 1 ? " line" : " lines") + " placed on the lyrics lane (undo with Ctrl+Z).";
+        plan.reset();
+        refreshLyricsControls();
+        repaint();
+        return placed > 0;
+    }
+
+    juce::String SongInfoDialog::placementSummary() const
+    {
+        if (! plan)
+            return "Place on lyrics lane shows where every line goes before anything changes.";
+        const auto bpb = std::max (1.0, static_cast<double> (studio.project().beatsPerBar()));
+        juce::String s;
+        s << static_cast<int> (plan->lines.size()) << (plan->lines.size() == 1 ? " line" : " lines")
+          << ", bars " << juce::String (static_cast<int> (plan->startBeat / bpb) + 1) << " to "
+          << juce::String (static_cast<int> (std::ceil (plan->endBeat / bpb))) << ", " << plan->barsPerLine
+          << (plan->barsPerLine == 1 ? " bar" : " bars") << " per line, a free bar for each blank line.";
+        if (! plan->matchedHeadings.empty())
+        {
+            juce::StringArray names;
+            for (const auto& h : plan->matchedHeadings)
+                names.add ("[" + u (h) + "]");
+            s << "\nMatched to markers: " << names.joinIntoString (", ") << ".";
+        }
+        if (! plan->unmatchedHeadings.empty())
+        {
+            juce::StringArray names;
+            for (const auto& h : plan->unmatchedHeadings)
+                names.add ("[" + u (h) + "]");
+            s << "\nNo marker for " << names.joinIntoString (", ") << ": placed in order, the heading is never sung.";
+        }
+        if (! plan->overlongLines.empty())
+            s << "\n" << static_cast<int> (plan->overlongLines.size()) << " overlong line(s) will be cut at "
+              << static_cast<int> (model::lyrics::maxLineBytes) << " bytes.";
+        if (plan->displacedLines > 0)
+            s << "\nReplaces " << plan->displacedLines << " existing lane line(s) where these land.";
+        if (plan->unchangedLines > 0)
+            s << "\n" << plan->unchangedLines << " line(s) are already placed exactly; they are not duplicated.";
+        if (mode != Mode::edit)
+            s << "\nPlacement is available after the song is created.";
+        return s;
+    }
+
+    void SongInfoDialog::refreshLyricsControls()
+    {
+        const bool onLyrics = tab == Tab::lyrics;
+        const bool locked = sheetLocked();
+        sheetEditor.setReadOnly (locked);
+        sheetEditor.setCaretVisible (! locked);
+        lockButton.setLabel (locked ? "Unlock" : "Lock");
+        lockButton.setTitle (locked ? "Unlock lyrics" : "Lock lyrics");
+        lockButton.setToggleState (locked, juce::dontSendNotification);
+        const bool hasText = sheetEditor.getText().trim().isNotEmpty();
+        copyButton.setEnabled (hasText);
+        placeButton.setEnabled (hasText && mode == Mode::edit);
+        const bool legacy = mode == Mode::edit && ! hasText && ! locked && ! studio.project().lyrics.empty();
+        useTimedButton.setVisible (onLyrics && legacy);
+        const bool canApply = plan && ! plan->lines.empty() && ! plan->laneFull && mode == Mode::edit;
+        applyPlaceButton.setVisible (onLyrics && canApply);
+        if (canApply)
+            applyPlaceButton.setLabel (plan->displacedLines > 0 ? "Replace " + juce::String (plan->displacedLines) + " and place"
+                                                                : juce::String ("Apply placement"));
     }
 
     void SongInfoDialog::close()
@@ -544,6 +777,38 @@ namespace ms::app
 
     void SongInfoDialog::resized()
     {
+        // Tabs sit at the right of the title row; both pages share the footer and its one draft.
+        tabs.setBounds (getLocalBounds().reduced (space::xl, 0).removeFromTop (introHeight).withTrimmedTop (space::lg)
+                            .removeFromTop (size::controlHeight).removeFromRight (240));
+        {
+            auto page = getLocalBounds().reduced (space::xl, 0);
+            page.removeFromTop (introHeight);
+            page.removeFromBottom (footerHeight + space::sm);
+            auto top = page.removeFromTop (size::controlHeight);
+            lockButton.setBounds (top.removeFromLeft (110));
+            top.removeFromLeft (space::sm);
+            copyButton.setBounds (top.removeFromLeft (90));
+            top.removeFromLeft (space::sm);
+            alignButton.setBounds (top.removeFromRight (190));
+            useTimedButton.setBounds (top.removeFromLeft (230));
+            page.removeFromTop (space::xs);
+            lyricsInfoArea = page.removeFromTop (labelHeight + space::xs);
+            previewTextArea = page.removeFromBottom (84);
+            page.removeFromBottom (space::sm);
+            auto row = page.removeFromBottom (size::controlHeight);
+            page.removeFromBottom (space::sm);
+            sheetArea = page;
+            sheetEditor.setBounds (sheetArea);
+            startBarLabel = row.removeFromLeft (84);
+            startBarBox.setBounds (row.removeFromLeft (80));
+            row.removeFromLeft (space::sm);
+            barsBox.setBounds (row.removeFromLeft (150));
+            row.removeFromLeft (space::sm);
+            applyPlaceButton.setBounds (row.removeFromRight (230));
+            row.removeFromRight (space::sm);
+            placeButton.setBounds (row.removeFromRight (210));
+        }
+
         auto area = getLocalBounds().reduced (space::xl, 0);
         area.removeFromTop (introHeight);
         layoutGroup (area, SongFieldGroup::song, songHeader);
@@ -588,6 +853,33 @@ namespace ms::app
                         : "Change anything, any time. Empty fields can be filled in later. Type None for a role nobody played.",
                     intro.removeFromTop (18), juce::Justification::centredLeft, true);
 
+        if (tab == Tab::lyrics)
+        {
+            g.setColour (colour::textDim);
+            g.setFont (font (type::label, Weight::medium));
+            juce::String note;
+            if (sheetLocked())
+                note = "Locked: copy and placement still work. Unlock to edit.";
+            else if (sheetEditor.getText().isEmpty() && ! studio.project().lyrics.empty() && mode == Mode::edit)
+                note = "This song has timed lyrics on the lane but no sheet yet. Nothing changes until you Save.";
+            else
+                note = "Separate from the timed lyrics lane. Headings like [Chorus] line up with markers when placed.";
+            g.drawText (note, lyricsInfoArea, juce::Justification::centredLeft, true);
+            g.drawText ("Start at bar", startBarLabel, juce::Justification::centredLeft, true);
+            if (! previewTextArea.isEmpty())
+            {
+                const auto card = previewTextArea.toFloat();
+                g.setColour (colour::raised);
+                g.fillRoundedRectangle (card, size::radius);
+                g.setColour (plan && plan->displacedLines > 0 ? colour::warning : colour::accent);
+                g.fillRoundedRectangle (card.withWidth (3.0f), 1.5f);
+                g.setColour (colour::text);
+                g.setFont (font (type::label));
+                g.drawFittedText (placementSummary(), previewTextArea.reduced (space::md, space::xs), juce::Justification::topLeft, 4);
+            }
+        }
+        else
+        {
         for (const auto& [header, title] : { std::pair { songHeader, "Song" }, std::pair { creditsHeader, "Credits" },
                                              std::pair { performersHeader, "Performers" } })
         {
@@ -662,10 +954,12 @@ namespace ms::app
             g.drawText (albumPreviewText(), text, juce::Justification::centredLeft, true);
         }
 
+        }   // info tab
+
         auto footer = getLocalBounds().removeFromBottom (footerHeight).reduced (space::xl, space::lg);
         g.setColour (colour::hairline);
         g.fillRect (0, footer.getY() - space::lg, getWidth(), 1);
-        const bool ready = model::isSongInfoComplete (info);
+        const bool ready = model::isSongInfoComplete (currentInfo());
         g.setColour (showProblems && ! ready ? colour::danger : colour::textDim);
         g.setFont (font (type::label, Weight::medium));
         g.drawText (status, footer.withTrimmedRight (260), juce::Justification::centredLeft, true);
@@ -673,7 +967,7 @@ namespace ms::app
 
     void SongInfoDialog::paintOverChildren (juce::Graphics& g)
     {
-        if (! showProblems)
+        if (! showProblems || tab != Tab::info)
             return;
         const auto info = currentInfo();
         g.setColour (colour::danger);

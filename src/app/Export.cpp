@@ -954,6 +954,7 @@ namespace ms::app
     {
         ExportTagContext c;
         c.startBpm = song.bpm;   // tempo points all sit after beat 0, so this is the starting tempo
+        c.lyrics = song.lyricsSheet.text;   // the saved sheet (ADR-0203), line breaks kept
         return c;
     }
 
@@ -1889,15 +1890,18 @@ namespace ms::app
         comment.writeByte (3);
         comment.write ("vorbis", 6);
         comment.write (oldComment.data() + 7, 4 + vendorLen);
+        // Ogg has no lyric requirement (ADR-0203): the sheet goes to MP3 USLT and FLAC LYRICS only.
+        auto wanted = [] (const std::pair<std::string, std::string>& t) { return ! t.second.empty() && t.first != "LYRICS"; };
         std::uint32_t count = 0;
         for (const auto& t : tags)
-            if (! t.second.empty())
+            if (wanted (t))
                 ++count;
         putLittle32 (comment, count);
-        for (const auto& [name, value] : tags)
+        for (const auto& t : tags)
         {
-            if (value.empty())
+            if (! wanted (t))
                 continue;
+            const auto& [name, value] = t;
             const auto entry = name + "=" + value;
             putLittle32 (comment, static_cast<std::uint32_t> (entry.size()));
             comment.write (entry.data(), entry.size());

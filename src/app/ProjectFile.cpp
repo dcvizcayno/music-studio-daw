@@ -1204,6 +1204,15 @@ namespace ms::app
         }
         if (p.lyricsLaneShown)
             set (root, "lyricsLaneShown", true);
+        // Lyrics sheet (optional key, ADR-0203): the whole lyric and its lock.
+        if (! p.lyricsSheet.empty())
+        {
+            auto so = obj();
+            set (so, "text", utf8 (p.lyricsSheet.text));
+            if (p.lyricsSheet.locked)
+                set (so, "locked", true);
+            set (root, "lyricsSheet", so);
+        }
         if (! p.guideTicks.empty())
         {
             auto guides = obj();
@@ -2322,6 +2331,12 @@ namespace ms::app
                 (void) model::lyrics::placeLine (p, beat, length, str (v["text"]));
             }
         p.lyricsLaneShown = flag (root["lyricsLaneShown"], false);
+        if (const auto& sheet = root["lyricsSheet"]; sheet.isObject())
+        {
+            // Loading is not an edit: the lock gate applies to user changes, not to the saved state.
+            p.lyricsSheet.text = model::lyrics::cleanSheet (str (sheet["text"]));
+            p.lyricsSheet.locked = flag (sheet["locked"], false);
+        }
         {
             const auto sync = root["launchSync"].toString();
             p.launchSync = sync == "beat" ? model::LaunchQuantize::beat : sync == "off" ? model::LaunchQuantize::off : model::LaunchQuantize::bar;

@@ -3771,6 +3771,60 @@ namespace ms::app
         return true;
     }
 
+    bool Studio::setSongInfoTempoAndSheet (const model::SongInfo& info, double startingBpm, const std::string& sheetText)
+    {
+        const auto clean = model::sanitised (info);
+        const bool tempoValid = std::isfinite (startingBpm);
+        const auto newBpm = tempoValid ? std::clamp (startingBpm, 20.0, 999.0) : song.bpm;
+        const bool tempoChanges = tempoValid && std::abs (newBpm - song.bpm) > 1.0e-9;
+        const bool sheetChanges = ! song.lyricsSheet.locked && model::lyrics::cleanSheet (sheetText) != song.lyricsSheet.text;
+        if (clean == song.info && ! tempoChanges && ! sheetChanges)
+            return false;
+        checkpoint();
+        song.info = clean;
+        if (tempoChanges)
+            song.setTempo (newBpm);
+        if (sheetChanges)
+            (void) model::lyrics::setSheetText (song, sheetText);
+        changed();
+        return true;
+    }
+
+    bool Studio::setLyricsSheetText (const std::string& text)
+    {
+        if (song.lyricsSheet.locked || model::lyrics::cleanSheet (text) == song.lyricsSheet.text)
+            return false;
+        checkpoint();
+        (void) model::lyrics::setSheetText (song, text);
+        changed();
+        return true;
+    }
+
+    bool Studio::setLyricsSheetLocked (bool locked, const std::string* textBeforeLock)
+    {
+        const bool textChanges = locked && textBeforeLock != nullptr && ! song.lyricsSheet.locked
+                              && model::lyrics::cleanSheet (*textBeforeLock) != song.lyricsSheet.text;
+        if (song.lyricsSheet.locked == locked && ! textChanges)
+            return false;
+        checkpoint();
+        if (textChanges)
+            (void) model::lyrics::setSheetText (song, *textBeforeLock);
+        (void) model::lyrics::setSheetLocked (song, locked);
+        changed();
+        return true;
+    }
+
+    int Studio::placeLyricsSheet (const model::lyrics::PlacementPlan& plan)
+    {
+        if (plan.lines.empty())
+            return 0;
+        checkpoint();
+        const auto placed = model::lyrics::applyPlacement (song, plan);
+        song.lyricsLaneShown = true;
+        changed();
+        return placed;
+    }
+
     std::optional<model::scale::SongKey> Studio::songKey() const
     {
         return model::scale::songKeyOf (song);
