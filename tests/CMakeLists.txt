@@ -468,6 +468,7 @@ catch_discover_tests(ms_qa_tests)
 # Guitar dock regression suite: wheel/transport isolation and neck sizes (ADR-0201, QA G01-G03).
 add_executable(ms_guitar_view_tests
     app/GuitarViewTests.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/RhythmStarterView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/Studio.cpp
     ${PROJECT_SOURCE_DIR}/src/app/StudioWorkflows.cpp
     ${PROJECT_SOURCE_DIR}/src/app/StudioLaunch.cpp

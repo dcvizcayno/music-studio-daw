@@ -57,6 +57,10 @@ namespace ms::model::patterns
     /** Hides the instrument from the pattern. Refused when it plays there (hasData). */
     RemoveResult removeMember (Project&, Id patternId, Id instrument);
 
+    // Return an empty error on success. Callers publish one undoable edit.
+    std::string moveRows (Project&, Id source, Id destination, const std::vector<Id>& instruments);
+    std::string deletePattern (Project&, Id pattern, int confirmedClips);
+
     /** + : a new pattern with an explicit, empty membership. */
     Id addEmptyPattern (Project&, std::string name = {});
 

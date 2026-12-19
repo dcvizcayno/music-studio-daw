@@ -1,4 +1,5 @@
 #include "ms/model/Patterns.h"
+#include "ms/model/Arrangements.h"
 
 #include <algorithm>
 #include <cctype>
@@ -196,6 +197,73 @@ namespace ms::model::patterns
         const auto before = m.size();
         m.erase (std::remove (m.begin(), m.end(), instrument), m.end());
         return m.size() == before ? RemoveResult::notMember : RemoveResult::removed;
+    }
+
+    std::string moveRows (Project& song, Id from, Id to, const std::vector<Id>& ids)
+    {
+        auto* src = song.findPattern (from);
+        auto* dst = song.findPattern (to);
+        if (! src || ! dst || from == to || ids.empty())
+            return "Choose another pattern and at least one instrument.";
+        const auto visible = visibleInstruments (song, from);
+        const std::set<Id> unique (ids.begin(), ids.end());
+        for (const auto id : unique)
+        {
+            if (std::find (visible.begin(), visible.end(), id) == visible.end())
+                return "Select instruments in the current pattern.";
+            if (hasData (*dst, id))
+                return "The destination already has music for a selected instrument. Nothing moved.";
+            for (const auto& a : song.lyricAlignments)
+                if (a.instrument == id && a.pattern == from && a.clip != invalidId)
+                    return "Detach the clip-specific lyric alignment before moving this row.";
+        }
+        (void) materialiseLegacy (song);
+        for (const auto id : unique)
+        {
+            if (hasData (*src, id))
+                dst->lengthSteps = std::max (dst->lengthSteps, src->lengthSteps);
+            auto transfer = [id] (auto& source, auto& target)
+            {
+                if (auto node = source.extract (id); ! node.empty())
+                {
+                    target.erase (id);
+                    target.insert (std::move (node));
+                }
+            };
+            transfer (src->steps, dst->steps);
+            transfer (src->notes, dst->notes);
+            transfer (src->controls, dst->controls);
+            (void) addMember (song, to, id);
+            (void) removeMember (song, from, id);
+            for (auto& part : song.chordParts)
+                if (part.instrument == id && part.pattern == from) part.pattern = to;
+            for (auto& a : song.lyricAlignments)
+                if (a.instrument == id && a.pattern == from) a.pattern = to;
+        }
+        return {};
+    }
+
+    std::string deletePattern (Project& song, Id id, int confirmedClips)
+    {
+        if (song.patterns.size() <= 1 || ! song.findPattern (id))
+            return "Keep at least one pattern.";
+        auto matches = [id] (const Clip& c) { return c.kind == ClipKind::pattern && c.patternId == id; };
+        int regular = 0;
+        for (const auto& track : song.tracks)
+            for (const auto& clip : track.clips)
+                if (matches (clip) && clip.takeGroup == invalidId) ++regular;
+        if (regular != confirmedClips || regular != arrangements::patternUses (song, id))
+            return "Check other arrangements, launcher slots and takes before deleting this pattern.";
+        for (auto& track : song.tracks)
+            std::erase_if (track.clips, matches);
+        arrangements::forEachTrack (song, [id] (Track& t)
+        {
+            if (t.lockedPattern == id) t.lockedPattern = invalidId;
+        });
+        std::erase_if (song.chordParts, [id] (const auto& part) { return part.pattern == id; });
+        std::erase_if (song.lyricAlignments, [id] (const auto& a) { return a.pattern == id; });
+        std::erase_if (song.patterns, [id] (const auto& p) { return p.id == id; });
+        return {};
     }
 
     Id addEmptyPattern (Project& song, std::string name)

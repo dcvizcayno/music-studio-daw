@@ -62,6 +62,7 @@ namespace ms::app
 
         enum class LabelMode { notes = 0, degrees = 1, off = 2 };
 
+        void visibilityChanged() override;
         void projectChanged() override;
         void selectionChanged() override;
         void transportChanged() override;
@@ -93,6 +94,8 @@ namespace ms::app
 
         // Chord & voicing state
         juce::String activeChordTitle;
+        int lastSongGeneration = -1;
+        std::optional<model::scale::SongKey> lastSongKey;
         int manualRootPc = 0;   // C
         model::harmony::Quality manualQuality = model::harmony::Quality::major;
         std::vector<model::fretboard::Voicing> voicings;

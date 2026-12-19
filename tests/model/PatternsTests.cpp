@@ -240,3 +240,42 @@ TEST_CASE ("R04: role families and the advisory destination check", "[patterns][
     CHECK (noSuggestion.verdict == patterns::DestinationCheck::Verdict::mismatch);
     CHECK (noSuggestion.suggestions.empty());   // only Add here and Cancel are offered
 }
+
+TEST_CASE ("Rack moves are atomic and preserve musical data", "[patterns][rackfix]")
+{
+    auto p = Project::createDemo();
+    const auto a = patterns::addEmptyPattern (p);
+    const auto b = patterns::addEmptyPattern (p);
+    const auto x = p.instruments.at (0).id, y = p.instruments.at (1).id;
+    auto* src = p.findPattern (a);
+    auto* dst = p.findPattern (b);
+    src->lengthSteps = 32;
+    src->steps[x] = { 90, 0, 60 };
+    src->notes[y].push_back (Note {});
+    src->controls[y][64].push_back (ControlPoint {});
+    dst->steps[y] = { 80 };
+    const auto before = *src;
+    CHECK_FALSE (patterns::moveRows (p, a, b, { x, y }).empty());
+    CHECK (*src == before);
+    CHECK (dst->steps.at (y).front() == 80);
+    dst->steps.clear();
+    REQUIRE (patterns::moveRows (p, a, b, { x, y }).empty());
+    CHECK (patterns::visibleInstruments (p, a).empty());
+    CHECK (patterns::visibleInstruments (p, b).size() == 2);
+    CHECK (dst->steps == before.steps);
+    CHECK (dst->notes == before.notes);
+    CHECK (dst->controls == before.controls);
+    CHECK (dst->lengthSteps == 32);
+    const auto track = p.addTrack ("Destination");
+    const auto clip = p.addPatternClip (track, b, 0.0);
+    REQUIRE (clip != invalidId);
+    CHECK_FALSE (patterns::deletePattern (p, b, 0).empty());
+    REQUIRE (p.findPattern (b) != nullptr);
+    REQUIRE (patterns::deletePattern (p, b, 1).empty());
+    CHECK (p.findClip (clip) == nullptr);
+    CHECK (p.findPattern (b) == nullptr);
+    CHECK (p.findInstrument (x) != nullptr);
+    CHECK (p.findInstrument (y) != nullptr);
+    p.patterns.resize (1);
+    CHECK_FALSE (patterns::deletePattern (p, p.patterns.front().id, 0).empty());
+}

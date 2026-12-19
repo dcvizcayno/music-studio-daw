@@ -37,6 +37,7 @@ namespace ms::app
         class PreviewCanvas;
         friend class PreviewCanvas;
 
+        void visibilityChanged() override;
         void projectChanged() override;
         void timerCallback() override;
 
@@ -53,6 +54,8 @@ namespace ms::app
         [[nodiscard]] juce::String summaryLine() const;
 
         Studio& studio;
+        int lastSongGeneration = -1;
+        std::optional<model::scale::SongKey> lastSongKey;
         model::starter::StarterPack pack;
         std::uint32_t seed = 1;
         bool bpmOverridden = false;
