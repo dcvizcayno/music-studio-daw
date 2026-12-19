@@ -2,6 +2,7 @@
 #include "../PdfWriter.h"
 
 #include <ms/model/Lyrics.h>
+#include <ms/model/LyricAlign.h>
 
 #include <algorithm>
 #include <cmath>
@@ -75,7 +76,7 @@ namespace ms::app
 
     int TabEditor::preferredHeight (int strings) noexcept
     {
-        return toolbarHeight + stringGap * (std::max (1, strings) + 1) + statusHeight;
+        return toolbarHeight + stringGap * (std::max (1, strings) + 1) + statusHeight + 12;   // + the syllable line
     }
 
     void TabEditor::resized()
@@ -229,6 +230,21 @@ namespace ms::app
             {
                 g.setColour (colour::accent);
                 g.drawRoundedRectangle (box.expanded (1.5f), 3.0f, 1.5f);
+            }
+        }
+        // Syllables aligned in this pattern (ADR-0206), on the same beats as the tab.
+        {
+            const auto placed = model::lyricalign::placedInPattern (studio.project(), studio.selectedPattern());
+            g.setFont (font (type::caption));
+            const auto ly = stringY (0, strings) + 8.0f;
+            for (const auto& pl : placed)
+            {
+                const auto x = x0 + static_cast<float> (pl.beat) * ppb;
+                g.setColour (pl.shown.stale ? colour::textFaint : colour::textDim);
+                if (pl.shown.extend)
+                    g.fillRect (juce::Rectangle<float> (x, ly + 9.0f, 12.0f, 1.0f));
+                else
+                    g.drawText (utf8 (pl.shown.text) + (pl.shown.hyphen ? " -" : ""), juce::Rectangle<float> (x, ly, 120.0f, 12.0f), juce::Justification::centredLeft, false);
             }
         }
         // Playhead (song beats mapped into the pattern loop)
@@ -578,15 +594,46 @@ namespace ms::app
             const auto cells = it != pattern->notes.end() ? model::tab::layout (tuning, capo, it->second) : std::vector<model::tab::Cell> {};
             const auto bpb = std::max (1.0, song.beatsPerBar());
             const auto total = std::max (bpb, pattern->lengthBeats());
-            const auto systemBeats = bpb * 4.0;   // four bars per system
+            // Up to four bars per system, fewer when that would crowd eighth notes and syllables.
+            const auto usable = static_cast<double> (pageW - 2 * margin - 34);
+            const auto barsPerSystem = std::clamp (static_cast<int> (usable / (bpb * 110.0)), 1, 4);
+            const auto systemBeats = bpb * barsPerSystem;
             const auto systemH = static_cast<float> (22 * (tuning.stringCount() + 1) + 40);
+            const auto placed = model::lyricalign::placedInPattern (song, pattern->id);
             for (double from = 0.0; from < total - 1.0e-6; from += systemBeats)
             {
-                need (systemH);   // a whole system (bars, numbers, fret digits) stays on one page
+                need (systemH + (options.lyrics && ! placed.empty() ? 26.0f : 0.0f));   // a whole system (bars, numbers, frets, syllables) stays on one page
                 // One scale for every system: a short last system is drawn shorter, not stretched.
                 const auto to = std::min (total, from + systemBeats);
                 const auto width = static_cast<float> (pageW - 2 * margin - 34) * static_cast<float> ((to - from) / systemBeats) + 34.0f;
                 TabEditor::paintPrintTab (*g, juce::Rectangle<float> (margin, y + 30.0f, width, systemH - 40.0f), tuning, cells, from, to, bpb);
+                if (options.lyrics && ! placed.empty())
+                {
+                    // The syllables of this system, on its beats, just below the tab (ADR-0206). A hyphen
+                    // at the end of a system is repeated nowhere: the next syllable starts the next system.
+                    const auto left = static_cast<float> (margin) + 34.0f;
+                    const auto ppb = (width - 34.0f) / static_cast<float> (std::max (1.0e-3, to - from));
+                    g->setFont (juce::FontOptions (22.0f));
+                    float nextFree = 0.0f;   // syllables never overlap: a long one pushes the next along
+                    for (size_t k = 0; k < placed.size(); ++k)
+                    {
+                        const auto& pl = placed[k];
+                        if (pl.beat < from - 1.0e-6 || pl.beat >= to - 1.0e-6)
+                            continue;
+                        const auto x = std::max (left + static_cast<float> (pl.beat - from) * ppb + 3.0f, nextFree);
+                        g->setColour (pl.shown.stale ? juce::Colour (0xff6a6a6a) : ink);
+                        if (pl.shown.extend)
+                            g->fillRect (x, y + systemH + 4.0f, 18.0f, 1.5f);
+                        else
+                        {
+                            const bool lastInSystem = k + 1 >= placed.size() || placed[k + 1].beat >= to - 1.0e-6;
+                            const auto text = utf8 (pl.shown.text) + (pl.shown.hyphen && ! lastInSystem ? " -" : (pl.shown.hyphen ? "-" : ""));
+                            g->drawText (text, juce::Rectangle<float> (x, y + systemH - 12.0f, 200.0f, 26.0f), juce::Justification::centredLeft, false);
+                            nextFree = x + static_cast<float> (juce::GlyphArrangement::getStringWidth (g->getCurrentFont(), text)) + 8.0f;
+                        }
+                    }
+                    y += 22.0f;
+                }
                 y += systemH;
             }
             int missing = 0;

@@ -656,3 +656,135 @@ TEST_CASE ("T06: print layers render pages and the PDF write never damages an ex
         juce::PNGImageFormat().writeImageToStream (shot, out);
     }
 }
+
+// ---------------------------------------------------------------- Syllables under notes (ADR-0206, increment 6)
+
+#include "views/ScoreView.h"
+#include "ProjectFile.h"
+#include <ms/model/LyricAlign.h>
+
+namespace
+{
+    // A melody pattern: "hap-py birth-day to you" over six notes, plus a guitar part on the same beats.
+    struct SongWithMelody
+    {
+        model::Id melody = model::invalidId, guitar = model::invalidId, pattern = model::invalidId;
+    };
+    SongWithMelody makeMelodySong (Studio& studio)
+    {
+        auto& song = studio.project();
+        SongWithMelody s;
+        s.melody = song.addInstrument ("Lead vocal", model::InstrumentKind::synth);
+        s.guitar = song.addInstrument ("Acoustic Steel", model::InstrumentKind::plucked);
+        s.pattern = studio.selectedPattern();
+        auto* pat = song.findPattern (s.pattern);
+        const int keys[] { 67, 67, 69, 67, 72, 71 };
+        for (int i = 0; i < 6; ++i)
+        {
+            model::Note n; n.id = song.newId(); n.startBeat = i * 0.5; n.lengthBeats = 0.5; n.key = keys[i];
+            pat->notes[s.melody].push_back (n);
+            model::Note gtr; gtr.id = song.newId(); gtr.startBeat = i * 0.5; gtr.lengthBeats = 0.5; gtr.key = 48 + i;
+            pat->notes[s.guitar].push_back (gtr);
+        }
+        song.lyricsSheet.text = "[Verse]\nhap-py birth-day to you\n";
+        song.info[model::SongField::title] = "Quiet Harbor";
+        studio.changed();
+        return s;
+    }
+}
+
+TEST_CASE ("A04: Align to melody previews, applies as one undo step, and survives save and reopen", "[lyricalign][A04]")
+{
+    ScopedJuceGui gui;
+    Studio studio;
+    const auto s = makeMelodySong (studio);
+    SongInfoDialog dialog (studio, nullptr, SongInfoDialog::Mode::edit);
+    dialog.setSize (900, 700);
+    CHECK (dialog.alignCandidates() == std::vector<model::Id> { s.melody, s.guitar });
+
+    const auto preview = dialog.alignmentPreviewText (s.melody, 0);
+    CHECK (preview.contains ("6 syllables, 6 melody notes"));
+    CHECK (preview.contains ("hap -"));
+    CHECK (studio.project().lyricAlignments.empty());   // preview changes nothing
+
+    // An unsaved sheet edit blocks alignment (it would align text that is not stored).
+    REQUIRE (dialog.setDraftSheet ("changed but not saved"));
+    CHECK (dialog.alignmentPreviewText (s.melody, 0).startsWith ("Save the lyrics sheet first"));
+    CHECK_FALSE (dialog.applyAlignment (s.melody, 0));
+    REQUIRE (dialog.setDraftSheet (juce::String::fromUTF8 (studio.project().lyricsSheet.text.c_str())));
+
+    REQUIRE (dialog.applyAlignment (s.melody, 0));
+    REQUIRE (studio.project().lyricAlignments.size() == 1);
+    CHECK (studio.project().lyricsSheet.text == "[Verse]\nhap-py birth-day to you\n");
+    studio.undo();
+    CHECK (studio.project().lyricAlignments.empty());
+    studio.redo();
+    REQUIRE (studio.project().lyricAlignments.size() == 1);
+
+    // Save and reopen.
+    const juce::TemporaryFile tmp (".mmsong");
+    REQUIRE (app::saveProject (studio.project(), tmp.getFile()).ok());
+    model::Project back;
+    REQUIRE (app::loadProject (tmp.getFile(), back).ok());
+    REQUIRE (back.lyricAlignments.size() == 1);
+    // Note ids are reissued on load; the syllables follow their notes by position, start and key.
+    CHECK (back.lyricAlignments[0].syllables.size() == 6);
+    CHECK (back.lyricAlignments[0].syllables[1].text == "py");
+    CHECK (back.lyricAlignments[0].syllables[1].note == back.findPattern (s.pattern)->notes[s.melody][1].id);
+    CHECK (back.lyricsSheet.text == studio.project().lyricsSheet.text);
+    CHECK (model::lyricalign::hashSheet (back.lyricsSheet.text) == back.lyricAlignments[0].sheetHash);
+    CHECK (model::lyricalign::staleCount (back, back.lyricAlignments[0]) == 0);
+
+    // Cloning the pattern carries the syllables onto the clone's own notes.
+    const auto clone = model::patterns::clonePattern (studio.project(), s.pattern);
+    model::lyricalign::remapClone (studio.project(), s.pattern, clone);
+    const auto under = model::lyricalign::underlay (studio.project(), s.melody, clone);
+    REQUIRE (under.size() == 6);
+    CHECK (under.count (studio.project().findPattern (clone)->notes[s.melody][0].id) == 1);
+}
+
+TEST_CASE ("A05: the same syllables appear in Score, under the Guitar tab and in print", "[lyricalign][A05]")
+{
+    ScopedJuceGui gui;
+    Studio studio;
+    const auto s = makeMelodySong (studio);
+    model::lyricalign::apply (studio.project(), model::lyricalign::plan (studio.project(), s.melody, s.pattern));
+    studio.selectInstrument (s.melody);
+    studio.changed();
+
+    ScoreView score (studio);
+    score.setSize (1100, 500);
+    const auto& marks = score.canvas().lyricMarks();
+    REQUIRE (marks.size() == 6);
+    CHECK (marks.begin()->second.text == "hap");
+    CHECK (marks.begin()->second.hyphen);
+
+    const auto placed = model::lyricalign::placedInPattern (studio.project(), s.pattern);
+    REQUIRE (placed.size() == 6);
+    CHECK (placed[2].beat == 1.0);
+    CHECK (placed[2].shown.text == "birth");
+
+    const auto pages = renderGuitarPrint (studio.project(), studio.project().findPattern (s.pattern), s.guitar,
+                                          model::fretboard::tuningById ("standard"), 0, { false, true, true });
+    CHECK_FALSE (pages.empty());
+
+    if (const auto dir = juce::SystemStats::getEnvironmentVariable ("MS_UI_EVIDENCE_DIR", {}); dir.isNotEmpty())
+    {
+        const juce::File d (dir);
+        auto savePng = [&d] (const juce::Image& img, const char* name)
+        {
+            auto f = d.getChildFile (name);
+            f.deleteFile();
+            juce::FileOutputStream out (f);
+            juce::PNGImageFormat().writeImageToStream (img, out);
+        };
+        savePng (score.renderForPrint (1400), "score-with-syllables.png");
+        CHECK (score.exportPdf (d.getChildFile ("score-with-syllables.pdf")).ok());
+        CHECK (writeGuitarPrintPdf (d.getChildFile ("print-tab-with-syllables.pdf"), pages).ok());
+        savePng (pages[0], "print-tab-with-syllables-page1.png");
+        studio.selectInstrument (s.guitar);
+        FretboardView view (studio);
+        view.setSize (1280, 430);
+        savePng (view.createComponentSnapshot (view.getLocalBounds(), true, 2.0f), "guitar-tab-with-syllables.png");
+    }
+}

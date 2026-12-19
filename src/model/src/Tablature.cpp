@@ -179,7 +179,18 @@ namespace ms::model::tab
                 autoIdx.push_back (i);
                 options.push_back (std::move (o));
             }
-            // Too many notes for the free strings: the highest ones (last in order) are flagged.
+            // Too many notes for the free strings: the highest ones (last in order) are flagged in
+            // one step, so a pile of simultaneous notes never costs one search per note.
+            {
+                const auto free = static_cast<size_t> (std::count (taken.begin(), taken.end(), false));
+                while (autoIdx.size() > free)
+                {
+                    group[autoIdx.back()].unplayable = true;
+                    autoIdx.pop_back();
+                    options.pop_back();
+                }
+            }
+            // At most one retry per string (<= 12), each search capped by its visit budget.
             while (! autoIdx.empty())
             {
                 Search search { options, hand, {}, {}, std::vector<bool> (strings, false) };

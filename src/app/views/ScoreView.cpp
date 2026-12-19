@@ -4,6 +4,7 @@
 
 #include <ms/model/Analysis.h>
 #include <ms/model/Harmony.h>
+#include <ms/model/LyricAlign.h>
 #include <ms/model/Scales.h>
 #include <functional>
 #include <map>
@@ -93,6 +94,12 @@ namespace ms::app
             playhead = songBeat;
             repaint();
         }
+    }
+
+    void ScoreCanvas::setLyrics (std::map<int, LyricMark> l)
+    {
+        lyrics = std::move (l);
+        repaint();
     }
 
     void ScoreCanvas::setChords (std::vector<ChordSymbol> c)
@@ -583,6 +590,24 @@ namespace ms::app
                     glyph (g, smufl::augmentationDot, x + w + 0.4f * sp, y - (p[k] % 2 == 0 ? sp * 0.5f : 0.0f));
             }
 
+            // Syllable under the treble staff (ADR-0206): the top note of the event carries it.
+            if (staff == nt::Staff::treble && ! lyrics.empty())
+                for (size_t k = e.pitches.size(); k-- > 0;)
+                    if (const auto it = lyrics.find (e.pitches[k].source); it != lyrics.end())
+                    {
+                        const auto& m = it->second;
+                        const auto ly = yFor (s, staff, std::min (-5, lowest - 4));
+                        g.setColour (m.stale ? palette.faint : palette.ink);
+                        g.setFont (juce::FontOptions (1.5f * sp));
+                        if (m.extend)
+                            g.fillRect (x, ly + 0.6f * sp, w + 1.2f * sp, 1.0f);   // held: extension line
+                        else
+                            g.drawText (m.text + (m.hyphen ? " -" : ""), juce::Rectangle<float> (x - 0.3f * sp, ly - 0.2f * sp, 12.0f * sp, 1.8f * sp),
+                                        juce::Justification::centredLeft, false);
+                        g.setColour (palette.ink);
+                        break;
+                    }
+
             // Stem, flag
             if (v >= 16)
             {
@@ -878,6 +903,19 @@ namespace ms::app
         zoomLabel.setText (juce::String (juce::roundToInt (scoreCanvas.zoom() * 100.0f)) + "%", juce::dontSendNotification);
 
         scoreCanvas.setChords (std::move (symbols));
+        {
+            // Syllables (ADR-0206): every approved alignment for the shown instrument, by note id.
+            std::map<model::Id, model::lyricalign::Shown> byId;
+            for (const auto& a : studio.project().lyricAlignments)
+                if (inst != nullptr && a.instrument == inst->id)
+                    for (const auto& [id, shown] : model::lyricalign::underlay (studio.project(), a.instrument, a.pattern, model::invalidId))
+                        byId[id] = shown;
+            std::map<int, ScoreCanvas::LyricMark> marks;
+            for (size_t i = 0; i < notes.size(); ++i)
+                if (const auto it = byId.find (notes[i].id); it != byId.end())
+                    marks[static_cast<int> (i)] = { juce::String::fromUTF8 (it->second.text.c_str()), it->second.hyphen, it->second.extend, it->second.stale };
+            scoreCanvas.setLyrics (std::move (marks));
+        }
         scoreCanvas.setScore (emptyText.isEmpty() ? std::move (score) : nt::Score {}, startBeat);
         scoreCanvas.setVisible (emptyText.isEmpty());
         saveButton.setEnabled (emptyText.isEmpty());
@@ -951,6 +989,7 @@ namespace ms::app
         paper.setPalette ({ juce::Colours::white, juce::Colours::black, juce::Colour (0xff333333), juce::Colour (0xff666666),
                             juce::Colours::transparentBlack, juce::Colours::transparentBlack });
         paper.setChords (scoreCanvas.chordSymbols());
+        paper.setLyrics (scoreCanvas.lyricMarks());
         paper.setScore (scoreCanvas.score(), 0.0);
         const auto height = paper.layoutFor (width);
         paper.setSize (width, height);
@@ -1177,6 +1216,7 @@ namespace ms::app
         paper.setPalette ({ juce::Colours::white, juce::Colours::black, juce::Colour (0xff333333), juce::Colour (0xff666666),
                             juce::Colours::transparentBlack, juce::Colours::transparentBlack });
         paper.setChords (scoreCanvas.chordSymbols());
+        paper.setLyrics (scoreCanvas.lyricMarks());
         paper.setScore (scoreCanvas.score(), 0.0);
         const auto height = paper.layoutFor (layoutWidth - 40);
         paper.setSize (layoutWidth - 40, height);

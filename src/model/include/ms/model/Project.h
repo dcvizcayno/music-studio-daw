@@ -58,6 +58,27 @@ namespace ms::model
         [[nodiscard]] bool has (Flag f) const noexcept { return (flags & f) != 0; }
     };
 
+    /** One approved syllable underlay (ADR-0206): the syllables of the lyrics sheet attached to
+        melody notes by their stable note ids, for one instrument in one pattern, optionally for
+        one clip occurrence (so verse 2 never overwrites verse 1 in a repeated pattern). */
+    struct LyricSyllable
+    {
+        [[nodiscard]] bool operator== (const LyricSyllable&) const = default;
+        Id note = invalidId;
+        std::string text;            ///< UTF-8, as displayed (punctuation kept)
+        bool hyphen = false;         ///< the word continues on the next syllable (draw a hyphen)
+        bool extend = false;         ///< held over this note from the previous syllable (extension line)
+    };
+    struct LyricAlignment
+    {
+        [[nodiscard]] bool operator== (const LyricAlignment&) const = default;
+        Id instrument = invalidId;
+        Id pattern = invalidId;
+        Id clip = invalidId;               ///< invalidId = every occurrence of the pattern
+        std::uint64_t sheetHash = 0;       ///< the sheet text it was approved against
+        std::vector<LyricSyllable> syllables;
+    };
+
     struct Note
     {
         [[nodiscard]] bool operator== (const Note&) const = default;
@@ -1135,6 +1156,7 @@ namespace ms::model
         std::vector<LyricLine> lyrics;         ///< the lyrics lane, sorted by beat (ADR-0076)
         bool lyricsLaneShown = false;          ///< the lyrics lane above the tracks (saved with the song)
         LyricsSheet lyricsSheet;               ///< the lyrics sheet (ADR-0203), separate from the lane
+        std::vector<LyricAlignment> lyricAlignments;   ///< approved syllable underlays (ADR-0206)
         /** Guide steps ticked by hand (ADR-0077): guide id -> step ids. Steps with a check
             tick themselves from the song and are not stored. */
         std::map<std::string, std::vector<std::string>> guideTicks;

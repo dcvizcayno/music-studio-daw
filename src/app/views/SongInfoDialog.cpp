@@ -2,6 +2,8 @@
 #include "../ProjectFile.h"
 #include "../ProjectPackages.h"
 
+#include <ms/model/Fretboard.h>
+#include <ms/model/LyricAlign.h>
 #include <ms/model/Scales.h>
 
 #include <algorithm>
@@ -286,8 +288,8 @@ namespace ms::app
         applyPlaceButton.setToggleState (true, juce::dontSendNotification);
         applyPlaceButton.onClick = [this] { (void) applyPlacement(); };
         alignButton.setFlat (true);
-        alignButton.setTooltip ("Align syllables to melody notes (needs the guitar and melody note models; not available yet)");
-        alignButton.setEnabled (false);
+        alignButton.setTooltip ("Preview syllables under a melody's notes, then apply. The sheet itself never changes.");
+        alignButton.onClick = [this] { showAlignDialog(); };
         useTimedButton.setFlat (true);
         useTimedButton.setTooltip ("Copy the timed lyrics lane into this sheet (only stored when you Save)");
         useTimedButton.onClick = [this] { (void) setDraftSheet (u (model::lyrics::legacySheetPreview (studio.project()))); };
@@ -709,6 +711,7 @@ namespace ms::app
         const bool hasText = sheetEditor.getText().trim().isNotEmpty();
         copyButton.setEnabled (hasText);
         placeButton.setEnabled (hasText && mode == Mode::edit);
+        alignButton.setEnabled (hasText && mode == Mode::edit && ! alignCandidates().empty());
         const bool legacy = mode == Mode::edit && ! hasText && ! locked && ! studio.project().lyrics.empty();
         useTimedButton.setVisible (onLyrics && legacy);
         const bool canApply = plan && ! plan->lines.empty() && ! plan->laneFull && mode == Mode::edit;
@@ -716,6 +719,111 @@ namespace ms::app
         if (canApply)
             applyPlaceButton.setLabel (plan->displacedLines > 0 ? "Replace " + juce::String (plan->displacedLines) + " and place"
                                                                 : juce::String ("Apply placement"));
+    }
+
+    std::vector<model::Id> SongInfoDialog::alignCandidates() const
+    {
+        std::vector<model::Id> out;
+        const auto& song = studio.project();
+        if (const auto* pat = song.findPattern (studio.selectedPattern()))
+            for (const auto& inst : song.instruments)
+                if (const auto it = pat->notes.find (inst.id); it != pat->notes.end() && ! it->second.empty())
+                    out.push_back (inst.id);
+        return out;
+    }
+
+    juce::String SongInfoDialog::alignmentPreviewText (model::Id instrument, int fromLine) const
+    {
+        const auto& song = studio.project();
+        if (draftSheet() != u (song.lyricsSheet.text))
+            return "Save the lyrics sheet first: alignment uses the saved sheet.";
+        const auto plan = model::lyricalign::plan (song, instrument, studio.selectedPattern(), model::invalidId, fromLine);
+        juce::String t;
+        t << plan.tokens.size() << " syllables, " << plan.onsets.size() << " melody notes";
+        if (plan.chordOnsets > 0) t << ", " << plan.chordOnsets << " chords (the top note takes the syllable)";
+        t << ".\n";
+        if (plan.unassignedSyllables > 0) t << plan.unassignedSyllables << " syllables have no note here; they wait for another passage.\n";
+        if (plan.surplusNotes > 0) t << plan.surplusNotes << " notes get no syllable.\n";
+        if (plan.replacesExisting) t << "This replaces the earlier alignment for this melody in this pattern.\n";
+        t << "Correct a split by typing hyphens in the sheet (hap-py); type _ to hold a syllable over a note.\n\n";
+        int shown = 0;
+        for (size_t i = 0; i < plan.alignment.syllables.size() && shown < 48; ++i, ++shown)
+        {
+            const auto& syl = plan.alignment.syllables[i];
+            const auto& o = plan.onsets[i];
+            t << "Beat " << juce::String (o.beat + 1.0, 2) << "  " << u (model::fretboard::noteName (o.key)) << "  "
+              << (syl.extend ? juce::String ("(held)") : u (syl.text) + (syl.hyphen ? " -" : "")) << "\n";
+        }
+        return t;
+    }
+
+    bool SongInfoDialog::applyAlignment (model::Id instrument, int fromLine)
+    {
+        auto& song = studio.project();
+        if (mode != Mode::edit || draftSheet() != u (song.lyricsSheet.text))
+            return false;
+        const auto plan = model::lyricalign::plan (song, instrument, studio.selectedPattern(), model::invalidId, fromLine);
+        if (plan.alignment.syllables.empty())
+            return false;
+        studio.checkpoint();
+        model::lyricalign::apply (song, plan);
+        studio.changed();
+        studio.setMessage ("Aligned " + juce::String (static_cast<int> (plan.alignment.syllables.size())) + " syllables to the melody");
+        return true;
+    }
+
+    void SongInfoDialog::showAlignDialog()
+    {
+        const auto candidates = alignCandidates();
+        if (candidates.empty())
+            return;
+        auto* w = new juce::AlertWindow ("Align to melody", "Choose the melody and where in the sheet it starts. Nothing changes until you apply.",
+                                         juce::MessageBoxIconType::NoIcon, this);
+        juce::StringArray names;
+        for (const auto id : candidates)
+            if (const auto* inst = studio.project().findInstrument (id))
+                names.add (u (inst->name));
+        w->addComboBox ("melody", names, "Melody");
+        juce::StringArray lines;
+        std::vector<int> lineIndex;
+        {
+            const auto all = juce::StringArray::fromLines (u (studio.project().lyricsSheet.text));
+            for (int i = 0; i < all.size(); ++i)
+                if (all[i].trim().isNotEmpty())
+                {
+                    lines.add ("Line " + juce::String (i + 1) + ": " + all[i].substring (0, 40));
+                    lineIndex.push_back (i);
+                }
+        }
+        if (lines.isEmpty()) { lines.add ("Line 1"); lineIndex.push_back (0); }
+        w->addComboBox ("from", lines, "Start at");
+        auto* preview = new juce::TextEditor ("preview");
+        preview->setMultiLine (true);
+        preview->setReadOnly (true);
+        preview->setSize (460, 220);
+        w->addCustomComponent (preview);
+        auto refresh = [this, w, preview, candidates, lineIndex]
+        {
+            const auto mi = w->getComboBoxComponent ("melody")->getSelectedItemIndex();
+            const auto li = w->getComboBoxComponent ("from")->getSelectedItemIndex();
+            preview->setText (alignmentPreviewText (candidates[static_cast<size_t> (std::max (0, mi))], lineIndex[static_cast<size_t> (std::max (0, li))]), false);
+        };
+        w->getComboBoxComponent ("melody")->onChange = refresh;
+        w->getComboBoxComponent ("from")->onChange = refresh;
+        refresh();
+        w->addButton ("Apply", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        w->enterModalState (true, juce::ModalCallbackFunction::create (
+            [safe = juce::Component::SafePointer<SongInfoDialog> (this), w, preview, candidates, lineIndex] (int result)
+            {
+                std::unique_ptr<juce::AlertWindow> owned (w);
+                std::unique_ptr<juce::TextEditor> ownedPreview (preview);
+                if (safe == nullptr || result != 1)
+                    return;
+                const auto mi = std::max (0, w->getComboBoxComponent ("melody")->getSelectedItemIndex());
+                const auto li = std::max (0, w->getComboBoxComponent ("from")->getSelectedItemIndex());
+                (void) safe->applyAlignment (candidates[static_cast<size_t> (mi)], lineIndex[static_cast<size_t> (li)]);
+            }), false);
     }
 
     void SongInfoDialog::close()

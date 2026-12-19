@@ -7,6 +7,7 @@
 
 #include <ms/model/DrumStyles.h>
 #include <ms/model/Groove.h>
+#include <ms/model/LyricAlign.h>
 #include <ms/model/Rack.h>
 #include <ms/model/Routing.h>
 
@@ -1468,6 +1469,8 @@ namespace ms::app
             return;
         studio.checkpoint();
         const auto id = model::patterns::clonePattern (studio.project(), studio.selectedPattern());
+        if (id != model::invalidId)
+            model::lyricalign::remapClone (studio.project(), studio.selectedPattern(), id);   // syllables follow the cloned notes (ADR-0206)
         studio.changed();
         if (id != model::invalidId)
         {

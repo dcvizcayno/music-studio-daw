@@ -58,6 +58,18 @@ namespace ms::app
         [[nodiscard]] juce::String draftSheet() const { return sheetLocked() ? lastSheetText : sheetEditor.getText(); }
         /** Types into the draft through the same gate as the editor: refused while locked. */
         bool setDraftSheet (const juce::String&);
+
+        // Align to melody (ADR-0206) -------------------------------------------------------------
+        /** Instruments with notes in the selected pattern, the melody candidates. */
+        [[nodiscard]] std::vector<model::Id> alignCandidates() const;
+        /** The preview for aligning the saved sheet (from sheet line `fromLine`) to an
+            instrument's notes in the selected pattern: counts and the first pairs. Changes nothing. */
+        [[nodiscard]] juce::String alignmentPreviewText (model::Id instrument, int fromLine) const;
+        /** Stores that alignment as one undo step. False when the draft sheet is not saved yet or
+            there is nothing to align. */
+        bool applyAlignment (model::Id instrument, int fromLine);
+        /** Opens the Align to melody preview window. */
+        void showAlignDialog();
         [[nodiscard]] bool sheetLocked() const noexcept;
         /** Lock or unlock (Edit: one undo step on the song; New song: part of the draft). */
         void setSheetLocked (bool);

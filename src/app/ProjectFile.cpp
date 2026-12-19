@@ -1240,6 +1240,50 @@ namespace ms::app
                 set (so, "locked", true);
             set (root, "lyricsSheet", so);
         }
+        // Syllable underlays (optional key, ADR-0206), by stable note ids.
+        if (! p.lyricAlignments.empty())
+        {
+            juce::Array<var> list;
+            for (const auto& a : p.lyricAlignments)
+            {
+                auto ao = obj();
+                set (ao, "instrument", idText (a.instrument));
+                set (ao, "pattern", idText (a.pattern));
+                if (a.clip != model::invalidId)
+                    set (ao, "clip", idText (a.clip));
+                set (ao, "sheetHash", juce::String::toHexString (static_cast<juce::int64> (a.sheetHash)));
+                juce::Array<var> syl;
+                // Note ids are issued afresh on load, so a syllable names its note by position in the
+                // instrument's list, with start and key to verify it on load.
+                const auto* pat = p.findPattern (a.pattern);
+                const std::vector<model::Note>* noteList = nullptr;
+                if (pat != nullptr)
+                    if (const auto it = pat->notes.find (a.instrument); it != pat->notes.end())
+                        noteList = &it->second;
+                for (const auto& s : a.syllables)
+                {
+                    auto so = obj();
+                    int index = -1;
+                    if (noteList != nullptr)
+                        for (size_t i = 0; i < noteList->size(); ++i)
+                            if ((*noteList)[i].id == s.note)
+                            {
+                                index = static_cast<int> (i);
+                                set (so, "start", (*noteList)[i].startBeat);
+                                set (so, "key", (*noteList)[i].key);
+                                break;
+                            }
+                    set (so, "i", index);
+                    set (so, "t", utf8 (s.text));
+                    if (s.hyphen) set (so, "h", true);
+                    if (s.extend) set (so, "x", true);
+                    syl.add (so);
+                }
+                set (ao, "syllables", syl);
+                list.add (ao);
+            }
+            set (root, "lyricAlignments", list);
+        }
         if (! p.guideTicks.empty())
         {
             auto guides = obj();
@@ -2392,6 +2436,36 @@ namespace ms::app
             p.lyricsSheet.text = model::lyrics::cleanSheet (str (sheet["text"]));
             p.lyricsSheet.locked = flag (sheet["locked"], false);
         }
+        if (const auto* list = root["lyricAlignments"].getArray())
+            for (const auto& av : *list)
+            {
+                model::LyricAlignment a;
+                a.instrument = idFrom (av["instrument"]);
+                a.pattern = idFrom (av["pattern"]);
+                a.clip = av["clip"].isVoid() ? model::invalidId : idFrom (av["clip"]);
+                a.sheetHash = static_cast<std::uint64_t> (av["sheetHash"].toString().getHexValue64());
+                if (p.findInstrument (a.instrument) == nullptr || p.findPattern (a.pattern) == nullptr)
+                    continue;   // nothing to attach to
+                const auto* pat = p.findPattern (a.pattern);
+                const auto it = pat->notes.find (a.instrument);
+                const std::vector<model::Note>* list = it != pat->notes.end() ? &it->second : nullptr;
+                if (const auto* syl = av["syllables"].getArray())
+                    for (const auto& sv : *syl)
+                    {
+                        // The note at the saved position, if it still has the saved start and key;
+                        // otherwise the syllable stays unattached (shown as needing review), never moved.
+                        model::Id note = model::invalidId;
+                        const auto index = static_cast<int> (num (sv["i"], -1));
+                        if (list != nullptr && index >= 0 && index < static_cast<int> (list->size()))
+                        {
+                            const auto& n = (*list)[static_cast<size_t> (index)];
+                            if (std::abs (n.startBeat - num (sv["start"], -1.0)) < 1.0e-6 && n.key == static_cast<int> (num (sv["key"], -1)))
+                                note = n.id;
+                        }
+                        a.syllables.push_back ({ note, str (sv["t"]), flag (sv["h"], false), flag (sv["x"], false) });
+                    }
+                p.lyricAlignments.push_back (std::move (a));
+            }
         {
             const auto sync = root["launchSync"].toString();
             p.launchSync = sync == "beat" ? model::LaunchQuantize::beat : sync == "off" ? model::LaunchQuantize::off : model::LaunchQuantize::bar;
