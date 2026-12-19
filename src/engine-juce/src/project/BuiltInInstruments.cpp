@@ -1,6 +1,7 @@
 #include "BuiltInInstruments.h"
 #include "NoteExpression.h"
 
+#include <ms/dsp/MrInstrumentEngine.h>
 #include <ms/dsp/PluckedString.h>
 
 #include <ms/model/DrumStyles.h>
@@ -792,6 +793,132 @@ namespace ms::engine
         private:
             dsp::plucked::PluckedStringSynth synth;
         };
+
+        /** Unified Mr Instrument wrapper around pure C++20 ms::dsp::mrinstruments::MrInstrumentEngine (ADR-0207). */
+        class MrInstrumentRuntime final : public BuiltInInstrument
+        {
+        public:
+            explicit MrInstrumentRuntime (const model::instruments::MrInstrumentState& s)
+            {
+                setMrInstrumentState (s);
+            }
+
+            void prepare (double sr) override
+            {
+                engine.prepare (sr);
+            }
+
+            void setMrInstrumentState (const model::instruments::MrInstrumentState& s) override
+            {
+                dsp::mrinstruments::EngineParams p;
+                const auto* def = model::instruments::findLeadByFamily (s.familyId);
+                if (def != nullptr)
+                {
+                    p.engine = static_cast<dsp::mrinstruments::EngineType> (
+                        std::clamp (static_cast<int> (def->renderer), 0, static_cast<int> (dsp::mrinstruments::EngineType::percussion)));
+                    p.family = static_cast<dsp::mrinstruments::FamilyArchetype> (static_cast<int> (def->editor));
+                    p.voiceCap = def->ecoVoices;
+                }
+                p.quality = static_cast<int> (s.quality);
+                p.active = s.active;
+                p.missingDefinition = s.missingDefinition || (def == nullptr);
+                p.macros = s.macros;
+                p.transposeSemitones = s.transposeSemitones;
+                p.tuneCents = s.tuneCents;
+                p.ampAttack = s.ampAttack; p.ampHold = s.ampHold; p.ampDecay = s.ampDecay;
+                p.ampSustain = s.ampSustain; p.ampRelease = s.ampRelease;
+                p.fltAttack = s.fltAttack; p.fltHold = s.fltHold; p.fltDecay = s.fltDecay;
+                p.fltSustain = s.fltSustain; p.fltRelease = s.fltRelease;
+                p.voiceCutoffHz = s.voiceCutoffHz;
+                p.voiceResonance = s.voiceResonance;
+                p.voiceEnvAmount = s.voiceEnvAmount;
+                p.postFilterOn = s.postFilterOn;
+                p.postFilterMode = static_cast<int> (s.postFilter);
+                p.postFilterCutoffHz = s.postFilterCutoffHz;
+                p.postFilterRes = s.postFilterRes;
+                p.postFilterGainDb = s.postFilterGainDb;
+                p.echoOn = s.echoOn;
+                p.echoMode = static_cast<int> (s.echoMode);
+                p.echoTimeMs = s.echoTimeMs;
+                p.echoFeedback = s.echoFeedback;
+                p.echoMix = s.echoMix;
+                p.echoDamping = s.echoDamping;
+                p.echoMod = s.echoMod;
+                p.spaceOn = s.spaceOn;
+                p.spaceDecay = s.spaceDecay;
+                p.spaceSize = s.spaceSize;
+                p.spaceMix = s.spaceMix;
+                p.spaceDamping = s.spaceDamping;
+                p.spaceModDepth = s.spaceModDepth;
+                p.spaceModRate = s.spaceModRate;
+                p.dynamicsOn = s.dynamicsOn;
+                p.dynamicsMode = static_cast<int> (s.dynamicsMode);
+                p.dynamicsDrive = s.dynamicsDrive;
+                p.dynamicsMix = s.dynamicsMix;
+                p.outputTrimDb = s.outputTrimDb;
+                p.seed = s.seed;
+                engine.setParams (p);
+            }
+
+            void setMrInstrumentTelemetryEnabled (bool enabled) noexcept override
+            {
+                engine.setTelemetryEnabled (enabled);
+            }
+
+            dsp::mrinstruments::Telemetry mrInstrumentTelemetry() const noexcept override
+            {
+                return engine.readTelemetry();
+            }
+
+            void allNotesOff() noexcept override
+            {
+                engine.allNotesOff();
+            }
+
+            void render (float* left, float* right, int numSamples, const juce::MidiBuffer& events) noexcept override
+            {
+                if (left == nullptr || right == nullptr || numSamples <= 0)
+                    return;
+
+                int cursor = 0;
+                for (const auto meta : events)
+                {
+                    const int pos = std::clamp (meta.samplePosition, 0, numSamples);
+                    if (pos > cursor)
+                    {
+                        engine.render (left + cursor, right + cursor, pos - cursor);
+                        cursor = pos;
+                    }
+                    const auto msg = meta.getMessage();
+                    if (msg.isNoteOn())
+                    {
+                        if (msg.getVelocity() == 0)
+                            engine.noteOff (msg.getNoteNumber());
+                        else
+                            engine.noteOn (msg.getNoteNumber(), msg.getFloatVelocity());
+                    }
+                    else if (msg.isNoteOff())
+                        engine.noteOff (msg.getNoteNumber());
+                    else if (msg.isSustainPedalOn())
+                        engine.setSustainPedal (true);
+                    else if (msg.isSustainPedalOff())
+                        engine.setSustainPedal (false);
+                    else if (msg.isPitchWheel())
+                        engine.setPitchBendSemitones (((static_cast<float> (msg.getPitchWheelValue()) - 8192.0f) / 8192.0f) * 2.0f);
+                    else if (msg.isChannelPressure())
+                        engine.setChannelPressure (static_cast<float> (msg.getChannelPressureValue()) / 127.0f);
+                    else if (msg.isAllSoundOff())
+                        engine.panic();
+                    else if (msg.isAllNotesOff())
+                        engine.allNotesOff();
+                }
+                if (cursor < numSamples)
+                    engine.render (left + cursor, right + cursor, numSamples - cursor);
+            }
+
+        private:
+            dsp::mrinstruments::MrInstrumentEngine engine;
+        };
     }
 
     std::unique_ptr<BuiltInInstrument> createStudioSynth (const model::synth::Patch& patch)
@@ -804,6 +931,11 @@ namespace ms::engine
         return std::make_unique<PluckedInstrument> (s);
     }
 
+    std::unique_ptr<BuiltInInstrument> createMrInstrument (const model::instruments::MrInstrumentState& s)
+    {
+        return std::make_unique<MrInstrumentRuntime> (s);
+    }
+
     std::unique_ptr<BuiltInInstrument> createBuiltInInstrument (model::InstrumentKind kind, const std::string& preset)
     {
         if (kind == model::InstrumentKind::synth)
@@ -814,6 +946,8 @@ namespace ms::engine
             return std::make_unique<PluckedInstrument> (model::PluckedSettings {
                 p.excitationPosition, p.damping, p.velocityResponse, p.tuningCents, p.release, p.bodyResonance });
         }
+        if (kind == model::InstrumentKind::mrInstrument)
+            return std::make_unique<MrInstrumentRuntime> (model::instruments::defaultStateForFamily (preset));
         if (kind == model::InstrumentKind::plugin || kind == model::InstrumentKind::soundfont || kind == model::InstrumentKind::sampler)
             return nullptr;   // hosted plugins, SoundFonts and samplers are created by the player
         return std::make_unique<DrumInstrument> (kind, preset);

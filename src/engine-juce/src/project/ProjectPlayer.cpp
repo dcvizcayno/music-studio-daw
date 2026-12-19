@@ -190,6 +190,7 @@ namespace ms::engine
         int cutGroup = 0;
         model::synth::Patch synthPatch;   // the Studio Synth sound last sent to builtIn
         model::PluckedSettings pluckedSettings;   // the Plucked Strings settings last sent to builtIn (F14, ADR-0165)
+        model::instruments::MrInstrumentState mrState;   // the Mr Instrument state last sent to builtIn (ADR-0207)
 
         std::unique_ptr<BuiltInInstrument> builtIn;
         std::unique_ptr<HostedPlugin> plugin;
@@ -1510,6 +1511,17 @@ namespace ms::engine
                     runtime->pluckedSettings = inst.plucked;
                     runtime->builtIn->setPluckedSettings (inst.plucked);
                 }
+                // Live Mr Instrument state updates smoothly without rebuilding runtime (ADR-0207).
+                if (inst.kind == model::InstrumentKind::mrInstrument && runtime->builtIn != nullptr)
+                {
+                    const auto desired = inst.mrInstrument ? *inst.mrInstrument
+                                                           : model::instruments::defaultStateForFamily (inst.preset);
+                    if (! (desired == runtime->mrState))
+                    {
+                        runtime->mrState = desired;
+                        runtime->builtIn->setMrInstrumentState (desired);
+                    }
+                }
             }
             else
             {
@@ -1604,6 +1616,12 @@ namespace ms::engine
                 {
                     runtime->pluckedSettings = inst.plucked;
                     runtime->builtIn = createPluckedInstrument (inst.plucked);
+                }
+                else if (inst.kind == model::InstrumentKind::mrInstrument)
+                {
+                    runtime->mrState = inst.mrInstrument ? *inst.mrInstrument
+                                                         : model::instruments::defaultStateForFamily (inst.preset);
+                    runtime->builtIn = createMrInstrument (runtime->mrState);
                 }
                 else
                 {
@@ -4416,5 +4434,30 @@ namespace ms::engine
             if (slot.load (std::memory_order_relaxed) == laneId)
                 return true;
         return false;
+    }
+
+    void ProjectPlayer::setMrInstrumentTelemetryEnabled (model::Id instrument, bool enabled)
+    {
+        const std::lock_guard<std::mutex> lock (runtimeMutex);
+        if (const auto it = instrumentCache.find (instrument); it != instrumentCache.end() && it->second->builtIn != nullptr)
+            it->second->builtIn->setMrInstrumentTelemetryEnabled (enabled);
+    }
+
+    dsp::mrinstruments::Telemetry ProjectPlayer::mrInstrumentTelemetry (model::Id instrument) const
+    {
+        const std::lock_guard<std::mutex> lock (runtimeMutex);
+        if (const auto it = instrumentCache.find (instrument); it != instrumentCache.end() && it->second->builtIn != nullptr)
+            return it->second->builtIn->mrInstrumentTelemetry();
+        return {};
+    }
+
+    void ProjectPlayer::updateMrInstrumentLive (model::Id instrument, const model::instruments::MrInstrumentState& state)
+    {
+        const std::lock_guard<std::mutex> lock (runtimeMutex);
+        if (const auto it = instrumentCache.find (instrument); it != instrumentCache.end() && it->second->builtIn != nullptr)
+        {
+            it->second->mrState = state;
+            it->second->builtIn->setMrInstrumentState (state);
+        }
     }
 }
