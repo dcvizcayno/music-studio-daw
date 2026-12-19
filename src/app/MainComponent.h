@@ -195,6 +195,19 @@ namespace ms::app
         double shareBeforeFill = 0.0;
         void applyDockSplit();
         void rememberDockSplit();
+        struct RoutingMaximizeState
+        {
+            bool active = false;
+            bool arrangementHidden = false;
+            bool arrangementFull = false;
+            bool browserVisible = true;
+            bool assistantVisible = false;
+            bool guidesVisible = false;
+            bool dockLarge = false;
+            double routingDockShare = 0.0;
+        };
+        RoutingMaximizeState routingMaxState;
+        void setRoutingMaximized (bool maximize, bool persistPreference = true);
         bool browserVisible = true;
         bool assistantVisible = false;
         bool guidesVisible = false;

@@ -408,7 +408,7 @@ namespace ms::app
     {
         if (channel >= static_cast<int> (studio.project().mixer.size()))
             return;
-        const auto peak = studio.player().takeChannelPeak (channel);
+        const auto peak = studio.player().readChannelPeak (channel);
         meter.setLevels (peak.left, peak.right);
         if (const auto v = studio.automatedValue (model::AutomationTarget::volume, channel); v && ! fader.isMouseButtonDown())
             fader.setValue (gainToDb (*v), juce::dontSendNotification);

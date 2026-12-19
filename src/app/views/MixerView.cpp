@@ -265,7 +265,7 @@ namespace ms::app
                     repaint (routeBounds());
             }
 
-            const auto peak = owner.studio.player().takeChannelPeak (channel);
+            const auto peak = owner.studio.player().readChannelPeak (channel);
             meter.setLevels (peak.left, peak.right);
             const auto level = std::max (peak.left, peak.right);
             heldPeak = std::max (level, heldPeak * 0.97f);

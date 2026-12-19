@@ -164,7 +164,8 @@ namespace ms::app
         dockHolder.addChildComponent (chordsView);
         dockHolder.addChildComponent (score);
         dockHolder.addChildComponent (routing);
-        routing.onShowInMixer = [this] (int) { showDock (Dock::mixer); };
+        routing.onShowInMixer = [this] (int ch) { showDock (Dock::mixer); mixer.selectChannel (ch); };
+        routing.onToggleMaximize = [this] (bool on) { setRoutingMaximized (on, true); };
         FloatingStrip::onShowInMixer = [this] (int channel)
         {
             showDock (Dock::mixer);
@@ -466,6 +467,8 @@ namespace ms::app
 
     void MainComponent::showDock (Dock d)
     {
+        if (d != Dock::routing && routingMaxState.active)
+            setRoutingMaximized (false, false);
         if (arrangementFull)
         {
             arrangementFull = false;   // asking for a dock view brings the dock back
@@ -490,6 +493,76 @@ namespace ms::app
         masterView.setVisible (d == Dock::master);
         dockTabs.toFront (false);
         maximiseDock.toFront (false);
+        if (d == Dock::routing && studio.project().routingView.maximizedRequested && ! routingMaxState.active)
+            setRoutingMaximized (true, false);
+    }
+
+    void MainComponent::setRoutingMaximized (bool maximize, bool persistPreference)
+    {
+        if (maximize)
+        {
+            if (currentDock != Dock::routing)
+                showDock (Dock::routing);
+            if (! routingMaxState.active)
+            {
+                routingMaxState.active = true;
+                routingMaxState.arrangementHidden = arrangementHidden;
+                routingMaxState.arrangementFull = arrangementFull;
+                routingMaxState.browserVisible = browserVisible;
+                routingMaxState.assistantVisible = assistantVisible;
+                routingMaxState.guidesVisible = guidesVisible;
+                routingMaxState.dockLarge = dockLarge;
+                routingMaxState.routingDockShare = dockShare[static_cast<size_t> (Dock::routing)];
+            }
+            arrangementHidden = true;
+            arrangementFull = false;
+            browserVisible = false;
+            browser.setVisible (false);
+            transport.browserButton.setToggleState (false, juce::dontSendNotification);
+            assistantVisible = false;
+            assistant.setVisible (false);
+            transport.assistantButton.setToggleState (false, juce::dontSendNotification);
+            guidesVisible = false;
+            guides.setVisible (false);
+            transport.guidesButton.setToggleState (false, juce::dontSendNotification);
+            routing.setMaximized (true);
+            if (persistPreference)
+            {
+                auto rv = studio.project().routingView;
+                rv.maximizedRequested = true;
+                studio.updateRoutingViewState (rv);
+            }
+            resized();
+            return;
+        }
+
+        if (routingMaxState.active)
+        {
+            arrangementHidden = routingMaxState.arrangementHidden;
+            arrangementFull = routingMaxState.arrangementFull;
+            browserVisible = routingMaxState.browserVisible;
+            browser.setVisible (browserVisible);
+            transport.browserButton.setToggleState (browserVisible, juce::dontSendNotification);
+            assistantVisible = routingMaxState.assistantVisible;
+            assistant.setVisible (assistantVisible);
+            transport.assistantButton.setToggleState (assistantVisible, juce::dontSendNotification);
+            guidesVisible = routingMaxState.guidesVisible;
+            guides.setVisible (guidesVisible);
+            transport.guidesButton.setToggleState (guidesVisible, juce::dontSendNotification);
+            dockLarge = routingMaxState.dockLarge;
+            maximiseDock.setToggleState (dockLarge, juce::dontSendNotification);
+            dockShare[static_cast<size_t> (Dock::routing)] = routingMaxState.routingDockShare;
+            routingMaxState.active = false;
+        }
+        routing.setMaximized (false);
+        if (persistPreference)
+        {
+            auto rv = studio.project().routingView;
+            rv.maximizedRequested = false;
+            studio.updateRoutingViewState (rv);
+        }
+        applyDockSplit();
+        resized();
     }
 
     void MainComponent::applyDockSplit()
@@ -723,6 +796,21 @@ namespace ms::app
             showDock (Dock::mixer);
             mixer.grabKeyboardFocus();
             studio.setMessage ("Opened Mixer for: " + chosen.title);
+            return;
+        }
+        if (scope == keys::Scope::routing)
+        {
+            showDock (Dock::routing);
+            switch (action)
+            {
+                case keys::Action::routingMaximize: setRoutingMaximized (! routing.isMaximized(), true); return;
+                case keys::Action::routingArrange:  routing.arrangeLayout (false); return;
+                case keys::Action::routingFitAll:   routing.fitAll(); return;
+                case keys::Action::routingCreateVisualGroup: (void) routing.createVisualGroupFromSelection(); return;
+                default: break;
+            }
+            routing.grabKeyboardFocus();
+            studio.setMessage ("Opened Routing for: " + chosen.title);
             return;
         }
         if (scope == keys::Scope::browser)

@@ -750,3 +750,82 @@ TEST_CASE ("Sidechain delay compensation aligns faster and slower keys (ADR-0126
         CHECK (dc.outputDelay[2] == 4352);
     }
 }
+
+TEST_CASE ("v5.1 RoutingReachability matches zero-copy canOutputTo/canSendTo and layout helpers work deterministically", "[routing][layout]")
+{
+    auto p = song();
+    const auto busA = routing::addBus (p, "Drums Bus");
+    const auto busB = routing::addBus (p, "Mix Bus");
+    REQUIRE (routing::setOutput (p, 1, busA));
+    REQUIRE (routing::setOutput (p, 2, busA));
+    REQUIRE (routing::setOutput (p, busA, busB));
+    REQUIRE (routing::addSend (p, 3, busA, 0.5f));
+
+    const auto graph = p.mixGraph();
+    RoutingReachability reach;
+    reach.build (p, graph);
+
+    for (int from = 1; from < static_cast<int> (p.mixer.size()); ++from)
+        for (int to = 0; to < static_cast<int> (p.mixer.size()); ++to)
+        {
+            CHECK (reach.canOutputTo (from, to) == routing::canOutputTo (p, from, to));
+            if (to > 0)
+                CHECK (reach.canSendTo (p, from, to) == routing::canSendTo (p, from, to));
+        }
+
+    // Role family inference never mutates MixerChannel::role
+    p.mixer[1].name = "Kick";
+    p.mixer[2].name = "Lead Vocal";
+    p.mixer[3].name = "Sub Bass";
+    CHECK (p.mixer[1].role.empty());
+    CHECK (roleFamilyFor (p, 1) == RoutingRoleFamily::drums);
+    CHECK (roleFamilyFor (p, 2) == RoutingRoleFamily::vocals);
+    CHECK (roleFamilyFor (p, 3) == RoutingRoleFamily::bass);
+    CHECK (p.mixer[1].role.empty());
+
+    // Width-aware Arrange is deterministic, spreads unlocked nodes, and respects locked cards
+    ensureRoutingLayoutKeys (p);
+    p.mixer[1].routingLayout.placed = true;
+    p.mixer[1].routingLayout.x = -120.0f;
+    p.mixer[1].routingLayout.y = -40.0f;
+    p.mixer[1].routingLayout.locked = true;
+
+    ArrangeOptions opts;
+    opts.viewportWidth = 1600.0f;
+    opts.viewportHeight = 680.0f;
+    opts.respectLocks = true;
+    opts.groupByRole = true;
+    opts.devicePairs = { 2, 3 };
+
+    const auto r1 = arrangeRoutingLayout (p, opts);
+    CHECK (r1.preservedLocks >= 1);
+    CHECK (p.mixer[1].routingLayout.x == -120.0f);
+    CHECK (p.mixer[1].routingLayout.y == -40.0f);
+
+    auto pBefore = p;
+    const auto r2 = arrangeRoutingLayout (p, opts);
+    CHECK (r2.arrangedNodes == r1.arrangedNodes);
+    CHECK (routingLayoutsEqual (pBefore, p));
+
+    // Layout-only diff & copy preserve audio state identically
+    auto pMoved = p;
+    pMoved.mixer[2].routingLayout.x += 55.0f;
+    pMoved.mixer[2].routingLayout.placed = true;
+    CHECK (differsOnlyInRoutingLayout (p, pMoved));
+    CHECK_FALSE (routingLayoutsEqual (p, pMoved));
+    copyRoutingLayoutOnly (pMoved, p, true);
+    CHECK (p.mixer[2].routingLayout.x == pMoved.mixer[2].routingLayout.x);
+
+    // Non-layout audio edit is detected as NOT layout-only
+    auto pAudio = p;
+    pAudio.mixer[2].volume = 0.25f;
+    CHECK_FALSE (differsOnlyInRoutingLayout (p, pAudio));
+
+    // Reset positions clears coordinates/pins/locks while keeping mixer roles & audio routes
+    p.mixer[2].role = "leadVocal";
+    resetRoutingPositions (p);
+    CHECK_FALSE (p.mixer[1].routingLayout.placed);
+    CHECK_FALSE (p.mixer[1].routingLayout.locked);
+    CHECK (p.mixer[2].role == "leadVocal");
+    CHECK (p.mixer[1].output == busA);
+}

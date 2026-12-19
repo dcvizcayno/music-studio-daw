@@ -1557,4 +1557,19 @@ Record one line per test variant. For a failure, include the first differing che
 - **Piano Roll MIDI (`E01`–`E03`, `F01`–`F03`, `H01`–`H02`):** Use Piano Roll **MIDI ▾** (or Tools -> MIDI in narrow docks), external `.mid`/`.midi` drop, or Browser `midi:` drop onto the note grid. Verify zero Arrangement tracks created, song tempo/meter unchanged, `Blend`, `Replace instrument contents` (with explicit confirmation), `New pattern`, `Make independent copy` on shared patterns, `Align first note` common origin, single-instrument export (`Ctrl+Shift+M`), and whole-pattern Type 1 export (`480` PPQ, `111,360` end tick for 58 bars, safe sibling-temp write).
 - **Arrangement Merge (`C01`–`C03`, `D01`–`D02`):** Select 2+ editable MIDI pattern clips and choose right-click **Merge MIDI Clips…** or **Edit > Merge MIDI Clips…**. Verify default `Keep instruments` on a new MIDI track with **Mute contributing originals** (mutes ONLY contributing clip IDs; source patterns and unselected occurrences remain untouched; 1-step Undo restores unmuted originals and removes merged track/clip/pattern), `Keep originals playing` double-playback warning, playback-equivalent trimmed offsets/repeats/carried CC64/swung steps, and rejection of invalid/frozen/comp/partial-group selections.
 
+### RTG-01 · v5.1 Routing Workspace, CPU Isolation, Send Badges & Outputs Rack (ADR-0199)
+
+- **Automated Verification (`ms_routing_workspace_tests`, `ms_model_tests [routing]`, `ms_songfile_tests [routing]`, `ms_engine_tests [routing]`, `ms_keys_tests`):**
+  - Visual node moves (including negative coordinates), Output Rack moves, visual group create/collapse/expand, Arrange, Reset layout, and undo/redo/history jumps across layout-only steps trigger **0** `ProjectPlayer::setProject()` rebuilds.
+  - Continuous send level drags and hover-wheel adjustments on already-active sends use lock-free `setLiveSendLevel()` with **0** `setProject()` rebuilds while preserving polarity inversion, pre/post tap, PDC delay, and automation priority; offline render before and after layout changes is bit-identical (`0.0f` max diff).
+  - Non-destructive `readChannelPeak()` serves identical readings to concurrent Mixer, Routing, and FloatingStrip consumers without meter theft.
+  - Matrix wheel burst keys use `(row, target)` pairs so `(1, 105)` and `(2, 5)` never collide into one undo step; pure horizontal wheel is ignored.
+  - Send badge modes (`Auto` / `Always` / `On focus`): hidden badges never steal input; exposed badges respond to immediate unfocused hover-wheel; static `−∞` recovers upward to finite positive gain without unmuting muted sends; automated zero-base sends remain live.
+  - Song format stays `version = 3`; negative coordinates, `routingView` camera/rack/destinations/missing hardware pairs/visual groups round-trip cleanly; malformed/future `routingView` falls back safely; `.mschannel` presets exclude `graphLayout`.
+- **Release Benchmark Harness (`ms_routing_bench`, Windows x64 Release, `1675×681`, `48 kHz / 256 smp`):**
+  - `B06` Matrix Loop p95: 26 ch `23.578 ms` -> `4.174 ms` (`5.6×`); 64 ch `159.736 ms` -> `4.258 ms` (`37.5×`); 125 ch `834.945 ms` -> `4.628 ms` (`180.4×`).
+  - `B05` Graph Loop max spike (26 ch): `41.038 ms` -> `19.751 ms`.
+  - `setProject()` rebuilds during `B09` MoveAndRelease (`12/12/6` -> `0/0/0`), `B10` DragSend (`48/48/24` -> `0/0/0`), `B17` FoldUnfold (`0/0/0`), and `B18` MoveRackUndo (`0/0/0`); `B14` real repatch (`3` -> `3`).
+  - Full Before/After CSV archived at `E:\Projects\Music Studio\assets\QA\Routing-v51-Audit\Mr-Music-Studio-Routing-Benchmarks.csv` (unrun interactive desktop walkthrough rows marked `Not run` pending owner live desktop sign-off).
+
 For retest, repeat the same fixture, settings and affected variant on the candidate build. Keep the original failure row and append the retest outcome.

@@ -201,6 +201,10 @@ namespace ms::app::keys
                 { Action::mergeMidiClips, "mergeMidiClips" },
                 { Action::groupTracks, "groupTracks" },
                 { Action::ungroupTracks, "ungroupTracks" },
+                { Action::routingMaximize, "routingMaximize" },
+                { Action::routingArrange, "routingArrange" },
+                { Action::routingFitAll, "routingFitAll" },
+                { Action::routingCreateVisualGroup, "routingCreateVisualGroup" },
             };
             return pairs;
         }
@@ -359,6 +363,12 @@ namespace ms::app::keys
                 { both, Scope::mixer, Action::moveMixerChannelLeft, k (K::leftKey, alt) },
                 { both, Scope::mixer, Action::moveMixerChannelRight, k (K::rightKey, alt) },
                 { both, Scope::mixer, Action::selectAll, k ('a', cmd) },
+
+                // Routing workspace (v5.1 — remappable, never collides with F2, Ctrl+G, Ctrl+A, Delete, Esc)
+                { both, Scope::routing, Action::routingMaximize, k (K::F2Key, shift) },
+                { both, Scope::routing, Action::routingArrange, k ('l', alt) },
+                { both, Scope::routing, Action::routingFitAll, k ('0', alt) },
+                { both, Scope::routing, Action::routingCreateVisualGroup, k ('g', cmd | shift) },
             };
 
             // Single-key tools, the same in the piano roll and the arrangement (FL: P B D T C E Z).
@@ -515,6 +525,7 @@ namespace ms::app::keys
             case Scope::rack:        return "rack";
             case Scope::browser:     return "browser";
             case Scope::mixer:       return "mixer";
+            case Scope::routing:     return "routing";
         }
         return "global";
     }
@@ -527,6 +538,7 @@ namespace ms::app::keys
         if (id == "rack")        return Scope::rack;
         if (id == "browser")     return Scope::browser;
         if (id == "mixer")       return Scope::mixer;
+        if (id == "routing")     return Scope::routing;
         return std::nullopt;
     }
 
@@ -540,6 +552,7 @@ namespace ms::app::keys
             case Scope::rack:        return "Instrument rack";
             case Scope::browser:     return "Browser";
             case Scope::mixer:       return "Mixer";
+            case Scope::routing:     return "Routing";
         }
         return "Everywhere";
     }
@@ -711,6 +724,12 @@ namespace ms::app::keys
             { Scope::mixer, Action::moveMixerChannelLeft, "mixer.moveMixerChannelLeft", "Mixer", "Move Selected Mixer Channel Left" },
             { Scope::mixer, Action::moveMixerChannelRight, "mixer.moveMixerChannelRight", "Mixer", "Move Selected Mixer Channel Right" },
             { Scope::mixer, Action::selectAll, "mixer.selectAll", "Mixer", "Select All Mixer Channels" },
+
+            // Routing workspace (v5.1)
+            { Scope::routing, Action::routingMaximize, "routing.routingMaximize", "Routing", "Maximize / Restore Routing" },
+            { Scope::routing, Action::routingArrange, "routing.routingArrange", "Routing", "Arrange Routing Layout" },
+            { Scope::routing, Action::routingFitAll, "routing.routingFitAll", "Routing", "Fit All Routing Nodes" },
+            { Scope::routing, Action::routingCreateVisualGroup, "routing.routingCreateVisualGroup", "Routing", "Create Routing Visual Group" },
         };
         return items;
     }
@@ -922,11 +941,15 @@ namespace ms::app::keys
             { Scope::mixer, Action::moveMixerChannelLeft, "move the selected channel left" },
             { Scope::mixer, Action::moveMixerChannelRight, "move the selected channel right" },
             { Scope::mixer, Action::selectAll, "select every channel" },
+            { Scope::routing, Action::routingMaximize, "maximize or restore the routing workspace" },
+            { Scope::routing, Action::routingArrange, "arrange unlocked routing nodes" },
+            { Scope::routing, Action::routingFitAll, "zoom to fit all routing nodes" },
+            { Scope::routing, Action::routingCreateVisualGroup, "create a visual group from selected channels" },
         };
 
         juce::String text;
-        const char* headings[] { "Everywhere", "Piano roll", "Arrangement", "Instrument rack", "Browser", "Mixer" };
-        for (const auto scope : { Scope::global, Scope::pianoRoll, Scope::arrangement, Scope::rack, Scope::browser, Scope::mixer })
+        const char* headings[] { "Everywhere", "Piano roll", "Arrangement", "Instrument rack", "Browser", "Mixer", "Routing" };
+        for (const auto scope : { Scope::global, Scope::pianoRoll, Scope::arrangement, Scope::rack, Scope::browser, Scope::mixer, Scope::routing })
         {
             juce::StringArray items;
             for (const auto& line : lines)

@@ -388,6 +388,7 @@ namespace ms::engine
             float baseLevel = 0.0f;                // static signed level, before automation (ADR-0181)
             float sign = 1.0f;                     // +1 or -1 (polarity inversion)
             bool preFader = false;
+            bool drivenByAutomation = false;       // true when an active non-overridden lane drives this chunk
             int delay = 0;                         // delay compensation, samples
             dsp::StereoDelay* line = nullptr;      // set when delay > 0
         };
@@ -570,6 +571,9 @@ namespace ms::engine
 
     ProjectPlayer::ProjectPlayer()
     {
+        liveSendGain = std::make_unique<std::array<std::atomic<float>, liveSendTableSize>>();
+        for (auto& g : *liveSendGain)
+            g.store (-1.0f, std::memory_order_relaxed);
         formats.registerBasicFormats();
         setProject (model::Project {});
     }
@@ -728,6 +732,39 @@ namespace ms::engine
             return {};
         auto& p = peaks[static_cast<size_t> (channel)];
         return { p.left.exchange (0.0f, std::memory_order_relaxed), p.right.exchange (0.0f, std::memory_order_relaxed) };
+    }
+
+    LevelReading ProjectPlayer::readChannelPeak (int channel) const noexcept
+    {
+        if (channel < 0 || channel >= numChannels)
+            return {};
+        const auto& p = livePeaks[static_cast<size_t> (channel)];
+        return { p.left.load (std::memory_order_relaxed), p.right.load (std::memory_order_relaxed) };
+    }
+
+    bool ProjectPlayer::hasActiveSend (int fromChannel, int toChannel) const noexcept
+    {
+        if (fromChannel <= 0 || fromChannel >= numChannels || toChannel <= 0 || toChannel >= numChannels || fromChannel == toChannel)
+            return false;
+        const std::lock_guard lock (runtimeMutex);
+        if (owned == nullptr)
+            return false;
+        const auto& sends = owned->channels[static_cast<size_t> (fromChannel)].sends;
+        return std::any_of (sends.begin(), sends.end(), [toChannel] (const Snapshot::SendPlay& s) { return s.target == toChannel; });
+    }
+
+    void ProjectPlayer::setLiveSendLevel (int fromChannel, int toChannel, float level) noexcept
+    {
+        if (liveSendGain == nullptr || fromChannel <= 0 || fromChannel >= numChannels
+            || toChannel <= 0 || toChannel >= numChannels || fromChannel == toChannel)
+            return;
+        const float clamped = std::isfinite (level) ? std::clamp (level, 0.0f, model::Send::maxLevel) : 0.0f;
+        const size_t key = static_cast<size_t> (fromChannel) * static_cast<size_t> (numChannels) + static_cast<size_t> (toChannel);
+        if (key < liveSendGain->size())
+        {
+            (*liveSendGain)[key].store (clamped, std::memory_order_relaxed);
+            liveSendDirty.store (true, std::memory_order_relaxed);
+        }
     }
 
     int ProjectPlayer::capturePluginStates (model::Project& project)
@@ -2260,6 +2297,10 @@ namespace ms::engine
         }
 
         // Publish
+        if (liveSendGain != nullptr && liveSendDirty.exchange (false, std::memory_order_relaxed))
+            for (auto& g : *liveSendGain)
+                g.store (-1.0f, std::memory_order_relaxed);
+        snapshotBuildCounter.fetch_add (1, std::memory_order_relaxed);
         auto previous = std::move (owned);
         owned = std::move (snap);
         current.store (owned.get(), std::memory_order_release);
@@ -3076,6 +3117,7 @@ namespace ms::engine
                     {
                         auto& sd = snap.channels[c].sends[static_cast<size_t> (a.sendIndex)];
                         sd.level = sd.baseLevel;
+                        sd.drivenByAutomation = false;
                     }
                     continue;
                 }
@@ -3090,6 +3132,7 @@ namespace ms::engine
                         {
                             auto& sd = snap.channels[c].sends[static_cast<size_t> (a.sendIndex)];
                             sd.level = std::clamp (v, 0.0f, model::Send::maxLevel) * sd.sign;
+                            sd.drivenByAutomation = true;
                         }
                         break;
                     case model::AutomationTarget::effectParam:
@@ -3446,8 +3489,14 @@ namespace ms::engine
             auto sendInto = [&] (const Snapshot::SendPlay& sd, const float* srcL, const float* srcR)
             {
                 auto& target = buses[static_cast<size_t> (sd.target)];
-                const float targetGain = sd.level;
                 const size_t key = static_cast<size_t> (c) * static_cast<size_t> (numChannels) + static_cast<size_t> (sd.target);
+                float targetGain = sd.level;
+                if (! sd.drivenByAutomation && liveSendGain != nullptr && key < liveSendGain->size())
+                {
+                    const float live = (*liveSendGain)[key].load (std::memory_order_relaxed);
+                    if (live >= 0.0f)
+                        targetGain = live * sd.sign;
+                }
                 float g = targetGain;
                 if (key < smoothedSendLevel.size() && key < sendGainPrimed.size())
                 {
@@ -3587,6 +3636,15 @@ namespace ms::engine
 
             storeMax (peaks[static_cast<size_t> (c)].left, peakL);
             storeMax (peaks[static_cast<size_t> (c)].right, peakR);
+            {
+                const float decay = std::pow (0.5f, static_cast<float> (n) / static_cast<float> (std::max (1.0, sampleRate) * 0.06));
+                auto& lp = livePeaks[static_cast<size_t> (c)];
+                const float nextL = std::max (peakL, lp.left.load (std::memory_order_relaxed) * decay);
+                const float nextR = std::max (peakR, lp.right.load (std::memory_order_relaxed) * decay);
+                lp.left.store (nextL < 1.0e-6f ? 0.0f : nextL, std::memory_order_relaxed);
+                lp.right.store (nextR < 1.0e-6f ? 0.0f : nextR, std::memory_order_relaxed);
+                processedChannelThisChunk[static_cast<size_t> (c)] = true;
+            }
             if (c == spectrumChannel.load (std::memory_order_relaxed))
             {
                 auto at = spectrumWritten.load (std::memory_order_relaxed);
@@ -3606,6 +3664,7 @@ namespace ms::engine
             if (destR != nullptr) juce::FloatVectorOperations::add (destR, r, n);
         };
 
+        processedChannelThisChunk.fill (false);
         for (const auto c : snap.order)
         {
             const auto& state = snap.channels[static_cast<size_t> (c)];
@@ -3652,6 +3711,26 @@ namespace ms::engine
         loudness.process (master.getReadPointer (0), master.getReadPointer (1), n);
         if (! logBefore)
             audioLogBuffer.write (master.getReadPointer (0), master.getReadPointer (1), n);
+
+        // Decay non-destructive peak readings on channels that did not process this chunk.
+        const float inactiveDecay = std::pow (0.5f, static_cast<float> (n) / static_cast<float> (std::max (1.0, sampleRate) * 0.06));
+        for (size_t c = 0; c < static_cast<size_t> (numChannels); ++c)
+            if (! processedChannelThisChunk[c])
+            {
+                auto& lp = livePeaks[c];
+                const float lVal = lp.left.load (std::memory_order_relaxed);
+                const float rVal = lp.right.load (std::memory_order_relaxed);
+                if (lVal > 0.0f)
+                {
+                    const float next = lVal * inactiveDecay;
+                    lp.left.store (next < 1.0e-6f ? 0.0f : next, std::memory_order_relaxed);
+                }
+                if (rVal > 0.0f)
+                {
+                    const float next = rVal * inactiveDecay;
+                    lp.right.store (next < 1.0e-6f ? 0.0f : next, std::memory_order_relaxed);
+                }
+            }
     }
 
     void ProjectPlayer::scheduleSegment (Snapshot& snap, double fromBeat, double toBeat, int sampleOffset, double beatsPerSample) noexcept

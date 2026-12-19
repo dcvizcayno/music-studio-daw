@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "Articulations.h"
+#include "RoutingLayout.h"
 #include "SongInfo.h"
 #include "Synth.h"
 
@@ -609,7 +610,8 @@ namespace ms::model
         /** Where the channel goes instead of `output` (ADR-0043): 0 = follow `output`, -1 = nowhere
             (silent), 1.. = straight to the audio device's output pair of that number, past the master. */
         int directOut = 0;
-        float graphX = -1.0f, graphY = -1.0f;   ///< node position in the routing graph (-1 = automatic)
+        float graphX = -1.0f, graphY = -1.0f;   ///< legacy node position in the routing graph (-1 = automatic)
+        RoutingChannelLayout routingLayout {};   ///< v5.1 routing workspace layout (signed coords, pin, lock, visual group)
 
         // FL-style channel controls (ADR-0069), in signal order after the effect slots:
         bool effectsOn = true;      ///< the effects switch: off skips every slot at once (each keeps its own bypass)
@@ -1061,6 +1063,7 @@ namespace ms::model
         std::vector<Pattern> patterns;
         std::vector<Track> tracks;
         std::vector<MixerChannel> mixer;   ///< [0] is master
+        RoutingViewState routingView {};   ///< v5.1 routing workspace visual state (camera, rack, destinations, visual groups)
         std::vector<AutomationLane> automation;
         std::vector<AutomationClip> automationClips;   ///< curves placed by automation clips (ADR-0085)
         std::vector<TrackGroup> trackGroups;           ///< Ctrl+G groups (ADR-0090)

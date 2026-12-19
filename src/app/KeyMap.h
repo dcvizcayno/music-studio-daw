@@ -22,7 +22,7 @@ namespace ms::app::keys
 
     /** Where a key works. Views answer their own scope first; what they leave goes to the
         window (global). */
-    enum class Scope { global, pianoRoll, arrangement, rack, browser, mixer };
+    enum class Scope { global, pianoRoll, arrangement, rack, browser, mixer, routing };
 
     [[nodiscard]] const char* scopeId (Scope) noexcept;
     [[nodiscard]] std::optional<Scope> scopeFromId (const juce::String&) noexcept;
@@ -57,7 +57,9 @@ namespace ms::app::keys
         // Arrangement and recording (ADR-0072)
         stepEdit, pickerPanel, groupClips, ungroupClips, consolidate, consolidateFromStart, mergeMidiClips,
         // Track groups (ADR-0090)
-        groupTracks, ungroupTracks
+        groupTracks, ungroupTracks,
+        // Routing workspace (v5.1)
+        routingMaximize, routingArrange, routingFitAll, routingCreateVisualGroup
     };
 
     [[nodiscard]] const char* actionId (Action) noexcept;

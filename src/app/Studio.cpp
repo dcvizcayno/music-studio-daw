@@ -1085,18 +1085,109 @@ namespace ms::app
     void Studio::checkpoint()
     {
         undoStack.push_back (song);
+        undoKinds.push_back (HistoryKind::audio);
+        undoLabels.emplace_back();
         if (undoStack.size() > maxUndo)
+        {
             undoStack.pop_front();
+            undoKinds.pop_front();
+            undoLabels.pop_front();
+        }
         redoStack.clear();
+        redoKinds.clear();
+        redoLabels.clear();
     }
 
     void Studio::checkpointFrom (model::Project before)
     {
         before.clearListeners();
         undoStack.push_back (std::move (before));
+        undoKinds.push_back (HistoryKind::audio);
+        undoLabels.emplace_back();
         if (undoStack.size() > maxUndo)
+        {
             undoStack.pop_front();
+            undoKinds.pop_front();
+            undoLabels.pop_front();
+        }
         redoStack.clear();
+        redoKinds.clear();
+        redoLabels.clear();
+    }
+
+    void Studio::commitRoutingLayout (model::Project before, const std::string& label)
+    {
+        before.clearListeners();
+        if (model::routingLayoutsEqual (before, song) && model::differsOnlyInRoutingLayout (before, song))
+            return;
+        if (! model::differsOnlyInRoutingLayout (before, song))
+        {
+            checkpointFrom (std::move (before));
+            changed();
+            return;
+        }
+        undoStack.push_back (std::move (before));
+        undoKinds.push_back (HistoryKind::routingLayout);
+        undoLabels.push_back (label.empty() ? std::string ("Arrange routing layout") : label);
+        if (undoStack.size() > maxUndo)
+        {
+            undoStack.pop_front();
+            undoKinds.pop_front();
+            undoLabels.pop_front();
+        }
+        redoStack.clear();
+        redoKinds.clear();
+        redoLabels.clear();
+        dirty = true;
+        ++editCount;
+        listeners.call ([] (Listener& l) { l.routingLayoutChanged(); });
+    }
+
+    void Studio::updateRoutingViewState (const model::RoutingViewState& view)
+    {
+        if (song.routingView == view)
+            return;
+        song.routingView = view;
+    }
+
+    void Studio::setLiveSendLevel (int fromChannel, int toChannel, float level)
+    {
+        if (fromChannel <= 0 || fromChannel >= static_cast<int> (song.mixer.size())
+            || toChannel <= 0 || toChannel >= static_cast<int> (song.mixer.size())
+            || fromChannel == toChannel)
+            return;
+        auto& sends = song.mixer[static_cast<size_t> (fromChannel)].sends;
+        auto it = std::find_if (sends.begin(), sends.end(), [toChannel] (const model::Send& s) { return s.target == toChannel; });
+        if (it == sends.end())
+            return;
+        const float clamped = std::isfinite (level) ? std::clamp (level, 0.0f, model::Send::maxLevel) : 0.0f;
+        if (std::abs (it->level - clamped) <= 1.0e-7f)
+            return;
+        it->level = clamped;
+        dirty = true;
+        ++editCount;
+        if (it->muted)
+        {
+            listeners.call ([] (Listener& l) { l.routingLayoutChanged(); });
+            return;
+        }
+        if (audio.projectPlayer().hasActiveSend (fromChannel, toChannel))
+        {
+            audio.projectPlayer().setLiveSendLevel (fromChannel, toChannel, clamped);
+            listeners.call ([] (Listener& l) { l.routingLayoutChanged(); });
+            return;
+        }
+        if (clamped > 0.0f)
+        {
+            // Structural transition from inactive/static-zero to active send: rebuild snapshot once.
+            pushToEngine();
+        }
+        listeners.call ([] (Listener& l) { l.routingLayoutChanged(); });
+    }
+
+    engine::LevelReading Studio::readChannelPeak (int channel) const noexcept
+    {
+        return audio.projectPlayer().readChannelPeak (channel);
     }
 
     void Studio::attachToSong()
@@ -1211,9 +1302,31 @@ namespace ms::app
         abandonPerformance();
         if (undoStack.empty())
             return false;
-        redoStack.push_back (song);
-        song = std::move (undoStack.back());
+        const auto kind = undoKinds.empty() ? HistoryKind::audio : undoKinds.back();
+        const auto label = undoLabels.empty() ? std::string {} : undoLabels.back();
+        auto target = std::move (undoStack.back());
         undoStack.pop_back();
+        if (! undoKinds.empty()) undoKinds.pop_back();
+        if (! undoLabels.empty()) undoLabels.pop_back();
+
+        auto previous = song;
+        previous.clearListeners();
+        target.clearListeners();
+        const bool layoutOnly = kind == HistoryKind::routingLayout && model::differsOnlyInRoutingLayout (previous, target);
+
+        redoStack.push_back (std::move (previous));
+        redoKinds.push_back (kind);
+        redoLabels.push_back (label);
+
+        if (layoutOnly)
+        {
+            model::copyRoutingLayoutOnly (target, song, true);
+            dirty = true;
+            ++editCount;
+            listeners.call ([] (Listener& l) { l.routingLayoutChanged(); });
+            return true;
+        }
+        song = std::move (target);
         attachToSong();
         changed();
         return true;
@@ -1309,9 +1422,31 @@ namespace ms::app
         abandonPerformance();
         if (redoStack.empty())
             return false;
-        undoStack.push_back (song);
-        song = std::move (redoStack.back());
+        const auto kind = redoKinds.empty() ? HistoryKind::audio : redoKinds.back();
+        const auto label = redoLabels.empty() ? std::string {} : redoLabels.back();
+        auto target = std::move (redoStack.back());
         redoStack.pop_back();
+        if (! redoKinds.empty()) redoKinds.pop_back();
+        if (! redoLabels.empty()) redoLabels.pop_back();
+
+        auto previous = song;
+        previous.clearListeners();
+        target.clearListeners();
+        const bool layoutOnly = kind == HistoryKind::routingLayout && model::differsOnlyInRoutingLayout (previous, target);
+
+        undoStack.push_back (std::move (previous));
+        undoKinds.push_back (kind);
+        undoLabels.push_back (label);
+
+        if (layoutOnly)
+        {
+            model::copyRoutingLayoutOnly (target, song, true);
+            dirty = true;
+            ++editCount;
+            listeners.call ([] (Listener& l) { l.routingLayoutChanged(); });
+            return true;
+        }
+        song = std::move (target);
         attachToSong();
         changed();
         return true;
@@ -3558,6 +3693,10 @@ namespace ms::app
         attachToSong();
         undoStack.clear();
         redoStack.clear();
+        undoKinds.clear();
+        redoKinds.clear();
+        undoLabels.clear();
+        redoLabels.clear();
         patternSel = instrumentSel = trackSel = clipSel = model::invalidId;
         validateSelection();
         audio.projectPlayer().forgetRuntimes();   // a new song loads its plugins with their own settings

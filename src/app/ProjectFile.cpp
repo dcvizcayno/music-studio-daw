@@ -173,8 +173,27 @@ namespace ms::app
             {
                 if (m.dock != model::MixerDock::middle) set (o, "dock", model::mixerDockName (m.dock));
                 if (m.directOut != 0) set (o, "directOut", m.directOut);
-                if (m.graphX >= 0.0f && m.graphY >= 0.0f)
-                    set (o, "graph", juce::Array<var> { var (m.graphX), var (m.graphY) });
+                const bool hasPlacedLayout = m.routingLayout.placed && std::isfinite (m.routingLayout.x) && std::isfinite (m.routingLayout.y);
+                const float legacyX = hasPlacedLayout ? m.routingLayout.x : m.graphX;
+                const float legacyY = hasPlacedLayout ? m.routingLayout.y : m.graphY;
+                if (legacyX >= 0.0f && legacyY >= 0.0f && std::isfinite (legacyX) && std::isfinite (legacyY))
+                    set (o, "graph", juce::Array<var> { var (legacyX), var (legacyY) });
+                if (! m.routingLayout.isDefault())
+                {
+                    auto gl = obj();
+                    if (m.routingLayout.layoutKey != 0)
+                        set (gl, "key", idText (m.routingLayout.layoutKey));
+                    if (m.routingLayout.placed && std::isfinite (m.routingLayout.x) && std::isfinite (m.routingLayout.y))
+                    {
+                        set (gl, "placed", true);
+                        set (gl, "x", static_cast<double> (m.routingLayout.x));
+                        set (gl, "y", static_cast<double> (m.routingLayout.y));
+                    }
+                    if (m.routingLayout.manualPin) set (gl, "manualPin", true);
+                    if (m.routingLayout.locked) set (gl, "locked", true);
+                    if (! m.routingLayout.visualGroupId.empty()) set (gl, "group", utf8 (m.routingLayout.visualGroupId));
+                    set (o, "graphLayout", gl);
+                }
                 set (o, "output", m.output);
             }
             juce::Array<var> effects;
@@ -294,8 +313,46 @@ namespace ms::app
                 m.directOut = juce::jlimit (-1, 32, static_cast<int> (num (v["directOut"], 0.0)));
                 if (const auto* g = v["graph"].getArray(); g != nullptr && g->size() == 2 && isNumber ((*g)[0]) && isNumber ((*g)[1]))
                 {
-                    m.graphX = static_cast<float> (juce::jlimit (0.0, 100000.0, static_cast<double> ((*g)[0])));
-                    m.graphY = static_cast<float> (juce::jlimit (0.0, 100000.0, static_cast<double> ((*g)[1])));
+                    const auto gx = static_cast<double> ((*g)[0]);
+                    const auto gy = static_cast<double> ((*g)[1]);
+                    if (std::isfinite (gx) && std::isfinite (gy))
+                    {
+                        m.graphX = static_cast<float> (juce::jlimit (0.0, 100000.0, gx));
+                        m.graphY = static_cast<float> (juce::jlimit (0.0, 100000.0, gy));
+                        m.routingLayout.placed = true;
+                        m.routingLayout.x = static_cast<float> (juce::jlimit (-100000.0, 100000.0, gx));
+                        m.routingLayout.y = static_cast<float> (juce::jlimit (-100000.0, 100000.0, gy));
+                        m.routingLayout.manualPin = true;
+                    }
+                }
+                if (const auto& gl = v["graphLayout"]; gl.isObject())
+                {
+                    m.routingLayout.layoutKey = idFrom (gl["key"]);
+                    const bool placed = flag (gl["placed"], false);
+                    if (placed && isNumber (gl["x"]) && isNumber (gl["y"]))
+                    {
+                        const auto x = static_cast<double> (gl["x"]);
+                        const auto y = static_cast<double> (gl["y"]);
+                        if (std::isfinite (x) && std::isfinite (y))
+                        {
+                            m.routingLayout.placed = true;
+                            m.routingLayout.x = static_cast<float> (juce::jlimit (-100000.0, 100000.0, x));
+                            m.routingLayout.y = static_cast<float> (juce::jlimit (-100000.0, 100000.0, y));
+                            m.graphX = m.routingLayout.x >= 0.0f ? m.routingLayout.x : -1.0f;
+                            m.graphY = m.routingLayout.y >= 0.0f ? m.routingLayout.y : -1.0f;
+                        }
+                    }
+                    else if (gl.hasProperty ("placed") && ! placed)
+                    {
+                        m.routingLayout.placed = false;
+                        m.routingLayout.x = 0.0f;
+                        m.routingLayout.y = 0.0f;
+                        m.graphX = -1.0f;
+                        m.graphY = -1.0f;
+                    }
+                    m.routingLayout.manualPin = flag (gl["manualPin"], m.routingLayout.manualPin);
+                    m.routingLayout.locked = flag (gl["locked"], false);
+                    m.routingLayout.visualGroupId = str (gl["group"]).substr (0, 64);
                 }
                 m.output = static_cast<int> (num (v["output"], 0.0));
                 if (const auto* inserts = v["inserts"].getArray())   // version 1: plugin paths only
@@ -1297,6 +1354,84 @@ namespace ms::app
                 points.add (po);
             }
             set (root, "tempoPoints", points);
+        }
+
+        // Routing workspace view state (v5.1, optional key: omitted when default).
+        if (! p.routingView.isDefault())
+        {
+            const auto& rv = p.routingView;
+            auto rvo = obj();
+            set (rvo, "version", rv.version);
+            if (rv.matrixMode) set (rvo, "matrixMode", true);
+            if (rv.labelMode != model::RoutingLabelMode::autoSmart)
+                set (rvo, "labelMode", model::routingLabelModeName (rv.labelMode));
+            if (rv.groupByRole) set (rvo, "groupByRole", true);
+            if (rv.maximizedRequested) set (rvo, "maximizedRequested", true);
+            if (rv.hasSavedCamera && std::isfinite (rv.zoom) && std::isfinite (rv.centerX) && std::isfinite (rv.centerY))
+            {
+                set (rvo, "hasSavedCamera", true);
+                set (rvo, "zoom", static_cast<double> (rv.zoom));
+                set (rvo, "centerX", static_cast<double> (rv.centerX));
+                set (rvo, "centerY", static_cast<double> (rv.centerY));
+            }
+            if (rv.matrixScrollX != 0) set (rvo, "matrixScrollX", rv.matrixScrollX);
+            if (rv.matrixScrollY != 0) set (rvo, "matrixScrollY", rv.matrixScrollY);
+            if (rv.rackPlaced && std::isfinite (rv.rackX) && std::isfinite (rv.rackY))
+            {
+                set (rvo, "rackPlaced", true);
+                set (rvo, "rackX", static_cast<double> (rv.rackX));
+                set (rvo, "rackY", static_cast<double> (rv.rackY));
+            }
+            if (rv.rackLocked) set (rvo, "rackLocked", true);
+            if (! rv.destinations.empty())
+            {
+                juce::Array<var> dests;
+                for (const auto& d : rv.destinations)
+                {
+                    auto dobj = obj();
+                    set (dobj, "id", utf8 (d.id));
+                    set (dobj, "pairIndex", d.pairIndex);
+                    if (d.placed && std::isfinite (d.x) && std::isfinite (d.y))
+                    {
+                        set (dobj, "placed", true);
+                        set (dobj, "x", static_cast<double> (d.x));
+                        set (dobj, "y", static_cast<double> (d.y));
+                    }
+                    if (! d.attached) set (dobj, "attached", false);
+                    if (d.locked) set (dobj, "locked", true);
+                    dests.add (dobj);
+                }
+                set (rvo, "destinations", dests);
+            }
+            if (! rv.groups.empty())
+            {
+                juce::Array<var> grps;
+                for (const auto& g : rv.groups)
+                {
+                    auto gobj = obj();
+                    set (gobj, "id", utf8 (g.id));
+                    set (gobj, "name", utf8 (g.name));
+                    if (g.isAutoFamily)
+                    {
+                        set (gobj, "isAutoFamily", true);
+                        set (gobj, "family", model::roleFamilyId (g.family));
+                    }
+                    juce::Array<var> mems;
+                    for (const auto mk : g.memberKeys)
+                        mems.add (idText (mk));
+                    set (gobj, "members", mems);
+                    if (g.collapsed) set (gobj, "collapsed", true);
+                    if (g.locked) set (gobj, "locked", true);
+                    if (std::isfinite (g.x) && std::isfinite (g.y) && (g.x != 0.0f || g.y != 0.0f))
+                    {
+                        set (gobj, "x", static_cast<double> (g.x));
+                        set (gobj, "y", static_cast<double> (g.y));
+                    }
+                    grps.add (gobj);
+                }
+                set (rvo, "groups", grps);
+            }
+            set (root, "routingView", rvo);
         }
 
         for (const auto* key : extraKeys)
@@ -2339,6 +2474,117 @@ namespace ms::app
             v.fps = finite (num (vo["fps"], 0.0), 0.0, 1000.0);
             p.video = v;
         }
+
+        // Routing workspace view state (v5.1, optional; malformed/unsupported entries fall back safely).
+        if (const auto& rvo = root["routingView"]; rvo.isObject())
+        {
+            const int rvVer = static_cast<int> (num (rvo["version"], 1.0));
+            if (rvVer >= 1 && rvVer <= 1)
+            {
+                auto& rv = p.routingView;
+                rv.version = rvVer;
+                rv.matrixMode = flag (rvo["matrixMode"], false);
+                rv.labelMode = model::routingLabelModeFromName (str (rvo["labelMode"]));
+                rv.groupByRole = flag (rvo["groupByRole"], false);
+                rv.maximizedRequested = flag (rvo["maximizedRequested"], false);
+                if (flag (rvo["hasSavedCamera"], false) && isNumber (rvo["zoom"]) && isNumber (rvo["centerX"]) && isNumber (rvo["centerY"]))
+                {
+                    const auto z = static_cast<double> (rvo["zoom"]);
+                    const auto cx = static_cast<double> (rvo["centerX"]);
+                    const auto cy = static_cast<double> (rvo["centerY"]);
+                    if (std::isfinite (z) && std::isfinite (cx) && std::isfinite (cy))
+                    {
+                        rv.hasSavedCamera = true;
+                        rv.zoom = static_cast<float> (juce::jlimit (0.15, 2.5, z));
+                        rv.centerX = static_cast<float> (juce::jlimit (-100000.0, 100000.0, cx));
+                        rv.centerY = static_cast<float> (juce::jlimit (-100000.0, 100000.0, cy));
+                    }
+                }
+                rv.matrixScrollX = juce::jlimit (0, 100000, static_cast<int> (num (rvo["matrixScrollX"], 0.0)));
+                rv.matrixScrollY = juce::jlimit (0, 100000, static_cast<int> (num (rvo["matrixScrollY"], 0.0)));
+                if (flag (rvo["rackPlaced"], false) && isNumber (rvo["rackX"]) && isNumber (rvo["rackY"]))
+                {
+                    const auto rx = static_cast<double> (rvo["rackX"]);
+                    const auto ry = static_cast<double> (rvo["rackY"]);
+                    if (std::isfinite (rx) && std::isfinite (ry))
+                    {
+                        rv.rackPlaced = true;
+                        rv.rackX = static_cast<float> (juce::jlimit (-100000.0, 100000.0, rx));
+                        rv.rackY = static_cast<float> (juce::jlimit (-100000.0, 100000.0, ry));
+                    }
+                }
+                rv.rackLocked = flag (rvo["rackLocked"], false);
+                if (const auto* dests = rvo["destinations"].getArray())
+                    for (const auto& dv : *dests)
+                    {
+                        if (! dv.isObject() || rv.destinations.size() >= 64)
+                            continue;
+                        model::RoutingDestinationLayout d;
+                        d.id = str (dv["id"]).substr (0, 32);
+                        d.pairIndex = static_cast<int> (num (dv["pairIndex"], -1.0));
+                        if (d.pairIndex < 0)
+                        {
+                            if (d.id == "master")
+                                d.pairIndex = 0;
+                            else if (d.id.rfind ("pair:", 0) == 0)
+                                d.pairIndex = juce::String (d.id.substr (5)).getIntValue();
+                        }
+                        if (d.pairIndex < 0 || d.pairIndex > 32 || d.pairIndex == 1)
+                            continue;
+                        if (d.id.empty())
+                            d.id = d.pairIndex == 0 ? "master" : ("pair:" + std::to_string (d.pairIndex));
+                        if (flag (dv["placed"], false) && isNumber (dv["x"]) && isNumber (dv["y"]))
+                        {
+                            const auto dx = static_cast<double> (dv["x"]);
+                            const auto dy = static_cast<double> (dv["y"]);
+                            if (std::isfinite (dx) && std::isfinite (dy))
+                            {
+                                d.placed = true;
+                                d.x = static_cast<float> (juce::jlimit (-100000.0, 100000.0, dx));
+                                d.y = static_cast<float> (juce::jlimit (-100000.0, 100000.0, dy));
+                            }
+                        }
+                        d.attached = flag (dv["attached"], true);
+                        d.locked = flag (dv["locked"], false);
+                        rv.destinations.push_back (std::move (d));
+                    }
+                if (const auto* grps = rvo["groups"].getArray())
+                    for (const auto& gv : *grps)
+                    {
+                        if (! gv.isObject() || rv.groups.size() >= 64)
+                            continue;
+                        model::RoutingVisualGroup g;
+                        g.id = str (gv["id"]).substr (0, 64);
+                        g.name = str (gv["name"]).substr (0, 128);
+                        if (g.id.empty())
+                            continue;
+                        if (g.name.empty())
+                            g.name = "Group";
+                        g.isAutoFamily = flag (gv["isAutoFamily"], false);
+                        if (g.isAutoFamily)
+                            g.family = model::roleFamilyFromId (str (gv["family"]));
+                        if (const auto* mems = gv["members"].getArray())
+                            for (const auto& mv : *mems)
+                                if (g.memberKeys.size() < static_cast<size_t> (model::mixerChannelLimit))
+                                    if (const auto key = idFrom (mv); key != 0)
+                                        g.memberKeys.push_back (key);
+                        g.collapsed = flag (gv["collapsed"], false);
+                        g.locked = flag (gv["locked"], false);
+                        if (isNumber (gv["x"]) && isNumber (gv["y"]))
+                        {
+                            const auto gx = static_cast<double> (gv["x"]);
+                            const auto gy = static_cast<double> (gv["y"]);
+                            if (std::isfinite (gx) && std::isfinite (gy))
+                            {
+                                g.x = static_cast<float> (juce::jlimit (-100000.0, 100000.0, gx));
+                                g.y = static_cast<float> (juce::jlimit (-100000.0, 100000.0, gy));
+                            }
+                        }
+                        rv.groups.push_back (std::move (g));
+                    }
+            }
+        }
+        model::sanitizeRoutingLayout (p);
 
         // Comp pieces are not stored: build them from the takes.
         everyArrangement ([&p]
