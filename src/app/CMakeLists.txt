@@ -298,7 +298,8 @@ target_sources(MusicStudio PRIVATE
     views/TransportBar.cpp
     views/MrSpectralDelayView.cpp
     views/MrGranularView.cpp
-    views/PluckedStringEditor.cpp)
+    views/PluckedStringEditor.cpp
+    views/MrInstrumentEditor.cpp)
 
 target_include_directories(MusicStudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(MusicStudio PRIVATE ms_build_info ms_looks_ui ms_theme_manager ms_effect_picker ms_ai_connections_ui ms_assistant_store ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys ms_browser ms_guides ms_chains ms_model ms_juce ms_app_fonts ms_icon_data)
@@ -308,6 +309,10 @@ target_compile_definitions(MusicStudio PRIVATE MS_VERSION_STRING="${PROJECT_VERS
 # with an older libstdc++ than the build machine (glibc is still the build machine's).
 if(UNIX AND NOT APPLE)
     target_link_options(MusicStudio PRIVATE -static-libstdc++ -static-libgcc)
+endif()
+if(MSVC)
+    # Match Linux/macOS 8 MB main-thread stack so --screenshots and deep UI scenes never overflow Windows' 1 MB default.
+    target_link_options(MusicStudio PRIVATE /STACK:8388608)
 endif()
 
 ms_enable_warnings(MusicStudio)

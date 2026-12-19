@@ -54,7 +54,8 @@ add_executable(ms_model_tests
     model/VocalRiderModelTests.cpp
     model/VocalHarmonyTests.cpp
     model/ThemeCodecTests.cpp
-    model/MidiMergeTests.cpp)
+    model/MidiMergeTests.cpp
+    model/MrInstrumentsModelTests.cpp)
 target_link_libraries(ms_model_tests PRIVATE ms_model Catch2::Catch2WithMain)
 target_compile_definitions(ms_model_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 catch_discover_tests(ms_model_tests)
@@ -174,6 +175,7 @@ add_executable(ms_dsp_tests
     dsp/MrSpectralDelayTests.cpp
     dsp/MrGranularTests.cpp
     dsp/PluckedStringTests.cpp
+    dsp/MrInstrumentEngineTests.cpp
     dsp/OutputGuardTests.cpp)
 target_link_libraries(ms_dsp_tests PRIVATE ms_dsp Catch2::Catch2WithMain)
 # Run wall-clock CPU budget test [a09] serially so parallel ctest workers do not distort its timing on CI runners.
@@ -233,6 +235,7 @@ catch_discover_tests(ms_theme_manager_tests)
 # UI Framework v5: Tabler icons, PillSwitch/Segmented/Knob, preset/A-B isolation, Mr Tape reels, UI-04/TM-10 audio renders (ADR-0195).
 add_executable(ms_ui_v5_tests
     app/UiFrameworkV5Tests.cpp
+    app/InstrumentBrandTests.cpp
     ${PROJECT_SOURCE_DIR}/src/app/ui/Widgets.cpp
     ${PROJECT_SOURCE_DIR}/src/app/ui/LookAndFeel.cpp)
 target_link_libraries(ms_ui_v5_tests PRIVATE ms_theme_manager ms_engine_juce ms_dsp ms_model Catch2::Catch2WithMain)
@@ -490,3 +493,29 @@ target_link_libraries(ms_guitar_view_tests PRIVATE
     ms_browser ms_guides ms_chains ms_model ms_dsp ms_juce ms_app_fonts ms_icon_data Catch2::Catch2WithMain)
 target_compile_definitions(ms_guitar_view_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 catch_discover_tests(ms_guitar_view_tests PROPERTIES RESOURCE_LOCK app_settings)
+
+# Native Mr Instruments collection integration & v5.1 UI suite (ADR-0207, B11, I02-I18).
+add_executable(ms_mr_instruments_tests
+    app/MrInstrumentsViewTests.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/AutomationUi.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/Studio.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioWorkflows.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioLaunch.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioProject.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioChains.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/AppLog.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/ui/LookAndFeel.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/ViewUtils.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/InstrumentPicker.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrInstrumentEditor.cpp)
+target_link_libraries(ms_mr_instruments_tests PRIVATE
+    ms_build_info ms_looks_ui ms_theme_manager ms_effect_picker ms_assistant_store ms_assistant
+    ms_analysis_tools ms_engine_juce ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys
+    ms_browser ms_guides ms_chains ms_model ms_dsp ms_juce ms_app_fonts ms_icon_data Catch2::Catch2WithMain)
+target_compile_definitions(ms_mr_instruments_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+catch_discover_tests(ms_mr_instruments_tests PROPERTIES RESOURCE_LOCK app_settings)
+
+# Gate P real-time callback & CPU benchmark harness for Mr Instruments (standalone, not a CTest case).
+add_executable(ms_mr_instruments_bench
+    app/MrInstrumentsBench.cpp)
+target_link_libraries(ms_mr_instruments_bench PRIVATE ms_dsp ms_model ms_core ms_juce)

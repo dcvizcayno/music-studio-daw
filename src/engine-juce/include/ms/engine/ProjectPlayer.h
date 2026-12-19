@@ -8,6 +8,7 @@
 #include <ms/dsp/Effects.h>
 #include <ms/dsp/Interpolation.h>
 #include <ms/dsp/Loudness.h>
+#include <ms/dsp/MrInstrumentEngine.h>
 #include <ms/dsp/TranslateMonitor.h>
 #include <ms/model/Project.h>
 
@@ -266,6 +267,10 @@ namespace ms::engine
         /** The hosted plugin behind an instrument or insert, for opening its editor. */
         [[nodiscard]] HostedPlugin* instrumentPlugin (model::Id instrument) const;
         [[nodiscard]] HostedPlugin* effectPlugin (model::Id effect) const;
+        /** Native Mr Instrument live state update & opt-in telemetry (zero cost when closed, ADR-0207). */
+        void setMrInstrumentTelemetryEnabled (model::Id instrument, bool enabled);
+        [[nodiscard]] dsp::mrinstruments::Telemetry mrInstrumentTelemetry (model::Id instrument) const;
+        void updateMrInstrumentLive (model::Id instrument, const model::instruments::MrInstrumentState& state);
         /** True when the insert's plugin turned out to be an instrument at the last
             setProject(): mixer effect slots run effects only, so it is not played. */
         [[nodiscard]] bool isInstrumentInEffectSlot (model::Id effect) const;

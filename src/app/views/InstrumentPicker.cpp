@@ -1,11 +1,14 @@
 #include "InstrumentPicker.h"
+#include "InstrumentBrand.h"
 
 #include <ms/dsp/PluckedString.h>
 #include <ms/engine/SoundFonts.h>
 #include <ms/model/DrumStyles.h>
 #include <ms/model/GeneralMidi.h>
+#include <ms/model/MrInstruments.h>
 
 #include <algorithm>
+#include <array>
 #include <map>
 #include <tuple>
 
@@ -13,8 +16,9 @@ namespace ms::app::instrumentpicker
 {
     namespace
     {
-        // Offsets from firstId.
-        constexpr int drumsAt = 1, synthsAt = 10, browseAt = 20, sampleAt = 21, kickStylesAt = 30, snareStylesAt = 40, pluckedAt = 50, pluginsAt = 100, rackAt = 600, gmAt = 1000;
+        // Offsets from firstId (mrAt sits cleanly above gmAt's 1000..1599 range; zero collisions).
+        constexpr int drumsAt = 1, synthsAt = 10, browseAt = 20, sampleAt = 21, kickStylesAt = 30, snareStylesAt = 40,
+                      pluckedAt = 50, pluginsAt = 100, rackAt = 600, gmAt = 1000, mrAt = 1600;
         constexpr int maxListed = 400;   // scanned plugins and rack instruments each
 
         const std::map<int, const char*>& builtInSpecs()
@@ -83,11 +87,50 @@ namespace ms::app::instrumentpicker
         for (size_t i = 0; i < plPresets.size(); ++i)
             plucked.addItem (firstId + pluckedAt + static_cast<int> (i), plPresets[i].name);
 
-        menu.addSubMenu ("General MIDI sounds", gmSounds);
-        menu.addSubMenu ("Drums (built-in)", drums);
-        menu.addSubMenu ("Synth (built-in)", synths);
-        menu.addSubMenu ("Modeled Plucked Strings (built-in)", plucked);
-        menu.addItem (firstId + sampleAt, "Sampler (choose a sample)...");
+        // 65 separately selectable Mr Instruments grouped by musical family (ADR-0207).
+        juce::PopupMenu mrCollection;
+        {
+            using E = model::instruments::EditorFamily;
+            struct Group { const char* title; juce::PopupMenu sub; };
+            std::array<Group, 7> groups {{
+                { "Keys & Pianos", {} },
+                { "Guitars & Plucks", {} },
+                { "Bass & 808", {} },
+                { "Drums, Kits & Slicers", {} },
+                { "Strings, Winds & Brass", {} },
+                { "Vocals & Orchestra", {} },
+                { "Synths, Wavetables & Sound Design", {} }
+            }};
+            auto groupIndex = [] (E e) noexcept -> size_t
+            {
+                switch (e)
+                {
+                    case E::concertPiano: case E::electricKeys: case E::organ: case E::malletsBells: return 0;
+                    case E::acousticGuitar: case E::electricGuitar: case E::pluckedVoices:           return 1;
+                    case E::bassGuitar: case E::sub808: case E::bassSynth:                           return 2;
+                    case E::drumKit: case E::percussion: case E::loopSlicer:                         return 3;
+                    case E::bowedStrings: case E::winds: case E::brass:                              return 4;
+                    case E::vocalEnsemble: case E::orchestralLayers:                                 return 5;
+                    default:                                                                         return 6;
+                }
+            };
+            const auto& allLeads = model::instruments::leads();
+            for (size_t i = 0; i < allLeads.size(); ++i)
+            {
+                const auto& d = allLeads[i];
+                const juce::String label = juce::String (d.displayName) + "  -  " + d.exampleName;
+                groups[groupIndex (d.editor)].sub.addItem (firstId + mrAt + static_cast<int> (i), label);
+            }
+            for (const auto& grp : groups)
+                mrCollection.addSubMenu (grp.title, grp.sub);
+        }
+
+        menu.addSubMenu (juce::String (instrumentBrand::collection) + " (65 leads)", mrCollection);
+        menu.addSubMenu (juce::String (instrumentBrand::bank) + " (General MIDI)", gmSounds);
+        menu.addSubMenu (instrumentBrand::drums, drums);
+        menu.addSubMenu (juce::String (instrumentBrand::poly) + " (Studio Synth)", synths);
+        menu.addSubMenu (juce::String (instrumentBrand::pluck) + " (Modeled Strings)", plucked);
+        menu.addItem (firstId + sampleAt, juce::String (instrumentBrand::sampler) + " (choose a sample)...");
         menu.addSeparator();
 
         const auto plugins = scannedInstruments (studio);
@@ -107,6 +150,9 @@ namespace ms::app::instrumentpicker
         if (r < firstId || r >= firstId + idCount)
             return {};
         const auto offset = r - firstId;
+        const auto& allLeads = model::instruments::leads();
+        if (offset >= mrAt && offset < mrAt + static_cast<int> (allLeads.size()))
+            return "mr:" + juce::String (allLeads[static_cast<size_t> (offset - mrAt)].familyId);
         if (const auto gm = generalMidiChoice (r, firstId + gmAt))
             return "gm:" + juce::String (gm->first) + ":" + juce::String (gm->second);
         if (const auto it = builtInSpecs().find (offset); it != builtInSpecs().end())
@@ -255,6 +301,21 @@ namespace ms::app::instrumentpicker
                 studio.setMessage ("General MIDI sounds are not available (" + juce::String (error)
                                    + "). Put a .sf2 SoundFont in Music/Music Studio/Sounds.");
         }
+        else if (spec.startsWith ("mr:"))
+        {
+            const auto familyId = spec.fromFirstOccurrenceOf ("mr:", false, false).toStdString();
+            const auto* def = model::instruments::findLeadByFamily (familyId);
+            const std::string name = def != nullptr ? std::string (def->displayName) : familyId;
+            id = song.addInstrument (name, model::InstrumentKind::mrInstrument);
+            if (auto* inst = song.findInstrument (id))
+            {
+                inst->preset = familyId;
+                inst->mrInstrument = model::instruments::defaultStateForFamily (familyId);
+                if (def != nullptr)
+                    inst->colour = def->colour;
+            }
+            song.changed();
+        }
         else if (spec.startsWith ("plucked:"))
         {
             const auto preset = spec.fromFirstOccurrenceOf ("plucked:", false, false).toStdString();
@@ -328,6 +389,15 @@ namespace ms::app::instrumentpicker
             inst.bank = parts[0].getIntValue() == model::gm::drumBank ? model::gm::drumBank : 0;
             inst.program = juce::jlimit (0, 127, parts[1].getIntValue());
             inst.name = model::gm::soundName (inst.bank, inst.program);
+        }
+        else if (spec.startsWith ("mr:"))
+        {
+            const auto familyId = spec.fromFirstOccurrenceOf ("mr:", false, false).toStdString();
+            inst.kind = model::InstrumentKind::mrInstrument;
+            inst.preset = familyId;
+            inst.mrInstrument = model::instruments::defaultStateForFamily (familyId);
+            const auto* def = model::instruments::findLeadByFamily (familyId);
+            inst.name = def != nullptr ? std::string (def->displayName) : familyId;
         }
         else if (spec.startsWith ("plucked:"))
         {

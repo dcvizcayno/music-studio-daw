@@ -1,4 +1,5 @@
 #include "BrowserPanel.h"
+#include "InstrumentBrand.h"
 #include "../ui/InstrumentIcons.h"
 
 #include "InstrumentPicker.h"
@@ -6,6 +7,7 @@
 #include <ms/dsp/Effects.h>
 #include <ms/model/DrumStyles.h>
 #include <ms/model/GeneralMidi.h>
+#include <ms/model/MrInstruments.h>
 #include <ms/model/SampleLibrary.h>
 
 #include <map>
@@ -872,6 +874,8 @@ namespace ms::app
     juce::StringArray BrowserPanel::fieldsOf (const Item& item) const
     {
         juce::StringArray fields { item.label, item.detail };
+        if (item.type == Item::Type::builtin || item.type == Item::Type::rackInstrument)
+            instrumentBrand::addSearchTerms (fields, item.detail);
         if (item.key.isNotEmpty())
         {
             fields.addArray (studio.browserLibrary().tags (item.key));
@@ -1069,7 +1073,11 @@ namespace ms::app
             i.label = label;
             i.payload = spec;
             i.key = "builtin:" + spec;
-            i.detail = detail;
+            i.detail = instrumentBrand::forSound (spec, drum);
+            if (i.detail.isEmpty())
+                i.detail = detail;
+            else if (detail == "kit")
+                i.detail += " kit";
             i.icon = drum ? icons::drum() : icons::keys();
             i.colour = drum ? drumColour() : juce::Colour (model::paletteColour (spec.startsWith ("gm:") ? 5 : 0));
             return i;
@@ -1158,12 +1166,25 @@ namespace ms::app
                 for (int p = 0; p < 128; ++p)
                 {
                     auto i = builtinItem (juce::String (model::gm::soundName (0, p)), "gm:0:" + juce::String (p), "GM", false);
-                    i.detail = "GM " + juce::String (std::string (model::gm::familyName (model::gm::familyOf (p))));
+                    i.detail += " GM " + juce::String (std::string (model::gm::familyName (model::gm::familyOf (p))));
                     collect (section, i);
                 }
                 for (const auto& kit : model::gm::kits())
                     collect (section, builtinItem (juce::String (model::gm::soundName (model::gm::drumBank, kit.program)),
                                                    "gm:" + juce::String (model::gm::drumBank) + ":" + juce::String (kit.program), "kit", true));
+                for (const auto& lead : model::instruments::leads())
+                {
+                    const bool isKit = lead.editor == model::instruments::EditorFamily::drumKit
+                                    || lead.editor == model::instruments::EditorFamily::percussion
+                                    || lead.editor == model::instruments::EditorFamily::loopSlicer;
+                    auto i = builtinItem (juce::String (lead.displayName) + " · " + lead.exampleName,
+                                          "mr:" + juce::String (lead.familyId),
+                                          juce::String (model::instruments::editorFamilyName (lead.editor)), isKit);
+                    i.detail = juce::String (instrumentBrand::collection) + " " + model::instruments::editorFamilyName (lead.editor)
+                             + " " + lead.tags;
+                    i.colour = juce::Colour (lead.colour);
+                    collect (section, i);
+                }
             }
             addSection ("Instruments", section);
         };
@@ -1359,8 +1380,7 @@ namespace ms::app
                     i.label = juce::String::fromUTF8 (inst.name.c_str());
                     i.payload = juce::String (static_cast<juce::int64> (inst.id));
                     using K = model::InstrumentKind;
-                    i.detail = inst.kind == K::sampler ? "sampler" : inst.kind == K::plugin ? "plugin" : inst.kind == K::soundfont ? "GM"
-                               : inst.kind == K::synth ? "synth" : "drum";
+                    i.detail = instrumentBrand::forRack (inst.kind);
                     i.icon = inst.kind == K::sampler  ? icons::wave()
                              : model::isDrum (inst.kind) ? icons::drum()
                              : inst.kind == K::plugin ? icons::plug()

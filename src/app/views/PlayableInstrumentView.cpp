@@ -1,4 +1,5 @@
 #include "PlayableInstrumentView.h"
+#include "InstrumentBrand.h"
 
 #include <algorithm>
 #include <cmath>
@@ -699,7 +700,7 @@ namespace ms::app
         const juce::String instTitle = inst != nullptr ? juce::String::fromUTF8 (inst->name.c_str()) : juce::String ("No Sampler Selected");
         g.setColour (colour::text);
         g.setFont (font (13.5f, Weight::semibold));
-        g.drawText ("Playable Instrument  -  " + instTitle, header.reduced (14, 0).withTrimmedRight (340),
+        g.drawText (juce::String (instrumentBrand::sampler) + "  -  " + instTitle, header.reduced (14, 0).withTrimmedRight (340),
                     juce::Justification::centredLeft, true);
 
         // 2D Key & Velocity Grid

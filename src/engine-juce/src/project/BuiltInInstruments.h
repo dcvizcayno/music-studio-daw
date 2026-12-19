@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ms/dsp/MrInstrumentEngine.h>
 #include <ms/model/Project.h>
 
 #include <juce_audio_basics/juce_audio_basics.h>
@@ -23,6 +24,10 @@ namespace ms::engine
         virtual void setSynthPatch (const model::synth::Patch&) {}
         /** Modeled Plucked Strings (F14, ADR-0165): live parameter update from any thread. */
         virtual void setPluckedSettings (const model::PluckedSettings&) {}
+        /** Native Mr Instruments (ADR-0207): live state update & opt-in telemetry. */
+        virtual void setMrInstrumentState (const model::instruments::MrInstrumentState&) {}
+        virtual void setMrInstrumentTelemetryEnabled (bool) noexcept {}
+        [[nodiscard]] virtual dsp::mrinstruments::Telemetry mrInstrumentTelemetry() const noexcept { return {}; }
     };
 
     [[nodiscard]] std::unique_ptr<BuiltInInstrument> createBuiltInInstrument (model::InstrumentKind kind, const std::string& preset);
@@ -30,6 +35,8 @@ namespace ms::engine
     [[nodiscard]] std::unique_ptr<BuiltInInstrument> createStudioSynth (const model::synth::Patch&);
     /** A Modeled Plucked Strings instrument with these physical-model settings (F14, ADR-0165). */
     [[nodiscard]] std::unique_ptr<BuiltInInstrument> createPluckedInstrument (const model::PluckedSettings&);
+    /** A unified Mr Instrument engine for any of the 65 leads (ADR-0207). */
+    [[nodiscard]] std::unique_ptr<BuiltInInstrument> createMrInstrument (const model::instruments::MrInstrumentState&);
 
     /** Tiny, fast white noise (xorshift32). */
     struct NoiseSource

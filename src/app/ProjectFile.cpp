@@ -24,6 +24,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
+#include <set>
 
 namespace ms::app
 {
@@ -535,6 +537,89 @@ namespace ms::app
                 set (po, "release", pl.release);
                 set (po, "bodyResonance", pl.bodyResonance);
                 set (o, "plucked", po);
+            }
+            if (i.kind == model::InstrumentKind::mrInstrument && i.mrInstrument)
+            {
+                const auto& m = *i.mrInstrument;
+                auto mo = obj();
+                // Restore unknown future fields first so known keys always stay canonical.
+                if (! m.unknownFieldsJson.empty())
+                {
+                    if (const auto parsed = juce::JSON::parse (utf8 (m.unknownFieldsJson)); auto* uo = parsed.getDynamicObject())
+                        for (const auto& prop : uo->getProperties())
+                            mo.getDynamicObject()->setProperty (prop.name, prop.value);
+                }
+                set (mo, "schemaVersion", m.schemaVersion);
+                set (mo, "familyId", utf8 (m.familyId));
+                set (mo, "patchId", utf8 (m.patchId));
+                if (! m.contentRevision.empty()) set (mo, "contentRevision", utf8 (m.contentRevision));
+                if (! m.contentHash.empty())     set (mo, "contentHash", utf8 (m.contentHash));
+                set (mo, "quality", model::instruments::qualityId (m.quality));
+                juce::Array<var> mArr, aArr, bArr;
+                for (int k = 0; k < model::instruments::macroCount; ++k)
+                {
+                    mArr.add (static_cast<double> (m.macros[static_cast<size_t> (k)]));
+                    aArr.add (static_cast<double> (m.bankA[static_cast<size_t> (k)]));
+                    bArr.add (static_cast<double> (m.bankB[static_cast<size_t> (k)]));
+                }
+                set (mo, "macros", mArr);
+                set (mo, "bankA", aArr);
+                set (mo, "bankB", bArr);
+                if (m.bankBActive)     set (mo, "bankBActive", true);
+                if (m.lockPitch)       set (mo, "lockPitch", true);
+                if (m.lockFilter)      set (mo, "lockFilter", true);
+                if (m.lockEnvelopes)   set (mo, "lockEnvelopes", true);
+                if (m.lockFx)          set (mo, "lockFx", true);
+                if (m.transposeSemitones != 0) set (mo, "transposeSemitones", m.transposeSemitones);
+                if (m.tuneCents != 0.0f)       set (mo, "tuneCents", static_cast<double> (m.tuneCents));
+                set (mo, "ampAttack", static_cast<double> (m.ampAttack));
+                set (mo, "ampHold", static_cast<double> (m.ampHold));
+                set (mo, "ampDecay", static_cast<double> (m.ampDecay));
+                set (mo, "ampSustain", static_cast<double> (m.ampSustain));
+                set (mo, "ampRelease", static_cast<double> (m.ampRelease));
+                set (mo, "fltAttack", static_cast<double> (m.fltAttack));
+                set (mo, "fltHold", static_cast<double> (m.fltHold));
+                set (mo, "fltDecay", static_cast<double> (m.fltDecay));
+                set (mo, "fltSustain", static_cast<double> (m.fltSustain));
+                set (mo, "fltRelease", static_cast<double> (m.fltRelease));
+                set (mo, "voiceCutoffHz", static_cast<double> (m.voiceCutoffHz));
+                set (mo, "voiceResonance", static_cast<double> (m.voiceResonance));
+                set (mo, "voiceEnvAmount", static_cast<double> (m.voiceEnvAmount));
+                set (mo, "postFilterOn", m.postFilterOn);
+                set (mo, "postFilter", model::instruments::postFilterId (m.postFilter));
+                set (mo, "postFilterCutoffHz", static_cast<double> (m.postFilterCutoffHz));
+                set (mo, "postFilterRes", static_cast<double> (m.postFilterRes));
+                set (mo, "postFilterGainDb", static_cast<double> (m.postFilterGainDb));
+                set (mo, "echoOn", m.echoOn);
+                set (mo, "echoMode", model::instruments::echoModeId (m.echoMode));
+                set (mo, "echoTimeMs", static_cast<double> (m.echoTimeMs));
+                set (mo, "echoSync", m.echoSync);
+                set (mo, "echoDiv", m.echoDiv);
+                set (mo, "echoFeedback", static_cast<double> (m.echoFeedback));
+                set (mo, "echoMix", static_cast<double> (m.echoMix));
+                set (mo, "echoDamping", static_cast<double> (m.echoDamping));
+                set (mo, "echoMod", static_cast<double> (m.echoMod));
+                set (mo, "spaceOn", m.spaceOn);
+                set (mo, "spaceDecay", static_cast<double> (m.spaceDecay));
+                set (mo, "spaceSize", static_cast<double> (m.spaceSize));
+                set (mo, "spaceMix", static_cast<double> (m.spaceMix));
+                set (mo, "spaceDamping", static_cast<double> (m.spaceDamping));
+                set (mo, "spaceModDepth", static_cast<double> (m.spaceModDepth));
+                set (mo, "spaceModRate", static_cast<double> (m.spaceModRate));
+                set (mo, "dynamicsOn", m.dynamicsOn);
+                set (mo, "dynamicsMode", model::instruments::dynamicsModeId (m.dynamicsMode));
+                set (mo, "dynamicsDrive", static_cast<double> (m.dynamicsDrive));
+                set (mo, "dynamicsMix", static_cast<double> (m.dynamicsMix));
+                set (mo, "outputTrimDb", static_cast<double> (m.outputTrimDb));
+                set (mo, "arpOn", m.arpOn);
+                set (mo, "arpDiv", m.arpDiv);
+                set (mo, "arpDir", model::instruments::arpDirectionId (m.arpDir));
+                set (mo, "arpSwing", static_cast<double> (m.arpSwing));
+                set (mo, "arpGate", static_cast<double> (m.arpGate));
+                set (mo, "arpOctaves", m.arpOctaves);
+                set (mo, "active", m.active);
+                set (mo, "seed", static_cast<juce::int64> (m.seed));
+                set (o, "mrInstrument", mo);
             }
             if (i.kind == model::InstrumentKind::sampler)
             {
@@ -1566,7 +1651,119 @@ namespace ms::app
                 model::Instrument i;
                 i.id = track (idFrom (v["id"]));
                 i.name = str (v["name"]);
-                i.kind = model::instrumentKindFromString (str (v["kind"])).value_or (model::InstrumentKind::synth);
+                const auto rawKindStr = str (v["kind"]);
+                const auto parsedKind = model::instrumentKindFromString (rawKindStr);
+                if (parsedKind.has_value())
+                    i.kind = *parsedKind;
+                else if (v["mrInstrument"].isObject())
+                    i.kind = model::InstrumentKind::mrInstrument;   // never silently fall back to synth when mrInstrument block is present
+                else
+                    i.kind = model::InstrumentKind::synth;
+                if (const auto& mo = v["mrInstrument"]; mo.isObject() && i.kind == model::InstrumentKind::mrInstrument)
+                {
+                    const auto familyId = str (mo["familyId"]);
+                    auto m = model::instruments::defaultStateForFamily (familyId);
+                    m.schemaVersion = static_cast<int> (num (mo["schemaVersion"], model::instruments::currentSchemaVersion));
+                    if (! familyId.empty())
+                        m.familyId = familyId;
+                    if (mo.hasProperty ("patchId"))         m.patchId = str (mo["patchId"]);
+                    if (mo.hasProperty ("contentRevision")) m.contentRevision = str (mo["contentRevision"]);
+                    if (mo.hasProperty ("contentHash"))     m.contentHash = str (mo["contentHash"]);
+                    if (mo.hasProperty ("quality"))         m.quality = model::instruments::qualityFromId (str (mo["quality"]));
+                    auto loadArr = [&] (const char* key, std::array<float, model::instruments::macroCount>& dst)
+                    {
+                        if (const auto* arr = mo[key].getArray())
+                            for (int k = 0; k < std::min (arr->size(), model::instruments::macroCount); ++k)
+                                dst[static_cast<size_t> (k)] = static_cast<float> (num ((*arr)[k], dst[static_cast<size_t> (k)]));
+                    };
+                    loadArr ("macros", m.macros);
+                    loadArr ("bankA", m.bankA);
+                    loadArr ("bankB", m.bankB);
+                    m.bankBActive        = flag (mo["bankBActive"], false);
+                    m.lockPitch          = flag (mo["lockPitch"], false);
+                    m.lockFilter         = flag (mo["lockFilter"], false);
+                    m.lockEnvelopes      = flag (mo["lockEnvelopes"], false);
+                    m.lockFx             = flag (mo["lockFx"], false);
+                    m.transposeSemitones = static_cast<int> (num (mo["transposeSemitones"], m.transposeSemitones));
+                    m.tuneCents          = static_cast<float> (num (mo["tuneCents"], m.tuneCents));
+                    m.ampAttack          = static_cast<float> (num (mo["ampAttack"], m.ampAttack));
+                    m.ampHold            = static_cast<float> (num (mo["ampHold"], m.ampHold));
+                    m.ampDecay           = static_cast<float> (num (mo["ampDecay"], m.ampDecay));
+                    m.ampSustain         = static_cast<float> (num (mo["ampSustain"], m.ampSustain));
+                    m.ampRelease         = static_cast<float> (num (mo["ampRelease"], m.ampRelease));
+                    m.fltAttack          = static_cast<float> (num (mo["fltAttack"], m.fltAttack));
+                    m.fltHold            = static_cast<float> (num (mo["fltHold"], m.fltHold));
+                    m.fltDecay           = static_cast<float> (num (mo["fltDecay"], m.fltDecay));
+                    m.fltSustain         = static_cast<float> (num (mo["fltSustain"], m.fltSustain));
+                    m.fltRelease         = static_cast<float> (num (mo["fltRelease"], m.fltRelease));
+                    m.voiceCutoffHz      = static_cast<float> (num (mo["voiceCutoffHz"], m.voiceCutoffHz));
+                    m.voiceResonance     = static_cast<float> (num (mo["voiceResonance"], m.voiceResonance));
+                    m.voiceEnvAmount     = static_cast<float> (num (mo["voiceEnvAmount"], m.voiceEnvAmount));
+                    m.postFilterOn       = flag (mo["postFilterOn"], m.postFilterOn);
+                    if (mo.hasProperty ("postFilter"))
+                        m.postFilter = model::instruments::postFilterFromId (str (mo["postFilter"])).value_or (model::instruments::PostFilterMode::lp12a);
+                    m.postFilterCutoffHz = static_cast<float> (num (mo["postFilterCutoffHz"], m.postFilterCutoffHz));
+                    m.postFilterRes      = static_cast<float> (num (mo["postFilterRes"], m.postFilterRes));
+                    m.postFilterGainDb   = static_cast<float> (num (mo["postFilterGainDb"], m.postFilterGainDb));
+                    m.echoOn             = flag (mo["echoOn"], m.echoOn);
+                    if (mo.hasProperty ("echoMode")) m.echoMode = model::instruments::echoModeFromId (str (mo["echoMode"]));
+                    m.echoTimeMs         = static_cast<float> (num (mo["echoTimeMs"], m.echoTimeMs));
+                    m.echoSync           = flag (mo["echoSync"], m.echoSync);
+                    m.echoDiv            = static_cast<int> (num (mo["echoDiv"], m.echoDiv));
+                    m.echoFeedback       = static_cast<float> (num (mo["echoFeedback"], m.echoFeedback));
+                    m.echoMix            = static_cast<float> (num (mo["echoMix"], m.echoMix));
+                    m.echoDamping        = static_cast<float> (num (mo["echoDamping"], m.echoDamping));
+                    m.echoMod            = static_cast<float> (num (mo["echoMod"], m.echoMod));
+                    m.spaceOn            = flag (mo["spaceOn"], m.spaceOn);
+                    m.spaceDecay         = static_cast<float> (num (mo["spaceDecay"], m.spaceDecay));
+                    m.spaceSize          = static_cast<float> (num (mo["spaceSize"], m.spaceSize));
+                    m.spaceMix           = static_cast<float> (num (mo["spaceMix"], m.spaceMix));
+                    m.spaceDamping       = static_cast<float> (num (mo["spaceDamping"], m.spaceDamping));
+                    m.spaceModDepth      = static_cast<float> (num (mo["spaceModDepth"], m.spaceModDepth));
+                    m.spaceModRate       = static_cast<float> (num (mo["spaceModRate"], m.spaceModRate));
+                    m.dynamicsOn         = flag (mo["dynamicsOn"], m.dynamicsOn);
+                    if (mo.hasProperty ("dynamicsMode")) m.dynamicsMode = model::instruments::dynamicsModeFromId (str (mo["dynamicsMode"]));
+                    m.dynamicsDrive      = static_cast<float> (num (mo["dynamicsDrive"], m.dynamicsDrive));
+                    m.dynamicsMix        = static_cast<float> (num (mo["dynamicsMix"], m.dynamicsMix));
+                    m.outputTrimDb       = static_cast<float> (num (mo["outputTrimDb"], m.outputTrimDb));
+                    m.arpOn              = flag (mo["arpOn"], m.arpOn);
+                    m.arpDiv             = static_cast<int> (num (mo["arpDiv"], m.arpDiv));
+                    if (mo.hasProperty ("arpDir")) m.arpDir = model::instruments::arpDirectionFromId (str (mo["arpDir"]));
+                    m.arpSwing           = static_cast<float> (num (mo["arpSwing"], m.arpSwing));
+                    m.arpGate            = static_cast<float> (num (mo["arpGate"], m.arpGate));
+                    m.arpOctaves         = static_cast<int> (num (mo["arpOctaves"], m.arpOctaves));
+                    m.active             = flag (mo["active"], true);
+                    if (mo.hasProperty ("seed"))
+                        m.seed = static_cast<std::uint32_t> (static_cast<juce::int64> (mo["seed"]));
+                    m.missingDefinition = (model::instruments::findLeadByFamily (m.familyId) == nullptr);
+                    // Preserve any unknown future fields intact across load/save cycles (I18).
+                    if (auto* dyn = mo.getDynamicObject())
+                    {
+                        static const std::set<std::string> known {
+                            "schemaVersion","familyId","patchId","contentRevision","contentHash","quality",
+                            "macros","bankA","bankB","bankBActive","lockPitch","lockFilter","lockEnvelopes","lockFx",
+                            "transposeSemitones","tuneCents","ampAttack","ampHold","ampDecay","ampSustain","ampRelease",
+                            "fltAttack","fltHold","fltDecay","fltSustain","fltRelease","voiceCutoffHz","voiceResonance",
+                            "voiceEnvAmount","postFilterOn","postFilter","postFilterCutoffHz","postFilterRes","postFilterGainDb",
+                            "echoOn","echoMode","echoTimeMs","echoSync","echoDiv","echoFeedback","echoMix","echoDamping","echoMod",
+                            "spaceOn","spaceDecay","spaceSize","spaceMix","spaceDamping","spaceModDepth","spaceModRate",
+                            "dynamicsOn","dynamicsMode","dynamicsDrive","dynamicsMix","outputTrimDb",
+                            "arpOn","arpDiv","arpDir","arpSwing","arpGate","arpOctaves","active","seed"
+                        };
+                        auto unk = obj();
+                        bool anyUnk = false;
+                        for (const auto& prop : dyn->getProperties())
+                            if (known.count (prop.name.toString().toStdString()) == 0)
+                            {
+                                unk.getDynamicObject()->setProperty (prop.name, prop.value);
+                                anyUnk = true;
+                            }
+                        if (anyUnk)
+                            m.unknownFieldsJson = juce::JSON::toString (unk, true).toStdString();
+                    }
+                    model::instruments::clampState (m);
+                    i.mrInstrument = std::move (m);
+                }
                 i.pluginPath = str (v["plugin"]);
                 if (i.kind == model::InstrumentKind::plugin)
                     i.pluginState = pluginState (v["pluginState"]);

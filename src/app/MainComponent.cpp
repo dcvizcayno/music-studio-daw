@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "views/InstrumentBrand.h"
 #include "views/ChainsView.h"
 #include "views/GrooveView.h"
 #include "views/EffectPresetView.h"
@@ -12,6 +13,7 @@
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Editing.h>
 #include "views/SynthEditor.h"
+#include "views/MrInstrumentEditor.h"
 #include "GuideLibrary.h"
 
 #include <ms/model/Beats.h>
@@ -366,6 +368,10 @@ namespace ms::app
         rack.onOpenPluckedEditor = [this] (model::Id instrument)
         {
             openPluckedStringEditor (instrument);
+        };
+        rack.onOpenMrInstrumentEditor = [this] (model::Id instrument)
+        {
+            openMrInstrumentEditor (instrument);
         };
         fretboard.onOpenPluckedEditor = [this] (model::Id instrument)
         {
@@ -1040,7 +1046,7 @@ namespace ms::app
                 studio.checkpoint();
                 id = song.addInstrument ("Synth", model::InstrumentKind::synth);
                 studio.changed();
-                studio.setMessage ("Added a Studio Synth to the rack (Ctrl+Z undoes it)");
+                studio.setMessage (juce::String ("Added ") + instrumentBrand::poly + " to the rack (Ctrl+Z undoes it)");
             }
             studio.selectInstrument (id);
             juce::Component::SafePointer<MainComponent> safe (this);
@@ -1818,7 +1824,7 @@ namespace ms::app
     void MainComponent::openPlayableInstrument (model::Id instrumentId)
     {
         juce::DialogWindow::LaunchOptions d;
-        d.dialogTitle = "Playable Instrument & Auto-Sampler";
+        d.dialogTitle = juce::String (instrumentBrand::sampler) + " & Auto-Sampler";
         d.dialogBackgroundColour = ui::colour::panel;
         d.useNativeTitleBar = true;
         d.resizable = true;
@@ -1831,7 +1837,7 @@ namespace ms::app
     void MainComponent::openPluckedStringEditor (model::Id instrumentId)
     {
         juce::DialogWindow::LaunchOptions d;
-        d.dialogTitle = "Modeled Plucked Strings";
+        d.dialogTitle = instrumentBrand::pluck;
         d.dialogBackgroundColour = ui::colour::panel;
         d.useNativeTitleBar = true;
         d.resizable = false;
@@ -1842,6 +1848,28 @@ namespace ms::app
                 safe->showDock (Dock::fretboard);
         };
         view->setSize (PluckedStringEditor::defaultWidth, PluckedStringEditor::defaultHeight);
+        d.content.setOwned (view);
+        d.launchAsync();
+    }
+
+    void MainComponent::openMrInstrumentEditor (model::Id instrumentId)
+    {
+        const auto* inst = studio.project().findInstrument (instrumentId);
+        const auto* def = (inst != nullptr && inst->mrInstrument)
+                              ? model::instruments::findLeadByFamily (inst->mrInstrument->familyId) : nullptr;
+        juce::DialogWindow::LaunchOptions d;
+        d.dialogTitle = def != nullptr ? juce::String (def->displayName)
+                                       : (inst != nullptr ? juce::String::fromUTF8 (inst->name.c_str()) : juce::String (instrumentBrand::collection));
+        d.dialogBackgroundColour = ui::colour::panel;
+        d.useNativeTitleBar = true;
+        d.resizable = true;
+        auto* view = new MrInstrumentEditor (studio, instrumentId);
+        view->onOpenFretboard = [safe = juce::Component::SafePointer<MainComponent> (this)]
+        {
+            if (safe != nullptr)
+                safe->showDock (Dock::fretboard);
+        };
+        view->setSize (MrInstrumentEditor::defaultWidth, MrInstrumentEditor::defaultHeight);
         d.content.setOwned (view);
         d.launchAsync();
     }
@@ -6740,6 +6768,30 @@ namespace ms::app
                     snapSingle ("157-v5-mr-lovendor-scale-150", "studio-night", v,
                                 juce::roundToInt (static_cast<float> (MrLovendorView::baseWidth) * 1.5f),
                                 juce::roundToInt (static_cast<float> (MrLovendorView::baseHeight) * 1.5f));
+                }
+            }
+
+            // 158-159: Native Mr Instruments Collection editor (ADR-0207, P03 Mr Pocket)
+            {
+                const auto mrId = studio.project().addInstrument ("Mr Pocket", model::InstrumentKind::mrInstrument);
+                if (auto* inst = studio.project().findInstrument (mrId))
+                {
+                    inst->preset = "mr.pocket";
+                    inst->mrInstrument = model::instruments::defaultStateForFamily ("mr.pocket");
+                }
+                studio.changed();
+                auto editor = std::make_unique<MrInstrumentEditor> (studio, mrId);
+                for (const auto& pair : std::array<std::pair<const char*, const char*>, 2> {{
+                        { "158-v5-mr-instruments-editor-studio-night", "studio-night" },
+                        { "159-v5-mr-instruments-editor-porcelain", "porcelain" } }})
+                {
+                    setLook (pair.second, false);
+                    editor->setSize (MrInstrumentEditor::defaultWidth, MrInstrumentEditor::defaultHeight);
+                    addAndMakeVisible (*editor);
+                    editor->setCentrePosition (getLocalBounds().getCentre());
+                    editor->sendLookAndFeelChange();
+                    saveImage (pair.first, editor->createComponentSnapshot (editor->getLocalBounds()));
+                    removeChildComponent (editor.get());
                 }
             }
 
