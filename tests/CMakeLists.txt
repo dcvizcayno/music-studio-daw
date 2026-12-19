@@ -233,6 +233,7 @@ catch_discover_tests(ms_theme_manager_tests)
 # UI Framework v5: Tabler icons, PillSwitch/Segmented/Knob, preset/A-B isolation, Mr Tape reels, UI-04/TM-10 audio renders (ADR-0195).
 add_executable(ms_ui_v5_tests
     app/UiFrameworkV5Tests.cpp
+    app/InstrumentBrandTests.cpp
     ${PROJECT_SOURCE_DIR}/src/app/ui/Widgets.cpp
     ${PROJECT_SOURCE_DIR}/src/app/ui/LookAndFeel.cpp)
 target_link_libraries(ms_ui_v5_tests PRIVATE ms_theme_manager ms_engine_juce ms_dsp ms_model Catch2::Catch2WithMain)
