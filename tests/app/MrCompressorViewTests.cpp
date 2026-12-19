@@ -774,6 +774,95 @@ TEST_CASE ("Mr Compressor v5.1 native editor interactions, A/B isolation, versio
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
 }
 
+TEST_CASE ("Mr Compressor first unfocused wheel edits only the dial under the pointer",
+           "[ui][v51][hover-wheel][compressor-dials]")
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    StudioLookAndFeel lnf;
+    using namespace dsp::mrCompressor;
+    struct Case { int index; float step; float fine; };
+    const Case cases[] {
+        { inputIndex, 0.5f, 0.1f }, { satIndex, 0.01f, 0.001f },
+        { thresholdIndex, 0.5f, 0.1f }, { kneeIndex, 0.5f, 0.1f },
+        { ratioIndex, 0.5f, 0.1f }, { attackIndex, 1.0f, 0.1f },
+        { releaseIndex, 1.0f, 0.1f }, { holdIndex, 1.0f, 0.1f },
+        { makeupIndex, 0.5f, 0.1f }, { mixIndex, 0.01f, 0.001f }
+    };
+    const auto& specs = dsp::paramSpecs (dsp::EffectType::compressor);
+    // Fresh editor per dial. Start away from the limits, including Mix and Sat.
+    for (const auto& c : cases)
+    {
+        const auto& sp = specs[static_cast<size_t> (c.index)];
+        INFO ("Expected parameter " << sp.id);
+        Studio studio;
+        auto& song = studio.project();
+        const auto fxId = song.addEffect (0, "compressor");
+        auto* fx = song.findEffect (fxId);
+        REQUIRE (fx != nullptr);
+        for (const auto& spec : specs)
+            fx->params[spec.id] = spec.defaultValue;
+        fx->params["limit"] = 0.0f;
+        fx->params[sp.id] = (sp.min + sp.max) * 0.5f;
+        studio.changed();
+        MrCompressorView view (studio, fxId);
+        view.setLookAndFeel (&lnf);
+        view.setVisible (true);
+        view.setSize (MrCompressorView::baseWidth, MrCompressorView::baseHeight);
+
+        juce::Component* dial = nullptr;
+        for (auto* child : view.getChildren())
+        {
+            if (! child->isVisible() || child->getTitle() != juce::String (sp.name))
+                continue;
+            REQUIRE (dial == nullptr);
+            dial = child;
+        }
+        REQUIRE (dial != nullptr);
+        REQUIRE_FALSE (dial->getBounds().isEmpty());
+
+        // Component-level hit test. The packaged Windows event path needs a separate check.
+        const auto wheelAtCentre = [&] (float dy, bool fine, float expectedDelta)
+        {
+            INFO ("Wheel " << dy << " fine " << fine);
+            REQUIRE_FALSE (view.hasKeyboardFocus (true));
+            auto* hit = view.getComponentAt (dial->getBounds().getCentre());
+            REQUIRE (hit == dial);
+            REQUIRE (song.findEffect (fxId) != nullptr);
+            auto before = song.findEffect (fxId)->params;
+            const auto pt = hit->getLocalBounds().getCentre().toFloat();
+            const auto now = juce::Time::getCurrentTime();
+            const juce::ModifierKeys mods (fine ? static_cast<int> (juce::ModifierKeys::shiftModifier) : 0);
+            const juce::MouseEvent ev (juce::Desktop::getInstance().getMainMouseSource(),
+                                       pt, mods, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                       hit, hit, now, pt, now, 0, false);
+            juce::MouseWheelDetails wheel {};
+            wheel.deltaY = dy;
+            hit->mouseWheelMove (ev, wheel);
+            CHECK_FALSE (view.hasKeyboardFocus (true));
+            REQUIRE (song.findEffect (fxId) != nullptr);
+            auto after = song.findEffect (fxId)->params;
+            REQUIRE (after.count (sp.id) == 1);
+            CHECK (after.at (sp.id) == Approx (before.at (sp.id) + expectedDelta).margin (0.0002));
+            before.erase (sp.id);
+            after.erase (sp.id);
+            CHECK (after == before);
+        };
+        wheelAtCentre (0.5f, false, c.step);
+        wheelAtCentre (-0.5f, false, -c.step);
+        wheelAtCentre (0.5f, true, c.fine);
+        wheelAtCentre (-0.5f, true, -c.fine);
+        wheelAtCentre (0.0f, false, 0.0f);
+        if (c.index == ratioIndex)
+        {
+            view.setLimitMode (true);
+            wheelAtCentre (0.5f, false, 0.0f);
+            view.setLimitMode (false);
+            wheelAtCentre (0.5f, false, c.step);
+        }
+        view.setLookAndFeel (nullptr);
+    }
+}
+
 TEST_CASE ("Hover mouse wheel adjusts knobs without requiring prior click-to-focus", "[ui][v51][hover-wheel]")
 {
     juce::ScopedJuceInitialiser_GUI gui;

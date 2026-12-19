@@ -303,6 +303,7 @@ add_executable(ms_v51_plugins_ui_tests
     app/StudioEqViewTests.cpp
     app/MrSpectralDelayViewTests.cpp
     app/MrAutoPitchViewTests.cpp
+    app/AllPluginsHoverWheelTests.cpp
     ${PROJECT_SOURCE_DIR}/src/app/Studio.cpp
     ${PROJECT_SOURCE_DIR}/src/app/StudioWorkflows.cpp
     ${PROJECT_SOURCE_DIR}/src/app/StudioLaunch.cpp

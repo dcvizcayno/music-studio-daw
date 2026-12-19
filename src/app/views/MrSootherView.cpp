@@ -4334,6 +4334,8 @@ namespace ms::app
             return;
         const auto p = toDesign (e.position);
         const float d = std::fabs (w.deltaY) > 0.0f ? w.deltaY : w.deltaX;
+        if (std::fabs (d) < 1.0e-5f)
+            return;
         if (uiSt.presetDrawerOpen && presetOverlayRect.contains (p))
         {
             presetScroll -= d > 0.0f ? 1 : (d < 0.0f ? -1 : 0);
