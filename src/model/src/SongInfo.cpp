@@ -32,6 +32,8 @@ namespace ms::model
             { SongField::albumTitle,        "Album title",                        "albumTitle",        K::optional, G::song },
             { SongField::genre,             "Genre",                              "genre",             K::optional, G::song },
             { SongField::url,               "URL",                                "url",               K::optional, G::song },
+            { SongField::trackNumber,       "Track number",                       "trackNumber",       K::optional, G::song },
+            { SongField::discNumber,        "Disc number",                        "discNumber",        K::optional, G::song },
         } };
 
         // The table is indexed by the enum: keep them in the same order.
@@ -139,6 +141,58 @@ namespace ms::model
         return d <= last;
     }
 
+    std::pair<int, int> parseTrackOrDiscNumber (std::string_view s) noexcept
+    {
+        if (s.empty())
+            return { 0, 0 };
+        const auto slash = s.find ('/');
+        auto parsePart = [] (std::string_view part) noexcept -> int
+        {
+            if (part.empty() || part.size() > 3)
+                return 0;
+            int value = 0;
+            for (const char ch : part)
+            {
+                if (ch < '0' || ch > '9')
+                    return 0;
+                value = value * 10 + (ch - '0');
+            }
+            return (value >= 1 && value <= 999) ? value : 0;
+        };
+        if (slash == std::string_view::npos)
+            return { parsePart (s), 0 };
+        const int num = parsePart (s.substr (0, slash));
+        const int tot = parsePart (s.substr (slash + 1));
+        if (num == 0 || tot == 0 || num > tot)
+            return { 0, 0 };
+        return { num, tot };
+    }
+
+    bool isTrackOrDiscNumber (std::string_view s) noexcept
+    {
+        return parseTrackOrDiscNumber (s).first > 0;
+    }
+
+    std::string displayArtist (const SongInfo& info)
+    {
+        const auto stage = cleanSongText (info[SongField::stageName]);
+        if (! stage.empty())
+            return stage;
+        return cleanSongText (info[SongField::author]);
+    }
+
+    std::string trackDiscAlbumId (const SongInfo& info)
+    {
+        const auto tr = cleanSongText (info[SongField::trackNumber]);
+        const auto ds = cleanSongText (info[SongField::discNumber]);
+        const bool okTr = ! tr.empty() && isTrackOrDiscNumber (tr);
+        const bool okDs = ! ds.empty() && isTrackOrDiscNumber (ds);
+        if (okTr && okDs) return tr + " " + ds;
+        if (okTr)         return tr;
+        if (okDs)         return ds;
+        return {};
+    }
+
     bool SongInfo::empty() const noexcept
     {
         return std::all_of (values.begin(), values.end(), [] (const std::string& v) { return v.empty(); });
@@ -147,6 +201,13 @@ namespace ms::model
     std::string songFieldProblem (SongField f, std::string_view value)
     {
         const auto& spec = songFieldSpec (f);
+        if (f == SongField::trackNumber || f == SongField::discNumber)
+        {
+            const auto clean = cleanSongText (value);
+            if (! clean.empty() && ! isTrackOrDiscNumber (clean))
+                return f == SongField::trackNumber ? "Use N or N/M (e.g. 1/12)." : "Use N or N/M (e.g. 1/1).";
+            return {};
+        }
         if (spec.kind == K::optional)
             return {};   // blank is allowed; the album title rule needs the release, see songInfoProblems
         if (cleanSongText (value).empty())
@@ -189,7 +250,8 @@ namespace ms::model
             const bool invalidChoice = ! v.empty()
                 && ((spec.kind == K::release && ! contains (releaseTypes(), v))
                     || (spec.kind == K::key && ! contains (songKeys(), v))
-                    || (spec.kind == K::date && ! isIsoDate (v)));
+                    || (spec.kind == K::date && ! isIsoDate (v))
+                    || ((spec.field == SongField::trackNumber || spec.field == SongField::discNumber) && ! isTrackOrDiscNumber (v)));
             if (invalidChoice)
                 v.clear();
         }
@@ -252,10 +314,11 @@ namespace ms::model
         const auto release = cleanSongText (info[SongField::released]);
         if (release.empty() || ! contains (releaseTypes(), release))
             return "Released";
-        if (cleanSongText (info[SongField::title]).empty())
+        const auto album = cleanSongText (info[SongField::albumTitle]);
+        if (releaseNeedsAlbumTitle (info))
+            return album.empty() ? std::string ("Album title") : std::string();
+        if (album.empty() && cleanSongText (info[SongField::title]).empty())
             return "Song title";
-        if (releaseNeedsAlbumTitle (info) && cleanSongText (info[SongField::albumTitle]).empty())
-            return "Album title";
         return {};
     }
 
@@ -263,9 +326,9 @@ namespace ms::model
     {
         if (! albumTagMissing (info).empty())
             return {};
-        const auto title = cleanSongText (info[SongField::title]);
-        if (! releaseNeedsAlbumTitle (info))
-            return title + " - Single";
-        return cleanSongText (info[SongField::albumTitle]) + " - " + title;
+        const auto album = cleanSongText (info[SongField::albumTitle]);
+        if (! album.empty())
+            return album;
+        return cleanSongText (info[SongField::title]) + " - Single";
     }
 }

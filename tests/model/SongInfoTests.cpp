@@ -24,8 +24,8 @@ TEST_CASE ("Every song info field is required", "[songinfo]")
 {
     SongInfo empty;
     CHECK (empty.empty());
-    // Stage name is optional and a blank release needs no album title (ADR-0202).
-    CHECK (songInfoProblems (empty).size() == songFieldCount - 4);
+    // Stage name, album title, genre, URL, trackNumber and discNumber are optional (6 optional fields).
+    CHECK (songInfoProblems (empty).size() == songFieldCount - 6);
 
     auto info = complete();
     CHECK (isSongInfoComplete (info));
@@ -142,8 +142,14 @@ TEST_CASE ("New fields are appended after the original seventeen", "[songinfo][S
     CHECK (static_cast<int> (SongField::dateRecorded) == 16);
     CHECK (static_cast<int> (SongField::stageName) == 17);
     CHECK (static_cast<int> (SongField::albumTitle) == 18);
+    CHECK (static_cast<int> (SongField::genre) == 19);
+    CHECK (static_cast<int> (SongField::url) == 20);
+    CHECK (static_cast<int> (SongField::trackNumber) == 21);
+    CHECK (static_cast<int> (SongField::discNumber) == 22);
     CHECK (std::string (songFieldSpec (SongField::stageName).jsonKey) == "stageName");
     CHECK (std::string (songFieldSpec (SongField::albumTitle).jsonKey) == "albumTitle");
+    CHECK (std::string (songFieldSpec (SongField::trackNumber).jsonKey) == "trackNumber");
+    CHECK (std::string (songFieldSpec (SongField::discNumber).jsonKey) == "discNumber");
     CHECK (songFieldSpec (SongField::lyrics).kind == SongFieldKind::person);   // the lyricist credit is unchanged
 }
 
@@ -180,23 +186,62 @@ TEST_CASE ("Album title is required only for Album and EP", "[songinfo][S03]")
     }
 }
 
-TEST_CASE ("Album tag strings match the release rules exactly", "[songinfo][S04]")
+TEST_CASE ("Album tag strings match exact Album Title and Single fallback rules", "[songinfo][S04]")
 {
-    // Expected strings written out by hand, independent of the production code.
     SongInfo info;
     info[SongField::title] = "How\xe2\x80\x99" "d I Let You Go So Easy?";
-    info[SongField::albumTitle] = "Never Again";
 
+    // Single without Album title falls back to "Song title - Single".
     info[SongField::released] = "Single";
-    CHECK (albumTag (info) == "How\xe2\x80\x99" "d I Let You Go So Easy? - Single");   // hidden album title ignored
-    info[SongField::released] = "EP";
-    CHECK (albumTag (info) == "Never Again - How\xe2\x80\x99" "d I Let You Go So Easy?");
-    info[SongField::released] = "Album";
-    CHECK (albumTag (info) == "Never Again - How\xe2\x80\x99" "d I Let You Go So Easy?");
+    CHECK (albumTag (info) == "How\xe2\x80\x99" "d I Let You Go So Easy? - Single");
 
-    // Whitespace is trimmed, never doubled around the hyphen.
+    // Once Album title is provided, it is written verbatim and consistently across every track.
+    info[SongField::albumTitle] = "Never Again";
+    CHECK (albumTag (info) == "Never Again");
+    info[SongField::released] = "EP";
+    CHECK (albumTag (info) == "Never Again");
+    info[SongField::released] = "Album";
+    CHECK (albumTag (info) == "Never Again");
+
+    // Whitespace is trimmed cleanly.
     info[SongField::albumTitle] = "  Never   Again ";
-    CHECK (albumTag (info) == "Never Again - How\xe2\x80\x99" "d I Let You Go So Easy?");
+    CHECK (albumTag (info) == "Never Again");
+}
+
+TEST_CASE ("Stage name takes precedence over legal Author as displayArtist", "[songinfo][S03]")
+{
+    SongInfo info;
+    info[SongField::author] = "Danielito C. Vizcayno";
+    CHECK (displayArtist (info) == "Danielito C. Vizcayno");
+    info[SongField::stageName] = "Danyel OZ";
+    CHECK (displayArtist (info) == "Danyel OZ");
+}
+
+TEST_CASE ("Track & Disc numbers validate N and N/M and format Album ID", "[songinfo][trackdisc]")
+{
+    CHECK (isTrackOrDiscNumber ("1"));
+    CHECK (isTrackOrDiscNumber ("1/12"));
+    CHECK (isTrackOrDiscNumber ("1/1"));
+    CHECK (isTrackOrDiscNumber ("12/12"));
+    CHECK_FALSE (isTrackOrDiscNumber ("0/12"));
+    CHECK_FALSE (isTrackOrDiscNumber ("13/12"));
+    CHECK_FALSE (isTrackOrDiscNumber ("1/"));
+    CHECK_FALSE (isTrackOrDiscNumber ("/12"));
+    CHECK_FALSE (isTrackOrDiscNumber ("abc"));
+    CHECK (parseTrackOrDiscNumber ("1/12") == std::pair<int, int> { 1, 12 });
+    CHECK (parseTrackOrDiscNumber ("1/1") == std::pair<int, int> { 1, 1 });
+    CHECK (parseTrackOrDiscNumber ("7") == std::pair<int, int> { 7, 0 });
+
+    auto info = complete();
+    info[SongField::trackNumber] = "1/12";
+    info[SongField::discNumber] = "1/1";
+    CHECK (isSongInfoComplete (info));
+    CHECK (trackDiscAlbumId (info) == "1/12 1/1");
+
+    info[SongField::trackNumber] = "15/12";
+    CHECK_FALSE (songFieldProblem (SongField::trackNumber, "15/12").empty());
+    CHECK_FALSE (isSongInfoComplete (info));
+    CHECK (sanitised (info)[SongField::trackNumber].empty());
 }
 
 TEST_CASE ("Incomplete legacy info gives no album tag and names what is missing", "[songinfo][S07]")
@@ -205,7 +250,7 @@ TEST_CASE ("Incomplete legacy info gives no album tag and names what is missing"
     CHECK (albumTag (info).empty());
     CHECK (albumTagMissing (info) == "Released");
     info[SongField::released] = "Album";
-    CHECK (albumTagMissing (info) == "Song title");
+    CHECK (albumTagMissing (info) == "Album title");
     info[SongField::title] = "Song";
     CHECK (albumTag (info).empty());
     CHECK (albumTagMissing (info) == "Album title");

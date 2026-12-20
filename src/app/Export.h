@@ -15,7 +15,7 @@
 
 namespace ms::app
 {
-    enum class ExportFormat { wav, flac, ogg, mp3 };
+    enum class ExportFormat { wav, flac, ogg, mp3, aiff };
     enum class Normalize { off, peak, loudness };
     /** Extra files next to the mix (ADR-0045). Tracks: each track with clips played alone.
         Buses: each channel that feeds the master directly (a bus or a track's own channel)
@@ -213,6 +213,8 @@ namespace ms::app
         keeping every other chunk, the audio bytes, padding and RIFF sizes valid. RF64 and files
         that would exceed 4 GB are left untouched and reported as skipped (`skipped` = true). */
     [[nodiscard]] core::Result writeWavId3Chunk (const juce::File&, const AudioTags&, bool* skipped = nullptr);
+    /** Replaces (or appends) the ID3v2.3 IFF chunk ("ID3 ") in an AIFF file. */
+    [[nodiscard]] core::Result writeAiffId3Chunk (const juce::File&, const AudioTags&);
 
     /** Replaces the Vorbis comment header of an Ogg Vorbis file with `tags` (Vorbis names, as
         for FLAC), re-paging the comment and setup headers, renumbering later pages and
