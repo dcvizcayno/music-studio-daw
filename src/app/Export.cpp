@@ -152,6 +152,7 @@ namespace ms::app
                     else if (name == "PRODUCER") add (juce::WavAudioFormat::riffInfoProducedBy, value);
                     else if (name == "ENGINEER") add (juce::WavAudioFormat::riffInfoEngineer, value);
                     else if (name == "COMMENT")  add (juce::WavAudioFormat::riffInfoComment2, value);
+                    else if (name == "GENRE")    add (juce::WavAudioFormat::riffInfoGenre, value);
                     else if (name == "ENCODER")  add (juce::WavAudioFormat::riffInfoSoftware, value);
                     else if (name == "ALBUM")    add (juce::WavAudioFormat::riffInfoProductName, value);   // IPRD
                 }
@@ -164,6 +165,17 @@ namespace ms::app
                     else if (name == "ENCODER")  add (juce::OggVorbisAudioFormat::encoderName, value);
                     else if (name == "ALBUM")    add (juce::OggVorbisAudioFormat::id3album, value);
                 }
+            }
+            if (format == ExportFormat::wav)
+            {
+                // Explorer hides many dedicated WAV tags. Expose them in Comments too.
+                for (const auto& [name, value] : tags)
+                    if ((name == "ALBUMARTIST" || name == "URL") && ! value.empty())
+                    {
+                        auto& comment = m[juce::WavAudioFormat::riffInfoComment2];
+                        if (comment.isNotEmpty()) comment += "\n";
+                        comment += (name == "URL" ? "URL: " : "Album artist: ") + u (value);
+                    }
             }
             return m;
         }
@@ -322,6 +334,38 @@ namespace ms::app
                 {
                     if (! in->setPosition (span.offset))
                         return false;
+                    if (span.isListInfo && span.paddedSize >= 12 && span.paddedSize <= 4 * 1024 * 1024)
+                    {
+                        // JUCE writes GENR. Windows reads IGNR. Edit only the INFO subchunk IDs.
+                        std::vector<char> list (static_cast<size_t> (span.paddedSize));
+                        if (in->read (list.data(), static_cast<int> (list.size())) != span.paddedSize)
+                            return false;
+                        for (size_t pos = 12; pos + 8 <= list.size();)
+                        {
+                            auto* key = list.data() + pos;
+                            const auto n = static_cast<size_t> (juce::ByteOrder::littleEndianInt (key + 4));
+                            if (n > list.size() - pos - 8) return false;
+                            if (std::memcmp (key, "GENR", 4) == 0) std::memcpy (key, "IGNR", 4);
+                            // Legacy Windows INFO reads ANSI. Keep exact Unicode in the ID3 chunk.
+                            if (std::memcmp (key, "INAM", 4) == 0 || std::memcmp (key, "IPRD", 4) == 0)
+                            {
+                                auto* text = key + 8;
+                                size_t w = 0;
+                                for (size_t r = 0; r < n; ++r)
+                                {
+                                    if (r + 3 <= n && std::memcmp (text + r, "\xe2\x80\x99", 3) == 0)
+                                    {
+                                        text[w++] = static_cast<char> (0x92);
+                                        r += 2;
+                                    }
+                                    else text[w++] = text[r];
+                                }
+                                std::fill (text + w, text + n, 0);
+                            }
+                            pos += 8 + n + (n & 1u);
+                        }
+                        return dest->write (list.data(), list.size()) && ((list.size() & 1u) == 0 || dest->writeByte (0));
+                    }
                     juce::int64 remaining = span.paddedSize;
                     while (remaining > 0)
                     {
@@ -926,6 +970,8 @@ namespace ms::app
         };
         addLiteral ("TITLE", info[F::title]);
         addLiteral ("ARTIST", info[F::author]);
+        if (! info[F::genre].empty()) tags.emplace_back ("GENRE", info[F::genre]);
+        if (! info[F::url].empty()) tags.emplace_back ("URL", info[F::url]);
         addRole ("DATE", info[F::dateRecorded]);
         addRole ("KEY", info[F::key]);
         if (const auto& r = info[F::released]; ! r.empty())
@@ -1185,7 +1231,7 @@ namespace ms::app
             else if (name == "ALBUM")       args.addArray ({ "--tl", v });
             else if (name == "ALBUMARTIST") args.addArray ({ "--tv", "TPE2=" + v });
             else if (name == "BPM")         args.addArray ({ "--tv", "TBPM=" + v });
-            else if (name == "LYRICS")      continue;   // USLT is added after encoding (appendMp3Id3Frames)
+            else if (name == "LYRICS" || name == "GENRE" || name == "URL") continue;   // USLT is added after encoding (appendMp3Id3Frames)
             else                            args.addArray ({ "--tv", "TXXX=" + u (name) + "=" + v });   // RELEASETYPE, PRODUCER, MIXER, ENGINEER
         }
         if (! performers.isEmpty())
@@ -1517,7 +1563,9 @@ namespace ms::app
                     break;
 
                 const std::uint8_t* payload = data + pos;
-                if (frameId == "TXXX" && frameSize >= 2)
+                if (frameId == "WXXX" && frameSize > 2 && payload[0] == 0 && payload[1] == 0)
+                    out.tags.emplace_back ("WXXX", std::string (reinterpret_cast<const char*> (payload + 2), frameSize - 2));
+                else if (frameId == "TXXX" && frameSize >= 2)
                 {
                     const auto enc = payload[0];
                     const size_t term = findId3Terminator (enc, payload + 1, frameSize - 1);
@@ -1618,6 +1666,25 @@ namespace ms::app
             out.write (body.getData(), body.getSize());
         }
 
+        std::string id3Url (const std::string& value)
+        {
+            std::string uri;
+            for (const auto ch : value)
+            {
+                const auto c = static_cast<unsigned char> (ch);
+                if (c > 32 && c < 127)
+                    uri.push_back (ch);
+                else
+                {
+                    constexpr char hex[] = "0123456789ABCDEF";
+                    uri.push_back ('%');
+                    uri.push_back (hex[c >> 4]);
+                    uri.push_back (hex[c & 15]);
+                }
+            }
+            return uri;
+        }
+
         juce::MemoryBlock textFrameBody (const std::string& value)
         {
             juce::MemoryOutputStream b;
@@ -1661,6 +1728,29 @@ namespace ms::app
                 else if (name == "ALBUMARTIST") id = "TPE2";
                 else if (name == "ALBUM")       id = "TALB";
                 else if (name == "BPM")         id = "TBPM";
+                else if (name == "COMPOSER")    id = "TCOM";
+                else if (name == "LYRICIST")    id = "TEXT";
+                else if (name == "PRODUCER")
+                {
+                    juce::MemoryOutputStream credit;
+                    credit.writeByte (1);
+                    putUtf16 (credit, "PRODUCER", true);
+                    putUtf16 (credit, value, false);
+                    putFrame (frames, "TXXX", credit.getMemoryBlock(), version);
+                    continue;
+                }
+                else if (name == "GENRE")       id = "TCON";
+                else if (name == "URL")
+                {
+                    // WXXX: Latin-1 encoding, empty description, ASCII URI.
+                    juce::MemoryOutputStream body;
+                    body.writeByte (0);
+                    body.writeByte (0);
+                    const auto uri = id3Url (value);
+                    body.write (uri.data(), uri.size());
+                    putFrame (frames, "WXXX", body.getMemoryBlock(), version);
+                    continue;
+                }
                 else if (name == "LYRICS" && withLyrics)
                 {
                     putFrame (frames, "USLT", lyricsFrameBody (value), version);
@@ -1974,7 +2064,7 @@ namespace ms::app
     {
         AudioTags wanted;
         for (const auto& t : tags)
-            if (t.first == "LYRICS" && ! t.second.empty())
+            if ((t.first == "LYRICS" || t.first == "URL" || t.first == "GENRE") && ! t.second.empty())
                 wanted.push_back (t);
         if (wanted.empty())
             return core::Result::success();
@@ -2114,6 +2204,16 @@ namespace ms::app
                                 return out;
                             }
                             std::string val (reinterpret_cast<const char*> (p + sub), subSize);
+                            if (subId == "INAM" || subId == "IPRD")
+                            {
+                                // Skip whole UTF-8 sequences so a continuation byte is never converted.
+                                for (size_t i = 0; i < val.size();)
+                                {
+                                    const auto c = static_cast<unsigned char> (val[i]);
+                                    if (c == 0x92) { val.replace (i, 1, "\xe2\x80\x99"); i += 3; }
+                                    else i += c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : c >= 0xc0 ? 2 : 1;
+                                }
+                            }
                             out.tags.emplace_back (upperAscii (subId), trimNulls (std::move (val)));
                             sub += subSize + (subSize & 1u);
                         }
@@ -2345,6 +2445,10 @@ namespace ms::app
         // ADR-0202 additions: written by this app for every format, never critical.
         const auto album = model::albumTag (info);
         const auto& stageName = info[F::stageName];
+        const bool id3 = format == ExportFormat::wav || format == ExportFormat::mp3;
+        const std::string prefix = format == ExportFormat::wav ? "ID3:" : "";
+        checkDedicated ("Genre", info[F::genre], id3 ? prefix + "TCON" : "GENRE", false);
+        checkDedicated ("URL", id3 ? id3Url (info[F::url]) : info[F::url], id3 ? prefix + "WXXX" : "URL", false);
         const auto bpm = context.startBpm ? bpmTagText (*context.startBpm) : std::string();
         const auto& lyricsSheet = context.lyrics;
 

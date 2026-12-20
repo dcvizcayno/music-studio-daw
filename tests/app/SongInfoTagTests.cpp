@@ -136,18 +136,33 @@ TEST_CASE ("S04/E01: the album tag rule for every release and WAV, FLAC and Ogg 
         for (const auto format : { app::ExportFormat::wav, app::ExportFormat::flac, app::ExportFormat::ogg })
         {
             auto s = song (row.release, "Quiet Harbor", row.album, "Stage Test");
+            s.info[F::songwriter] = "Test Composer";
+            s.info[F::lyrics] = "Test Writer";
+            s.info[F::produced] = "Test Producer";
+            s.info[F::genre] = "Indie Pop";
+            s.info[F::url] = "https://example.org/song?a=1&b=2";
             s.bpm = 92.5;   // rounds half away from zero
             const auto file = tmp.dir.getChildFile (juce::String (row.release) + app::extensionFor (format));
             auto o = shortWindow (format);
             const auto out = app::exportSong (s, file, o);
             INFO (row.release << " " << file.getFileName() << " " << out.result.message());
             REQUIRE (out.result.ok());
+            if (const auto keep = juce::SystemStats::getEnvironmentVariable ("MS_TAG_EVIDENCE_DIR", {}); keep.isNotEmpty())
+                file.copyFileTo (juce::File (keep).getChildFile ("credits-" + file.getFileName()));
             CHECK (audioSamples (file) > 0);
 
             const auto read = app::readExportedFileTags (file, format);
             REQUIRE (read.ok);
             if (format == app::ExportFormat::wav)
             {
+                CHECK (first (read.tags, "IGNR") == "Indie Pop");
+                CHECK (first (read.tags, "ID3:TCOM") == "Test Composer");
+                CHECK (first (read.tags, "ID3:TEXT") == "Test Writer");
+                CHECK (first (read.tags, "ID3:TXXX:PRODUCER") == "Test Producer");
+                CHECK (first (read.tags, "ICMT").find ("Album artist: Stage Test") != std::string::npos);
+                CHECK (first (read.tags, "ICMT").find ("URL: https://example.org/song") != std::string::npos);
+                CHECK (first (read.tags, "ID3:TCON") == "Indie Pop");
+                CHECK (first (read.tags, "ID3:WXXX") == "https://example.org/song?a=1&b=2");
                 CHECK (first (read.tags, "INAM") == "Quiet Harbor");
                 CHECK (first (read.tags, "IART") == "Test Author");
                 CHECK (first (read.tags, "IPRD") == row.expected);
@@ -159,6 +174,8 @@ TEST_CASE ("S04/E01: the album tag rule for every release and WAV, FLAC and Ogg 
             }
             else
             {
+                CHECK (first (read.tags, "GENRE") == "Indie Pop");
+                CHECK (first (read.tags, "URL") == "https://example.org/song?a=1&b=2");
                 CHECK (first (read.tags, "TITLE") == "Quiet Harbor");
                 CHECK (first (read.tags, "ARTIST") == "Test Author");
                 CHECK (first (read.tags, "ALBUM") == row.expected);
@@ -229,6 +246,8 @@ TEST_CASE ("S05: Unicode titles survive WAV ID3, FLAC and Ogg byte for byte", "[
         REQUIRE (read.ok);
         const auto titleKey = format == app::ExportFormat::wav ? "ID3:TIT2" : "TITLE";
         const auto albumKey = format == app::ExportFormat::wav ? "ID3:TALB" : "ALBUM";
+        if (format == app::ExportFormat::wav)
+            CHECK (first (read.tags, "INAM") == title);
         CHECK (first (read.tags, titleKey) == title);
         CHECK (first (read.tags, albumKey) == album + " - " + title);
         if (const auto keep = juce::SystemStats::getEnvironmentVariable ("MS_TAG_EVIDENCE_DIR", {}); keep.isNotEmpty())
@@ -266,6 +285,8 @@ TEST_CASE ("E02: the WAV ID3 chunk is replaced, not added twice, and RIFF sizes 
 TEST_CASE ("E03: MP3 tags: LAME arguments for album, album artist and BPM, and USLT lyrics added after encoding", "[export][tags][songinfo][mp3]")
 {
     auto s = song ("EP", "Quiet Harbor", "Small Hours", "Stage Test");
+    s.info[F::genre] = "Dream Pop";
+    s.info[F::url] = "https://example.org/music";
     s.bpm = 128.0;
     auto ctx = app::exportTagContext (s);
     ctx.lyrics = "Line one\r\n\r\nLine \xe2\x80\x99three";
@@ -290,6 +311,8 @@ TEST_CASE ("E03: MP3 tags: LAME arguments for album, album artist and BPM, and U
     REQUIRE (app::appendMp3Id3Frames (file, app::songTags (s.info, ctx)).ok());
     const auto read = app::readExportedFileTags (file, app::ExportFormat::mp3);
     REQUIRE (read.ok);
+    CHECK (first (read.tags, "TCON") == "Dream Pop");
+    CHECK (first (read.tags, "WXXX") == "https://example.org/music");
     CHECK (first (read.tags, "TIT2") == "Quiet");
     CHECK (first (read.tags, "USLT") == "Line one\n\nLine \xe2\x80\x99three");
     juce::MemoryBlock mb;
@@ -366,4 +389,18 @@ TEST_CASE ("R07: pattern membership and role round-trip; old songs stay legacy",
     CHECK (back.findPattern (drums)->members == std::vector<model::Id> { kick });
     CHECK (back.findPattern (drums)->role == "drums");
     CHECK (back.findInstrument (keys) != nullptr);
+}
+
+TEST_CASE ("Genre and URL survive saving and reopening a song", "[songinfo][rackfix]")
+{
+    TempDir tmp;
+    auto s = song ("Single", "Quiet Harbor", "", "");
+    s.info[F::genre] = "Country Pop";
+    s.info[F::url] = "https://example.org/songs/123";
+    const auto file = tmp.dir.getChildFile ("test.mssong");
+    REQUIRE (app::saveProject (s, file).ok());
+    model::Project copy;
+    REQUIRE (app::loadProject (file, copy).ok());
+    CHECK (copy.info[F::genre] == s.info[F::genre]);
+    CHECK (copy.info[F::url] == s.info[F::url]);
 }

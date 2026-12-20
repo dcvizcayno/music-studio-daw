@@ -119,10 +119,14 @@ namespace ms::app
                     e.setIndents (8, 6);
                     e.setInputRestrictions (static_cast<int> (model::maxSongFieldBytes));
                     e.setTitle (spec.label);
-                    e.setDescription (spec.field == SongField::stageName ? "Optional"
+                    e.setDescription (spec.field == SongField::stageName || spec.field == SongField::genre || spec.field == SongField::url ? "Optional"
                                       : spec.field == SongField::albumTitle ? "Required for an Album or EP" : "Required");
                     if (spec.field == SongField::stageName)
                         e.setTextToShowWhenEmpty ("Optional, used as Album artist", colour::textFaint);
+                    else if (spec.field == SongField::genre)
+                        e.setTextToShowWhenEmpty ("Optional, e.g. Pop", colour::textFaint);
+                    else if (spec.field == SongField::url)
+                        e.setTextToShowWhenEmpty ("https://", colour::textFaint);
                     else if (spec.field == SongField::albumTitle)
                         e.setTextToShowWhenEmpty ("Album or EP name", colour::textFaint);
                     else if (spec.kind == SongFieldKind::person)

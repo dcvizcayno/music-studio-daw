@@ -7,7 +7,7 @@
 #include <vector>
 
 /** Song info (ADR-0058): the title, release type, key, recording date and the people who
-    made the song. Every field is required for a new song; songs saved before this existed
+    made the song. Stage name, genre and URL are optional. Older projects
     open with it empty and can be filled in later. Saved in the song file and written into
     exported audio as tags. Pure model code, no JUCE. */
 namespace ms::model
@@ -19,10 +19,11 @@ namespace ms::model
         key, dateRecorded,
         // Appended after the original 17 so saved indices never move (ADR-0202).
         stageName,   ///< optional; exported as Album artist only. Author stays the Artist.
-        albumTitle   ///< required for an Album or EP release, ignored for a Single
+        albumTitle,  ///< required for an Album or EP release, ignored for a Single
+        genre, url
     };
 
-    inline constexpr std::size_t songFieldCount = 19;
+    inline constexpr std::size_t songFieldCount = 21;
 
     /** How a field is entered and checked. */
     enum class SongFieldKind

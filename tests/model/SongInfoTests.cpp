@@ -25,7 +25,7 @@ TEST_CASE ("Every song info field is required", "[songinfo]")
     SongInfo empty;
     CHECK (empty.empty());
     // Stage name is optional and a blank release needs no album title (ADR-0202).
-    CHECK (songInfoProblems (empty).size() == songFieldCount - 2);
+    CHECK (songInfoProblems (empty).size() == songFieldCount - 4);
 
     auto info = complete();
     CHECK (isSongInfoComplete (info));

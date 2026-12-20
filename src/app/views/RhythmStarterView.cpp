@@ -29,7 +29,10 @@ namespace ms::app
             { model::scale::Mode::mixolydian, "Mixolydian" },
             { model::scale::Mode::harmonicMinor, "Harmonic min" },
             { model::scale::Mode::phrygian, "Phrygian" },
-            { model::scale::Mode::lydian, "Lydian" }
+            { model::scale::Mode::lydian, "Lydian" },
+            { model::scale::Mode::melodicMinor, "Melodic minor" },
+            { model::scale::Mode::locrian, "Locrian" },
+            { model::scale::Mode::phrygianDominant, "Phrygian dominant" }
         };
 
         constexpr int barChoices[] { 1, 2, 4, 8 };
@@ -492,7 +495,14 @@ namespace ms::app
 
     void RhythmStarterView::syncFromSongKey()
     {
-        if (const auto key = studio.songKey())
+        lastSongGeneration = studio.songGeneration();
+        lastSongKey = studio.songKey();
+        if (! lastSongKey)
+        {
+            tonicBox.setSelectedId (1, juce::dontSendNotification);
+            modeBox.setSelectedId (1, juce::dontSendNotification);
+        }
+        else if (const auto key = lastSongKey)
         {
             updatingControls = true;
             tonicBox.setSelectedId (((key->tonic % 12) + 12) % 12 + 1, juce::dontSendNotification);
@@ -555,10 +565,27 @@ namespace ms::app
         repaint();
     }
 
+    void RhythmStarterView::visibilityChanged()
+    {
+        // The dock retains hidden views. Re-enter on the saved tonic even after
+        // auditioning a different chord or starter in the previous visit.
+        if (isVisible() && studio.songKey())
+        {
+            lastSongGeneration = -1;
+            projectChanged();
+        }
+    }
+
     void RhythmStarterView::projectChanged()
     {
-        // If chords are locked, refresh preview against any edits made on the Chord Lane
-        if (lockChords.getToggleState())
+        const bool keyChanged = studio.songGeneration() != lastSongGeneration || studio.songKey() != lastSongKey;
+        if (keyChanged)
+        {
+            stopAudition();
+            syncFromSongKey();
+            feedbackText.clear();
+        }
+        if (keyChanged || lockChords.getToggleState())
             rebuildPack();
     }
 

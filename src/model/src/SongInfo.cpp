@@ -30,6 +30,8 @@ namespace ms::model
             { SongField::dateRecorded,      "Date recorded",                      "dateRecorded",      K::date,    G::song },
             { SongField::stageName,         "Stage name",                         "stageName",         K::optional, G::song },
             { SongField::albumTitle,        "Album title",                        "albumTitle",        K::optional, G::song },
+            { SongField::genre,             "Genre",                              "genre",             K::optional, G::song },
+            { SongField::url,               "URL",                                "url",               K::optional, G::song },
         } };
 
         // The table is indexed by the enum: keep them in the same order.

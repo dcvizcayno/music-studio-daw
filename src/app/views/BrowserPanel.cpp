@@ -1,5 +1,6 @@
 #include "BrowserPanel.h"
 #include "InstrumentBrand.h"
+#include "PatternActions.h"
 #include "../ui/InstrumentIcons.h"
 
 #include "InstrumentPicker.h"
@@ -1021,6 +1022,13 @@ namespace ms::app
                 menu.addItem ("Add to the rack", [safe, item] { if (safe != nullptr) safe->activate (item); });
                 break;
             case Item::Type::pattern:
+                menu.addItem ("Select", [safe, item] { if (safe != nullptr) safe->activate (item); });
+                menu.addItem ("Delete pattern...", [safe, item]
+                {
+                    if (safe != nullptr)
+                        confirmDeletePattern (*safe, safe->studio, static_cast<model::Id> (item.payload.getLargeIntValue()));
+                });
+                break;
             case Item::Type::rackInstrument:
                 menu.addItem ("Select", [safe, item] { if (safe != nullptr) safe->activate (item); });
                 break;
@@ -1172,21 +1180,23 @@ namespace ms::app
                 for (const auto& kit : model::gm::kits())
                     collect (section, builtinItem (juce::String (model::gm::soundName (model::gm::drumBank, kit.program)),
                                                    "gm:" + juce::String (model::gm::drumBank) + ":" + juce::String (kit.program), "kit", true));
-                for (const auto& lead : model::instruments::leads())
-                {
-                    const bool isKit = lead.editor == model::instruments::EditorFamily::drumKit
-                                    || lead.editor == model::instruments::EditorFamily::percussion
-                                    || lead.editor == model::instruments::EditorFamily::loopSlicer;
-                    auto i = builtinItem (juce::String (lead.displayName) + " · " + lead.exampleName,
-                                          "mr:" + juce::String (lead.familyId),
-                                          juce::String (model::instruments::editorFamilyName (lead.editor)), isKit);
-                    i.detail = juce::String (instrumentBrand::collection) + " " + model::instruments::editorFamilyName (lead.editor)
-                             + " " + lead.tags;
-                    i.colour = juce::Colour (lead.colour);
-                    collect (section, i);
-                }
             }
             addSection ("Instruments", section);
+            section.clear();
+            for (const auto& lead : model::instruments::leads())
+            {
+                const bool isKit = lead.editor == model::instruments::EditorFamily::drumKit
+                                || lead.editor == model::instruments::EditorFamily::percussion
+                                || lead.editor == model::instruments::EditorFamily::loopSlicer;
+                auto i = builtinItem (juce::String (lead.displayName) + " · " + lead.exampleName,
+                                      "mr:" + juce::String (lead.familyId),
+                                      juce::String (model::instruments::editorFamilyName (lead.editor)), isKit);
+                i.detail = juce::String (instrumentBrand::collection) + " " + model::instruments::editorFamilyName (lead.editor)
+                         + " " + lead.tags;
+                i.colour = juce::Colour (lead.colour);
+                collect (section, i);
+            }
+            addSection ("Mr Instruments", section);
         };
         auto patternsSection = [&]
         {

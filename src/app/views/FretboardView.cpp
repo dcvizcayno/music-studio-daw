@@ -726,7 +726,7 @@ namespace ms::app
         addAndMakeVisible (*tab);
 
         studio.addListener (this);
-        refreshChordAndVoicings();
+        projectChanged();
         startTimerHz (30);
     }
 
@@ -936,9 +936,33 @@ namespace ms::app
         return false;
     }
 
+    void FretboardView::visibilityChanged()
+    {
+        // The dock retains hidden views. Re-enter on the saved tonic even after
+        // auditioning a different chord or starter in the previous visit.
+        if (isVisible() && studio.songKey())
+        {
+            lastSongGeneration = -1;
+            projectChanged();
+        }
+    }
+
     void FretboardView::projectChanged()
     {
-        refreshChordAndVoicings();
+        const auto key = studio.songKey();
+        const bool changedKey = key != lastSongKey || lastSongGeneration != studio.songGeneration();
+        lastSongGeneration = studio.songGeneration();
+        lastSongKey = key;
+        if (changedKey && key)
+        {
+            using Q = model::harmony::Quality;
+            setManualChord (key->tonic, key->mode == model::scale::Mode::locrian ? Q::diminished
+                                        : model::scale::hasMinorThird (key->mode) ? Q::minor : Q::major);
+        }
+        else if (changedKey)
+            setManualChord (0, model::harmony::Quality::major);
+        else
+            refreshChordAndVoicings();
         if (tab != nullptr) tab->repaint();
         repaint();
     }

@@ -1,5 +1,6 @@
 #include "PatternView.h"
 #include "InstrumentBrand.h"
+#include "PatternActions.h"
 #include "InstrumentPicker.h"
 #include "GrooveView.h"
 #include "../ui/InstrumentIcons.h"
@@ -596,6 +597,26 @@ namespace ms::app
             m.addSeparator();
             m.addItem (19, "Create Playable Instrument / Mapping Editor...");
             m.addItem (803, "Solo", true, inst->solo);
+            const auto source = owner.studio.selectedPattern();
+            juce::PopupMenu destinations;
+            for (const auto& p : owner.studio.project().patterns)
+            {
+                if (p.id == source) continue;
+                destinations.addItem (juce::String::fromUTF8 (p.name.c_str()),
+                    [safe = juce::Component::SafePointer<PatternView> (&owner), source, target = p.id, chosen]
+                    {
+                        if (safe == nullptr || safe->studio.isRecording()) return;
+                        auto& studio = safe->studio;
+                        auto before = studio.project();
+                        const auto error = model::patterns::moveRows (studio.project(), source, target, chosen);
+                        if (! error.empty()) { studio.setMessage (juce::String (error)); return; }
+                        studio.checkpointFrom (std::move (before));
+                        studio.selectPattern (target);
+                        studio.changed();
+                        studio.setMessage ("Moved to pattern. Undo to restore.");
+                    });
+            }
+            m.addSubMenu ("Move to pattern" + many, destinations, destinations.getNumItems() > 0);
             m.addItem (800, label ("Clone" + many, keys::Action::cloneChannels));
             m.addItem (801, label ("Move up" + many, keys::Action::moveChannelUp));
             m.addItem (802, label ("Move down" + many, keys::Action::moveChannelDown));
@@ -631,8 +652,9 @@ namespace ms::app
             m.addSeparator();
             m.addItem (4, "Delete instrument");
 
-            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this] (int r)
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this, guard = juce::Component::SafePointer<Row> (this)] (int r)
             {
+                if (! guard || r == 0) return;
                 auto& s = owner.studio.project();
                 auto* i = s.findInstrument (instrumentId);
                 if (i == nullptr || r == 0)
@@ -989,7 +1011,7 @@ namespace ms::app
 
     // =================================================================================
     /** The Rack's pattern list (ADR-0204): coloured rows with name, instrument count, role and
-        a selected outline. Click selects; right-click: rename, role, move, delete. */
+        a filled selection. Click selects; right-click: rename, role, move, delete. */
     class PatternView::PatternList final : public juce::Component
     {
     public:
@@ -1009,13 +1031,13 @@ namespace ms::app
             {
                 auto r = juce::Rectangle<int> (0, y, getWidth(), patternRowHeight).reduced (space::xs, 2);
                 const bool selected = p.id == owner.studio.selectedPattern();
+                if (selected && keyboardCue && hasKeyboardFocus (false))
+                {
+                    g.setColour (colour::text);
+                    g.fillRect (r.getX() + 8, r.getBottom(), r.getWidth() - 16, 2);
+                }
                 g.setColour (selected ? colour::controlHover : colour::control);
                 g.fillRoundedRectangle (r.toFloat(), size::radiusSmall);
-                if (selected)
-                {
-                    g.setColour (colour::accent);
-                    g.drawRoundedRectangle (r.toFloat().reduced (0.75f), size::radiusSmall, 1.5f);
-                }
                 const auto c = contentColour (p.colour);
                 g.setColour (c);
                 g.fillRoundedRectangle (r.removeFromLeft (4).toFloat(), 2.0f);
@@ -1035,11 +1057,6 @@ namespace ms::app
                 g.drawText (juce::String::fromUTF8 (p.name.c_str()), r, juce::Justification::centredLeft, true);
                 y += patternRowHeight;
             }
-            if (hasKeyboardFocus (false))
-            {
-                g.setColour (colour::accent);
-                g.drawRect (getLocalBounds(), 1);
-            }
         }
 
         model::Id patternAt (int y) const
@@ -1051,6 +1068,8 @@ namespace ms::app
 
         void mouseDown (const juce::MouseEvent& e) override
         {
+            keyboardCue = false;
+            repaint();
             const auto id = patternAt (e.y);
             if (id == model::invalidId)
                 return;
@@ -1063,6 +1082,8 @@ namespace ms::app
         {
             if (k == juce::KeyPress::upKey || k == juce::KeyPress::downKey)
             {
+                keyboardCue = true;
+                repaint();
                 const auto next = model::patterns::neighbour (owner.studio.project(), owner.studio.selectedPattern(), k == juce::KeyPress::upKey ? -1 : 1);
                 if (next != model::invalidId)
                     owner.studio.selectPattern (next);
@@ -1071,7 +1092,7 @@ namespace ms::app
             return false;
         }
 
-        void focusGained (FocusChangeType) override { repaint(); }
+        void focusGained (FocusChangeType cause) override { keyboardCue = cause != focusChangedByMouseClick; repaint(); }
         void focusLost (FocusChangeType) override { repaint(); }
 
         void refresh()
@@ -1081,6 +1102,7 @@ namespace ms::app
         }
 
     private:
+        bool keyboardCue = false;
         PatternView& owner;
     };
 
@@ -1546,6 +1568,7 @@ namespace ms::app
         m.addItem (1, "Rename...");
         m.addSubMenu ("Role", roles);
         m.addItem (2, "Clone");
+        m.addItem (5, "Delete pattern...", studio.project().patterns.size() > 1);
         m.addSeparator();
         m.addItem (3, "Move up", model::patterns::neighbour (studio.project(), pattern, -1) != model::invalidId);
         m.addItem (4, "Move down", model::patterns::neighbour (studio.project(), pattern, 1) != model::invalidId);
@@ -1557,6 +1580,7 @@ namespace ms::app
                              auto& view = *safe;
                              if (r == 1) { view.showPatternMenu(); return; }   // the existing rename flow
                              if (r == 2) { view.cloneSelectedPattern(); return; }
+                             if (r == 5) { confirmDeletePattern (view, view.studio, pattern); return; }
                              if (r == 3 || r == 4)
                              {
                                  auto& list = view.studio.project().patterns;

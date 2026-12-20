@@ -6,6 +6,7 @@
 #include <Studio.h>
 #include <ui/LookAndFeel.h>
 #include <views/FretboardView.h>
+#include <views/RhythmStarterView.h>
 
 #include <ms/model/Fretboard.h>
 #include <ms/model/Project.h>
@@ -514,7 +515,15 @@ TEST_CASE ("Evidence: Rack pattern list, scoped rows and Piano Roll buttons rend
     view.setSize (1200, 260);
     for (auto [pattern, name] : { std::pair { drums, "rack-drums.png" }, std::pair { keysP, "rack-keys.png" } })
     {
-        studio.selectPattern (pattern);
+        auto* list = view.getChildComponent (0);
+        for (auto* c : view.getChildren())
+            if (c->getTitle() == "Patterns") list = c;
+        REQUIRE (list != nullptr);
+        REQUIRE (list->getTitle() == "Patterns");
+        list->grabKeyboardFocus();
+        const float y = pattern == drums ? 15.0f : 45.0f;
+        list->mouseDown (pressOn (*list, { 45.0f, y }, juce::ModifierKeys::leftButtonModifier));
+        REQUIRE (studio.selectedPattern() == pattern);
         const auto img = view.createComponentSnapshot (view.getLocalBounds(), true, 2.0f);
         juce::File f = juce::File (dir).getChildFile (name);
         f.deleteFile();
@@ -803,4 +812,57 @@ TEST_CASE ("A05: the same syllables appear in Score, under the Guitar tab and in
         view.setSize (1280, 430);
         savePng (view.createComponentSnapshot (view.getLocalBounds(), true, 2.0f), "guitar-tab-with-syllables.png");
     }
+}
+
+TEST_CASE ("Guitar and Starter track Song Info changes and undo", "[songinfo][rackfix]")
+{
+    ScopedJuceGui gui;
+    Studio studio;
+    auto info = studio.project().info;
+    info[model::SongField::key] = "Bb";
+    studio.setSongInfoAndTempo (info, 118.0);
+    FretboardView guitar (studio);
+    RhythmStarterView starter (studio);
+    auto selected = [] (juce::Component& view, const juce::String& tooltip)
+    {
+        for (auto* child : view.getChildren())
+            if (auto* box = dynamic_cast<juce::ComboBox*> (child))
+                if (box->getTooltip() == tooltip)
+                    return box->getText();
+        return juce::String();
+    };
+    auto check = [&] (const char* root, const char* quality)
+    {
+        CHECK (selected (guitar, "Chord root for voicing lookup") == root);
+        CHECK (selected (guitar, "Chord quality for voicing lookup") == quality);
+        CHECK (selected (starter, "Song key tonic") == root);
+        CHECK (selected (starter, "Scale / mode") == quality);
+    };
+    check ("Bb", "Major");
+    info[model::SongField::key] = "Am";
+    REQUIRE (studio.setSongInfoAndTempo (info, 118.0));
+    check ("A", "Minor");
+    REQUIRE (studio.undo());
+    check ("Bb", "Major");
+    guitar.setManualChord (7, model::harmony::Quality::major);
+    info[model::SongField::key] = "Bb";
+    info[model::SongField::title] = "Only the title changed";
+    REQUIRE (studio.setSongInfoAndTempo (info, 118.0));
+    CHECK (selected (guitar, "Chord root for voicing lookup") == "G");
+
+    guitar.setVisible (true);
+    starter.setVisible (true);
+    check ("Bb", "Major");
+    guitar.setManualChord (0, model::harmony::Quality::major);
+    starter.configureForPreview (model::rhythm::Style::rnb, { 0, model::scale::Mode::major },
+                                 4, model::starter::CompInstrument::keys, 123);
+    check ("C", "Major");
+    guitar.setVisible (false);
+    starter.setVisible (false);
+    guitar.setVisible (true);
+    starter.setVisible (true);
+    check ("Bb", "Major");
+    info[model::SongField::key] = "Bbm";
+    REQUIRE (studio.setSongInfoTempoAndSheet (info, 118.0, ""));
+    check ("Bb", "Minor");
 }
