@@ -57,6 +57,7 @@ namespace ms::app
         formatBox.addItem ("OGG Vorbis (256 kbps)", 3);
         formatBox.addItem (lame.existsAsFile() ? juce::String ("MP3 (320 kbps, LAME)") : juce::String ("MP3 (install LAME to enable)"), 4);
         formatBox.setItemEnabled (4, lame.existsAsFile());
+        formatBox.addItem ("AIFF (lossless)", 5);
 
         depthBox.addItem ("16-bit", 16);
         depthBox.addItem ("24-bit", 24);
@@ -104,7 +105,7 @@ namespace ms::app
 
         // Remembered choices.
         auto get = [this] (const char* key, int fallback) { return settings != nullptr ? settings->getIntValue (key, fallback) : fallback; };
-        formatBox.setSelectedId (juce::jlimit (1, 4, get ("exportFormat", 1)), juce::dontSendNotification);
+        formatBox.setSelectedId (juce::jlimit (1, 5, get ("exportFormat", 1)), juce::dontSendNotification);
         if (! formatBox.isItemEnabled (formatBox.getSelectedId()))
             formatBox.setSelectedId (1, juce::dontSendNotification);
         depthBox.setSelectedId (get ("exportDepth", 24), juce::dontSendNotification);
@@ -196,6 +197,7 @@ namespace ms::app
             case 2:  return ExportFormat::flac;
             case 3:  return ExportFormat::ogg;
             case 4:  return ExportFormat::mp3;
+            case 5:  return ExportFormat::aiff;
             default: return ExportFormat::wav;
         }
     }
@@ -209,10 +211,10 @@ namespace ms::app
     void ExportDialog::refreshEnabled()
     {
         const auto f = format();
-        const bool lossless = f == ExportFormat::wav || f == ExportFormat::flac;
+        const bool lossless = f == ExportFormat::wav || f == ExportFormat::flac || f == ExportFormat::aiff;
         depthBox.setEnabled (lossless);
         depthBox.setItemEnabled (32, f == ExportFormat::wav);
-        if (f == ExportFormat::flac && depthBox.getSelectedId() == 32)
+        if ((f == ExportFormat::flac || f == ExportFormat::aiff) && depthBox.getSelectedId() == 32)
             depthBox.setSelectedId (24, juce::dontSendNotification);
         ditherToggle.setEnabled (lossless && depthBox.getSelectedId() != 32);
         // MP3 holds at most 48 kHz: offer only the rates it can write, never resample silently.

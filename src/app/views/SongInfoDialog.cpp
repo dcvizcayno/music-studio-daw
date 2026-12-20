@@ -58,8 +58,9 @@ namespace ms::app
         if (! saved.isObject())
             return info;
         for (const auto& spec : model::songFields())
-            if (spec.kind == SongFieldKind::person || spec.kind == SongFieldKind::optional
-                || spec.field == SongField::author || spec.field == SongField::released)
+            if ((spec.kind == SongFieldKind::person || spec.kind == SongFieldKind::optional
+                 || spec.field == SongField::author || spec.field == SongField::released)
+                && spec.field != SongField::trackNumber)
                 if (const auto& v = saved[spec.jsonKey]; v.isString())
                     info[spec.field] = s8 (v.toString());
         return model::sanitised (info);
@@ -77,10 +78,13 @@ namespace ms::app
                     o->setProperty (spec.jsonKey, u (info[spec.field]));
         // A deliberate blank stage name is remembered too (ADR-0202).
         o->setProperty (model::songFieldSpec (SongField::stageName).jsonKey, u (info[SongField::stageName]));
-        // The album title is remembered only when it was shown and used, so choosing Single
-        // never wipes the last real album title.
+        // Remember genre, URL and disc number when filled; never remember trackNumber (changes per track).
+        for (const auto f : { SongField::genre, SongField::url, SongField::discNumber })
+            if (! info[f].empty())
+                o->setProperty (model::songFieldSpec (f).jsonKey, u (info[f]));
+        // Remember the exact album title whenever filled so every track stays consistent.
         const auto albumKey = model::songFieldSpec (SongField::albumTitle).jsonKey;
-        if (model::releaseNeedsAlbumTitle (info) && ! info[SongField::albumTitle].empty())
+        if (! info[SongField::albumTitle].empty())
             o->setProperty (albumKey, u (info[SongField::albumTitle]));
         else if (previous.isObject() && previous[albumKey].isString())
             o->setProperty (albumKey, previous[albumKey]);
@@ -119,16 +123,22 @@ namespace ms::app
                     e.setIndents (8, 6);
                     e.setInputRestrictions (static_cast<int> (model::maxSongFieldBytes));
                     e.setTitle (spec.label);
-                    e.setDescription (spec.field == SongField::stageName || spec.field == SongField::genre || spec.field == SongField::url ? "Optional"
-                                      : spec.field == SongField::albumTitle ? "Required for an Album or EP" : "Required");
+                    e.setDescription (spec.field == SongField::stageName || spec.field == SongField::genre
+                                      || spec.field == SongField::url || spec.field == SongField::trackNumber
+                                      || spec.field == SongField::discNumber ? "Optional"
+                                      : spec.field == SongField::albumTitle ? "Required for an Album or EP; optional for Single" : "Required");
                     if (spec.field == SongField::stageName)
-                        e.setTextToShowWhenEmpty ("Optional, used as Album artist", colour::textFaint);
+                        e.setTextToShowWhenEmpty ("Optional; shown as Artist & Album artist", colour::textFaint);
                     else if (spec.field == SongField::genre)
                         e.setTextToShowWhenEmpty ("Optional, e.g. Pop", colour::textFaint);
                     else if (spec.field == SongField::url)
                         e.setTextToShowWhenEmpty ("https://", colour::textFaint);
                     else if (spec.field == SongField::albumTitle)
-                        e.setTextToShowWhenEmpty ("Album or EP name", colour::textFaint);
+                        e.setTextToShowWhenEmpty ("Exact album or EP title", colour::textFaint);
+                    else if (spec.field == SongField::trackNumber)
+                        e.setTextToShowWhenEmpty ("e.g. 1/12", colour::textFaint);
+                    else if (spec.field == SongField::discNumber)
+                        e.setTextToShowWhenEmpty ("e.g. 1/1", colour::textFaint);
                     else if (spec.kind == SongFieldKind::person)
                         e.setTextToShowWhenEmpty ("Name, or None", colour::textFaint);
                     else if (spec.field == SongField::author)
@@ -433,14 +443,13 @@ namespace ms::app
 
     void SongInfoDialog::updateConditionalFields()
     {
-        // Album title only for an Album or EP; its text stays as a hidden draft for a Single.
-        const auto needs = model::releaseNeedsAlbumTitle (currentInfo()) && tab == Tab::info;
+        // Album title is always visible on the Info tab so Album, EP and Single tracks can keep
+        // one consistent album title (required for Album/EP, optional for Single).
         auto& album = editors[static_cast<size_t> (SongField::albumTitle)];
-        if (album.isVisible() != needs)
-        {
-            album.setVisible (needs);
-            repaint();
-        }
+        const bool show = tab == Tab::info;
+        if (album.isVisible() != show)
+            album.setVisible (show);
+        repaint();
     }
 
     void SongInfoDialog::fillEmptyCredits()
@@ -496,6 +505,18 @@ namespace ms::app
             editors[static_cast<size_t> (SongField::albumTitle)].grabKeyboardFocus();
             repaint();
             return false;
+        }
+        for (const auto badField : { SongField::trackNumber, SongField::discNumber })
+        {
+            if (std::find (problems.begin(), problems.end(), badField) != problems.end())
+            {
+                showProblems = true;
+                refreshStatus();
+                status = u (model::songFieldProblem (badField, currentInfo()[badField]));
+                editors[static_cast<size_t> (badField)].grabKeyboardFocus();
+                repaint();
+                return false;
+            }
         }
         // A new song needs every field. Editing later saves what is there, so the info can be
         // finished over time (songs from before song info existed open with it empty).
@@ -1013,7 +1034,11 @@ namespace ms::app
             g.setColour (colour::textDim);
             g.setFont (font (type::label, Weight::medium));
             const auto labelText = f.id == SongField::stageName ? juce::String ("Stage name (optional)")
-                                 : f.id == SongField::albumTitle ? juce::String ("Album title (required)")
+                                 : f.id == SongField::albumTitle ? (model::releaseNeedsAlbumTitle (info)
+                                                                       ? juce::String ("Album title (required)")
+                                                                       : juce::String ("Album title (optional)"))
+                                 : f.id == SongField::trackNumber ? juce::String ("Track # (e.g. 1/12)")
+                                 : f.id == SongField::discNumber  ? juce::String ("Disc # (e.g. 1/1)")
                                  : juce::String (spec.label);
             g.drawText (labelText, label, juce::Justification::centredLeft, true);
             if (showProblems && f.id == SongField::albumTitle

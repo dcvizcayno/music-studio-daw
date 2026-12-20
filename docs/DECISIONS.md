@@ -2689,6 +2689,14 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - The FIX-02 verifier reads the WAV ID3 chunk and MP3 USLT and checks Album, Album artist, BPM and the lyrics sheet as non-critical fields; Title and Artist stay the only critical ones.
 - **Consequences:** `ms_export_tests [songinfo]` exports Single, Album and EP in WAV, FLAC and Ogg and reads the tags back (535 assertions), including a Unicode title with a supplementary-plane character and an independent bitwise check of every Ogg page CRC; a separate Python parser read the same values from the kept files (`rgs-evidence/inc2/tag-dump-python.txt`). MP3 is checked through LAME arguments and a synthetic ID3 file because LAME is not installed on the build PC. Windows 11 Explorer Shell (`GetDetailsOf`) was verified against the exported files: FLAC and Ogg show full Unicode titles, album tags and Album artist cleanly (and Ogg shows BPM); WAV shows ASCII Title/Album/Artists cleanly from RIFF `LIST/INFO`, while Windows 11 Explorer ignores WAV `id3 ` chunks and decodes `LIST/INFO` as local ANSI/CP1252 (so full Unicode, `TPE2` and `TBPM` on WAV are preserved in the `id3 ` chunk for ID3-aware players and pro tools).
 
+- **Amendment (20 Dec 2026):**
+  - `model::displayArtist(info)` uses `Stage name` as the exported `ARTIST` (`IART` / `TPE1` / Vorbis `ARTIST`) and `ALBUMARTIST` (`TPE2` / Vorbis `ALBUMARTIST`) across WAV, AIFF, FLAC, Ogg, and MP3 so media players show the artist's stage name rather than legal name; `Author` remains the fallback when `Stage name` is blank.
+  - `Songwriter / composer (legal name)` is exported to `PUBLISHER` (`TPUB` / `IPUB` / Vorbis `PUBLISHER`) in addition to `COMPOSER` (`TCOM` / `IMUS` / Vorbis `COMPOSER`).
+  - `URL` is written to both `WOAR` (Windows Explorer `System.Media.AuthorUrl`) and `WXXX` in ID3v2.3, `IURL` in WAV `LIST/INFO`, and `URL` + `WEBSITE` in Vorbis comments.
+  - `SongField` adds `trackNumber` (`1/12`) and `discNumber` (`1/1`) (`songFieldCount = 23`), mapped to `ITRK`/`TRCK`/`TRACKNUMBER`+`TRACKTOTAL`, `TPOS`/`DISCNUMBER`+`DISCTOTAL`, and `Album ID` (`TXXX:ALBUMID`/`ALBUMID`).
+  - `model::albumTag(info)` writes exact `Album title` verbatim whenever filled (consistent across every track of an Album, EP, or Single), falling back to `Song title - Single` only for a Single with blank `Album title`.
+  - Added lossless AIFF (`.aiff`) export (`ExportFormat::aiff`) with standard ID3v2.3 `ID3 ` IFF chunk tagging and verification.
+
 ## ADR-0203: Lockable Lyrics Sheet, Placement Preview and Exported Lyrics
 
 - **Status:** Accepted (19 Dec 2026). Local branch `feat/rack-guitar-songinfo` (increment 3).

@@ -123,26 +123,33 @@ namespace
     }
 }
 
-TEST_CASE ("S04/E01: the album tag rule for every release and WAV, FLAC and Ogg exports", "[export][tags][songinfo]")
+TEST_CASE ("S04/E01: stage name as artist, exact album title, publisher, URL, track/disc & Album ID across WAV, AIFF, FLAC and Ogg", "[export][tags][songinfo]")
 {
     struct Row { const char* release; const char* album; const char* expected; };
     const Row rows[] = {
-        { "Single", "Ignored Album", "Quiet Harbor - Single" },
-        { "Album", "Night Roads", "Night Roads - Quiet Harbor" },
-        { "EP", "Small Hours", "Small Hours - Quiet Harbor" },
+        { "Single", "", "Quiet Harbor - Single" },
+        { "Single", "Single Collection", "Single Collection" },
+        { "Album", "Night Roads", "Night Roads" },
+        { "EP", "Small Hours", "Small Hours" },
     };
     TempDir tmp;
+    int rowIdx = 0;
     for (const auto& row : rows)
-        for (const auto format : { app::ExportFormat::wav, app::ExportFormat::flac, app::ExportFormat::ogg })
+    {
+        ++rowIdx;
+        for (const auto format : { app::ExportFormat::wav, app::ExportFormat::aiff, app::ExportFormat::flac, app::ExportFormat::ogg })
         {
-            auto s = song (row.release, "Quiet Harbor", row.album, "Stage Test");
-            s.info[F::songwriter] = "Test Composer";
+            auto s = song (row.release, "Quiet Harbor", row.album, "Danyel OZ");
+            s.info[F::author] = "Danielito C. Vizcayno";
+            s.info[F::songwriter] = "Danielito C. Vizcayno";
             s.info[F::lyrics] = "Test Writer";
             s.info[F::produced] = "Test Producer";
             s.info[F::genre] = "Indie Pop";
-            s.info[F::url] = "https://example.org/song?a=1&b=2";
+            s.info[F::url] = "https://www.danyeloz.info/home";
+            s.info[F::trackNumber] = "1/12";
+            s.info[F::discNumber] = "1/1";
             s.bpm = 92.5;   // rounds half away from zero
-            const auto file = tmp.dir.getChildFile (juce::String (row.release) + app::extensionFor (format));
+            const auto file = tmp.dir.getChildFile (juce::String (row.release) + "_" + juce::String (rowIdx) + app::extensionFor (format));
             auto o = shortWindow (format);
             const auto out = app::exportSong (s, file, o);
             INFO (row.release << " " << file.getFileName() << " " << out.result.message());
@@ -156,45 +163,78 @@ TEST_CASE ("S04/E01: the album tag rule for every release and WAV, FLAC and Ogg 
             if (format == app::ExportFormat::wav)
             {
                 CHECK (first (read.tags, "IGNR") == "Indie Pop");
-                CHECK (first (read.tags, "ID3:TCOM") == "Test Composer");
+                CHECK (first (read.tags, "INAM") == "Quiet Harbor");
+                CHECK (first (read.tags, "IART") == "Danyel OZ");                 // Stage name shown in players, not legal name
+                CHECK (first (read.tags, "IPRD") == row.expected);                // Exact Album Title
+                CHECK (first (read.tags, "IPUB") == "Danielito C. Vizcayno");
+                CHECK (first (read.tags, "IURL") == "https://www.danyeloz.info/home");
+                CHECK (first (read.tags, "ITRK") == "1/12");
+                CHECK (first (read.tags, "ICMT").find ("Album artist: Danyel OZ") != std::string::npos);
+                CHECK (first (read.tags, "ICMT").find ("Publisher: Danielito C. Vizcayno") != std::string::npos);
+                CHECK (first (read.tags, "ICMT").find ("URL: https://www.danyeloz.info/home") != std::string::npos);
+                CHECK (first (read.tags, "ICMT").find ("Album ID: 1/12 1/1") != std::string::npos);
+                CHECK (first (read.tags, "ID3:TIT2") == "Quiet Harbor");
+                CHECK (first (read.tags, "ID3:TPE1") == "Danyel OZ");
+                CHECK (first (read.tags, "ID3:TPE2") == "Danyel OZ");
+                CHECK (first (read.tags, "ID3:TALB") == row.expected);
+                CHECK (first (read.tags, "ID3:TCOM") == "Danielito C. Vizcayno");
+                CHECK (first (read.tags, "ID3:TPUB") == "Danielito C. Vizcayno");
                 CHECK (first (read.tags, "ID3:TEXT") == "Test Writer");
                 CHECK (first (read.tags, "ID3:TXXX:PRODUCER") == "Test Producer");
-                CHECK (first (read.tags, "ICMT").find ("Album artist: Stage Test") != std::string::npos);
-                CHECK (first (read.tags, "ICMT").find ("URL: https://example.org/song") != std::string::npos);
                 CHECK (first (read.tags, "ID3:TCON") == "Indie Pop");
-                CHECK (first (read.tags, "ID3:WXXX") == "https://example.org/song?a=1&b=2");
-                CHECK (first (read.tags, "INAM") == "Quiet Harbor");
-                CHECK (first (read.tags, "IART") == "Test Author");
-                CHECK (first (read.tags, "IPRD") == row.expected);
-                CHECK (first (read.tags, "ID3:TIT2") == "Quiet Harbor");
-                CHECK (first (read.tags, "ID3:TPE1") == "Test Author");
-                CHECK (first (read.tags, "ID3:TALB") == row.expected);
-                CHECK (first (read.tags, "ID3:TPE2") == "Stage Test");
+                CHECK (first (read.tags, "ID3:WOAR") == "https://www.danyeloz.info/home");
+                CHECK (first (read.tags, "ID3:WXXX") == "https://www.danyeloz.info/home");
+                CHECK (first (read.tags, "ID3:TRCK") == "1/12");
+                CHECK (first (read.tags, "ID3:TPOS") == "1/1");
+                CHECK (first (read.tags, "ID3:TXXX:ALBUMID") == "1/12 1/1");
                 CHECK (first (read.tags, "ID3:TBPM") == "93");
+            }
+            else if (format == app::ExportFormat::aiff)
+            {
+                CHECK (first (read.tags, "TIT2") == "Quiet Harbor");
+                CHECK (first (read.tags, "TPE1") == "Danyel OZ");
+                CHECK (first (read.tags, "TPE2") == "Danyel OZ");
+                CHECK (first (read.tags, "TALB") == row.expected);
+                CHECK (first (read.tags, "TCOM") == "Danielito C. Vizcayno");
+                CHECK (first (read.tags, "TPUB") == "Danielito C. Vizcayno");
+                CHECK (first (read.tags, "TCON") == "Indie Pop");
+                CHECK (first (read.tags, "WOAR") == "https://www.danyeloz.info/home");
+                CHECK (first (read.tags, "WXXX") == "https://www.danyeloz.info/home");
+                CHECK (first (read.tags, "TRCK") == "1/12");
+                CHECK (first (read.tags, "TPOS") == "1/1");
+                CHECK (first (read.tags, "TXXX:ALBUMID") == "1/12 1/1");
+                CHECK (first (read.tags, "TBPM") == "93");
             }
             else
             {
                 CHECK (first (read.tags, "GENRE") == "Indie Pop");
-                CHECK (first (read.tags, "URL") == "https://example.org/song?a=1&b=2");
+                CHECK (first (read.tags, "URL") == "https://www.danyeloz.info/home");
+                CHECK (first (read.tags, "WEBSITE") == "https://www.danyeloz.info/home");
+                CHECK (first (read.tags, "PUBLISHER") == "Danielito C. Vizcayno");
+                CHECK (first (read.tags, "COMPOSER") == "Danielito C. Vizcayno");
                 CHECK (first (read.tags, "TITLE") == "Quiet Harbor");
-                CHECK (first (read.tags, "ARTIST") == "Test Author");
+                CHECK (first (read.tags, "ARTIST") == "Danyel OZ");
                 CHECK (first (read.tags, "ALBUM") == row.expected);
                 CHECK (count (read.tags, "ALBUM") == 1);
-                CHECK (first (read.tags, "ALBUMARTIST") == "Stage Test");
+                CHECK (first (read.tags, "ALBUMARTIST") == "Danyel OZ");
+                CHECK (first (read.tags, "TRACKNUMBER") == "1");
+                CHECK (first (read.tags, "TRACKTOTAL") == "12");
+                CHECK (first (read.tags, "DISCNUMBER") == "1");
+                CHECK (first (read.tags, "DISCTOTAL") == "1");
+                CHECK (first (read.tags, "ALBUMID") == "1/12 1/1");
                 CHECK (first (read.tags, "BPM") == "93");
             }
             if (format == app::ExportFormat::ogg)
                 checkOggPages (file);
-            // Optional: keep the files for manual inspection (Explorer, MediaInfo, ffprobe).
             if (const auto keep = juce::SystemStats::getEnvironmentVariable ("MS_TAG_EVIDENCE_DIR", {}); keep.isNotEmpty())
                 file.copyFileTo (juce::File (keep).getChildFile ("album-" + file.getFileName()));
 
             const auto check = app::verifyExportedFileMetadata (file, format, s.info, "Mix", app::exportTagContext (s));
             INFO (check.summaryText());
             CHECK_FALSE (check.criticalMismatch);
-            CHECK (std::find (check.missingOrMismatched.begin(), check.missingOrMismatched.end(), "Album") == check.missingOrMismatched.end());
-            CHECK (std::find (check.missingOrMismatched.begin(), check.missingOrMismatched.end(), "BPM") == check.missingOrMismatched.end());
+            CHECK (check.missingOrMismatched.empty());
         }
+    }
 }
 
 TEST_CASE ("S03: a blank Stage name writes no Album artist and Author stays the artist", "[export][tags][songinfo]")
@@ -235,7 +275,7 @@ TEST_CASE ("S05: Unicode titles survive WAV ID3, FLAC and Ogg byte for byte", "[
     const std::string title = "How\xe2\x80\x99" "d I Let You Go \xe6\x9c\x88\xe3\x81\xae\xe5\x85\x89 \xf0\x9f\x8e\xb8 \xd0\x9f\xd0\xb5\xd1\x81\xd0\xbd\xd1\x8f";
     const std::string album = "\xc3\x89t\xc3\xa9 \xe2\x80\x94 Caf\xc3\xa9";
     TempDir tmp;
-    for (const auto format : { app::ExportFormat::wav, app::ExportFormat::flac, app::ExportFormat::ogg })
+    for (const auto format : { app::ExportFormat::wav, app::ExportFormat::aiff, app::ExportFormat::flac, app::ExportFormat::ogg })
     {
         auto s = song ("Album", title, album, "\xe3\x82\xb9\xe3\x83\x86\xe3\x83\xbc\xe3\x82\xb8");
         const auto file = tmp.dir.getChildFile (juce::String ("u") + app::extensionFor (format));
@@ -244,12 +284,12 @@ TEST_CASE ("S05: Unicode titles survive WAV ID3, FLAC and Ogg byte for byte", "[
         REQUIRE (out.result.ok());
         const auto read = app::readExportedFileTags (file, format);
         REQUIRE (read.ok);
-        const auto titleKey = format == app::ExportFormat::wav ? "ID3:TIT2" : "TITLE";
-        const auto albumKey = format == app::ExportFormat::wav ? "ID3:TALB" : "ALBUM";
+        const auto titleKey = format == app::ExportFormat::wav ? "ID3:TIT2" : format == app::ExportFormat::aiff ? "TIT2" : "TITLE";
+        const auto albumKey = format == app::ExportFormat::wav ? "ID3:TALB" : format == app::ExportFormat::aiff ? "TALB" : "ALBUM";
         if (format == app::ExportFormat::wav)
             CHECK (first (read.tags, "INAM") == title);
         CHECK (first (read.tags, titleKey) == title);
-        CHECK (first (read.tags, albumKey) == album + " - " + title);
+        CHECK (first (read.tags, albumKey) == album);
         if (const auto keep = juce::SystemStats::getEnvironmentVariable ("MS_TAG_EVIDENCE_DIR", {}); keep.isNotEmpty())
             file.copyFileTo (juce::File (keep).getChildFile ("unicode-" + file.getFileName()));
     }
@@ -282,18 +322,29 @@ TEST_CASE ("E02: the WAV ID3 chunk is replaced, not added twice, and RIFF sizes 
     CHECK (first (read.tags, "INAM") == "Quiet Harbor");   // INFO untouched
 }
 
-TEST_CASE ("E03: MP3 tags: LAME arguments for album, album artist and BPM, and USLT lyrics added after encoding", "[export][tags][songinfo][mp3]")
+TEST_CASE ("E03: MP3 tags: LAME arguments for stage artist, album, publisher, track/disc, Album ID and WOAR/WXXX/USLT", "[export][tags][songinfo][mp3]")
 {
-    auto s = song ("EP", "Quiet Harbor", "Small Hours", "Stage Test");
+    auto s = song ("EP", "Quiet Harbor", "Small Hours", "Danyel OZ");
+    s.info[F::author] = "Danielito C. Vizcayno";
+    s.info[F::songwriter] = "Danielito C. Vizcayno";
     s.info[F::genre] = "Dream Pop";
-    s.info[F::url] = "https://example.org/music";
+    s.info[F::url] = "https://www.danyeloz.info/home";
+    s.info[F::trackNumber] = "1/12";
+    s.info[F::discNumber] = "1/1";
     s.bpm = 128.0;
     auto ctx = app::exportTagContext (s);
     ctx.lyrics = "Line one\r\n\r\nLine \xe2\x80\x99three";
     const auto args = app::lameTagArguments (app::songTags (s.info, ctx));
+    CHECK (args.contains ("--ta"));
+    CHECK (args.contains ("Danyel OZ"));
     CHECK (args.contains ("--tl"));
-    CHECK (args.contains ("Small Hours - Quiet Harbor"));
-    CHECK (args.contains ("TPE2=Stage Test"));
+    CHECK (args.contains ("Small Hours"));
+    CHECK (args.contains ("TPE2=Danyel OZ"));
+    CHECK (args.contains ("TPUB=Danielito C. Vizcayno"));
+    CHECK (args.contains ("--tn"));
+    CHECK (args.contains ("1/12"));
+    CHECK (args.contains ("TPOS=1/1"));
+    CHECK (args.contains ("TXXX=ALBUMID=1/12 1/1"));
     CHECK (args.contains ("TBPM=128"));
     CHECK_FALSE (args.contains ("Line one"));   // lyrics never go on the command line
 
@@ -312,7 +363,8 @@ TEST_CASE ("E03: MP3 tags: LAME arguments for album, album artist and BPM, and U
     const auto read = app::readExportedFileTags (file, app::ExportFormat::mp3);
     REQUIRE (read.ok);
     CHECK (first (read.tags, "TCON") == "Dream Pop");
-    CHECK (first (read.tags, "WXXX") == "https://example.org/music");
+    CHECK (first (read.tags, "WOAR") == "https://www.danyeloz.info/home");
+    CHECK (first (read.tags, "WXXX") == "https://www.danyeloz.info/home");
     CHECK (first (read.tags, "TIT2") == "Quiet");
     CHECK (first (read.tags, "USLT") == "Line one\n\nLine \xe2\x80\x99three");
     juce::MemoryBlock mb;
@@ -391,16 +443,21 @@ TEST_CASE ("R07: pattern membership and role round-trip; old songs stay legacy",
     CHECK (back.findInstrument (keys) != nullptr);
 }
 
-TEST_CASE ("Genre and URL survive saving and reopening a song", "[songinfo][rackfix]")
+TEST_CASE ("Genre, URL, Track & Disc numbers survive saving and reopening a song", "[songinfo][rackfix]")
 {
     TempDir tmp;
-    auto s = song ("Single", "Quiet Harbor", "", "");
+    auto s = song ("Album", "Quiet Harbor", "Night Roads", "Danyel OZ");
     s.info[F::genre] = "Country Pop";
-    s.info[F::url] = "https://example.org/songs/123";
+    s.info[F::url] = "https://www.danyeloz.info/home";
+    s.info[F::trackNumber] = "1/12";
+    s.info[F::discNumber] = "1/1";
     const auto file = tmp.dir.getChildFile ("test.mssong");
     REQUIRE (app::saveProject (s, file).ok());
     model::Project copy;
     REQUIRE (app::loadProject (file, copy).ok());
     CHECK (copy.info[F::genre] == s.info[F::genre]);
     CHECK (copy.info[F::url] == s.info[F::url]);
+    CHECK (copy.info[F::trackNumber] == "1/12");
+    CHECK (copy.info[F::discNumber] == "1/1");
+    CHECK (copy.info[F::albumTitle] == "Night Roads");
 }

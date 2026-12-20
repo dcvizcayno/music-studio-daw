@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 /** Song info (ADR-0058): the title, release type, key, recording date and the people who
@@ -18,12 +19,14 @@ namespace ms::model
         vocal, backgroundVocals, acousticGuitar, electricGuitar, keyboard, recordingEngineer,
         key, dateRecorded,
         // Appended after the original 17 so saved indices never move (ADR-0202).
-        stageName,   ///< optional; exported as Album artist only. Author stays the Artist.
-        albumTitle,  ///< required for an Album or EP release, ignored for a Single
-        genre, url
+        stageName,   ///< optional; displayed as Artist and Album artist in players (falls back to Author)
+        albumTitle,  ///< required for Album/EP, optional for Single; written verbatim as Album tag
+        genre, url,
+        trackNumber, ///< optional; N or N/M (e.g. "1/12") for track sequence & Album ID
+        discNumber   ///< optional; N or N/M (e.g. "1/1") for multi-disc sequence & Album ID
     };
 
-    inline constexpr std::size_t songFieldCount = 21;
+    inline constexpr std::size_t songFieldCount = 23;
 
     /** How a field is entered and checked. */
     enum class SongFieldKind
@@ -67,6 +70,12 @@ namespace ms::model
     /** True for a real calendar date written YYYY-MM-DD (years 1000 to 9999). */
     [[nodiscard]] bool isIsoDate (std::string_view) noexcept;
 
+    /** True for a track or disc number written N or N/M where 1 <= N <= 999 and N <= M <= 999. */
+    [[nodiscard]] bool isTrackOrDiscNumber (std::string_view) noexcept;
+
+    /** Splits a valid N or N/M value into { number, total } (total is 0 when omitted). */
+    [[nodiscard]] std::pair<int, int> parseTrackOrDiscNumber (std::string_view) noexcept;
+
     struct SongInfo
     {
         std::array<std::string, songFieldCount> values;
@@ -102,13 +111,19 @@ namespace ms::model
 
     // Release tags (ADR-0202) ------------------------------------------------------------------
 
+    /** The artist name shown in music players: Stage name when set, otherwise Author. */
+    [[nodiscard]] std::string displayArtist (const SongInfo&);
+
+    /** Combined Track & Disc identifier for Album ID (e.g. "1/12 1/1"), empty when neither is set. */
+    [[nodiscard]] std::string trackDiscAlbumId (const SongInfo&);
+
     /** True when the release type is Album or EP, so an album title is needed. */
     [[nodiscard]] bool releaseNeedsAlbumTitle (const SongInfo&);
 
     /** The exact Album tag for the info, the one function behind the live preview and every
-        export: "Song title - Single" for a Single, "Album title - Song title" for an Album or
-        EP (ordinary hyphen, one space either side). Empty when the release type is not set or
-        a needed part is blank, so legacy songs never get fabricated text or a dangling "-". */
+        export: exact Album title whenever filled (consistent across every track of an Album, EP
+        or Single), falling back to "Song title - Single" for a Single without an Album title.
+        Empty when the release type is not set or a needed part is blank. */
     [[nodiscard]] std::string albumTag (const SongInfo&);
 
     /** What albumTag() is missing ("Song title", "Album title", "Released"), or empty when it
