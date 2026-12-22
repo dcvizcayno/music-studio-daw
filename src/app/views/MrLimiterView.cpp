@@ -1198,7 +1198,12 @@ namespace ms::app
                 if (setup::reducedMotionEnabled())
                     reductionDb = nowGr;
                 else
-                    reductionDb = nowGr < reductionDb ? nowGr : reductionDb + (nowGr - reductionDb) * 0.2f;
+                {
+                    // 20% of the way back per 30 Hz tick, by elapsed time: a busy computer drops ticks,
+                    // and the meter must not fall slower for it.
+                    const auto back = 1.0f - static_cast<float> (std::pow (0.8, dtSec * 30.0));
+                    reductionDb = nowGr < reductionDb ? nowGr : reductionDb + (nowGr - reductionDb) * back;
+                }
 
                 if (! bypassed)
                 {

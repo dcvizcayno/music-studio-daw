@@ -126,7 +126,7 @@ TEST_CASE ("Live displays: Mr Limiter compares in and out, and its history moves
     rig.run (0.5);
     CHECK (v.historySampleCount() > soFar + 5);
     rig.stop();
-    rig.run (1.5);
+    rig.run (1.5, 125);   // about 8 ticks a second: the meter falls by time, not by tick
     CHECK (v.currentSmoothedReductionDb() > -0.5f);
 }
 

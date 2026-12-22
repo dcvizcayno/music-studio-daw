@@ -79,8 +79,9 @@ namespace ms::app::test
         void play() { if (! studio.isPlaying()) studio.togglePlay(); }
         void stop() { if (studio.isPlaying()) studio.togglePlay(); }
 
-        /** Runs the engine and the timers side by side, in step with the clock. */
-        void run (double seconds)
+        /** Runs the engine and the timers side by side, in step with the clock. A longer pause between
+            rounds stands in for a busy computer, where editors get fewer timer ticks. */
+        void run (double seconds, int pauseMs = 4)
         {
             juce::AudioBuffer<float> out (2, block);
             const juce::MidiBuffer midi;
@@ -98,7 +99,7 @@ namespace ms::app::test
                     played += block / rate;
                 }
                 juce::Timer::callPendingTimersSynchronously();
-                juce::Thread::sleep (4);
+                juce::Thread::sleep (pauseMs);
             }
         }
 
