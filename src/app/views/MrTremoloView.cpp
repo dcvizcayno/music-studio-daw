@@ -2526,6 +2526,24 @@ namespace ms::app
 
         syncAutomationNow();
 
+        if (levels.update (studio.player().builtInEffect (effectId), studio.player().sampleRateInUse())
+            || (levels.hasBeenLive() && ! insertTelemetry.hasPeakLevels))
+        {
+            const bool wasShown = insertTelemetry.hasPeakLevels;
+            auto next = insertTelemetry;
+            next.hasPeakLevels = true;
+            next.peakL = levels.outputPeak (0);
+            next.peakR = levels.outputPeak (1);
+            if (! wasShown)
+                setInsertTelemetry (next);
+            else
+            {
+                insertTelemetry = next;
+                if (outputMeter != nullptr)
+                    outputMeter->repaint();
+            }
+        }
+
         const double bpmNow = activeBpm();
         if (std::abs (bpmNow - lastObservedBpm) > 0.01)
         {

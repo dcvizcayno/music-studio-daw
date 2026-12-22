@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "../ui/LiveLevels.h"
 #include "../ui/LiveSpectrum.h"
 #include "../ui/PluginChrome.h"
 #include "../ui/TablerIcons.h"
@@ -306,6 +307,14 @@ namespace ms::app
                                                                               bool pingPong,
                                                                               bool bypassed,
                                                                               double rulerSpanMs);
+        /** How loud sound that went in `ageMs` ago is when it next comes back on that side (0 left, 1 right):
+            equal to each repeat's own gain at that repeat, evenly falling in dB between them (ADR-0209). */
+        [[nodiscard]] static double delayTrailGain (double ageMs, double intervalMs, double feedback, double mix,
+                                                    bool pingPong, bool bypassed, int side) noexcept;
+        [[nodiscard]] const ui::LiveSpectrum* delayLiveSpectrum() const noexcept;
+        /** The levels behind the delay, space reverb, chorus, phaser and soft clipper pictures, or null. */
+        [[nodiscard]] const ui::LiveLevels* liveLevelsShown() const noexcept;
+        [[nodiscard]] std::optional<double> chorusLiveSweep() const noexcept;
         [[nodiscard]] static DelayToneResponsePoint computeDelayToneResponse (double freqHz,
                                                                               double cutoffHz,
                                                                               double sampleRate) noexcept;
@@ -592,6 +601,7 @@ namespace ms::app
         std::unique_ptr<DeEsserPresenter> deEsserPresenter;
 
         float reductionDb = 0.0f;
+        ui::LiveLevels liveLevels;   // Mr Soft Clipper's place on its curve
         bool hasReduction = false;
         bool hasValidReduction = false;
         float uiScale = 1.0f;

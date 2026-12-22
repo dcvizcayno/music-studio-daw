@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "../ui/LiveSpectrum.h"
 #include "../ui/PluginChrome.h"
 
 #include <ms/dsp/MrGlue.h>
@@ -79,6 +80,7 @@ namespace ms::app
         }
 
         void paint (juce::Graphics&) override;
+        [[nodiscard]] const ui::LiveSpectrum& liveDetectorSpectrum() const noexcept { return detectorSpectrum; }
         void resized() override;
         void lookAndFeelChanged() override;
         void mouseDown (const juce::MouseEvent&) override;
@@ -117,6 +119,7 @@ namespace ms::app
         [[nodiscard]] BodyGeom computeBodyGeom() const noexcept;
         void projectChanged() override;
         void timerCallback() override;
+        [[nodiscard]] bool detectorHearsItself() const;
         void refresh();
         [[nodiscard]] model::Effect* effect();
         [[nodiscard]] const model::Effect* effect() const;
@@ -151,6 +154,7 @@ namespace ms::app
         std::unique_ptr<KnobLookAndFeel> knobLnf;
         std::unique_ptr<PluginChrome> chrome;
         std::unique_ptr<DetectorGraph> detectorGraph;
+        ui::LiveSpectrum detectorSpectrum { ui::LiveSpectrum::Side::input };
 
         // Seven preserved ui::Knob instances mapped 1:1 to dsp::mrGlue parameter indices 0..6
         ui::Knob threshKnob  { -40.0,   0.0, -12.0, ui::colour::accent };

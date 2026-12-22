@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "../ui/LiveLevels.h"
 #include "../ui/PluginChrome.h"
 
 #include <ms/dsp/MrTremolo.h>
@@ -256,6 +257,7 @@ namespace ms::app
 
         dsp::mrTremolo::Telemetry tel {};
         InsertTelemetry insertTelemetry {};
+        ui::LiveLevels levels;
         bool hasPlayhead = false;
         double playheadNorm = 0.0;
         double freeUnwrappedPhase = 0.0;

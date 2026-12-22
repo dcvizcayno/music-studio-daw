@@ -111,9 +111,11 @@ namespace ms::ui
         }
 
         /** Draws it inside `plot`, floor at the bottom edge and 0 dBFS at the top. `xForHz` is the
-            editor's own frequency axis, so the spectrum always lines up with its curve. */
+            editor's own frequency axis, so the spectrum always lines up with its curve. `gainDb`, when
+            given, shows the sound as it is after a filter with that response. */
         void paint (juce::Graphics& g, juce::Rectangle<float> plot, const std::function<float (double)>& xForHz,
-                    juce::Colour colour, float lineWidth, bool filled = true) const
+                    juce::Colour colour, float lineWidth, bool filled = true,
+                    const std::function<double (double)>& gainDb = {}) const
         {
             if (! isVisible())
                 return;
@@ -121,8 +123,9 @@ namespace ms::ui
             float firstX = 0.0f, lastX = 0.0f;
             for (int i = 0; i < points; ++i)
             {
-                lastX = xForHz (dsp::spectrum::pointFrequency (i, points, lowHz, highHz));
-                const auto y = yForDb (shown[static_cast<size_t> (i)], plot);
+                const auto hz = dsp::spectrum::pointFrequency (i, points, lowHz, highHz);
+                lastX = xForHz (hz);
+                const auto y = yForDb (shown[static_cast<size_t> (i)] + (gainDb ? static_cast<float> (gainDb (hz)) : 0.0f), plot);
                 if (i == 0)
                 {
                     firstX = lastX;

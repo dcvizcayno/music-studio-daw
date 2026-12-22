@@ -1176,6 +1176,20 @@ namespace ms::app
                 }
                 g.fillPath (envFill);
 
+                // The song in the room: what went in t ago, under the tail's own fall (ADR-0209)
+                if (! frozen)
+                {
+                    const auto trailAt = [&] (double secondsAgo)
+                    {
+                        const double tMs = secondsAgo * 1000.0;
+                        const float env = std::exp (-3.65f * static_cast<float> (std::max (0.0, tMs - preMs - 27.0) / std::max (50.0, tailSec * 1000.0)));
+                        return dir * env * (69.0f - 10.0f * static_cast<float> (c)) * sy * ui::LiveLevels::fraction (owner.levels.inputAgo (secondsAgo, c));
+                    };
+                    const float cutX = timeToX (cut);
+                    owner.levels.paintTrail (g, leftX, cutX - leftX, floorY, cut * 0.001, trailAt, colour::text, std::max (0.8f, 1.0f * s));
+                    owner.levels.paintTrail (g, cutX, rightX - cutX, floorY, (end - cut) * 0.001, trailAt, colour::text, std::max (0.8f, 1.0f * s), cut * 0.001);
+                }
+
                 g.setColour (col.withAlpha (0.85f));
                 g.strokePath (envStroke, juce::PathStrokeType (std::max (1.1f, 1.4f * s)));
 
@@ -3236,7 +3250,9 @@ namespace ms::app
         }
         chrome->syncAutomatedValues();
         updateSpectrumFromTelemetry();
-        if (graphMode != 0 && traceVisible && ! holdEnabled)
+        // 30 s covers the longest tail the picture shows; the reflections move only while something is heard
+        const bool levelsMoved = levels.update (studio.player().builtInEffect (effectId), studio.player().sampleRateInUse(), 30.0);
+        if (! holdEnabled && (graphMode == 0 ? levelsMoved : traceVisible))
             analyzerCanvas->repaint();
         // Repaint footer OUT peak / Duck status area
         const auto lt = computeLayout (getLocalBounds());

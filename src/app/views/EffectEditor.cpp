@@ -10184,6 +10184,20 @@ namespace ms::app
             repaintAll();
         }
 
+        void feedMeters()
+        {
+            const bool prevMeters = hasMeters();
+            telemetryOverride = EffectEditor::SpaceReverbInsertTelemetry { true, levels.inputPeak (0), levels.inputPeak (1),
+                                                                          levels.outputPeak (0), levels.outputPeak (1) };
+            if (! prevMeters && ! lastBounds.isEmpty())
+            {
+                layout (lastBounds, currentUiScale);
+                repaintAll();
+                return;
+            }
+            owner.repaint (toScreenRect (12.0f, 78.0f, 936.0f, 195.0f).getSmallestIntegerContainer());
+        }
+
         void setInsertTelemetry (std::optional<EffectEditor::SpaceReverbInsertTelemetry> next)
         {
             const bool prevMeters = hasMeters();
@@ -10320,6 +10334,9 @@ namespace ms::app
         {
             if (! owner.isVisible())
                 return;
+            if (levels.update (owner.studio.player().builtInEffect (owner.effectId), owner.studio.player().sampleRateInUse(),
+                               (activeTimeSpanMs() + valueOf (dsp::space::preDelayIndex)) * 0.001))
+                feedMeters();
             bool changed = false;
             if (const auto ch = owner.channel(); ch >= 0)
             {
@@ -10547,6 +10564,73 @@ namespace ms::app
                         juce::Justification::centred, true);
         }
 
+        /** How loud the sound now arriving through one early reflection went in, 0 to 1 over 60 dB. */
+        [[nodiscard]] float tapLevel (const EffectEditor::SpaceReverbTapInfo& tap, float preMs) const
+        {
+            return ui::LiveLevels::fraction (levels.inputAgo ((preMs + tap.timeMs) * 0.001, tap.isRight ? 1 : 0));
+        }
+
+        /** The tail as a row of bars from the start of the room to its end. The faint bars are the setting;
+            the bright ones are the song on its way through, sunk by the decay since it went in (ADR-0209). */
+        void paintTailBars (juce::Graphics& g, juce::Rectangle<float> plot, float xStart, float xEnd, double preSeconds, juce::Colour nearColour) const
+        {
+            const float width = xEnd - xStart;
+            if (width < 4.0f)
+                return;
+            const bool active = ! bypassed;
+            const auto farColour = active ? colour::accent : colour::textDim;
+            const double decay = std::max (0.01, static_cast<double> (valueOf (dsp::space::decayIndex)));
+            const int count = std::clamp (juce::roundToInt (width / std::max (4.0f, 7.0f * currentUiScale)), 12, 110);
+            const float pitch = width / static_cast<float> (count), bar = std::max (1.5f, pitch * 0.68f);
+            for (int j = 0; j < count; ++j)
+            {
+                const float u = (static_cast<float> (j) + 0.5f) / static_cast<float> (count);
+                const float x = xStart + pitch * static_cast<float> (j) + (pitch - bar) * 0.5f;
+                const auto col = nearColour.interpolatedWith (farColour, u);
+                const auto draw = [&] (float level, float alpha)
+                {
+                    const float h = (plot.getHeight() - 1.0f) * level;
+                    if (h < 0.5f)
+                        return;
+                    g.setColour (col.withMultipliedAlpha (alpha));
+                    g.fillRoundedRectangle (x, plot.getBottom() - h, bar, h, std::min (bar * 0.35f, h * 0.5f));
+                };
+                draw (1.0f - u, active ? 0.13f : 0.08f);
+                if (! active)
+                    continue;
+                float in = 0.0f;
+                const double step = decay / count;
+                const int probes = std::clamp (static_cast<int> (std::ceil (step / ui::LiveLevels::binSeconds)), 1, 24);
+                for (int p = 0; p < probes; ++p)
+                {
+                    const double ago = preSeconds + step * (j + static_cast<double> (p) / probes);
+                    in = std::max ({ in, levels.inputAgo (ago, 0), levels.inputAgo (ago, 1) });
+                }
+                draw (std::max (0.0f, ui::LiveLevels::fraction (in) - u), 0.85f);
+            }
+        }
+
+        void paintPictureKey (juce::Graphics& g, juce::Rectangle<float> plot, bool hasTaps, juce::Colour early, juce::Colour tail) const
+        {
+            const float s = currentUiScale;
+            float right = plot.getRight() - 8.0f * s;
+            const auto item = [&] (const char* name, float textWidth, juce::Colour from, juce::Colour to)
+            {
+                const auto text = juce::Rectangle<float> (right - textWidth * s, plot.getY() + 5.0f * s, textWidth * s, 16.0f * s);
+                g.setColour (colour::textDim);
+                g.setFont (font (std::clamp (11.5f * s, 8.0f, 15.0f), Weight::medium));
+                g.drawText (name, text, juce::Justification::centredLeft, false);
+                const auto swatch = juce::Rectangle<float> (text.getX() - 17.0f * s, text.getCentreY() - 1.5f * s, 12.0f * s, std::max (2.0f, 3.0f * s));
+                g.setGradientFill ({ from, swatch.getX(), 0.0f, to, swatch.getRight(), 0.0f, false });
+                g.fillRect (swatch);
+                right = swatch.getX() - 12.0f * s;
+            };
+            item ("Tail", 24.0f, tail, bypassed ? colour::textDim : colour::accent);
+            if (hasTaps)
+                item ("Early", 32.0f, early, early);
+            item ("Direct", 38.0f, colour::text, colour::text);
+        }
+
         void paintGraphCard (juce::Graphics& g) const
         {
             const float s = currentUiScale;
@@ -10650,19 +10734,7 @@ namespace ms::app
                 g.setGradientFill (tailGrad);
                 g.fillPath (fillPath);
 
-                const int barCount = std::max (40, std::min (150, juce::roundToInt ((xEnd - xStart) / std::max (2.2f, 2.8f * s))));
-                if (xEnd > xStart + 2.0f)
-                {
-                    g.setColour (amber.withAlpha (active ? 0.18f : 0.10f));
-                    for (int j = 0; j < barCount; ++j)
-                    {
-                        const float u = static_cast<float> (j) / static_cast<float> (barCount);
-                        const float xx = xStart + (xEnd - xStart) * u;
-                        const float mod = 0.29f + 0.66f * std::abs (std::sin (static_cast<float> (j) * 9.2f) * std::cos (static_cast<float> (j) * 1.98f));
-                        const float hh = plotS.getHeight() * (1.0f - u) * mod;
-                        g.drawLine (xx, plotS.getBottom() - 1.0f, xx, plotS.getBottom() - hh, std::max (0.8f, 1.1f * s));
-                    }
-                }
+                paintTailBars (g, plotS, xStart, xEnd, preMs * 0.001, cyan);
 
                 {
                     const float dashes[2] { std::max (2.0f, 3.0f * s), std::max (2.5f, 4.0f * s) };
@@ -10676,16 +10748,32 @@ namespace ms::app
 
                 if (hasTaps)
                 {
-                    g.setColour (yellow);
                     const auto taps = EffectEditor::spaceReverbEarlyTaps (typeIdx);
                     for (const auto& tap : taps)
                     {
                         const float tx = timeToScreenX (preMs + tap.timeMs);
                         const float dbClamped = std::clamp (tap.gainDb, -60.0f, 0.0f);
                         const float ty = plotS.getY() + plotS.getHeight() * (-dbClamped / 60.0f);
-                        g.drawLine (tx, plotS.getBottom() - 1.0f, tx, ty, std::max (1.2f, 1.75f * s));
+                        const float width = std::max (1.2f, 1.75f * s);
+                        g.setColour (yellow.withMultipliedAlpha (levels.hasBeenLive() && active ? 0.38f : 1.0f));
+                        g.drawLine (tx, plotS.getBottom() - 1.0f, tx, ty, width);
+                        const float lit = active ? tapLevel (tap, preMs) - (-dbClamped / 60.0f) : 0.0f;
+                        if (lit > 0.0f)
+                        {
+                            g.setColour (yellow);
+                            g.drawLine (tx, plotS.getBottom() - 1.0f, tx, plotS.getBottom() - plotS.getHeight() * lit, width);
+                        }
                     }
                 }
+
+                // The sound itself, before the room answers
+                if (const float direct = active ? ui::LiveLevels::fraction (std::max (levels.inputPeak (0), levels.inputPeak (1))) : 0.0f; direct > 0.0f)
+                {
+                    const float w = std::max (2.0f, 3.5f * s);
+                    g.setColour (colour::text);
+                    g.fillRoundedRectangle (plotS.getX(), plotS.getBottom() - plotS.getHeight() * direct, w, plotS.getHeight() * direct, w * 0.4f);
+                }
+                paintPictureKey (g, plotS, hasTaps, yellow, cyan);
 
                 juce::Path slope;
                 slope.startNewSubPath (xStart, plotS.getY());
@@ -10722,9 +10810,20 @@ namespace ms::app
                         const float tx = timeToScreenX (tap.timeMs);
                         const float ty = plotS.getBottom() - plotS.getHeight() * std::clamp (tap.gain, 0.0f, 1.0f);
                         const auto col = tap.isRight ? cyan : yellow;
+                        const float stem = std::max (1.8f, 3.0f * s), dr = std::max (2.2f, 3.6f * s);
+                        const float lit = active ? tapLevel (tap, valueOf (dsp::space::preDelayIndex)) : 0.0f;
+                        g.setColour (col.withMultipliedAlpha (levels.hasBeenLive() && active ? 0.38f : 1.0f));
+                        g.drawLine (tx, plotS.getBottom() - 1.0f, tx, ty, stem);
+                        if (lit > 0.0f)
+                        {
+                            // Each reflection lights up as the sound reaches it.
+                            const float glow = dr + 9.0f * s * lit;
+                            g.setColour (col.withMultipliedAlpha (0.30f));
+                            g.fillEllipse (tx - glow, ty - glow, glow * 2.0f, glow * 2.0f);
+                            g.setColour (col);
+                            g.drawLine (tx, plotS.getBottom() - 1.0f, tx, plotS.getBottom() - (plotS.getBottom() - ty) * lit, stem);
+                        }
                         g.setColour (col);
-                        g.drawLine (tx, plotS.getBottom() - 1.0f, tx, ty, std::max (1.8f, 3.0f * s));
-                        const float dr = std::max (2.2f, 3.6f * s);
                         g.fillEllipse (tx - dr, ty - dr, dr * 2.0f, dr * 2.0f);
                         g.setColour (colour::canvas);
                         g.drawEllipse (tx - dr, ty - dr, dr * 2.0f, dr * 2.0f, std::max (0.8f, 1.0f * s));
@@ -10844,7 +10943,8 @@ namespace ms::app
         float lockedSpanMs = 0.0f;
         float currentUiScale = 1.0f;
         juce::Rectangle<int> lastBounds;
-        std::optional<EffectEditor::SpaceReverbInsertTelemetry> telemetryOverride;
+        std::optional<EffectEditor::SpaceReverbInsertTelemetry> telemetryOverride;   // fed live, or by QA poses
+        ui::LiveLevels levels;
 
         std::unique_ptr<ViewTabButton> tabDecay;
         std::unique_ptr<ViewTabButton> tabReflections;
@@ -11515,6 +11615,21 @@ namespace ms::app
                     return midY + sign * 48.0f * sy * static_cast<float> (frac);
                 };
 
+                // The song itself on its way through the repeats: what went in t ago, as loud as it comes back (ADR-0209)
+                for (int side = 0; side < 2; ++side)
+                {
+                    const float sign = side == 0 ? -1.0f : 1.0f;
+                    presenter.levels.paintTrail (g, pr.getX(), pr.getWidth(), midY, spanMs * 0.001,
+                        [&] (double secondsAgo)
+                        {
+                            const double gain = EffectEditor::delayTrailGain (secondsAgo * 1000.0, intervalMs, fb, mix, pp, isBypassed, side);
+                            const float in = pp ? 0.5f * (presenter.levels.inputAgo (secondsAgo, 0) + presenter.levels.inputAgo (secondsAgo, 1))
+                                                : presenter.levels.inputAgo (secondsAgo, side);
+                            return sign * 48.0f * sy * ui::LiveLevels::fraction (in * static_cast<float> (gain));
+                        },
+                        side == 0 ? leftCol : rightCol, std::max (0.8f, 1.0f * s));
+                }
+
                 const float envDash[2] { std::max (2.0f, 3.0f * s), std::max (3.0f, 5.0f * s) };
                 for (int sideIdx = 0; sideIdx < 2; ++sideIdx)
                 {
@@ -11918,6 +12033,11 @@ namespace ms::app
                 {
                     juce::Graphics::ScopedSaveState clipState (g);
                     g.reduceClipRegion (pr.expanded (1.0f).toNearestInt());
+
+                    // Live output spectrum on the same frequency axis, behind the curves
+                    presenter.spectrum.paint (g, pr,
+                                              [&] (double hz) { return pr.getX() + static_cast<float> (EffectEditor::delayToneHzToNormX (hz)) * pr.getWidth(); },
+                                              colour::textDim, std::max (0.8f, 1.0f * s));
 
                     if (! pass1FillPath.isEmpty())
                     {
@@ -13093,8 +13213,25 @@ namespace ms::app
             }
         }
 
+        void updateLiveDisplays()
+        {
+            const auto* fx = owner.studio.player().builtInEffect (owner.effectId);
+            const double sr = effectiveSampleRate();
+            if (levels.update (fx, sr, currentRulerSpanMs() * 0.001))
+            {
+                if (repeatsGraph != nullptr) repeatsGraph->repaint();
+                previewOutputPeaks = std::make_pair (levels.outputPeak (0), levels.outputPeak (1));
+                const auto b = owner.getLocalBounds().toFloat();
+                owner.repaint (juce::Rectangle<float> (b.getX() + 440.0f * b.getWidth() / 960.0f, b.getY() + 466.0f * b.getHeight() / 508.0f,
+                                                       158.0f * b.getWidth() / 960.0f, 28.0f * b.getHeight() / 508.0f).getSmallestIntegerContainer());
+            }
+            if (spectrum.update (fx, sr) && toneGraph != nullptr)
+                toneGraph->repaint();
+        }
+
         void onTimerSync()
         {
+            updateLiveDisplays();
             if (repeatDragging || toneDragging)
                 return;
             for (const auto& d : dials)
@@ -13295,7 +13432,7 @@ namespace ms::app
                 g.drawFittedText ("Ping-pong", rf (32.0f, 366.0f, 156.0f, 18.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
             }
 
-            // 3. Optional QA-injected stereo output peak meter in footer (omitted whenever host lacks authoritative insert peaks)
+            // 3. Stereo output peak meter in footer (omitted until the engine has run this insert)
             if (previewOutputPeaks.has_value())
             {
                 const float pkL = bypassed ? 0.0f : std::max (0.0f, previewOutputPeaks->first);
@@ -13356,7 +13493,9 @@ namespace ms::app
         std::optional<double> hoverToneHz;
         std::optional<double> previewSampleRate;
         std::optional<double> previewBpm;
-        std::optional<std::pair<float, float>> previewOutputPeaks;
+        std::optional<std::pair<float, float>> previewOutputPeaks;   // fed live, or by QA poses
+        ui::LiveLevels levels;
+        ui::LiveSpectrum spectrum;
         double lastObservedBpm = 120.0;
         double lastObservedSr = 48000.0;
     };
@@ -14526,6 +14665,26 @@ namespace ms::app
                         g.fillPath (dashedR);
                     }
 
+                    // Where the sweep really is, on both turns of the ruler (ADR-0209)
+                    if (presenter.liveSweep.has_value())
+                    {
+                        const float r = std::max (2.2f, 3.6f * s);
+                        for (int turn = 0; turn < 2; ++turn)
+                        {
+                            const double at = *presenter.liveSweep + turn;
+                            const float x = pr.getX() + static_cast<float> (at * 0.5) * pr.getWidth();
+                            for (int c = 0; c < 2; ++c)
+                            {
+                                const double ms = EffectEditor::chorusNominalDelayMs (delay, depth, c, at);
+                                const float y = pr.getCentreY() - static_cast<float> ((ms - mid) / span) * pr.getHeight();
+                                g.setColour (colour::text);
+                                g.fillEllipse (juce::Rectangle<float> (r * 2.0f, r * 2.0f).withCentre ({ x, y }));
+                                g.setColour (c == 0 ? colL : colR);
+                                g.drawEllipse (juce::Rectangle<float> (r * 2.0f, r * 2.0f).withCentre ({ x, y }), std::max (1.0f, 1.5f * s));
+                            }
+                        }
+                    }
+
                     // Inspection phase cursor + L/R circle markers
                     {
                         const float cx = pr.getX() + static_cast<float> (std::clamp (presenter.phaseCycles * 0.5, 0.0, 1.0)) * pr.getWidth();
@@ -15042,8 +15201,27 @@ namespace ms::app
                 helpBtn->repaint();
         }
 
+        void updateLiveDisplays()
+        {
+            const auto* fx = owner.studio.player().builtInEffect (owner.effectId);
+            if (levels.update (fx, owner.studio.player().sampleRateInUse())
+                || (levels.hasBeenLive() && ! hasInsertTelemetry))
+                setInsertTelemetry (levels.outputPeak (0), levels.outputPeak (1), true);
+
+            std::optional<double> next;
+            if (fx != nullptr && levels.isLive() && ! bypassed && ! setup::reducedMotionEnabled() && fx->sweepPhase() >= 0.0f)
+                next = std::clamp (static_cast<double> (fx->sweepPhase()), 0.0, 1.0);
+            if (next != liveSweep)
+            {
+                liveSweep = next;
+                if (graph != nullptr && viewMode == 0)
+                    graph->repaint();
+            }
+        }
+
         void onTimerSync()
         {
+            updateLiveDisplays();
             bool anyChanged = false;
             bool rateChanged = false;
             bool mixChanged = false;
@@ -15421,6 +15599,8 @@ namespace ms::app
         int viewMode = 0; // 0 = Sweep, 1 = Response
         double phaseCycles = 0.5; // Default 0.5 cycles = 180 deg (0.625 s at 0.80 Hz)
         bool bypassed = false;
+        ui::LiveLevels levels;
+        std::optional<double> liveSweep;
         bool hasInsertTelemetry = false;
         float meterPeakL = 0.0f;
         float meterPeakR = 0.0f;
@@ -17610,11 +17790,34 @@ namespace ms::app
             }
         }
 
+        void updateLiveDisplays()
+        {
+            const auto* fx = owner.studio.player().builtInEffect (owner.effectId);
+            if (levels.update (fx, effectiveSampleRate()) || (levels.hasBeenLive() && ! hasInsertPeaks))
+                setInsertTelemetry (levels.outputPeak (0), levels.outputPeak (1), std::nullopt, std::nullopt);
+
+            // The real sweep, unless the user is holding or has stopped the picture
+            const bool follow = fx != nullptr && levels.isLive() && fx->sweepPhase() >= 0.0f && ! bypassed
+                             && ! lfoScrubbing && ! animationFrozen && ! setup::reducedMotionEnabled();
+            if (follow)
+            {
+                inspectPhase = std::clamp (static_cast<double> (fx->sweepPhase()), 0.0, 1.0);
+                setLivePhaseTelemetry (inspectPhase);
+                followingSweep = true;
+            }
+            else if (followingSweep)
+            {
+                followingSweep = false;
+                setLivePhaseTelemetry (std::nullopt);
+            }
+        }
+
         void onTimerTick()
         {
             const double nowMs = juce::Time::getMillisecondCounterHiRes();
             const double dtSec = std::clamp ((nowMs - lastTickMs) * 0.001, 0.0, 0.2);
             lastTickMs = nowMs;
+            updateLiveDisplays();
 
             bool anyParamChanged = false;
             if (! graphDragging)
@@ -18086,6 +18289,8 @@ namespace ms::app
         double lastObservedSr = 48000.0;
         double lastTickMs = 0.0;
 
+        ui::LiveLevels levels;
+        bool followingSweep = false;
         bool hasInsertPeaks = false;
         float insertPeakL = 0.0f, insertPeakR = 0.0f;
         float insertHoldL = 0.0f, insertHoldR = 0.0f;
@@ -27426,6 +27631,25 @@ namespace ms::app
         repaint();
     }
 
+    const ui::LiveLevels* EffectEditor::liveLevelsShown() const noexcept
+    {
+        if (delayPresenter != nullptr)       return &delayPresenter->levels;
+        if (spaceReverbPresenter != nullptr) return &spaceReverbPresenter->levels;
+        if (chorusPresenter != nullptr)      return &chorusPresenter->levels;
+        if (phaserPresenter != nullptr)      return &phaserPresenter->levels;
+        return fxType == dsp::EffectType::softClipper ? &liveLevels : nullptr;
+    }
+
+    const ui::LiveSpectrum* EffectEditor::delayLiveSpectrum() const noexcept
+    {
+        return delayPresenter != nullptr ? &delayPresenter->spectrum : nullptr;
+    }
+
+    std::optional<double> EffectEditor::chorusLiveSweep() const noexcept
+    {
+        return chorusPresenter != nullptr ? chorusPresenter->liveSweep : std::nullopt;
+    }
+
     bool EffectEditor::delayHasPreviewOutputPeaks() const noexcept
     {
         return delayPresenter != nullptr && delayPresenter->previewOutputPeaks.has_value();
@@ -27506,6 +27730,21 @@ namespace ms::app
             out.push_back ({ j, side, tMs, gain, 20.0 * std::log10 (gain) });
         }
         return out;
+    }
+
+    double EffectEditor::delayTrailGain (double ageMs, double intervalMs, double feedback, double mix,
+                                         bool pingPong, bool bypassed, int side) noexcept
+    {
+        const double d = std::max (0.01, std::isfinite (intervalMs) ? intervalMs : 250.0);
+        const double age = std::max (0.0, ageMs);
+        if (bypassed || mix <= 0.001)
+            return 0.0;
+        // The repeat this sound is heading for: on its way to the first it waits at that repeat's level,
+        // then it falls evenly in dB, meeting every stem at the stem's own gain.
+        const int next = std::max (1, static_cast<int> (std::ceil (age / d - 1.0e-9)));
+        if (pingPong && (next % 2 == 1) != (side == 0))
+            return 0.0;
+        return std::clamp (mix, 0.0, 1.0) * std::pow (std::clamp (feedback, 0.0, 0.95), std::max (0.0, age / d - 1.0));
     }
 
     EffectEditor::DelayToneResponsePoint EffectEditor::computeDelayToneResponse (double freqHz,
@@ -28891,6 +29130,9 @@ namespace ms::app
         else
             reductionDb = 0.0f;
 
+        if (fxType == dsp::EffectType::softClipper)
+            liveLevels.update (studio.player().builtInEffect (effectId), studio.player().sampleRateInUse());
+
         if (chrome != nullptr)
             repaint (chrome->upperDeckArea (getLocalBounds(), uiScale));
     }
@@ -29122,6 +29364,7 @@ namespace ms::app
 
         juce::Path curve;
         constexpr int pts = 120;
+        std::array<juce::Point<float>, pts + 1> curvePoints;
         for (int i = 0; i <= pts; ++i)
         {
             const float t = static_cast<float> (i) / static_cast<float> (pts);
@@ -29195,9 +29438,37 @@ namespace ms::app
             const float px = plot.getX() + 6.0f + xNorm * (plot.getWidth() - 12.0f);
             const float py = plot.getBottom() - 6.0f - yNorm * (plot.getHeight() - 12.0f);
             if (i == 0) curve.startNewSubPath (px, py); else curve.lineTo (px, py);
+            curvePoints[static_cast<size_t> (i)] = { px, py };
         }
         g.setColour (colour::accent);
         g.strokePath (curve, juce::PathStrokeType (std::max (1.6f, 2.2f * s), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+        // How far up the curve the song reaches right now (ADR-0209)
+        if (fxType == dsp::EffectType::softClipper)
+        {
+            const float reach = ui::LiveLevels::fraction (std::max (liveLevels.inputPeak (0), liveLevels.inputPeak (1)));
+            const float x0 = plot.getX() + 6.0f, floorY = plot.getBottom() - 6.0f;
+            const float x = x0 + reach * (plot.getWidth() - 12.0f);
+            if (x > x0 + 1.0f)
+            {
+                const auto at = curvePoints[static_cast<size_t> (std::clamp (juce::roundToInt (reach * pts), 0, pts))];
+                {
+                    const juce::Graphics::ScopedSaveState clipState (g);
+                    g.reduceClipRegion (juce::Rectangle<float> (x0, plot.getY(), x - x0, floorY - plot.getY()).getSmallestIntegerContainer());
+                    auto under = curve;
+                    under.lineTo (plot.getRight() - 6.0f, floorY);
+                    under.lineTo (x0, floorY);
+                    under.closeSubPath();
+                    g.setColour (colour::accent.withAlpha (0.22f));
+                    g.fillPath (under);
+                }
+                const float r = std::clamp (4.5f * s, 3.0f, 7.0f);
+                g.setColour (colour::text);
+                g.fillEllipse (at.x - r, at.y - r, r * 2.0f, r * 2.0f);
+                g.setColour (colour::accent);
+                g.drawEllipse (at.x - r, at.y - r, r * 2.0f, r * 2.0f, std::max (1.2f, 1.6f * s));
+            }
+        }
 
         // Right: live Gain Reduction meter card
         g.setColour (colour::canvas);

@@ -335,6 +335,12 @@ namespace ms::app
                     curve.lineTo (px, py);
             }
 
+            // What the detector hears right now: the input after this filter (ADR-0209)
+            if (owner.detectorHearsItself())
+                owner.detectorSpectrum.paint (g, { plotL, plotTop, plotW, plotBot - plotTop },
+                                              [&] (double hz) { return xForFreq (hz); }, colour::text, std::max (0.8f, 1.0f * s), true,
+                                              [&] (double hz) { return hpfOn ? MrGlueView::detectorResponseDb (hz, cutoffHz, sr) : 0.0; });
+
             juce::Path fillPath (curve);
             fillPath.lineTo (plotR, plotBot);
             fillPath.lineTo (plotL, plotBot);
@@ -1265,6 +1271,14 @@ namespace ms::app
         repaint();
     }
 
+    /** With another channel as its key the detector does not hear this insert's input, which is all the
+        live feed carries. */
+    bool MrGlueView::detectorHearsItself() const
+    {
+        const auto* e = studio.project().findEffect (effectId);
+        return e != nullptr && e->sidechain < 0;
+    }
+
     void MrGlueView::timerCallback()
     {
         if (chrome != nullptr)
@@ -1296,6 +1310,9 @@ namespace ms::app
             if (detectorGraph != nullptr)
                 detectorGraph->repaint();
         }
+
+        if (detectorSpectrum.update (studio.player().builtInEffect (effectId), studio.player().sampleRateInUse()) && detectorGraph != nullptr)
+            detectorGraph->repaint();
 
         if (previewMeterDb.has_value())
         {

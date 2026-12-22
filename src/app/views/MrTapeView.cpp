@@ -2169,6 +2169,33 @@ namespace ms::app
         updateTimerState();
     }
 
+    void MrTapeView::feedMetersFromEngine()
+    {
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        const auto* fx = studio.player().builtInEffect (effectId);
+        const auto rate = studio.player().sampleRateInUse();
+        if (toneSpectrum.update (fx, rate))
+            repaint (computeLayout (getLocalBounds()).rect (188.0f, 126.0f, 146.0f, 68.0f));
+        if (insertFeed.poll (fx, now))
+        {
+            for (auto& lane : insertLanes)
+                lane.resize (static_cast<size_t> (dsp::InsertTap::maxRead));
+            const int n = fx->insertTap().read (insertReadFrom, dsp::InsertTap::maxRead, insertLanes[0].data(), insertLanes[1].data(),
+                                                insertLanes[2].data(), insertLanes[3].data());
+            pushInsertAudioBlocks (insertLanes[0].data(), insertLanes[1].data(), insertLanes[2].data(), insertLanes[3].data(), n, rate);
+            insertLastMs = now;
+        }
+        else if (! insertFeed.isLive() && meterTel.available)
+        {
+            // Bypassed or no engine: the needles fall back at their own speed.
+            const bool resting = std::max ({ meterTel.inVuL, meterTel.inVuR, meterTel.outVuL, meterTel.outVuR, meterTel.outPeakL, meterTel.outPeakR }) < 1.0e-4f;
+            if (! resting)
+                pushInsertAudioBlocks (nullptr, nullptr, nullptr, nullptr,
+                                       static_cast<int> (std::clamp ((now - insertLastMs) * 0.001, 0.0, 0.5) * (rate > 100.0 ? rate : 48000.0)), rate);
+            insertLastMs = now;
+        }
+    }
+
     void MrTapeView::timerCallback()
     {
         if (chrome != nullptr)
@@ -2176,6 +2203,8 @@ namespace ms::app
 
         if (telOverride.has_value())
             return;
+
+        feedMetersFromEngine();
 
         dsp::mrTape::Telemetry next {};
         if (! bypassed)
@@ -2810,6 +2839,9 @@ namespace ms::app
                 g.setColour (gyPos == 155.0f ? gridZero : gridMinor);
                 g.drawLine (lt.mx (195.0f), lt.my (gyPos), lt.mx (327.0f), lt.my (gyPos), std::max (0.6f, 0.9f * s));
             }
+
+            toneSpectrum.paint (g, juce::Rectangle<float>::leftTopRightBottom (lt.mx (195.0f), lt.my (131.0f), lt.mx (327.0f), lt.my (175.0f)),
+                                gx, toneCurveCyan (bypassed), std::max (0.6f, 0.8f * s));
 
             g.setColour (toneCurveCyan (bypassed));
             g.strokePath (cachedToneCurvePath,
