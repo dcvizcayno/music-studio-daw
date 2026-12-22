@@ -1625,6 +1625,9 @@ namespace ms::app
 
     void MrMultiCompView::timerCallback()
     {
+        if (spectrum.update (studio.player().builtInEffect (effectId), studio.player().sampleRateInUse()))
+            repaint (computeBodyGeom().rect (12.0f, 79.0f, 682.0f, 116.0f));
+
         if (chrome != nullptr)
             chrome->syncAutomatedValues();
 
@@ -2002,7 +2005,13 @@ namespace ms::app
             g.fillPath (dashed);
         }
 
-        // Schematic LR4 band regions & curves (cached; NEVER live spectrum data)
+        // Live output spectrum behind the bands (ADR-0208). The band shapes themselves stay schematic.
+        spectrum.paint (g, juce::Rectangle<float>::leftTopRightBottom (bg.px (kPlotLeftX), bg.py (118.0f),
+                                                                       bg.px (kPlotLeftX + kPlotWidth), bg.py (171.0f)),
+                        [&] (double hz) { return bg.px (freqToLogicalX (static_cast<float> (hz))); },
+                        colour::text, std::max (0.8f, 1.0f * s));
+
+        // Schematic LR4 band regions & curves (cached; computed from the crossovers, not from sound)
         ensureCrossoverCache (bg);
         {
             juce::Graphics::ScopedSaveState clipState (g);

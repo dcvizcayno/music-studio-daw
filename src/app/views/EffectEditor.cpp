@@ -2747,6 +2747,10 @@ namespace ms::app
                     const auto& mainLine = wetOnly ? wetLinePath : outputLinePath;
                     const auto mainCol = wetOnly ? cyanCol : signalCol;
 
+                    // Live output spectrum on the same frequency axis, behind the curves (ADR-0208)
+                    presenter.spectrum.paint (g, plot, [&] (double hz) { return freqToX (hz, plot); },
+                                              colour::textDim, std::max (0.8f, 1.0f * s));
+
                     // Vertical fill gradient under principal response curve
                     juce::ColourGradient fillGrad (mainCol.withAlpha (wetOnly ? 0.23f : 0.26f), plot.getCentreX(), Y,
                                                    mainCol.withAlpha (0.012f), plot.getCentreX(), bottom, false);
@@ -3132,8 +3136,13 @@ namespace ms::app
             }
         }
 
+        ui::LiveSpectrum spectrum;
+
         void onTimerSync()
         {
+            if (spectrum.update (owner.studio.player().builtInEffect (owner.effectId), effectiveSampleRate()) && graph != nullptr)
+                graph->repaint();
+
             // Never overwrite a live graph drag or knob drag!
             if (graphDragging)
                 return;
@@ -8537,8 +8546,99 @@ namespace ms::app
                 graph->repaint();
         }
 
+        // ------------------------------------------------------------ live sound (ADR-0208)
+        /** Fills the two-second window from the effect's own input and output while the song plays.
+            When it stops, the last window stays; moving a control then returns to the model. */
+        void pollLiveSound()
+        {
+            const auto* fx = owner.studio.player().builtInEffect (owner.effectId);
+            const double now = juce::Time::getMillisecondCounterHiRes();
+            const bool fresh = feed.poll (fx, now);
+            const bool playing = owner.studio.isPlaying();
+            const std::array<float, 4> controls { paramValueForSlot (0), paramValueForSlot (1), paramValueForSlot (2), paramValueForSlot (3) };
+
+            if (! playing)
+            {
+                if (liveWindow && controls != liveControls)
+                {
+                    liveWindow = false;
+                    clearMeasuredBins();
+                }
+                wasPlayingLive = false;
+                return;
+            }
+            if (! fresh)
+                return;
+
+            const double sr = owner.studio.player().sampleRateInUse() > 100.0 ? owner.studio.player().sampleRateInUse() : 48000.0;
+            if (! wasPlayingLive || std::abs (sr - liveRate) > 0.5)
+            {
+                liveBins.assign (static_cast<size_t> (kTsBins), {});
+                openBin = {};
+                openPeak = openLoudest = 0.0f;
+                binPhase = 0.0;
+                lastEnvIn = lastEnvOut = 0.0f;
+                liveRate = sr;
+                readFrom = fx->insertTap().position();   // start with the sound of now
+                wasPlayingLive = true;
+                return;
+            }
+            liveControls = controls;
+
+            for (auto& lane : lanes)
+                lane.resize (static_cast<size_t> (dsp::InsertTap::maxRead));
+            const int got = fx->insertTap().read (readFrom, dsp::InsertTap::maxRead,
+                                                  lanes[0].data(), lanes[1].data(), lanes[2].data(), lanes[3].data());
+            const float mix = std::clamp (controls[2], 0.0f, 1.0f);
+            const float trim = std::pow (10.0f, controls[1] / 20.0f);
+            const double perBin = sr * 2.0 / kTsBins;
+            size_t added = 0;
+            for (int i = 0; i < got; ++i)
+            {
+                const auto k = static_cast<size_t> (i);
+                const bool useRight = std::abs (lanes[1][k]) > std::abs (lanes[0][k]);
+                const float in = useRight ? lanes[1][k] : lanes[0][k];
+                const float out = useRight ? lanes[3][k] : lanes[2][k];
+                openBin.low = std::min (openBin.low, out);
+                openBin.high = std::max (openBin.high, out);
+                openPeak = std::max (openPeak, std::abs (in));
+                if (std::abs (in) > openLoudest && std::abs (in) > 1.0e-4f && mix > 0.01f)
+                {
+                    // Undo the mix and the output trim, which leaves the gain the shaper applied.
+                    openLoudest = std::abs (in);
+                    const float wet = (out / in - (1.0f - mix)) / (mix * trim);
+                    openBin.wetGainDb = wet > 1.0e-3f ? std::clamp (20.0f * std::log10 (wet), -18.0f, 18.0f) : 0.0f;
+                }
+                binPhase += 1.0;
+                if (binPhase >= perBin)
+                {
+                    binPhase -= perBin;
+                    lastEnvIn = std::max (openPeak, lastEnvIn * 0.925f);
+                    lastEnvOut = std::max ({ -openBin.low, openBin.high, lastEnvOut * 0.925f });
+                    openBin.envIn = lastEnvIn;
+                    openBin.envOut = lastEnvOut;
+                    liveBins.push_back (openBin);
+                    ++added;
+                    openBin = {};
+                    openPeak = openLoudest = 0.0f;
+                }
+            }
+            if (added == 0)
+                return;
+            liveBins.erase (liveBins.begin(), liveBins.begin() + static_cast<std::ptrdiff_t> (added));
+            if (setup::reducedMotionEnabled() && now - lastShownMs < 250.0)
+                return;
+            lastShownMs = now;
+            liveWindow = true;
+            float peak = 0.0f;
+            for (const auto& b : liveBins)
+                peak = std::max ({ peak, -b.low, b.high });
+            setMeasuredBins (liveBins, peak, true);
+        }
+
         void onTimerSync()
         {
+            pollLiveSound();
             bool anyChanged = false;
             if (const auto ch = owner.channel(); ch >= 0)
             {
@@ -8843,6 +8943,16 @@ namespace ms::app
         TransientDisplaySource displaySource = TransientDisplaySource::modelDrumLoop;
         TransientModelResult modelData;
         TransientModelResult measuredData;
+
+        ui::InsertFeed feed;
+        std::int64_t readFrom = 0;
+        std::array<std::vector<float>, 4> lanes;       // in L/R, out L/R
+        std::vector<TransientBin> liveBins;
+        TransientBin openBin;
+        std::array<float, 4> liveControls {};
+        float openPeak = 0.0f, openLoudest = 0.0f, lastEnvIn = 0.0f, lastEnvOut = 0.0f;
+        double binPhase = 0.0, liveRate = 0.0, lastShownMs = 0.0;
+        bool liveWindow = false, wasPlayingLive = false;
         std::uint64_t dataGeneration = 1;
 
         bool modelComputed = false;
@@ -19920,8 +20030,41 @@ namespace ms::app
                 freezeBtn->repaint();
         }
 
+        /** The engine's sound for the spectrum and the meters (ADR-0208). */
+        void pollLiveSound()
+        {
+            const auto* fx = owner.studio.player().builtInEffect (owner.effectId);
+            const double now = juce::Time::getMillisecondCounterHiRes();
+            if (feed.poll (fx, now))
+            {
+                if (setup::reducedMotionEnabled() && now - lastFeedMs < 250.0)
+                    return;
+                lastFeedMs = now;
+                const int latency = fx->latencySamples();
+                const int count = kSatFftSize + latency;
+                for (auto& lane : lanes)
+                    lane.resize (static_cast<size_t> (count));
+                fx->insertTap().readLatest (count, lanes[0].data(), lanes[1].data(), lanes[2].data(), lanes[3].data());
+                const double sr = owner.studio.player().sampleRateInUse();
+                setInsertTelemetry (EffectEditor::analyzeSaturatorStereoTelemetry (lanes[0].data(), lanes[1].data(), lanes[2].data(), lanes[3].data(),
+                                                                                   count, sr > 100.0 ? sr : 48000.0, latency));
+                fedByEngine = true;
+            }
+            else if (fedByEngine && ! feed.isLive())
+            {
+                fedByEngine = false;
+                if (! frozen)
+                    clearInsertTelemetry();
+            }
+        }
+        ui::InsertFeed feed;
+        std::array<std::vector<float>, 4> lanes;
+        double lastFeedMs = 0.0;
+        bool fedByEngine = false;
+
         void onTimerSync()
         {
+            pollLiveSound();
             bool changed = false;
             if (const auto ch = owner.channel(); ch >= 0)
             {
@@ -22453,8 +22596,61 @@ namespace ms::app
             repaintInteractiveSurfaces();
         }
 
+        /** The engine's sound for the spectra, and the source notes of the last eight seconds,
+            eight a second, newest at the right (ADR-0208). */
+        void pollLiveSound()
+        {
+            constexpr int notesPerSecond = 8, seconds = 8, window = 8192;
+            const auto* fx = owner.studio.player().builtInEffect (owner.effectId);
+            const bool fresh = feed.poll (fx, juce::Time::getMillisecondCounterHiRes());
+            if (! owner.studio.isPlaying() || ! feed.isLive())
+            {
+                if (fedByEngine)
+                {
+                    fedByEngine = false;
+                    notes.clear();
+                    if (! held)
+                        clearInsertTelemetry();
+                }
+                return;
+            }
+            if (! fresh)
+                return;
+            for (auto& lane : lanes)
+                lane.resize (static_cast<size_t> (window));
+            fx->insertTap().readLatest (window, lanes[0].data(), lanes[1].data(), lanes[2].data(), lanes[3].data());
+            const double playerRate = owner.studio.player().sampleRateInUse();
+            const double sr = playerRate > 100.0 ? playerRate : 48000.0;
+            auto t = EffectEditor::analyzePitchShiftStereoTelemetry (lanes[0].data(), lanes[1].data(), lanes[2].data(), lanes[3].data(),
+                                                                     window, sr, window * 0.5 / sr);
+
+            if (notes.empty())
+            {
+                notes.assign (static_cast<size_t> (notesPerSecond * seconds), std::nullopt);
+                nextNoteAt = fx->insertTap().position();
+            }
+            const auto step = static_cast<std::int64_t> (sr / notesPerSecond);
+            for (; nextNoteAt <= fx->insertTap().position(); nextNoteAt += step)
+            {
+                notes.erase (notes.begin());
+                notes.push_back (t.silence ? std::nullopt
+                                           : EffectEditor::pitchShiftEstimateMidiNote (lanes[0].data(), window, window / 2, sr));
+            }
+            t.sourceMidiHistory = notes;
+            t.durationSec = seconds;
+            t.cursorSec = seconds;
+            setInsertTelemetry (t);
+            fedByEngine = true;
+        }
+        ui::InsertFeed feed;
+        std::array<std::vector<float>, 4> lanes;
+        std::vector<std::optional<float>> notes;
+        std::int64_t nextNoteAt = 0;
+        bool fedByEngine = false;
+
         void onTimerSync()
         {
+            pollLiveSound();
             const bool rm = setup::reducedMotionEnabled();
             if (rm != lastReducedMotion)
             {
@@ -26737,6 +26933,11 @@ namespace ms::app
     EffectEditor::TransientDisplaySource EffectEditor::transientDisplaySource() const noexcept
     {
         return transientPresenter != nullptr ? transientPresenter->displaySource : TransientDisplaySource::unavailable;
+    }
+
+    const ui::LiveSpectrum* EffectEditor::filterLiveSpectrum() const noexcept
+    {
+        return filterPresenter != nullptr ? &filterPresenter->spectrum : nullptr;
     }
 
     void EffectEditor::setTransientMeasuredBins (const std::vector<TransientBin>& bins, float peakLinear, bool valid)

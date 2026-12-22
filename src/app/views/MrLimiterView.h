@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "../ui/LiveSpectrum.h"
 #include "../ui/PluginChrome.h"
 
 #include <ms/dsp/Effects.h>
@@ -58,7 +59,7 @@ namespace ms::app
                                          static_cast<float> (getHeight()) / static_cast<float> (baseHeight)));
         }
 
-        enum class ViewMode { history = 0, curve = 1 };
+        enum class ViewMode { history = 0, curve = 1, spectrum = 2 };
 
         struct HistorySample
         {
@@ -87,6 +88,7 @@ namespace ms::app
         void pushObservedReductionSample (double timeSec, float reductionDb, bool valid = true);
         [[nodiscard]] float observedWindowMaxReductionDb() const noexcept;
         [[nodiscard]] float currentSmoothedReductionDb() const noexcept { return reductionDb; }
+        [[nodiscard]] int historySampleCount() const noexcept { return static_cast<int> (liveHistory.size()); }
         [[nodiscard]] int reportedLatencySamples() const noexcept { return cachedLatencySamples; }
         [[nodiscard]] bool commitValueText (int paramIndex, const juce::String& text);
         void setInspectNormX (float normX); // [0..1], <0 clears inspection probe
@@ -100,6 +102,10 @@ namespace ms::app
         [[nodiscard]] bool isControlsDrawerOpen() const noexcept;
         [[nodiscard]] int controlsDrawerParamCount() const noexcept;
         [[nodiscard]] juce::String currentPresetLabel() const;
+
+        /** The Spectrum tab's live levels (ADR-0208). */
+        [[nodiscard]] const ui::LiveSpectrum& liveInputSpectrum() const noexcept { return inputSpectrum; }
+        [[nodiscard]] const ui::LiveSpectrum& liveOutputSpectrum() const noexcept { return outputSpectrum; }
 
     private:
         struct KnobLookAndFeel;
@@ -134,6 +140,8 @@ namespace ms::app
 
         std::unique_ptr<ViewTabButton> historyTabBtn;
         std::unique_ptr<ViewTabButton> curveTabBtn;
+        std::unique_ptr<ViewTabButton> spectrumTabBtn;
+        ui::LiveSpectrum inputSpectrum { ui::LiveSpectrum::Side::input }, outputSpectrum;
         std::unique_ptr<PillActionButton> freezeBtn;
         std::unique_ptr<PillActionButton> spanBtn;
 
@@ -150,6 +158,8 @@ namespace ms::app
         bool frozen = false;
         bool bypassed = false;
         bool refreshing = false;
+
+        void recordReduction (double timeSec, float grDb, bool valid);
 
         // Bounded timestamped GR-only history (at 30 Hz, 8 s = 240 samples; keep 320 cap)
         static constexpr size_t kMaxHistorySamples = 320;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "../ui/LiveSpectrum.h"
 #include "../ui/PluginChrome.h"
 
 #include <ms/dsp/MrAmp.h>
@@ -99,6 +100,8 @@ namespace ms::app
         void notifyInsertDiscontinuity() noexcept;
         void clearInsertAudioTap() noexcept;
         [[nodiscard]] bool hasLiveInsertTap() const noexcept;
+        /** Passes on what the engine recorded since the last tick (ADR-0208); the timer calls it. */
+        void pollInsertTap();
 
         // Analyzer UI state (tap, Hold, reduced motion)
         void setAnalyzerTap (AnalyzerTap tap);
@@ -381,6 +384,10 @@ namespace ms::app
         double lastBallisticsMs = 0.0;
         std::array<float, spectrumBandCount> displayedSpecDb {};
         std::array<float, spectrumBandCount> heldSpecDb {};
+
+        ui::InsertFeed insertFeed;
+        std::int64_t insertReadFrom = 0;
+        bool feedingFromEngine = false;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MrAmpView)
     };

@@ -2351,6 +2351,27 @@ namespace ms::app
         audioDataSeq.fetch_add (1u, std::memory_order_release);
     }
 
+    void MrAmpView::pollInsertTap()
+    {
+        const auto* fx = studio.player().builtInEffect (effectId);
+        if (insertFeed.poll (fx, juce::Time::getMillisecondCounterHiRes()))
+        {
+            constexpr int most = dsp::InsertTap::maxRead;
+            std::array<std::vector<float>, 4> lanes;
+            for (auto& lane : lanes)
+                lane.resize (static_cast<size_t> (most));
+            const int got = fx->insertTap().read (insertReadFrom, most, lanes[0].data(), lanes[1].data(), lanes[2].data(), lanes[3].data());
+            const double rate = studio.player().sampleRateInUse();
+            pushInsertAudioBlock (lanes[0].data(), lanes[1].data(), lanes[2].data(), lanes[3].data(), got, rate > 0.0 ? rate : 48000.0);
+            feedingFromEngine = true;
+        }
+        else if (feedingFromEngine && ! insertFeed.isLive())
+        {
+            feedingFromEngine = false;
+            clearInsertAudioTap();
+        }
+    }
+
     bool MrAmpView::hasLiveInsertTap() const noexcept
     {
         return liveTapConnected.load (std::memory_order_acquire);
@@ -2660,6 +2681,8 @@ namespace ms::app
     {
         if (chrome != nullptr)
             chrome->syncAutomatedValues();
+
+        pollInsertTap();
 
         const double nowMs = juce::Time::getMillisecondCounterHiRes();
         const double dt = (lastBallisticsMs > 0.0) ? ((nowMs - lastBallisticsMs) * 0.001) : (1.0 / 30.0);

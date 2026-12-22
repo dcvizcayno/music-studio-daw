@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "../ui/LiveSpectrum.h"
 #include "../ui/PluginChrome.h"
 
 #include <ms/dsp/Effects.h>
@@ -203,6 +204,8 @@ namespace ms::app
         void invalidateCurveCache() noexcept { curveCacheDirty = true; }
         void rebuildCurveCacheIfNeeded();
         void updateTimerState();
+        void pollInsertSpectrum();   ///< the live output spectrum from the engine (ADR-0208)
+        void measureOutputSpectrum (const float* outL, const float* outR, int numSamples, double sampleRate);
 
         [[nodiscard]] model::Effect* effect() const;
         [[nodiscard]] int channel() const;
@@ -318,6 +321,10 @@ namespace ms::app
         std::unique_ptr<SavePresetOverlay> saveOverlay;
         std::unique_ptr<juce::TextEditor> inlineEditor;
         int inlineEditorParam = -1;
+
+        ui::InsertFeed insertFeed;
+        double lastSpectrumMs = 0.0;
+        ui::ShowingWatcher showingWatcher { *this, [this] { updateTimerState(); } };
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MrBossView)
     };

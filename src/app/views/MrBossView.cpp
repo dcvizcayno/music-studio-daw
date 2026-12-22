@@ -2427,6 +2427,12 @@ namespace ms::app
         inPeakLinear = pkIn;
         outPeakLinear = pkOut;
 
+        measureOutputSpectrum (outL, outR, numSamples, sampleRate);
+        repaint();
+    }
+
+    void MrBossView::measureOutputSpectrum (const float* outL, const float* outR, int numSamples, double sampleRate)
+    {
         // Compute genuine windowed output spectrum across 281 log-spaced bands (20 Hz..20 kHz)
         constexpr int kFftSize = 4096;
         const double sr = (std::isfinite (sampleRate) && sampleRate >= 8000.0) ? sampleRate : hostSampleRate();
@@ -2477,7 +2483,32 @@ namespace ms::app
         }
 
         insertSpectrumValid = true;
-        repaint();
+    }
+
+    void MrBossView::pollInsertSpectrum()
+    {
+        const auto* fx = studio.player().builtInEffect (effectId);
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        const bool fresh = insertFeed.poll (fx, now);
+        if (fresh && (! reducedMotion || now - lastSpectrumMs >= 250.0))
+        {
+            lastSpectrumMs = now;
+            const auto before = spectrumDb;
+            std::vector<float> l (4096), r (4096);
+            fx->insertTap().readLatest (4096, nullptr, nullptr, l.data(), r.data());
+            const bool hadSpectrum = insertSpectrumValid;
+            measureOutputSpectrum (l.data(), r.data(), 4096, hostSampleRate());
+            if (hadSpectrum && ! reducedMotion)   // rises at once, falls slowly enough to read
+                for (size_t i = 0; i < spectrumDb.size(); ++i)
+                    spectrumDb[i] = std::max (spectrumDb[i], before[i] - 1.6f);
+            repaint();
+        }
+        else if (insertSpectrumValid && ! insertFeed.isLive())
+        {
+            insertSpectrumValid = false;
+            spectrumDb.fill (-90.0f);
+            repaint();
+        }
     }
 
     void MrBossView::clearInsertTap()
@@ -3161,6 +3192,7 @@ namespace ms::app
 
         if (! previewActive)
         {
+            pollInsertSpectrum();
             mb::Telemetry tel;
             bool have = false;
             if (const auto* fx = studio.player().builtInEffect (effectId))

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "../ui/LiveSpectrum.h"
 #include "../ui/PluginChrome.h"
 
 #include <ms/dsp/MrPoorManTec.h>
@@ -15,7 +16,7 @@ namespace ms::app
         960x508 unified layout using PluginChrome and pure semantic Look tokens:
           - Top PASSIVE EQ card (16, 79, 928x177): calculated pre-amp passive EQ curve from the
             5 production filter sections at the host sample rate, Sum vs Boost + Atten view,
-            draggable LF/HF frequency markers, and cursor probe (zero FFT / audio tap / oversampling).
+            draggable LF/HF frequency markers, and cursor probe, over the live output spectrum (ADR-0208).
           - Bottom three control cards (y=266, h=190): LOW FREQUENCY (LF Boost, LF Freq, LF Atten),
             LINE AMP (TP Drive with CAL at 0, bipolar Output with 0 dB unity marker, shared hardware
             Bypass synced to effect.bypassed), and HIGH FREQUENCY (HF Boost, HF Freq, HF Atten). */
@@ -92,6 +93,9 @@ namespace ms::app
         [[nodiscard]] int controlsDrawerParamCount() const noexcept;
         [[nodiscard]] juce::String currentPresetLabel() const;
 
+        /** The live output spectrum behind the curve (ADR-0208). */
+        [[nodiscard]] const ui::LiveSpectrum& liveSpectrum() const noexcept { return spectrum; }
+
     private:
         struct KnobLookAndFeel;
         struct RedBypassButton;
@@ -144,6 +148,7 @@ namespace ms::app
         std::array<std::unique_ptr<ValueReadout>, 8> readouts;
         std::array<std::unique_ptr<ModeButton>, 2> modeButtons;
         std::unique_ptr<PassiveEqGraph> eqGraph;
+        ui::LiveSpectrum spectrum;
         std::unique_ptr<RedBypassButton> redBypassButton;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MrPoorManTecView)

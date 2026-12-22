@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "../ui/LiveSpectrum.h"
 #include "../ui/PluginChrome.h"
 
 #include <ms/dsp/MrReverb.h>
@@ -259,6 +260,8 @@ namespace ms::app
 
         // Owner-contained modal overlay host (Presets / Save / Delete / Numeric / Help)
         std::unique_ptr<OverlayHost> overlayHost;
+
+        ui::ShowingWatcher showingWatcher { *this, [this] { visibilityChanged(); } };
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MrReverbView)
     };

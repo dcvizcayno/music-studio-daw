@@ -193,7 +193,7 @@ namespace ms::app
         const MrLimiterView& owner;
     };
 
-    // ------------------------------------------------------------------------- History / Curve Tab Button
+    // ------------------------------------------------------------------------- History / Curve / Spectrum Tab Button
     struct MrLimiterView::ViewTabButton final : public juce::Button
     {
         ViewTabButton (MrLimiterView& o, const juce::String& label)
@@ -316,7 +316,7 @@ namespace ms::app
         explicit LimiterPlotCanvas (MrLimiterView& o) : owner (o)
         {
             setWantsKeyboardFocus (true);
-            setTitle ("Limiter gain reduction history and transfer curve");
+            setTitle ("Limiter gain reduction history, transfer curve and live spectrum");
         }
 
         juce::Rectangle<float> plotRectLocal() const noexcept
@@ -433,13 +433,18 @@ namespace ms::app
 
             if (owner.activeView == ViewMode::history)
             {
-                drawLegend (206.0f, roseCol, "Reduction (GR)", false);
+                drawLegend (290.0f, roseCol, "Reduction (GR)", false);
+            }
+            else if (owner.activeView == ViewMode::spectrum)
+            {
+                drawLegend (290.0f, mintCol, "Output", false);
+                drawLegend (372.0f, colour::textDim, "Input", false);
             }
             else
             {
-                drawLegend (214.0f, mintCol, "Transfer", false);
-                drawLegend (316.0f, colour::textDim, "Unity", true);
-                drawLegend (400.0f, ceilCol, "Ceiling", true);
+                drawLegend (290.0f, mintCol, "Transfer", false);
+                drawLegend (376.0f, colour::textDim, "Unity", true);
+                drawLegend (446.0f, ceilCol, "Ceiling", true);
                 g.setColour (colour::textDim);
                 g.setFont (font (std::clamp (12.0f * s, 8.5f, 14.5f), Weight::medium));
                 g.drawText ("Static response", toLocalRect (560.0f, 92.0f, 136.0f, 20.0f), juce::Justification::centredRight, true);
@@ -658,6 +663,45 @@ namespace ms::app
                         g.drawText ("GR " + MrLimiterView::formatSignedDb (nearest->reductionDb) + " dB",
                                     tipRect.reduced (8.0f * s, 4.0f * s).removeFromBottom (tipH * 0.48f), juce::Justification::centredLeft);
                     }
+                }
+            }
+            else if (owner.activeView == ViewMode::spectrum)
+            {
+                // ============================================================ SPECTRUM VIEW (20 Hz..20 kHz, dBFS)
+                using LS = LiveSpectrum;
+                const auto plot = juce::Rectangle<float> (x0, y0, pw, ph);
+                const auto xForHz = [&] (double hz)
+                {
+                    return x0 + pw * static_cast<float> (std::log (hz / LS::lowHz) / std::log (LS::highHz / LS::lowHz));
+                };
+                g.setFont (monoFont (std::clamp (10.5f * s, 8.0f, 13.0f)));
+                for (const double hz : { 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0, 20000.0 })
+                {
+                    const float gx = xForHz (hz);
+                    g.setColour (axisCol);
+                    g.drawLine (gx, y0, gx, y1, 1.0f);
+                    const auto lbl = hz >= 1000.0 ? juce::String (juce::roundToInt (hz / 1000.0)) + "k" : juce::String (juce::roundToInt (hz));
+                    g.setColour (colour::textDim);
+                    g.drawText (lbl, juce::Rectangle<float> (gx - 20.0f * s, y1 + 4.0f * s, 40.0f * s, 15.0f * s), juce::Justification::centred, false);
+                }
+                for (int db = 0; db >= -90; db -= 18)
+                {
+                    const float gy = LS::yForDb (static_cast<float> (db), plot);
+                    g.setColour (db == 0 ? colour::lineStrong : axisCol);
+                    g.drawLine (x0, gy, x1, gy, 1.0f);
+                    g.setColour (colour::textDim);
+                    g.drawText (db == 0 ? juce::String ("0") : minusSign() + juce::String (-db),
+                                juce::Rectangle<float> (plotCard.getX() + 4.0f * s, gy - 7.0f * s, (x0 - plotCard.getX()) - 12.0f * s, 14.0f * s),
+                                juce::Justification::centredRight, false);
+                }
+                owner.outputSpectrum.paint (g, plot, xForHz, mintCol, std::max (1.2f, 1.6f * s));
+                owner.inputSpectrum.paint (g, plot, xForHz, colour::textDim, std::max (1.0f, 1.2f * s), false);
+                if (! owner.outputSpectrum.isVisible() && ! owner.inputSpectrum.isVisible())
+                {
+                    g.setColour (colour::textDim);
+                    g.setFont (font (std::clamp (12.0f * s, 9.0f, 15.0f), Weight::medium));
+                    g.drawText (owner.bypassed ? "Bypassed" : "Play to see the spectrum",
+                                juce::Rectangle<float> (x0, y0 + ph * 0.42f, pw, 22.0f * s), juce::Justification::centred, true);
                 }
             }
             else
@@ -907,6 +951,11 @@ namespace ms::app
         curveTabBtn->onClick = [this] { setViewMode (ViewMode::curve); };
         addAndMakeVisible (*curveTabBtn);
 
+        spectrumTabBtn = std::make_unique<ViewTabButton> (*this, "Spectrum");
+        spectrumTabBtn->setTooltip ("Live spectrum of the sound going in and coming out");
+        spectrumTabBtn->onClick = [this] { setViewMode (ViewMode::spectrum); };
+        addAndMakeVisible (*spectrumTabBtn);
+
         freezeBtn = std::make_unique<PillActionButton> (*this, "Freeze");
         freezeBtn->setDisplayText ("Freeze");
         freezeBtn->setTooltip ("Pause or resume display scrolling only (never holds audio or transport)");
@@ -1149,7 +1198,12 @@ namespace ms::app
                 if (setup::reducedMotionEnabled())
                     reductionDb = nowGr;
                 else
-                    reductionDb = nowGr < reductionDb ? nowGr : reductionDb + (nowGr - reductionDb) * 0.2f;
+                {
+                    // 20% of the way back per 30 Hz tick, by elapsed time: a busy computer drops ticks,
+                    // and the meter must not fall slower for it.
+                    const auto back = 1.0f - static_cast<float> (std::pow (0.8, dtSec * 30.0));
+                    reductionDb = nowGr < reductionDb ? nowGr : reductionDb + (nowGr - reductionDb) * back;
+                }
 
                 if (! bypassed)
                 {
@@ -1157,7 +1211,7 @@ namespace ms::app
                     if (! playing && wasPlaying)
                         liveHistory.push_back ({ clockSec, 0.0f, false }); // gap on transport stop
                     else if (playing || std::abs (nowGr) > 0.01f)
-                        pushObservedReductionSample (clockSec, nowGr, true);
+                        recordReduction (clockSec, nowGr, true);
                 }
             }
             else
@@ -1167,7 +1221,15 @@ namespace ms::app
             wasPlaying = playing;
         }
 
-        if (plotCanvas != nullptr && ! frozen)
+        if (activeView == ViewMode::spectrum)
+        {
+            const auto* live = studio.player().builtInEffect (effectId);
+            const double rate = studio.player().sampleRateInUse();
+            inputSpectrum.update (live, rate);
+            outputSpectrum.update (live, rate);
+        }
+
+        if (plotCanvas != nullptr && (! frozen || activeView == ViewMode::spectrum))
             plotCanvas->repaint();
     }
 
@@ -1177,7 +1239,8 @@ namespace ms::app
         activeView = mode;
         const bool isHist = (activeView == ViewMode::history);
         if (historyTabBtn != nullptr) historyTabBtn->setToggleState (isHist, juce::dontSendNotification);
-        if (curveTabBtn != nullptr)   curveTabBtn->setToggleState (! isHist, juce::dontSendNotification);
+        if (curveTabBtn != nullptr)   curveTabBtn->setToggleState (activeView == ViewMode::curve, juce::dontSendNotification);
+        if (spectrumTabBtn != nullptr) spectrumTabBtn->setToggleState (activeView == ViewMode::spectrum, juce::dontSendNotification);
         if (freezeBtn != nullptr)     freezeBtn->setVisible (isHist);
         if (spanBtn != nullptr)       spanBtn->setVisible (isHist);
         if (! isHist)
@@ -1226,10 +1289,14 @@ namespace ms::app
     {
         externalTelemetryInjected = true;
         clockSec = std::max (clockSec, timeSec);
-        const float clampedGr = std::min (0.0f, grDb);
         if (valid)
-            reductionDb = clampedGr;
-        liveHistory.push_back ({ timeSec, clampedGr, valid });
+            reductionDb = std::min (0.0f, grDb);
+        recordReduction (timeSec, grDb, valid);
+    }
+
+    void MrLimiterView::recordReduction (double timeSec, float grDb, bool valid)
+    {
+        liveHistory.push_back ({ timeSec, std::min (0.0f, grDb), valid });
         while (liveHistory.size() > kMaxHistorySamples)
             liveHistory.pop_front();
         if (plotCanvas != nullptr && ! frozen)
@@ -1373,6 +1440,7 @@ namespace ms::app
         plotCanvas->setBounds    (rectOnGrid (bounds, 16.0f, 77.0f, 928.0f, 248.0f));
         historyTabBtn->setBounds (rectOnGrid (bounds, 28.0f, 88.0f, 83.0f, 28.0f));
         curveTabBtn->setBounds   (rectOnGrid (bounds, 115.0f, 88.0f, 69.0f, 28.0f));
+        spectrumTabBtn->setBounds (rectOnGrid (bounds, 188.0f, 88.0f, 88.0f, 28.0f));
         freezeBtn->setBounds     (rectOnGrid (bounds, 554.0f, 88.0f, 72.0f, 28.0f));
         spanBtn->setBounds       (rectOnGrid (bounds, 633.0f, 88.0f, 64.0f, 28.0f));
 

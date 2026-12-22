@@ -126,6 +126,7 @@ add_executable(ms_dsp_tests
     dsp/ControlRoomTests.cpp
     dsp/DspTests.cpp
     dsp/FactoryPresetBanksTests.cpp
+    dsp/InsertTapTests.cpp
     dsp/InterpolationTests.cpp
     dsp/MrAmpTests.cpp
     dsp/MrAutoPitchTests.cpp
@@ -312,6 +313,7 @@ add_executable(ms_v51_plugins_ui_tests
     app/MrSpectralDelayViewTests.cpp
     app/MrAutoPitchViewTests.cpp
     app/AllPluginsHoverWheelTests.cpp
+    app/LiveDisplayTests.cpp
     ${PROJECT_SOURCE_DIR}/src/app/Studio.cpp
     ${PROJECT_SOURCE_DIR}/src/app/StudioWorkflows.cpp
     ${PROJECT_SOURCE_DIR}/src/app/StudioLaunch.cpp
@@ -324,6 +326,7 @@ add_executable(ms_v51_plugins_ui_tests
     ${PROJECT_SOURCE_DIR}/src/app/views/AutomationUi.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/EffectPresetView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/EffectEditor.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/FrequencyView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrAmpView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrAutoPitchView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrBossView.cpp

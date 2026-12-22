@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "../ui/LiveSpectrum.h"
 #include "../ui/PluginChrome.h"
 
 #include <ms/dsp/MrToneShaper.h>
@@ -105,6 +106,9 @@ namespace ms::app
         [[nodiscard]] juce::Rectangle<int> ioSwitchBounds() const noexcept;
         [[nodiscard]] juce::Rectangle<int> plotBounds() const noexcept;
 
+        /** The live output spectrum behind the curve (ADR-0208). */
+        [[nodiscard]] const ui::LiveSpectrum& liveSpectrum() const noexcept { return spectrum; }
+
     private:
         struct KnobLookAndFeel;
         struct ModeSegmented;
@@ -186,6 +190,7 @@ namespace ms::app
 
         std::unique_ptr<ModeSegmented> modeSegmented;
         std::unique_ptr<ResponsePlot> responsePlot;
+        ui::LiveSpectrum spectrum;
         std::unique_ptr<IoSwitchButton> ioSwitchButton;
         std::unique_ptr<OutputFader> outputFader;
         std::array<std::unique_ptr<ValueReadout>, 3> readouts; // indexed by storage paramIndex: 0=tone, 1=body, 2=outputDb
