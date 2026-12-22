@@ -773,10 +773,7 @@ namespace ms::app
 
             // Timeline plot (x = 471..912, y = 167..255, axis = 213)
             const auto events = MrEchoDelayView::computeRepeatPlan (snap);
-            double maxEvMs = std::max (snap.leftMs, snap.rightMs);
-            for (const auto& ev : events)
-                maxEvMs = std::max (maxEvMs, ev.timeMs);
-            const double spanMs = MrEchoDelayView::computeTimelineSpanMs (maxEvMs);
+            const double spanMs = MrEchoDelayView::timelineSpanFor (snap);
 
             const float plotX0 = toLocal (471.0f, 167.0f).x;
             const float plotX1 = toLocal (912.0f, 167.0f).x;
@@ -809,6 +806,22 @@ namespace ms::app
             g.drawText ("L", toLocalRect (441.0f, 178.0f, 20.0f, 18.0f), juce::Justification::centred);
             g.setColour (goldCol);
             g.drawText ("R", toLocalRect (441.0f, 228.0f, 20.0f, 18.0f), juce::Justification::centred);
+
+            // The song itself on its way through the repeats (ADR-0209)
+            if (! owner.bypassed)
+            {
+                const bool oneInput = snap.mode == dsp::echo::Mode::pingPong || snap.mode == dsp::echo::Mode::mono;
+                for (int ch = 0; ch < 2; ++ch)
+                    owner.levels.paintTrail (g, plotX0, plotW, axisY, spanMs * 0.001,
+                        [&] (double secondsAgo)
+                        {
+                            const auto l = owner.levels.inputAgo (secondsAgo, 0), r = owner.levels.inputAgo (secondsAgo, 1);
+                            const auto in = oneInput ? 0.5f * (l + r) : (ch == 0 ? l : r);
+                            const auto gain = static_cast<float> (MrEchoDelayView::trailGain (events, snap, secondsAgo * 1000.0, ch));
+                            return (ch == 0 ? -39.0f : 39.0f) * sy * ui::LiveLevels::fraction (in * gain);
+                        },
+                        ch == 0 ? roseCol : goldCol, std::max (0.8f, 1.0f * s));
+            }
 
             // Nominal repeat stems (-60 dB to 0 dB display scale, grouping colliding <3px screen markers for drawing only)
             for (int ch = 0; ch < 2; ++ch)
@@ -927,6 +940,36 @@ namespace ms::app
             if (v * base >= d - 1.0e-9)
                 return v * base;
         return 10.0 * base;
+    }
+
+    double MrEchoDelayView::timelineSpanFor (const TimingSnapshot& timing)
+    {
+        double last = std::max (timing.leftMs, timing.rightMs);
+        for (const auto& ev : computeRepeatPlan (timing))
+            last = std::max (last, ev.timeMs);
+        return computeTimelineSpanMs (last);
+    }
+
+    double MrEchoDelayView::trailGain (const std::vector<RepeatEvent>& events, const TimingSnapshot& timing, double ageMs, int side)
+    {
+        const bool alternating = timing.mode == dsp::echo::Mode::pingPong;
+        const RepeatEvent* before = nullptr;
+        for (const auto& ev : events)
+        {
+            if (! alternating && ev.channel != side)
+                continue;
+            if (ev.timeMs + 1.0e-6 >= ageMs)
+            {
+                if (ev.channel != side)
+                    return 0.0;   // on its way to the other side
+                if (before == nullptr || ev.timeMs <= before->timeMs)
+                    return ev.gain;
+                const auto along = std::clamp ((ageMs - before->timeMs) / (ev.timeMs - before->timeMs), 0.0, 1.0);
+                return before->gain * std::pow (ev.gain / before->gain, along);
+            }
+            before = &ev;
+        }
+        return 0.0;
     }
 
     juce::String MrEchoDelayView::formatSpreadSummary (const TimingSnapshot& timing)
@@ -1416,6 +1459,10 @@ namespace ms::app
             for (auto& r : slotReadouts) if (r != nullptr) r->repaint();
             repaint();
         }
+
+        if (levels.update (studio.player().builtInEffect (effectId), studio.player().sampleRateInUse(), timelineSpanFor (cachedTiming) * 0.001)
+            && deckCanvas != nullptr)
+            deckCanvas->repaint();
 
         if (visualPlaying && ! bypassed && ! setup::reducedMotionEnabled())
         {

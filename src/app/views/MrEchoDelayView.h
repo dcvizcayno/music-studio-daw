@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "../ui/LiveLevels.h"
 #include "../ui/PluginChrome.h"
 
 #include <ms/dsp/Space.h>
@@ -79,6 +80,12 @@ namespace ms::app
         [[nodiscard]] static TimingSnapshot computeTiming (const std::array<float, 17>& values, double hostBpm) noexcept;
         [[nodiscard]] static std::vector<RepeatEvent> computeRepeatPlan (const TimingSnapshot& timing);
         [[nodiscard]] static double computeTimelineSpanMs (double maxEventMs) noexcept;
+        /** The ruler's length for these timings. */
+        [[nodiscard]] static double timelineSpanFor (const TimingSnapshot& timing);
+        /** How loud sound that went in `ageMs` ago is when it next comes back on that side, before Mix:
+            each repeat's own gain at that repeat, evenly falling in dB between them (ADR-0209). */
+        [[nodiscard]] static double trailGain (const std::vector<RepeatEvent>& events, const TimingSnapshot& timing, double ageMs, int side);
+        [[nodiscard]] const ui::LiveLevels& liveLevels() const noexcept { return levels; }
         [[nodiscard]] static juce::String formatSpreadSummary (const TimingSnapshot& timing);
         [[nodiscard]] static juce::String formatAxisTime (double ms);
         [[nodiscard]] static juce::String formatBeatsShortcut (double beats);
@@ -186,6 +193,7 @@ namespace ms::app
         float reductionDb = 0.0f;
         bool usePreviewReduction = false;
         TimingSnapshot cachedTiming {};
+        ui::LiveLevels levels;
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MrEchoDelayView)
     };

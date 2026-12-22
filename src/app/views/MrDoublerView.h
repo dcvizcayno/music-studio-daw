@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "../ui/LiveLevels.h"
 #include "../ui/PluginChrome.h"
 
 #include <ms/dsp/MrDoubler.h>
@@ -76,6 +77,7 @@ namespace ms::app
         void setInsertTelemetry (float peakL, float peakR);
         void clearInsertTelemetry();
         [[nodiscard]] bool hasInsertTelemetry() const noexcept { return insertTelemetryAvailable; }
+        [[nodiscard]] const ui::LiveSpectrum& liveDoublesSpectrum() const noexcept { return doublesSpectrum; }
 
         void setReducedMotionOverride (std::optional<bool> state);
         [[nodiscard]] bool isReducedMotionActive() const noexcept;
@@ -217,6 +219,8 @@ namespace ms::app
 
         // Optional genuine insert stereo peak telemetry
         bool insertTelemetryAvailable = false;
+        ui::LiveLevels levels;
+        ui::LiveSpectrum doublesSpectrum { ui::LiveSpectrum::Side::input };   // the sound the doubles are made from
         float insertPeakL = 0.0f;
         float insertPeakR = 0.0f;
 

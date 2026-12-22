@@ -2779,3 +2779,18 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Not done:** clip effects are not tapped (their editors stay as they were), and Mr Tape's input and output meters still have no feed.
 - **Rollback:** Remove the two `insertTap()` calls in `ProjectPlayer.cpp`; every display then returns to its idle state.
 - **Consequences:** `tests/app/LiveDisplayTests.cpp` plays a song through the engine and checks what each editor shows, with nothing injected, and that watching an effect leaves its output bit-identical. `tests/dsp/InsertTapTests.cpp` covers the lease, stale sound and wrap-around.
+
+## ADR-0209: Echoes, Reverbs, Sweeps and Small Graphs Show the Song
+
+- **Status:** Proposed (22 Dec 2026).
+- **Context:** After ADR-0208 a song was played through all 47 built-in editors. Mr Delay, Mr Echo delay, Mr Space reverb, Mr Chorus and Mr Soft clipper still drew only their settings. Mr Tape, Mr Doubler, Mr Flanger, Mr Tremolo and Mr Phaser had meters nothing fed. Mr Glue's detector graph, Mr Reverb's reflections, Mr Doubler's wet filter and Mr Tape's tone curve stood still inside windows that otherwise moved.
+- **Decision:**
+  - `ui::LiveLevels` reads the ADR-0208 feed and keeps in and out peaks plus 30 s of input level in 5 ms steps. Meters read the peaks. Time graphs draw the trail: what went in `t` ago, scaled by what the effect's settings leave of it after `t`.
+  - The trails are therefore a model of the repeats and tail from the real input and the current settings, not a measurement of the output. The OUT meters are measured.
+  - Mr Space reverb's Decay view shows direct sound, early reflections and tail as three parts. The tail is a row of bars: faint for the setting, bright for the song passing through. In Reflections each tap lights up as the sound reaches it.
+  - `ui::LiveSpectrum` can draw the spectrum after a filter curve. Mr Glue's detector and Mr Doubler's wet filter use it. Mr Glue hides it while another channel is the key, because the tap hears this channel and not the key.
+  - `Effect::sweepPhase()` publishes the Chorus and Phaser LFO position once per block through an atomic, so their displays follow the engine's sweep.
+- **Functional parity:** No parameter, preset, automation, routing, latency, sound or saved-file change. Controls and tabs keep their behaviour. Windows whose meters were hidden for lack of a feed now show them, which narrows the graph beside them as those layouts already planned.
+- **Not done:** Mr Solid EQ is unchanged by the owner's choice: its spectrum has its own Off, Pre and Post switch, and starts Off. Mr Soft clipper still has its generic window; its own v5.1 window follows. `assets/Mr-Music-UI-v5.1/` is not in the repository, so the work follows `docs/DESIGN.md` and the finished v5.1 editors.
+- **Rollback:** Revert the commit; nothing is stored in songs.
+- **Consequences:** `tests/app/LiveDisplayTests.cpp` checks that each named graph changes while a song plays, that levels fall on stop and bypass, and that trails meet the drawn repeats.

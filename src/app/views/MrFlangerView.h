@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "../ui/LiveLevels.h"
 #include "../ui/PluginChrome.h"
 
 #include <ms/dsp/MrFlanger.h>
@@ -92,6 +93,7 @@ namespace ms::app
 
         void setInsertTelemetry (const InsertTelemetry& t);
         void clearInsertTelemetry();
+        [[nodiscard]] const InsertTelemetry& currentInsertTelemetry() const noexcept { return insertTel; }
         [[nodiscard]] bool hasInsertMetersVisible() const noexcept { return insertTel.hasPeaks; }
 
         void setTelemetryForTest (const dsp::mrFlanger::Telemetry& t);
@@ -211,6 +213,7 @@ namespace ms::app
 
         dsp::mrFlanger::Telemetry tel {};
         InsertTelemetry insertTel {};
+        ui::LiveLevels levels;
         std::optional<float> inspectPhase;
         const char* activeGestureParamId = nullptr;
         int focusOverrideParam = -1;

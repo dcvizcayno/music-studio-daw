@@ -2213,6 +2213,10 @@ namespace ms::app
         if (chrome != nullptr)
             chrome->syncAutomatedValues();
 
+        if (levels.update (studio.player().builtInEffect (effectId), studio.player().sampleRateInUse())
+            || (levels.hasBeenLive() && ! insertTel.hasPeaks))
+            setInsertTelemetry ({ true, levels.inputPeak (0), levels.inputPeak (1), levels.outputPeak (0), levels.outputPeak (1) });
+
         bool needsRepaint = false;
         const double curBpm = hostBpm();
         if (std::abs (curBpm - lastKnownBpm) > 1.0e-3)

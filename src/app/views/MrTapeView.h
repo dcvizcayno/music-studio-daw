@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "../ui/LiveLevels.h"
 #include "../ui/PluginChrome.h"
 
 #include <ms/dsp/MrTape.h>
@@ -87,6 +88,7 @@ namespace ms::app
         [[nodiscard]] InsertMeterTelemetry currentInsertMeterTelemetry() const noexcept { return meterTel; }
 
         /** Optional overrides for deterministic testing / visual verification without mutating DSP. */
+        [[nodiscard]] const ui::LiveSpectrum& liveToneSpectrum() const noexcept { return toneSpectrum; }
         void setReelTelemetryOverride (std::optional<dsp::mrTape::Telemetry> overrideTel);
         void setReducedMotionOverride (std::optional<bool> overrideReduced);
         void setPreviewSampleRate (std::optional<double> overrideSampleRate);
@@ -163,6 +165,7 @@ namespace ms::app
         [[nodiscard]] Layout computeLayout (juce::Rectangle<int> bounds) const noexcept;
         void projectChanged() override;
         void timerCallback() override;
+        void feedMetersFromEngine();
         void refresh();
         void rebuildStaticPlateCache();
         void rebuildToneCurveCache();
@@ -187,6 +190,11 @@ namespace ms::app
         std::unique_ptr<PluginChrome> chrome;
 
         bool bypassed = false;
+        ui::LiveSpectrum toneSpectrum;                   // the tape's output behind the tone curve
+        ui::InsertFeed insertFeed;                       // live sound for the VU and peak meters (ADR-0209)
+        std::int64_t insertReadFrom = 0;
+        double insertLastMs = 0.0;
+        std::array<std::vector<float>, 4> insertLanes;   // in L/R, out L/R
         bool oxideRedFinish = true;
         int vuMonitor = 1; // 0 = In, 1 = Out
         std::array<float, 8> cachedParams { 1.0f, 4.0f, 1.5f, 15000.0f, 0.0f, 0.0f, 1.0f, 0.0f };

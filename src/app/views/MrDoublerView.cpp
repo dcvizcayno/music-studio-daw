@@ -1829,7 +1829,11 @@ namespace ms::app
         if (chrome != nullptr)
             chrome->syncAutomatedValues();
 
-        bool needsRepaint = false;
+        if (levels.update (studio.player().builtInEffect (effectId), studio.player().sampleRateInUse())
+            || (levels.hasBeenLive() && ! insertTelemetryAvailable))
+            setInsertTelemetry (levels.outputPeak (0), levels.outputPeak (1));
+
+        bool needsRepaint = doublesSpectrum.update (studio.player().builtInEffect (effectId), studio.player().sampleRateInUse());
         const int ch = channel();
 
         const int activeGraphTimeIdx = graphGestureActive
@@ -2448,6 +2452,13 @@ namespace ms::app
                 else
                     curve.lineTo (px, py);
             }
+
+            // The sound on its way to the doubles, after this filter (ADR-0209)
+            if (! bypassed)
+                doublesSpectrum.paint (g, juce::Rectangle<float>::leftTopRightBottom (bg.px (plotL), bg.py (132.0f), bg.px (plotR), bg.py (226.0f)),
+                                       [&] (double hz) { return bg.px (plotL + static_cast<float> (std::log10 (hz / 20.0) / 2.0) * plotW); },
+                                       colour::textDim, std::max (0.8f, 1.0f * s), true,
+                                       [&] (double hz) { return computeWetHpfMagnitudeDb (hz, wetHpf, sr); });
 
             juce::Path fillPath (curve);
             fillPath.lineTo (bg.px (plotR), bg.py (226.0f));

@@ -773,6 +773,7 @@ namespace ms::dsp
                     phase += step;
                     if (phase > 2.0 * pi) phase -= 2.0 * pi;
                 }
+                sweep.store (static_cast<float> (phase / (2.0 * pi)), std::memory_order_relaxed);
             }
 
         private:
@@ -985,6 +986,7 @@ namespace ms::dsp
                     phase += step;
                     if (phase > 2.0 * pi) phase -= 2.0 * pi;
                 }
+                sweep.store (static_cast<float> (phase / (2.0 * pi)), std::memory_order_relaxed);
             }
 
         private:

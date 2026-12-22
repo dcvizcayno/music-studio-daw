@@ -86,6 +86,10 @@ namespace ms::dsp
             where its dynamic band sits now, which is positive while it lifts. */
         [[nodiscard]] float gainReductionDb() const noexcept { return reduction.load (std::memory_order_relaxed); }
 
+        /** Where a chorus or phaser sweep stands, 0..1 of a turn, for its editor; negative when the effect
+            does not report one (ADR-0209). */
+        [[nodiscard]] float sweepPhase() const noexcept { return sweep.load (std::memory_order_relaxed); }
+
         /** Optional per-instance non-parameter serialized state (e.g. Mr Denoise versioned noise profile).
             Called on non-audio threads only; implementations must publish updates lock-free to process(). */
         [[nodiscard]] virtual std::string saveState() const { return {}; }
@@ -99,6 +103,7 @@ namespace ms::dsp
         EffectType effectType;
         std::array<std::atomic<float>, maxParams> params;
         std::atomic<float> reduction { 0.0f };
+        std::atomic<float> sweep { -1.0f };
 
     private:
         mutable InsertTap tap;

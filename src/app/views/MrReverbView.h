@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "../ui/LiveLevels.h"
 #include "../ui/LiveSpectrum.h"
 #include "../ui/PluginChrome.h"
 
@@ -60,6 +61,7 @@ namespace ms::app
         [[nodiscard]] int detailPane() const noexcept { return paneMode; }
         void setTraceVisible (bool visible);
         [[nodiscard]] bool isTraceVisible() const noexcept { return traceVisible; }
+        [[nodiscard]] const ui::LiveLevels& liveLevels() const noexcept { return levels; }
         void setHoldEnabled (bool hold);
         [[nodiscard]] bool isHoldEnabled() const noexcept { return holdEnabled; }
         void setWetSoloEnabled (bool solo);
@@ -202,6 +204,7 @@ namespace ms::app
         int graphMode = 0;       // 0 = Reflections, 1 = Decay EQ, 2 = Post EQ
         int paneMode = 0;        // 0 = Room, 1 = Timing, 2 = Filters, 3 = EQ nodes
         bool traceVisible = true;
+        ui::LiveLevels levels;   // the song in the reflections picture (ADR-0209)
         bool holdEnabled = false;
         bool wetSoloEnabled = false;
         bool mixLockEnabled = false;

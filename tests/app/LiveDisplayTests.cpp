@@ -4,12 +4,18 @@
 #include <views/FrequencyView.h>
 #include <views/MrAmpView.h>
 #include <views/MrBossView.h>
+#include <views/MrDoublerView.h>
+#include <views/MrEchoDelayView.h>
+#include <views/MrFlangerView.h>
+#include <views/MrGlueView.h>
 #include <views/MrLimiterView.h>
 #include <views/MrMultiCompView.h>
 #include <views/MrPoorManTecView.h>
 #include <views/MrReverbView.h>
 #include <views/MrSolidEqView.h>
+#include <views/MrTapeView.h>
 #include <views/MrToneShaperView.h>
+#include <views/MrTremoloView.h>
 #include <views/StudioEqView.h>
 
 #include <numbers>
@@ -274,4 +280,200 @@ TEST_CASE ("Live displays: watching an effect does not change its sound", "[ui][
     CHECK (std::any_of (plain.begin(), plain.end(), [] (float v) { return std::abs (v) > 0.05f; }));
     const auto watched = render (true);
     CHECK (std::equal (plain.begin(), plain.end(), watched.begin(), watched.end()));
+}
+
+// ADR-0209. The echoes, reverbs, sweeps and meters that drew only their settings.
+
+namespace
+{
+    /** Pixels that differ inside `area`, looking at every second one. */
+    int changedPixels (const juce::Image& a, const juce::Image& b, juce::Rectangle<int> area)
+    {
+        int n = 0;
+        for (int y = area.getY(); y < area.getBottom(); y += 2)
+            for (int x = area.getX(); x < area.getRight(); x += 2)
+                n += a.getPixelAt (x, y) != b.getPixelAt (x, y) ? 1 : 0;
+        return n;
+    }
+
+    /** A short hit every half second, silence between. */
+    float hits (double t, int side)
+    {
+        const auto since = std::fmod (t, 0.5);
+        return (side == 0 ? 0.6f : 0.3f) * static_cast<float> (std::exp (-since * 40.0) * std::sin (2.0 * std::numbers::pi * 220.0 * since));
+    }
+}
+
+TEST_CASE ("Live displays: graphs that drew only settings now move with the song", "[ui][live]")
+{
+    LiveSoundRig rig (hits);
+
+    // While the song plays the graph itself must change, not just a meter beside it.
+    const auto moves = [&] (juce::Component& view, juce::Rectangle<int> graph)
+    {
+        view.setSize (960, dynamic_cast<MrReverbView*> (&view) != nullptr ? 654 : 508);
+        Window window (view);
+        REQUIRE (window.show());
+        rig.run (0.4);   // meters appear with the engine, before play
+        const auto still = view.createComponentSnapshot (view.getLocalBounds());
+        rig.play();
+        CHECK (rig.runUntil ([&] { return changedPixels (still, view.createComponentSnapshot (view.getLocalBounds()), graph) > 60; }, 3.0));
+    };
+
+    SECTION ("Mr Delay, repeats")      { EffectEditor v (rig.studio, rig.add ("delay"));        moves (v, { 66, 124, 452, 106 }); }
+    SECTION ("Mr Delay, tone")         { EffectEditor v (rig.studio, rig.add ("delay"));        moves (v, { 600, 132, 316, 98 }); }
+    SECTION ("Mr Echo Delay")          { MrEchoDelayView v (rig.studio, rig.add ("echoDelay")); moves (v, { 471, 170, 440, 84 }); }
+    SECTION ("Mr Space Reverb")        { EffectEditor v (rig.studio, rig.add ("spaceReverb"));  moves (v, { 162, 140, 440, 90 }); }
+    SECTION ("Mr Space Reverb, reflections")
+    {
+        EffectEditor v (rig.studio, rig.add ("spaceReverb"));
+        v.setSpaceReverbViewMode (1);
+        moves (v, { 162, 140, 440, 90 });
+    }
+    SECTION ("Mr Reverb")              { MrReverbView v (rig.studio, rig.add ("reverb"));       moves (v, { 60, 150, 640, 120 }); }
+    SECTION ("Mr Soft Clipper")        { EffectEditor v (rig.studio, rig.add ("softClipper"));  moves (v, { 30, 150, 600, 160 }); }
+    SECTION ("Mr Glue, detector")      { MrGlueView v (rig.studio, rig.add ("mrGlue"));         moves (v, { 44, 160, 150, 84 }); }
+    SECTION ("Mr Doubler, wet filter") { MrDoublerView v (rig.studio, rig.add ("mrDoubler"));   moves (v, { 685, 135, 150, 90 }); }
+    SECTION ("Mr Tape, tone")          { MrTapeView v (rig.studio, rig.add ("mrTape"));         moves (v, { 196, 132, 130, 42 }); }
+}
+
+TEST_CASE ("Live displays: levels follow the song, fall when it stops, and rest when bypassed", "[ui][live]")
+{
+    LiveSoundRig rig (tone);
+    const auto id = rig.add ("delay");
+    EffectEditor v (rig.studio, id);
+    const auto* levels = v.liveLevelsShown();
+    REQUIRE (levels != nullptr);
+    CHECK_FALSE (levels->hasBeenLive());
+    rig.play();
+    rig.run (0.7);
+    CHECK (std::abs (levels->inputPeak (0) - 0.25f) < 0.03f);
+    CHECK (levels->outputPeak (0) > 0.1f);
+    CHECK (std::abs (levels->inputAgo (0.2, 1) - 0.25f) < 0.03f);
+    CHECK (levels->inputAgo (20.0, 0) == 0.0f);
+    REQUIRE (v.delayLiveSpectrum() != nullptr);
+    checkTone (*v.delayLiveSpectrum());
+
+    SECTION ("stopped")  { rig.stop(); }
+    SECTION ("bypassed") { rig.studio.project().findEffect (id)->bypassed = true; rig.studio.changed(); }
+    rig.run (2.6);
+    CHECK (levels->inputPeak (0) == 0.0f);
+    CHECK (levels->inputAgo (0.5, 0) == 0.0f);
+    CHECK (levels->inputAgo (2.7, 0) > 0.1f);   // what was heard has moved on, not vanished
+    CHECK (levels->hasBeenLive());
+}
+
+TEST_CASE ("Live displays: the trail meets every repeat at the repeat's own level", "[ui][live]")
+{
+    for (const bool pingPong : { false, true })
+        for (const auto& tap : EffectEditor::computeDelayRepeats (375.0, 0.5, 0.4, pingPong, false, 2400.0))
+            if (tap.index > 0)
+                for (int side = 0; side < 2; ++side)
+                {
+                    const bool here = tap.side == 0 || (tap.side < 0) == (side == 0);
+                    const auto gain = EffectEditor::delayTrailGain (tap.timeMs, 375.0, 0.5, 0.4, pingPong, false, side);
+                    CHECK (std::abs (gain - (here ? tap.gain : 0.0)) < 1.0e-6);
+                }
+    CHECK (EffectEditor::delayTrailGain (500.0, 375.0, 0.0, 0.4, false, false, 0) == 0.0);   // no feedback: one repeat
+    CHECK (EffectEditor::delayTrailGain (100.0, 375.0, 0.5, 0.4, false, true, 0) == 0.0);    // bypassed
+
+    MrEchoDelayView::TimingSnapshot timing;
+    timing.leftMs = 250.0;
+    timing.rightMs = 400.0;
+    timing.feedback = 0.5f;
+    for (const auto mode : { dsp::echo::Mode::stereo, dsp::echo::Mode::pingPong, dsp::echo::Mode::doubler })
+    {
+        timing.mode = mode;
+        const auto plan = MrEchoDelayView::computeRepeatPlan (timing);
+        for (const auto& ev : plan)
+            CHECK (std::abs (MrEchoDelayView::trailGain (plan, timing, ev.timeMs, ev.channel) - ev.gain) < 1.0e-6);
+    }
+}
+
+TEST_CASE ("Live displays: Chorus and Phaser show the engine's own sweep", "[ui][live]")
+{
+    LiveSoundRig rig (tone);
+    SECTION ("Mr Chorus")
+    {
+        const auto id = rig.add ("chorus");
+        EffectEditor v (rig.studio, id);
+        Window window (v);
+        REQUIRE (window.show());
+        rig.play();
+        rig.run (0.4);
+        REQUIRE (v.chorusLiveSweep().has_value());
+        const auto first = *v.chorusLiveSweep();
+        CHECK (rig.runUntil ([&] { return v.chorusLiveSweep().has_value() && std::abs (*v.chorusLiveSweep() - first) > 0.02; }, 3.0));
+        CHECK (v.chorusHasInsertTelemetry());
+
+        rig.studio.project().findEffect (id)->bypassed = true;
+        rig.studio.changed();
+        rig.run (0.8);
+        CHECK_FALSE (v.chorusLiveSweep().has_value());
+    }
+    SECTION ("Mr Phaser")
+    {
+        EffectEditor v (rig.studio, rig.add ("phaser"));
+        Window window (v);
+        REQUIRE (window.show());
+        CHECK_FALSE (v.phaserHasLivePhaseTelemetry());
+        rig.play();
+        CHECK (rig.runUntil ([&] { return v.phaserHasLivePhaseTelemetry() && v.phaserHasInsertTelemetry(); }, 3.0));
+    }
+}
+
+TEST_CASE ("Live displays: Tape, Flanger, Tremolo and Doubler meters are fed", "[ui][live]")
+{
+    LiveSoundRig rig (tone);
+    rig.play();
+    SECTION ("Mr Tape")
+    {
+        MrTapeView v (rig.studio, rig.add ("mrTape"));
+        Window window (v);
+        REQUIRE (window.show());
+        rig.run (1.0);
+        CHECK (v.currentInsertMeterTelemetry().available);
+        CHECK (v.currentInsertMeterTelemetry().inVuL > 0.5f);
+        CHECK (v.currentInsertMeterTelemetry().outVuR > 0.1f);
+        rig.stop();
+        rig.run (2.0);
+        CHECK (v.currentInsertMeterTelemetry().inVuL < 0.05f);
+    }
+    SECTION ("Mr Flanger")
+    {
+        MrFlangerView v (rig.studio, rig.add ("mrFlanger"));
+        Window window (v);
+        REQUIRE (window.show());
+        rig.run (0.7);
+        CHECK (v.currentInsertTelemetry().hasPeaks);
+        CHECK (v.currentInsertTelemetry().inPeakL > 0.2f);
+    }
+    SECTION ("Mr Tremolo")
+    {
+        MrTremoloView v (rig.studio, rig.add ("mrTremolo"));
+        Window window (v);
+        REQUIRE (window.show());
+        rig.run (0.7);
+        CHECK (v.hasInsertPeakTelemetry());
+    }
+    SECTION ("Mr Doubler")
+    {
+        MrDoublerView v (rig.studio, rig.add ("mrDoubler"));
+        Window window (v);
+        REQUIRE (window.show());
+        rig.run (0.7);
+        CHECK (v.hasInsertTelemetry());
+        CHECK (v.liveDoublesSpectrum().isVisible());
+    }
+}
+
+TEST_CASE ("Live displays: Mr Glue shows what its detector hears", "[ui][live]")
+{
+    LiveSoundRig rig (tone);
+    MrGlueView v (rig.studio, rig.add ("mrGlue"));
+    Window window (v);
+    REQUIRE (window.show());
+    rig.play();
+    rig.run (0.7);
+    checkTone (v.liveDetectorSpectrum());
 }
