@@ -103,6 +103,15 @@ namespace ms::app::test
             }
         }
 
+        /** Runs until `done` or the time is up, and returns whether it got there. For things that need a
+            number of timer ticks: the macOS CI machine gives about 10 a second where the app gets 30. */
+        [[nodiscard]] bool runUntil (const std::function<bool()>& done, double maxSeconds)
+        {
+            for (double waited = 0.0; ! done() && waited < maxSeconds; waited += 0.1)
+                run (0.1);
+            return done();
+        }
+
         juce::ScopedJuceInitialiser_GUI gui;
         ui::StudioLookAndFeel laf;
         Studio studio;

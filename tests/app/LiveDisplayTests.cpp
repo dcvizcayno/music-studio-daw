@@ -121,10 +121,9 @@ TEST_CASE ("Live displays: Mr Limiter compares in and out, and its history moves
     CHECK (v.observedWindowMaxReductionDb() < -3.0f);
 
     // The first live reading used to switch the live readings off: one dot, and a frozen meter.
+    CHECK (rig.runUntil ([&] { return v.historySampleCount() > 5; }, 5.0));
     const int soFar = v.historySampleCount();
-    CHECK (soFar > 5);
-    rig.run (0.5);
-    CHECK (v.historySampleCount() > soFar + 5);
+    CHECK (rig.runUntil ([&] { return v.historySampleCount() > soFar + 5; }, 5.0));
     rig.stop();
     rig.run (1.5, 125);   // about 8 ticks a second: the meter falls by time, not by tick
     CHECK (v.currentSmoothedReductionDb() > -0.5f);
