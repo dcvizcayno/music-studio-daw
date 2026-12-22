@@ -275,6 +275,7 @@ namespace ms::app
 
         [[nodiscard]] ViewTransform computeTransform() const noexcept;
         void projectChanged() override;
+        void transportChanged() override { updateTimerState(); }   // play starts the display (ADR-0208)
         void libraryChanged() override;
         void timerCallback() override;
         void updateTimerState();

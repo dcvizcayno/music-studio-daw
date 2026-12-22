@@ -1,5 +1,7 @@
 #pragma once
 
+#include "InsertTap.h"
+
 #include <array>
 #include <atomic>
 #include <memory>
@@ -89,10 +91,17 @@ namespace ms::dsp
         [[nodiscard]] virtual std::string saveState() const { return {}; }
         virtual void loadState (std::string_view) {}
 
+        /** The sound into and out of this effect for its editor (ADR-0208). The engine feeds it around
+            process(); reading it is a display matter, so it works through a const effect. */
+        [[nodiscard]] InsertTap& insertTap() const noexcept { return tap; }
+
     protected:
         EffectType effectType;
         std::array<std::atomic<float>, maxParams> params;
         std::atomic<float> reduction { 0.0f };
+
+    private:
+        mutable InsertTap tap;
     };
 
     [[nodiscard]] std::unique_ptr<Effect> createEffect (EffectType);

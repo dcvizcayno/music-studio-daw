@@ -343,7 +343,7 @@ namespace ms::app
     void FrequencyView::visibilityChanged()
     {
         updateSpectrumSource();
-        if (isVisible())
+        if (isShowing())
             startTimerHz (30);
         else if (job == nullptr)
             stopTimer();
@@ -364,6 +364,9 @@ namespace ms::app
             }
             spectrumFor = want;
         }
+        // Another view on the same channel (Mr Solid EQ) lets go of the shared tap when it closes.
+        else if (want >= 0 && player.spectrumChannelInUse() < 0)
+            player.setSpectrumChannel (want);
     }
 
     void FrequencyView::takeSpectrum (const std::vector<float>& mono, double rate)

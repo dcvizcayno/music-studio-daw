@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "../ui/LiveSpectrum.h"
 
 #include <ms/dsp/SingleCycleScope.h>
 #include <ms/dsp/StudioEq.h>
@@ -118,6 +119,8 @@ namespace ms::app
 
         static constexpr int sideWidth = 250;
         static constexpr int plotPoints = 240;
+
+        ui::ShowingWatcher showingWatcher { *this, [this] { visibilityChanged(); } };
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FrequencyView)
     };

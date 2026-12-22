@@ -176,6 +176,7 @@ namespace ms::app
         [[nodiscard]] double effectiveSampleRate() const noexcept;
 
         void projectChanged() override;
+        void transportChanged() override { updateTimerState(); }   // play starts the display (ADR-0208)
         void timerCallback() override;
         void updateTimerState();
         void releaseOwnedSpectrumChannel();

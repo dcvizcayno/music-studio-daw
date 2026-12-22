@@ -835,6 +835,9 @@ namespace ms::app
                 g.drawText (ft.lbl, juce::Rectangle<float> (boxX, bot + 2.0f * sy, boxW, 14.0f * sy), just, false);
             }
 
+            // Live output spectrum on the same frequency axis, behind the curves (ADR-0208)
+            owner.spectrum.paint (g, chart, xForHz, colour::textDim, std::max (0.8f, 1.0f * s));
+
             // 4. Curves (Sum fill + optional dashed Boost & dotted Atten + solid Sum)
             if (cachedSamples.size() >= 2u)
             {
@@ -1620,6 +1623,8 @@ namespace ms::app
             chrome->syncAutomatedValues();
         if (graphDirty)
             invalidateGraphCache();
+        if (spectrum.update (studio.player().builtInEffect (effectId), studio.player().sampleRateInUse()) && eqGraph != nullptr)
+            eqGraph->repaint();
     }
 
     void MrPoorManTecView::refresh()

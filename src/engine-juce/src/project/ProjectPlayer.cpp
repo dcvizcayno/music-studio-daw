@@ -3497,6 +3497,7 @@ namespace ms::engine
 
                 if (fx.builtIn != nullptr)
                 {
+                    fx.builtIn->insertTap().begin (l, r, n);   // for the editor's displays (ADR-0208)
                     fx.builtIn->setTransportBeat (blockTransport.beat, blockTransport.playing);
                     fx.builtIn->process (l, r, n, keyL, keyR, snap.tempoAt (playhead.load()));
                 }
@@ -3533,6 +3534,8 @@ namespace ms::engine
                     }
                     fx.bypassMix = mix;
                 }
+                if (fx.builtIn != nullptr)
+                    fx.builtIn->insertTap().end (l, r, n);
             }
 
             // The channel's own controls (ADR-0069): EQ, then mono, polarity, separation, swap, track delay.

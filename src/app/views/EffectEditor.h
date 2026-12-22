@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "../ui/LiveSpectrum.h"
 #include "../ui/PluginChrome.h"
 #include "../ui/TablerIcons.h"
 
@@ -198,6 +199,8 @@ namespace ms::app
             float peakDb = -std::numeric_limits<float>::infinity();
             bool valid = true;
         };
+        /** The low-pass filter's live output spectrum (ADR-0208); null for other effects. */
+        [[nodiscard]] const ui::LiveSpectrum* filterLiveSpectrum() const noexcept;
         void setTransientViewMode (int modeIndex);
         [[nodiscard]] int transientViewMode() const noexcept;
         [[nodiscard]] bool transientIsModelMode() const noexcept;

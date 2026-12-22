@@ -1305,6 +1305,10 @@ namespace ms::app
             g.drawText ("dB", juce::Rectangle<float> (2.0f * sx, botY + 7.0f * sy, X - 11.0f * sx, 18.0f * sy),
                         juce::Justification::centredRight, false);
 
+            // Live output spectrum on the same frequency axis, behind the curve (ADR-0208)
+            owner.spectrum.paint (g, d, [&] (double hz) { return X + freqToNormX (hz, cachedMaxFreq) * W; },
+                                  colour::textDim, std::max (0.8f, 1.0f * s));
+
             // 3. Cached response curve path (fast flat path & cached beveled strokes, clipped cleanly)
             ensurePaths (d, s);
 
@@ -2094,6 +2098,8 @@ namespace ms::app
             invalidateGraphCache();
             repaint();
         }
+        if (spectrum.update (studio.player().builtInEffect (effectId), studio.player().sampleRateInUse()) && responsePlot != nullptr)
+            responsePlot->repaint();
     }
 
     void MrToneShaperView::refresh()

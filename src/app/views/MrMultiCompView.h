@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ViewUtils.h"
+#include "../ui/LiveSpectrum.h"
 #include "../ui/PluginChrome.h"
 
 #include <ms/dsp/MrMultiComp.h>
@@ -97,7 +98,12 @@ namespace ms::app
         void mouseDown (const juce::MouseEvent&) override;
         bool keyPressed (const juce::KeyPress&) override;
 
+        /** The live output spectrum behind the crossover bands (ADR-0208). */
+        [[nodiscard]] const ui::LiveSpectrum& liveSpectrum() const noexcept { return spectrum; }
+
     private:
+        ui::LiveSpectrum spectrum;
+
         struct KnobLookAndFeel;
         struct ValueReadout;
         struct BandToggleButton;
