@@ -2794,3 +2794,18 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Not done:** Mr Solid EQ is unchanged by the owner's choice: its spectrum has its own Off, Pre and Post switch, and starts Off. Mr Soft clipper still has its generic window; its own v5.1 window follows. `assets/Mr-Music-UI-v5.1/` is not in the repository, so the work follows `docs/DESIGN.md` and the finished v5.1 editors.
 - **Rollback:** Revert the commit; nothing is stored in songs.
 - **Consequences:** `tests/app/LiveDisplayTests.cpp` checks that each named graph changes while a song plays, that levels fall on stop and bypass, and that trails meet the drawn repeats.
+
+## ADR-0210: Mr Soft Clipper Gets Its Own v5.1 Window
+
+- **Status:** Proposed (22 Dec 2026).
+- **Context:** Mr Soft clipper was the one built-in effect the v5.1 redesigns left on the generic window. That window also drew a different curve from the one the engine applies: another knee, and no Output or Mix.
+- **Decision:**
+  - `EffectEditor::SoftClipperPresenter` lives in its own file, `src/app/views/SoftClipperPresenter.h`, included once by `EffectEditor.cpp` because it needs that file's `Cell` and the Saturator's colour helpers. New editors no longer have to grow the 30,000 line file.
+  - Curve view draws the engine's transfer curve (`softClipperOutputDb`, checked against the real effect), the same path without the shaper, and a dot at the song's level. Peaks view shows the last three seconds after Drive: what was kept and what was clipped off.
+  - The gold Ceiling line drags in both views. One drag is one undo step; Shift is fine; double-click resets; Escape cancels.
+  - Peaks is computed from the ADR-0209 input trail and the current settings. The Clipping readout is the effect's own measured reduction.
+  - Help reads the new `mr-soft-clipper` guide.
+- **Functional parity:** The six parameters, their ids and ranges, 20 factory presets, A/B, bypass, automation, latency, sound and saved songs are unchanged. All six remain in the Controls drawer.
+- **Not done:** `assets/Mr-Music-UI-v5.1/` is not in the repository, so the window follows `docs/DESIGN.md` and the finished v5.1 editors.
+- **Rollback:** Revert the commit; nothing is stored in songs.
+- **Consequences:** `tests/app/SoftClipperViewTests.cpp` covers the curve, layout at three sizes in five looks, editing and undo, Help, and both live views.

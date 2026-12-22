@@ -1,0 +1,48 @@
+{
+  "id": "mr-soft-clipper",
+  "title": "Mr Soft clipper: round off peaks before they reach the ceiling",
+  "summary": "A peak clipper with Drive, Ceiling, Softness, Output and parallel Mix, 4x oversampling, a live curve and a three second view of what was clipped.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "what-it-does",
+      "title": "What clipping does",
+      "body": "Mr Soft clipper leaves quiet sound alone and rounds off the tallest peaks. Drums, vocals and full mixes can then play louder, because short spikes no longer use up the headroom. It works on each peak at once, with no attack or release, so it does not pump.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "The Clipping readout shows the deepest cut right now. 1 to 3 dB on drum hits is a gentle start."
+    },
+    {
+      "id": "drive-and-ceiling",
+      "title": "Drive and Ceiling",
+      "body": "Drive (0 to +24 dB) pushes the sound up into the clipper. Ceiling (-12 to 0 dB) is the level the clipped sound stays under, before Output and Mix. Drag the gold line in the picture to move the Ceiling; hold Shift for fine steps, or double-click to reset it to -0.3 dB.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Turning Mix below 100% or Output above 0 dB can take peaks past the Ceiling. Keep a limiter last on the master."
+    },
+    {
+      "id": "softness",
+      "title": "Softness",
+      "body": "At 0% the sound is untouched right up to the Ceiling and then cut flat, which is loud and bright. Higher values start bending sooner, down to half of the Ceiling's level at 100%, which sounds rounder.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Watch the copper curve leave the dashed line earlier as Softness goes up."
+    },
+    {
+      "id": "curve-and-peaks",
+      "title": "Curve and Peaks views",
+      "body": "Curve shows how loud each input level comes out, with a dot at the song's level now. The dashed line is the same sound without clipping. Peaks shows the last three seconds after Drive: cyan is what was kept and copper is what was clipped off. Peaks is worked out from the input and the current settings; the Clipping readout is measured by the effect.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Switching views never changes the sound or the song."
+    },
+    {
+      "id": "output-mix-oversampling",
+      "title": "Output, Mix and oversampling",
+      "body": "Use Output to match the loudness when comparing with Bypass, and Mix to blend the untouched sound back in. 4x oversampling keeps hard clipping cleaner and adds 16 samples of latency, which the mixer lines up for you. 1x adds none.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Click a dial's name to type an exact value. Arrow, Page, Home and End keys also work on a focused dial."
+    }
+  ]
+}
