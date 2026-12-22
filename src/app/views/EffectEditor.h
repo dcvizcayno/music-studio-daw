@@ -457,6 +457,23 @@ namespace ms::app
         [[nodiscard]] static juce::String formatSaturatorParamValue (int paramIndex, double value);
         [[nodiscard]] static juce::String formatSaturatorPeakDb (float peakLinear);
 
+        // Mr Soft clipper v5.1 helpers (ADR-0210; no-op for other effects)
+        struct SoftClipperSettings
+        {
+            float driveDb = 0.0f, ceilingDb = -0.3f, softness = 0.5f, outputDb = 0.0f, mix = 1.0f;
+        };
+        void setSoftClipperViewMode (int modeIndex);   ///< 0 Curve, 1 Peaks
+        [[nodiscard]] int softClipperViewMode() const noexcept;
+        [[nodiscard]] bool commitSoftClipperValueText (int paramIndex, const juce::String& text);
+        void setSoftClipperHelpOpen (bool open);
+        [[nodiscard]] bool isSoftClipperHelpOpen() const noexcept;
+        [[nodiscard]] float softClipperClippedDb() const noexcept;
+        /** Level after the shaper alone, for a level already driven. The same curve as the engine's. */
+        [[nodiscard]] static float softClipperShapedDb (float drivenDb, const SoftClipperSettings& s) noexcept;
+        /** Level out of the whole effect, and the same with the shaper left out. */
+        [[nodiscard]] static float softClipperOutputDb (float inputDb, const SoftClipperSettings& s) noexcept;
+        [[nodiscard]] static float softClipperUnclippedDb (float inputDb, const SoftClipperSettings& s) noexcept;
+
 
         // Mr Pitch Shifter v5.1 helpers (active only when fxType == dsp::EffectType::pitchShift; no-op for other effects)
         struct PitchShiftInsertTelemetry
@@ -560,6 +577,7 @@ namespace ms::app
         struct ChorusPresenter;
         struct PhaserPresenter;
         struct SaturatorPresenter;
+        struct SoftClipperPresenter;
         struct PitchShiftPresenter;
         struct DeEsserPresenter;
 
@@ -597,11 +615,11 @@ namespace ms::app
         std::unique_ptr<ChorusPresenter> chorusPresenter;
         std::unique_ptr<PhaserPresenter> phaserPresenter;
         std::unique_ptr<SaturatorPresenter> saturatorPresenter;
+        std::unique_ptr<SoftClipperPresenter> softClipperPresenter;
         std::unique_ptr<PitchShiftPresenter> pitchShiftPresenter;
         std::unique_ptr<DeEsserPresenter> deEsserPresenter;
 
         float reductionDb = 0.0f;
-        ui::LiveLevels liveLevels;   // Mr Soft Clipper's place on its curve
         bool hasReduction = false;
         bool hasValidReduction = false;
         float uiScale = 1.0f;

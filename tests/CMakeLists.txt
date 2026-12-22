@@ -314,6 +314,7 @@ add_executable(ms_v51_plugins_ui_tests
     app/MrAutoPitchViewTests.cpp
     app/AllPluginsHoverWheelTests.cpp
     app/LiveDisplayTests.cpp
+    app/SoftClipperViewTests.cpp
     ${PROJECT_SOURCE_DIR}/src/app/Studio.cpp
     ${PROJECT_SOURCE_DIR}/src/app/StudioWorkflows.cpp
     ${PROJECT_SOURCE_DIR}/src/app/StudioLaunch.cpp

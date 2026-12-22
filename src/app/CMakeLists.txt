@@ -81,6 +81,7 @@ juce_add_binary_data(ms_guide_data
         ${PROJECT_SOURCE_DIR}/resources/guides/mr-tremolo.json
         ${PROJECT_SOURCE_DIR}/resources/guides/mr-phaser.json
         ${PROJECT_SOURCE_DIR}/resources/guides/mr-saturator.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-soft-clipper.json
         ${PROJECT_SOURCE_DIR}/resources/guides/mr-tape.json
         ${PROJECT_SOURCE_DIR}/resources/guides/mr-pitch-shifter.json
         ${PROJECT_SOURCE_DIR}/resources/guides/mr-amp.json

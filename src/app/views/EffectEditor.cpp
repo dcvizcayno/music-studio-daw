@@ -126,7 +126,7 @@ namespace ms::app
 
         void paint (juce::Graphics& g) override
         {
-            if (gateHostMode || filterHostMode || fetHostMode || transientHostMode || chorusHostMode || phaserHostMode || saturatorHostMode || pitchShiftHostMode || deEsserHostMode)
+            if (gateHostMode || filterHostMode || fetHostMode || transientHostMode || chorusHostMode || phaserHostMode || saturatorHostMode || softClipperHostMode || pitchShiftHostMode || deEsserHostMode)
                 return;
             const float s = owner.currentScale();
             auto r = getLocalBounds();
@@ -144,7 +144,7 @@ namespace ms::app
 
         void resized() override
         {
-            if (gateHostMode || filterHostMode || fetHostMode || transientHostMode || chorusHostMode || phaserHostMode || saturatorHostMode || pitchShiftHostMode || deEsserHostMode)
+            if (gateHostMode || filterHostMode || fetHostMode || transientHostMode || chorusHostMode || phaserHostMode || saturatorHostMode || softClipperHostMode || pitchShiftHostMode || deEsserHostMode)
             {
                 if (! spec.toggle && dsp::choiceCount (spec) == 0)
                     knob.setBounds (getLocalBounds());
@@ -182,6 +182,7 @@ namespace ms::app
         bool chorusHostMode = false;
         bool phaserHostMode = false;
         bool saturatorHostMode = false;
+        bool softClipperHostMode = false;
         bool pitchShiftHostMode = false;
         bool deEsserHostMode = false;
     };
@@ -20686,6 +20687,8 @@ namespace ms::app
         std::uint64_t lookGeneration = 1;
     };
 
+#include "SoftClipperPresenter.h"
+
     // =========================================================================
     // Isolated Mr Pitch Shifter v5.1 Presenter (instantiated ONLY for EffectType::pitchShift)
     // =========================================================================
@@ -25907,6 +25910,8 @@ namespace ms::app
             phaserPresenter = std::make_unique<PhaserPresenter> (*this);
         else if (fxType == dsp::EffectType::saturator)
             saturatorPresenter = std::make_unique<SaturatorPresenter> (*this);
+        if (fxType == dsp::EffectType::softClipper)
+            softClipperPresenter = std::make_unique<SoftClipperPresenter> (*this);
         else if (fxType == dsp::EffectType::pitchShift)
             pitchShiftPresenter = std::make_unique<PitchShiftPresenter> (*this);
         else if (fxType == dsp::EffectType::deEsser)
@@ -25952,6 +25957,7 @@ namespace ms::app
         chorusPresenter.reset();
         phaserPresenter.reset();
         saturatorPresenter.reset();
+        softClipperPresenter.reset();
         pitchShiftPresenter.reset();
         deEsserPresenter.reset();
     }
@@ -26392,6 +26398,8 @@ namespace ms::app
     {
         if (open && saturatorPresenter != nullptr && saturatorPresenter->isHelpOpen())
             saturatorPresenter->setHelpOpen (false);
+        if (open && softClipperPresenter != nullptr && softClipperPresenter->isHelpOpen())
+            softClipperPresenter->setHelpOpen (false);
         if (open && pitchShiftPresenter != nullptr && pitchShiftPresenter->isHelpOpen())
             pitchShiftPresenter->setHelpOpen (false);
         if (open && deEsserPresenter != nullptr)
@@ -26425,6 +26433,8 @@ namespace ms::app
             phaserPresenter->lookAndFeelChanged();
         if (saturatorPresenter != nullptr)
             saturatorPresenter->lookAndFeelChanged();
+        if (softClipperPresenter != nullptr)
+            softClipperPresenter->lookAndFeelChanged();
         if (pitchShiftPresenter != nullptr)
             pitchShiftPresenter->lookAndFeelChanged();
         if (deEsserPresenter != nullptr)
@@ -27637,7 +27647,64 @@ namespace ms::app
         if (spaceReverbPresenter != nullptr) return &spaceReverbPresenter->levels;
         if (chorusPresenter != nullptr)      return &chorusPresenter->levels;
         if (phaserPresenter != nullptr)      return &phaserPresenter->levels;
-        return fxType == dsp::EffectType::softClipper ? &liveLevels : nullptr;
+        return softClipperPresenter != nullptr ? &softClipperPresenter->levels : nullptr;
+    }
+
+    // ---------------------------------------------------------------------- Mr Soft clipper v5.1 public helpers
+    void EffectEditor::setSoftClipperViewMode (int modeIndex)
+    {
+        if (softClipperPresenter != nullptr)
+            softClipperPresenter->setViewMode (modeIndex);
+    }
+
+    int EffectEditor::softClipperViewMode() const noexcept
+    {
+        return softClipperPresenter != nullptr ? softClipperPresenter->viewMode : 0;
+    }
+
+    bool EffectEditor::commitSoftClipperValueText (int paramIndex, const juce::String& text)
+    {
+        return softClipperPresenter != nullptr && softClipperPresenter->commitText (paramIndex, text);
+    }
+
+    void EffectEditor::setSoftClipperHelpOpen (bool open)
+    {
+        if (softClipperPresenter != nullptr)
+            softClipperPresenter->setHelpOpen (open);
+    }
+
+    bool EffectEditor::isSoftClipperHelpOpen() const noexcept
+    {
+        return softClipperPresenter != nullptr && softClipperPresenter->isHelpOpen();
+    }
+
+    float EffectEditor::softClipperClippedDb() const noexcept
+    {
+        return softClipperPresenter != nullptr ? softClipperPresenter->clippedDb : 0.0f;
+    }
+
+    float EffectEditor::softClipperShapedDb (float drivenDb, const SoftClipperSettings& s) noexcept
+    {
+        // The engine's curve (SoftClipper::shape): straight to the knee, then tanh up to the ceiling.
+        const auto ceiling = juce::Decibels::decibelsToGain (std::clamp (s.ceilingDb, -12.0f, 0.0f), -200.0f);
+        const auto level = juce::Decibels::decibelsToGain (drivenDb, -200.0f) / ceiling;
+        const auto knee = 1.0f - 0.5f * std::clamp (s.softness, 0.0f, 1.0f), room = 1.0f - knee;
+        const auto shaped = level <= knee ? level : room <= 1.0e-4f ? 1.0f : std::min (1.0f, knee + room * std::tanh ((level - knee) / room));
+        return juce::Decibels::gainToDecibels (shaped * ceiling, -200.0f);
+    }
+
+    float EffectEditor::softClipperOutputDb (float inputDb, const SoftClipperSettings& s) noexcept
+    {
+        const auto wet = juce::Decibels::decibelsToGain (softClipperShapedDb (inputDb + s.driveDb, s), -200.0f);
+        const auto dry = juce::Decibels::decibelsToGain (inputDb, -200.0f);
+        return juce::Decibels::gainToDecibels (dry * (1.0f - s.mix) + wet * s.mix, -200.0f) + s.outputDb;
+    }
+
+    float EffectEditor::softClipperUnclippedDb (float inputDb, const SoftClipperSettings& s) noexcept
+    {
+        const auto wet = juce::Decibels::decibelsToGain (inputDb + s.driveDb, -200.0f);
+        const auto dry = juce::Decibels::decibelsToGain (inputDb, -200.0f);
+        return juce::Decibels::gainToDecibels (dry * (1.0f - s.mix) + wet * s.mix, -200.0f) + s.outputDb;
     }
 
     const ui::LiveSpectrum* EffectEditor::delayLiveSpectrum() const noexcept
@@ -28968,6 +29035,8 @@ namespace ms::app
             phaserPresenter->refreshFromModel();
         if (saturatorPresenter != nullptr)
             saturatorPresenter->refreshFromModel();
+        if (softClipperPresenter != nullptr)
+            softClipperPresenter->refreshFromModel();
         if (pitchShiftPresenter != nullptr)
             pitchShiftPresenter->refreshFromModel();
         if (deEsserPresenter != nullptr)
@@ -29029,6 +29098,13 @@ namespace ms::app
         if (phaserPresenter != nullptr)
         {
             phaserPresenter->onTimerTick();
+            if (chrome != nullptr)
+                chrome->syncAutomatedValues();
+            return;
+        }
+        if (softClipperPresenter != nullptr)
+        {
+            softClipperPresenter->onTimerTick();
             if (chrome != nullptr)
                 chrome->syncAutomatedValues();
             return;
@@ -29129,9 +29205,6 @@ namespace ms::app
         }
         else
             reductionDb = 0.0f;
-
-        if (fxType == dsp::EffectType::softClipper)
-            liveLevels.update (studio.player().builtInEffect (effectId), studio.player().sampleRateInUse());
 
         if (chrome != nullptr)
             repaint (chrome->upperDeckArea (getLocalBounds(), uiScale));
@@ -29342,7 +29415,6 @@ namespace ms::app
         const char* title = fxType == dsp::EffectType::gate            ? "GATE TRANSFER CURVE + GAIN REDUCTION"
                           : fxType == dsp::EffectType::limiter         ? "TRUE-PEAK LIMITER CEILING + GAIN REDUCTION"
                           : fxType == dsp::EffectType::deEsser         ? "SIBILANCE DETECTOR BAND + GAIN REDUCTION"
-                          : fxType == dsp::EffectType::softClipper     ? "SOFT CLIPPER TRANSFER CURVE + REDUCTION"
                           : fxType == dsp::EffectType::transientShaper ? "TRANSIENT ATTACK / SUSTAIN ENVELOPE"
                                                                        : "DYNAMICS TRANSFER CURVE + GAIN REDUCTION";
         g.drawText (title, hdr, juce::Justification::centredLeft);
@@ -29364,7 +29436,6 @@ namespace ms::app
 
         juce::Path curve;
         constexpr int pts = 120;
-        std::array<juce::Point<float>, pts + 1> curvePoints;
         for (int i = 0; i <= pts; ++i)
         {
             const float t = static_cast<float> (i) / static_cast<float> (pts);
@@ -29423,52 +29494,14 @@ namespace ms::app
                     const float gain = readParam ("gain", 0.0f);
                     outDb = std::min (ceil, inDb + gain);
                 }
-                else if (fxType == dsp::EffectType::softClipper)
-                {
-                    const float drive = readParam ("drive", 0.0f);
-                    const float ceil = readParam ("ceiling", -0.3f);
-                    const float soft = readParam ("softness", 0.5f);
-                    const float driven = inDb + drive;
-                    const float kneeStart = ceil - soft * 10.0f;
-                    if (driven <= kneeStart) outDb = driven;
-                    else outDb = kneeStart + (ceil - kneeStart) * std::tanh ((driven - kneeStart) / std::max (0.5f, ceil - kneeStart));
-                }
                 yNorm = std::clamp ((outDb + 60.0f) / 60.0f, 0.0f, 1.0f);
             }
             const float px = plot.getX() + 6.0f + xNorm * (plot.getWidth() - 12.0f);
             const float py = plot.getBottom() - 6.0f - yNorm * (plot.getHeight() - 12.0f);
             if (i == 0) curve.startNewSubPath (px, py); else curve.lineTo (px, py);
-            curvePoints[static_cast<size_t> (i)] = { px, py };
         }
         g.setColour (colour::accent);
         g.strokePath (curve, juce::PathStrokeType (std::max (1.6f, 2.2f * s), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-
-        // How far up the curve the song reaches right now (ADR-0209)
-        if (fxType == dsp::EffectType::softClipper)
-        {
-            const float reach = ui::LiveLevels::fraction (std::max (liveLevels.inputPeak (0), liveLevels.inputPeak (1)));
-            const float x0 = plot.getX() + 6.0f, floorY = plot.getBottom() - 6.0f;
-            const float x = x0 + reach * (plot.getWidth() - 12.0f);
-            if (x > x0 + 1.0f)
-            {
-                const auto at = curvePoints[static_cast<size_t> (std::clamp (juce::roundToInt (reach * pts), 0, pts))];
-                {
-                    const juce::Graphics::ScopedSaveState clipState (g);
-                    g.reduceClipRegion (juce::Rectangle<float> (x0, plot.getY(), x - x0, floorY - plot.getY()).getSmallestIntegerContainer());
-                    auto under = curve;
-                    under.lineTo (plot.getRight() - 6.0f, floorY);
-                    under.lineTo (x0, floorY);
-                    under.closeSubPath();
-                    g.setColour (colour::accent.withAlpha (0.22f));
-                    g.fillPath (under);
-                }
-                const float r = std::clamp (4.5f * s, 3.0f, 7.0f);
-                g.setColour (colour::text);
-                g.fillEllipse (at.x - r, at.y - r, r * 2.0f, r * 2.0f);
-                g.setColour (colour::accent);
-                g.drawEllipse (at.x - r, at.y - r, r * 2.0f, r * 2.0f, std::max (1.2f, 1.6f * s));
-            }
-        }
 
         // Right: live Gain Reduction meter card
         g.setColour (colour::canvas);
@@ -29823,7 +29856,6 @@ namespace ms::app
             case dsp::EffectType::gate:
             case dsp::EffectType::limiter:
             case dsp::EffectType::deEsser:
-            case dsp::EffectType::softClipper:
             case dsp::EffectType::transientShaper:
                 paintDynamicsVisualization (g, inner, s);
                 break;
@@ -29907,6 +29939,11 @@ namespace ms::app
             saturatorPresenter->paint (g, getLocalBounds(), uiScale);
             return;
         }
+        if (softClipperPresenter != nullptr)
+        {
+            softClipperPresenter->paint (g);
+            return;
+        }
         if (pitchShiftPresenter != nullptr)
         {
             pitchShiftPresenter->paint (g, getLocalBounds(), uiScale);
@@ -29983,6 +30020,11 @@ namespace ms::app
         if (saturatorPresenter != nullptr)
         {
             saturatorPresenter->layout (getLocalBounds(), uiScale);
+            return;
+        }
+        if (softClipperPresenter != nullptr)
+        {
+            softClipperPresenter->layout (getLocalBounds(), uiScale);
             return;
         }
         if (pitchShiftPresenter != nullptr)
