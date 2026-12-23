@@ -929,14 +929,21 @@ namespace ms::app
         [[nodiscard]] juce::File signalChainsFolder() const { return userLibraryFolder().getChildFile ("Signal chains"); }
         /** Reads the user's chains file (or the built-in one); problems go to the log and status bar. */
         void reloadSignalChains();
-        [[nodiscard]] const model::chains::ChainSet& signalChains() const noexcept { return chainSet; }
+        /** The chains a new channel of the open song gets: the factory set in a song made with it. */
+        [[nodiscard]] const model::chains::ChainSet& signalChains() const noexcept { return factoryRouting && ! factoryRoutingHere() ? earlierSet : chainSet; }
         /** On: new channels (an imported audio file, a new instrument, an imported MIDI file) get
             their role's chain and default bus. Off: only "Set up chains and buses" does. */
         void setAutoChains (bool on) noexcept { autoChains = on; }
         /** "New factory routing" (ADR-0215): the factory chains, groups and returns instead of the
-            earlier set. Off until the owner has approved the sound; no screen offers it yet. */
+            earlier set, in songs made with it. The app turns it on unless the user turned it off. */
+        static constexpr bool factoryRoutingByDefault = true;
         void setFactoryRouting (bool on);
         [[nodiscard]] bool factoryRoutingOn() const noexcept { return factoryRouting; }
+        /** On, and the open song is one made with it. An earlier song keeps the earlier chains on
+            its new channels, so it stays readable by the builds that made it. */
+        [[nodiscard]] bool factoryRoutingHere() const noexcept { return factoryRouting && song.roleRules == model::RoleRules::catalog; }
+        /** The role rules a song started now gets. A user's template is a song and keeps its own. */
+        [[nodiscard]] model::RoleRules newSongRules() const noexcept { return factoryRouting ? model::RoleRules::catalog : model::RoleRules::original; }
         [[nodiscard]] bool autoChainsOn() const noexcept { return autoChains; }
         /** Loads chains and buses on these channels, inside the current undo step; untouched
             channels only (SignalChains.h). Says what it did in the status bar when it did something. */
@@ -1000,6 +1007,7 @@ namespace ms::app
         juce::String similarErrorText;
 
         model::chains::ChainSet chainSet;
+        model::chains::ChainSet earlierSet;   ///< while factory routing is on: what an earlier song's new channels get
         bool autoChains = true;
         std::vector<std::string> personalRoles;
         bool factoryRouting = false;

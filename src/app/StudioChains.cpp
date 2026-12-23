@@ -18,6 +18,8 @@ namespace ms::app
             auto layered = signalChains::loadLayered (signalChainsFolder(), problems);
             chainSet = std::move (layered.set);
             personalRoles = std::move (layered.personalRoles);
+            juce::StringArray sameFile;   // loadLayered() has reported them
+            earlierSet = signalChains::load (signalChainsFolder(), sameFile);
         }
         else
             chainSet = signalChains::load (signalChainsFolder(), problems);
@@ -191,8 +193,8 @@ namespace ms::app
     model::chains::Report Studio::applySignalChains (const std::vector<int>& channels, model::chains::Options options)
     {
         const auto findPlugin = [this] (const std::string& name) { return pluginNamed (name); };
-        auto report = factoryRouting ? model::chains::applyFactory (song, chainSet, channels, options, findPlugin)
-                                     : model::chains::apply (song, chainSet, channels, options, findPlugin);
+        auto report = factoryRoutingHere() ? model::chains::applyFactory (song, signalChains(), channels, options, findPlugin)
+                                           : model::chains::apply (song, signalChains(), channels, options, findPlugin);
         for (const auto& n : report.notices)
             applog::write ("Signal chains: " + juce::String::fromUTF8 (n.c_str()));
         if (report.changedSomething())
@@ -237,10 +239,10 @@ namespace ms::app
         (void) song.findClip (clipId, &track);
         const auto channel = track != nullptr ? track->mixerChannel : -1;
         if (autoChains && track != nullptr && track->clips.size() == 1
-            && (factoryRouting ? model::chains::takesFactoryChain (song, channel) : model::chains::untouched (song, channel)))
+            && (factoryRoutingHere() ? model::chains::takesFactoryChain (song, channel) : model::chains::untouched (song, channel)))
         {
             const auto role = model::roles::channelRole (song, channel).role;
-            const auto* chain = chainSet.chainForRole (role);
+            const auto* chain = signalChains().chainForRole (role);
             const auto report = applySignalChains ({ channel });
             if (chain != nullptr && report.changedSomething() && asset != nullptr && asset->buffer.getNumSamples() > 0)
             {

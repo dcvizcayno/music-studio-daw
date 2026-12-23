@@ -391,7 +391,8 @@ namespace ms::app
         appSettings = std::make_unique<juce::PropertiesFile> (setup::appSettingsOptions());
         TempoImportDialog::setSettings (appSettings.get());
         studio.reloadSignalChains();
-        studio.setFactoryRouting (appSettings->getBoolValue ("factoryRouting", false));   // ADR-0215: off until the owner approves the sound
+        studio.setFactoryRouting (appSettings->getBoolValue ("factoryRouting", Studio::factoryRoutingByDefault));   // ADR-0215
+        studio.project().roleRules = studio.newSongRules();   // the song the app starts with is a new one
         mixer.onFactoryRoutingChanged = [this] (bool on) { appSettings->setValue ("factoryRouting", on); };
         studio.setAutoChains (appSettings->getBoolValue ("autoChains", true));
         mixer.onAutoChainsChanged = [this] (bool on) { appSettings->setValue ("autoChains", on); };
@@ -2738,6 +2739,7 @@ namespace ms::app
     {
         folder.createDirectory();
         studio.setFactoryRouting (false);
+        studio.project().roleRules = studio.newSongRules();
         studio.setAutoChains (false);   // scenes stay as built; the chains scene turns it on
         const auto samplesBefore = studio.sampleLibrary();
         studio.setSampleLibraryInMemory (samplesBefore);   // no background sort, nothing saved
@@ -4971,6 +4973,10 @@ namespace ms::app
                 mixer.chainsView().closeSwitchPanel();
                 mixer.selectChannel (nylon);
                 shoot ("158-factory-11-chains-view");
+                studio.project() = before;   // a song made before factory routing
+                studio.project().roleRules = model::RoleRules::original;
+                studio.changed();
+                shoot ("158-factory-12-earlier-song");
                 studio.setFactoryRouting (false);
             }
             studio.project() = before;

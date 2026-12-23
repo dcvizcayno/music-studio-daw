@@ -3735,6 +3735,7 @@ namespace ms::app
         {
             auto p = model::Project::createDemo();
             p.info = model::sanitised (info);
+            p.roleRules = newSongRules();
             replaceProject (std::move (p));
             return;
         }
@@ -3744,8 +3745,7 @@ namespace ms::app
         // "+ Track" menu adds audio or instrument tracks as the song needs them.
         model::Project p;
         p.info = model::sanitised (info);
-        if (factoryRouting)
-            p.roleRules = model::RoleRules::catalog;   // ADR-0215; a song that exists keeps its own rules
+        p.roleRules = newSongRules();   // ADR-0215; a song that exists keeps its own rules
         replaceProject (std::move (p));
     }
 

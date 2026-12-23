@@ -556,7 +556,11 @@ namespace ms::app
                 if (beforeNewSong)
                     beforeNewSong();
                 if (start == 3)
-                    studio.newSongFrom (basicTemplate(), info);
+                {
+                    auto basic = basicTemplate();
+                    basic.roleRules = studio.newSongRules();
+                    studio.newSongFrom (std::move (basic), info);
+                }
                 else
                     studio.newSong (start == 2, info);
             }
