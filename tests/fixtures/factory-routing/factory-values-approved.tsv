@@ -1,0 +1,418 @@
+insert	4	Role	Lead vocal	1	Mr Studio EQ	On	exact	lowCut 90 • f3 300 • g3 -2.5 • q3 1.6 • f5 2500 • g5 -1.5 • q5 2
+insert	5	Role	Lead vocal	2	Mr De-esser	On	exact	freq 6500 • threshold -30 • range -3 • wide 0
+insert	6	Role	Lead vocal	3	Mr FET	On	exact	input 5.5 • output -3.5 • attack 3 • release 6.5 • ratio 4 • all 0 • keyCut 80 • colour 0.3 • mix 1 • compress 1
+insert	7	Role	Lead vocal	4	Mr Opto	On	exact	peakReduction 40 • gain 40 • limit 0 • emphasis 0.15 • keyCut 80 • mix 1
+insert	8	Role	Lead vocal	5	Mr Studio EQ	On	exact	f5 4000 • g5 1.5 • q5 0.9 • f1 180 • g1 1 • f7 11000 • g7 2
+insert	9	Role	Lead vocal	6	Mr Saturator	On	exact	drive 4 • tone 12000 • output -2.5 • mix 0.5
+insert	10	Role	Lead vocal	7	Mr De-esser	On	exact	freq 7500 • threshold -32 • range -2 • wide 0
+insert	11	Role	Lead vocal	8	Mr OSS	On	exact	input_db 26 • output_db 1 • ratio 1 • attack_ms 0.5 • release_ms 150 • mix_pct 1 • sc_hpf_hz 90 • sc_mid_freq_hz 3000 • sc_mid_gain_db 1.5 • sc_hf_db -3 • ext_sc 0 • interstage 1 • power 1 • oversample_4x 1
+insert	12	Role	Lead vocal	9	Mr Boss	On	exact	type 3 • drive 0.38 • mix 0.65 • out_db -0.5 • oversample_4x 1 • active 1
+insert	13	Role	Lead vocal	10	Mr Vocal PitchTune	On	exact	retuneMs 65 • strength 0.7 • tolerance 10 • smooth 0.55 • sustainRelease 0.45 • vibratoKeep 0.85 • voicingGate 0.55
+insert	14	Role	Backing vocal	1	Mr Studio EQ	On	exact	lowCut 150 • f3 300 • g3 -3 • q3 1.4 • f5 3000 • g5 -1.5 • q5 1.5
+insert	15	Role	Backing vocal	2	Mr De-esser	On	exact	freq 6500 • threshold -32 • range -4 • wide 0
+insert	16	Role	Backing vocal	3	Mr Opto	On	exact	peakReduction 60 • gain 45 • limit 1 • emphasis 0 • keyCut 100 • mix 1
+insert	17	Role	Backing vocal	4	Mr Studio EQ	On	exact	f7 10000 • g7 1
+insert	18	Role	Kick	1	Mr Studio EQ	On	text	HP 30 Hz, 12 dB/oct. Bell A 330 Hz, -2 dB, Q 1.2. Bell B 65 Hz, 1 dB, Q 1.
+insert	19	Role	Kick	2	Mr Transient Shaper	On	text	Attack 16%, sustain -7%, output 0 dB.
+insert	20	Role	Kick	3	Mr Compressor	On	text	-18 dB, 4:1, attack 24 ms, release 75 ms, knee 6 dB, makeup 0 dB, mix 100%.
+insert	21	Role	Kick	4	Mr Studio EQ	On	text	Bell +1 dB at 3.5 kHz, Q 1.
+insert	22	Role	Kick	5	Mr Saturator	On	text	Drive +3 dB, tone 12000 Hz, output −1.5 dB, mix 35%.
+insert	23	Role	Kick	6	Mr Soft Clipper	On	text	Drive +1.5 dB, ceiling −1 dB, softness 60%. Aim for under 2 dB peak reduction.
+insert	24	Role	Snare	1	Mr Gate	On	text	Threshold −38 dB, attack 0.5 ms, hold 45 ms, release 135 ms, range −18 dB.
+insert	25	Role	Snare	2	Mr Studio EQ	On	text	HP 85 Hz, 12 dB/oct. Bell A 550 Hz, -2 dB, Q 1.2. Bell B 190 Hz, 1 dB, Q 1.
+insert	26	Role	Snare	3	Mr FET	On	exact	input 6.5 • output -4 • attack 1.5 • release 7 • ratio 4 • all 0 • keyCut 80 • colour 0.3 • mix 1 • compress 1
+insert	27	Role	Snare	4	Mr Studio EQ	On	text	Bell +1.5 dB at 4 kHz, Q 1. High shelf +0.5 dB at 9 kHz.
+insert	28	Role	Snare	5	Mr Saturator	On	text	Drive +3 dB, tone 12000 Hz, output −1.5 dB, mix 35%.
+insert	29	Role	Snare	6	Mr Soft Clipper	Off	text	Drive +1.5 dB, ceiling −1 dB, softness 60%. Aim for under 2 dB peak reduction.
+insert	30	Role	Clap or snap	1	Mr Studio EQ	On	text	HP 180 Hz, 12 dB/oct. Bell A 750 Hz, -1.5 dB, Q 1.2. Bell B 3200 Hz, 1 dB, Q 1.
+insert	31	Role	Clap or snap	2	Mr Transient Shaper	On	text	Attack -8%, sustain -5%, output 0 dB.
+insert	32	Role	Clap or snap	3	Mr Compressor	On	text	-16 dB, 2:1, attack 12 ms, release 80 ms, knee 6 dB, makeup 0 dB, mix 100%.
+insert	33	Role	Clap or snap	4	Mr Saturator	On	text	Drive +3 dB, tone 12000 Hz, output −1.5 dB, mix 35%.
+insert	34	Role	Toms	1	Mr Gate	On	text	Threshold −38 dB, attack 0.5 ms, hold 90 ms, release 260 ms, range −18 dB.
+insert	35	Role	Toms	2	Mr Studio EQ	On	text	HP 55 Hz, 12 dB/oct. Bell A 430 Hz, -2 dB, Q 1.2. Bell B 110 Hz, 1 dB, Q 1.
+insert	36	Role	Toms	3	Mr Compressor	On	text	-18 dB, 3:1, attack 25 ms, release 120 ms, knee 6 dB, makeup 0 dB, mix 100%.
+insert	37	Role	Toms	4	Mr Studio EQ	On	text	Bell +1 dB at 4 kHz, Q 1. LP 10 kHz.
+insert	38	Role	Toms	5	Mr Saturator	Off	text	Drive +3 dB, tone 12000 Hz, output −1.5 dB, mix 35%.
+insert	39	Role	Hi-hat	1	Mr Studio EQ	On	text	HP 270 Hz, 12 dB/oct. Bell A 3500 Hz, -1.5 dB, Q 1.2. Bell B 10500 Hz, 0.5 dB, Q 1.
+insert	40	Role	Hi-hat	2	Mr De-esser	On	text	Frequency 7500 Hz, threshold −28 dB, range −3 dB, wide mode off.
+insert	41	Role	Hi-hat	3	Mr Transient Shaper	Off	text	Attack -10%, sustain -8%, output 0 dB.
+insert	42	Role	Hi-hat	4	Mr Tape	Off	text	15 IPS, drive +1 dB, bump 0 dB, HF roll 15000 Hz, wow/flutter 0%, hiss off, mix 25%, output 0 dB.
+insert	43	Role	Open hi-hat	1	Mr Studio EQ	On	text	HP 300 Hz, 12 dB/oct. Bell A 900 Hz, -1.5 dB, Q 1.2. Bell B 3800 Hz, -1 dB, Q 1.
+insert	44	Role	Open hi-hat	2	Mr De-esser	On	text	Frequency 6500 Hz, threshold −28 dB, range −3 dB, wide mode off.
+insert	45	Role	Open hi-hat	3	Mr Transient Shaper	On	text	Attack -5%, sustain -22%, output 0 dB.
+insert	46	Role	Open hi-hat	4	Mr Saturator	Off	text	Drive +3 dB, tone 12000 Hz, output −1.5 dB, mix 35%.
+insert	47	Role	Ride	1	Mr Studio EQ	On	text	HP 220 Hz, 12 dB/oct. Bell A 650 Hz, -2 dB, Q 1.2. Bell B 3000 Hz, 0.5 dB, Q 1.
+insert	48	Role	Ride	2	Mr. Soother	Off	text	Window 2400–10500 Hz, Soft, depth 22%, max cut 2 dB, mix 80%.
+insert	49	Role	Ride	3	Mr Transient Shaper	Off	text	Attack 5%, sustain -12%, output 0 dB.
+insert	50	Role	Cymbals and overheads	1	Mr Studio EQ	On	text	HP 90 Hz, 12 dB/oct. Bell A 550 Hz, -1 dB, Q 1.2. Bell B 3700 Hz, -1 dB, Q 1.
+insert	51	Role	Cymbals and overheads	2	Mr De-esser	On	text	Frequency 7200 Hz, threshold −28 dB, range −3 dB, wide mode off.
+insert	52	Role	Cymbals and overheads	3	Mr Glue	Off	text	Threshold -14 dB, 2:1, attack 30 ms, release Auto, sidechain HP 100 Hz, makeup 0 dB, mix 100%.
+insert	53	Role	Cymbals and overheads	4	Mr Tape	Off	text	15 IPS, drive +1 dB, bump 0 dB, HF roll 15000 Hz, wow/flutter 0%, hiss off, mix 25%, output 0 dB.
+insert	54	Role	Percussion	1	Mr Studio EQ	On	text	HP 95 Hz, 12 dB/oct. Bell A 380 Hz, -1.5 dB, Q 1.2. Bell B 3600 Hz, 0.5 dB, Q 1.
+insert	55	Role	Percussion	2	Mr Transient Shaper	On	text	Attack -8%, sustain -4%, output 0 dB.
+insert	56	Role	Percussion	3	Mr Compressor	Off	text	-16 dB, 2:1, attack 20 ms, release 100 ms, knee 6 dB, makeup 0 dB, mix 100%.
+insert	57	Role	Percussion	4	Mr Saturator	Off	text	Drive +3 dB, tone 12000 Hz, output −1.5 dB, mix 35%.
+insert	58	Role	Room mics	1	Mr Studio EQ	On	text	HP 75 Hz, 12 dB/oct. Bell A 460 Hz, -2 dB, Q 1.2. Bell B 7400 Hz, -1 dB, Q 1.
+insert	59	Role	Room mics	2	Mr Di-ODECrush	On	text	Threshold -22 dB, 6:1, attack 10 ms, recovery 100 ms, detector HP 80 Hz, makeup 0 dB, mix 100%.
+insert	60	Role	Room mics	3	Mr Saturator	On	text	Drive +3 dB, tone 12000 Hz, output −1.5 dB, mix 35%.
+insert	61	Role	Room mics	4	Mr Studio EQ	On	text	High shelf −1.5 dB at 7 kHz.
+insert	62	Role	Full drum stem	1	Mr Studio EQ	On	text	HP 28 Hz, 12 dB/oct. Bell A 320 Hz, -0.5 dB, Q 1.2. Bell B 10000 Hz, 0.5 dB, Q 1.
+insert	63	Role	Full drum stem	2	Mr Compressor	Off	text	-14 dB, 2:1, attack 30 ms, release 100 ms, knee 6 dB, makeup 0 dB, mix 100%.
+insert	64	Role	Full drum stem	3	Mr Compero	Off	exact	s1_threshold -4 • s1_ratio 3.5 • s1_attack 25 • s1_release 0.12 • s1_hpf 90 • s1_makeup 2 • s1_vca 1 • s1_fet 0 • s1_opto 0 • s2_threshold -1 • s2_ratio 2 • s2_attack 15 • s2_release 0.2 • s2_hpf 75 • s2_makeup 1 • s2_vca 1 • s2_fet 1 • s2_opto 0 • s2_ext 0 • input_gain 1.5 • mix 0.8 • oversample_4x 0 • power 1
+insert	65	Role	Bass	1	Mr Studio EQ	On	text	HP 30 Hz, 12 dB/oct. Bell A 300 Hz, -2 dB, Q 1.2. Bell B 850 Hz, 1 dB, Q 1.
+insert	66	Role	Bass	2	Mr FET	On	exact	input 5.5 • output -3.5 • attack 3 • release 5.5 • ratio 4 • all 0 • keyCut 60 • colour 0.55 • mix 1 • compress 1
+insert	67	Role	Bass	3	Mr Opto	On	exact	peakReduction 42 • gain 45 • limit 0 • emphasis 0 • keyCut 60 • mix 1
+insert	68	Role	Bass	4	Mr Lovendor	Off	text	DI off. ND on, 100 Hz, boost 1.5 dB, ND out −1 dB, master 0 dB.
+insert	69	Role	Bass	5	Mr Saturator	On	text	Drive +3 dB, tone 6500 Hz, output −1.5 dB, mix 35%.
+insert	70	Role	Bass	6	Mr OSS	Off	exact	input_db 32 • output_db 1 • ratio 1 • attack_ms 0.9 • release_ms 145 • mix_pct 1 • sc_hpf_hz 65 • sc_mid_freq_hz 1200 • sc_mid_gain_db 0 • sc_hf_db 0 • ext_sc 0 • interstage 1 • power 1 • oversample_4x 1
+insert	71	Role	Synth bass	1	Mr Studio EQ	On	text	HP 26 Hz, 12 dB/oct. Bell A 320 Hz, -1.5 dB, Q 1.2. Bell B 1100 Hz, 1 dB, Q 1.
+insert	72	Role	Synth bass	2	Mr Saturator	On	text	Drive +3 dB, tone 6500 Hz, output −1.5 dB, mix 35%.
+insert	73	Role	Synth bass	3	Mr Compressor	Off	text	-16 dB, 2:1, attack 18 ms, release 90 ms, knee 6 dB, makeup 0 dB, mix 100%.
+insert	74	Role	Synth bass	4	Mr MultiComp	Off	exact	xoverLow 140 • xoverHigh 2500 • b1Thresh -24 • b1Ratio 4.5 • b1Attack 15 • b1Release 120 • b1Makeup 1.5 • b2On 0 • b3On 0
+insert	75	Role	Sub or 808	1	Mr Studio EQ	On	text	HP 22 Hz, 12 dB/oct. Bell A 240 Hz, -1 dB, Q 1.2. Bell B 900 Hz, 0.5 dB, Q 1.
+insert	76	Role	Sub or 808	2	Mr Lovendor	Off	text	DI off. ND on, 75 Hz, boost 1.5 dB, ND out −1 dB, master 0 dB.
+insert	77	Role	Sub or 808	3	Mr Saturator	Off	text	Drive +2 dB, tone 6500 Hz, output −1 dB, mix 20%.
+insert	78	Role	Sub or 808	4	Mr Soft Clipper	On	text	Drive +1 dB, ceiling −1 dB, softness 60%. Aim for under 2 dB peak reduction.
+insert	79	Role	Piano	1	Mr Studio EQ	On	text	HP 90 Hz, 12 dB/oct. Bell A 280 Hz, -2 dB, Q 1.2. Bell B 3000 Hz, 0.5 dB, Q 1.
+insert	80	Role	Piano	2	Mr FET	Off	exact	input 3.5 • output -2.25 • attack 1.5 • release 6.5 • ratio 4 • all 0 • keyCut 80 • colour 0.15 • mix 1 • compress 1
+insert	81	Role	Piano	3	Mr Opto	On	exact	peakReduction 35 • gain 38 • limit 0 • emphasis 0 • keyCut 80 • mix 1
+insert	82	Role	Piano	4	Mr Studio EQ	On	text	High shelf +0.5 dB at 10 kHz.
+insert	83	Role	Acoustic Piano	1	Mr Utility	On	exact	gainDb 0 • width 1 • balance 0 • invertL 0 • invertR 0 • mono 0 • swapLR 0
+insert	84	Role	Acoustic Piano	2	Mr Studio EQ	On	text	HP 45 Hz, 12 dB/oct. Bell A 250 Hz, -1 dB, Q 1.2. Bell B 3400 Hz, -0.5 dB, Q 1.
+insert	85	Role	Acoustic Piano	3	Mr Opto	Off	exact	peakReduction 35 • gain 38 • limit 0 • emphasis 0 • keyCut 80 • mix 1
+insert	86	Role	Acoustic Piano	4	Mr Tape	Off	text	15 IPS, drive +1 dB, bump 0 dB, HF roll 15000 Hz, wow/flutter 0%, hiss off, mix 25%, output 0 dB.
+insert	87	Role	Acoustic Piano	5	Mr Studio EQ	On	text	High shelf +0.5 dB at 12 kHz.
+insert	88	Role	Keys	1	Mr Studio EQ	On	text	HP 120 Hz, 12 dB/oct. Bell A 350 Hz, -1.5 dB, Q 1.2. Bell B 2200 Hz, 0.5 dB, Q 1.
+insert	89	Role	Keys	2	Mr Opto	On	exact	peakReduction 35 • gain 38 • limit 0 • emphasis 0 • keyCut 80 • mix 1
+insert	90	Role	Keys	3	Mr Chorus	Off	text	Rate 0.35 Hz, depth 2 ms, mix 16%.
+insert	91	Role	Keys	4	Mr Tremolo	Off	exact	mode 1 • sync 1 • syncRate 7 • depth 0.8 • shape 0 • phaseDeg 0 • smooth 0.25 • outputDb 0
+insert	92	Role	Organ	1	Mr Studio EQ	On	text	HP 100 Hz, 12 dB/oct. Bell A 340 Hz, -1.5 dB, Q 1.2. Bell B 2600 Hz, -1 dB, Q 1.
+insert	93	Role	Organ	2	Mr Opto	Off	exact	peakReduction 35 • gain 38 • limit 0 • emphasis 0 • keyCut 80 • mix 1
+insert	94	Role	Organ	3	Mr Saturator	Off	text	Drive +3 dB, tone 12000 Hz, output −1.5 dB, mix 35%.
+insert	95	Role	Acoustic guitar	1	Mr Studio EQ	On	text	HP 85 Hz, 12 dB/oct. Bell A 190 Hz, -2 dB, Q 1.2. Bell B 3100 Hz, 0.5 dB, Q 1.
+insert	96	Role	Acoustic guitar	2	Mr De-esser	On	text	Frequency 4800 Hz, threshold −28 dB, range −3 dB, wide mode off.
+insert	97	Role	Acoustic guitar	3	Mr FET	On	exact	input 4 • output -2.5 • attack 2.5 • release 6 • ratio 4 • all 0 • keyCut 100 • colour 0.15 • mix 1 • compress 1
+insert	98	Role	Acoustic guitar	4	Mr Opto	On	exact	peakReduction 38 • gain 42 • limit 0 • emphasis 0.1 • keyCut 100 • mix 1
+insert	99	Role	Acoustic guitar	5	Mr Studio EQ	On	text	High shelf +1 dB at 10 kHz.
+insert	100	Role	Acoustic guitar	6	Mr Saturator	On	text	Drive +3 dB, tone 12000 Hz, output −1.5 dB, mix 35%.
+insert	101	Role	Classical nylon	1	Mr Studio EQ	On	text	HP 70 Hz, 12 dB/oct. Bell A 240 Hz, -1.5 dB, Q 1.2. Bell B 3500 Hz, -0.5 dB, Q 1.
+insert	102	Role	Classical nylon	2	Mr Opto	Off	exact	peakReduction 38 • gain 42 • limit 0 • emphasis 0.1 • keyCut 100 • mix 1
+insert	103	Role	Classical nylon	3	Mr Tone Shaper	Off	text	Tone −0.5, Body +1 on the ±10 scale, output 0 dB.
+insert	104	Role	Dreadnought steel	1	Mr Studio EQ	On	text	HP 90 Hz, 12 dB/oct. Bell A 160 Hz, -2.5 dB, Q 1.2. Bell B 3800 Hz, -1 dB, Q 1.
+insert	105	Role	Dreadnought steel	2	Mr FET	On	exact	input 4 • output -2.5 • attack 2.5 • release 6 • ratio 4 • all 0 • keyCut 100 • colour 0.15 • mix 1 • compress 1
+insert	106	Role	Dreadnought steel	3	Mr De-esser	On	text	Frequency 4500 Hz, threshold −28 dB, range −3 dB, wide mode off.
+insert	107	Role	Dreadnought steel	4	Mr Studio EQ	On	text	High shelf +0.5 dB at 9 kHz.
+insert	108	Role	Dreadnought steel	5	Mr Tape	On	text	15 IPS, drive +1 dB, bump 0 dB, HF roll 15000 Hz, wow/flutter 0%, hiss off, mix 25%, output 0 dB.
+insert	109	Role	Auditorium / Grand Auditorium	1	Mr Studio EQ	On	text	HP 80 Hz, 12 dB/oct. Bell A 225 Hz, -1.5 dB, Q 1.2. Bell B 4200 Hz, -0.5 dB, Q 1.
+insert	110	Role	Auditorium / Grand Auditorium	2	Mr Opto	On	exact	peakReduction 38 • gain 42 • limit 0 • emphasis 0.1 • keyCut 100 • mix 1
+insert	111	Role	Auditorium / Grand Auditorium	3	Mr De-esser	Off	text	Frequency 5000 Hz, threshold −28 dB, range −3 dB, wide mode off.
+insert	112	Role	Auditorium / Grand Auditorium	4	Mr Tone EQ	Off	text	Low shelf +1 dB at 160 Hz, high shelf +0.5 dB at 10 kHz, input and output 0 dB.
+insert	113	Role	Concert / Grand Concert	1	Mr Studio EQ	On	text	HP 75 Hz, 12 dB/oct. Bell A 190 Hz, 1 dB, Q 1.2. Bell B 4100 Hz, -1 dB, Q 1.
+insert	114	Role	Concert / Grand Concert	2	Mr Opto	Off	exact	peakReduction 38 • gain 42 • limit 0 • emphasis 0.1 • keyCut 100 • mix 1
+insert	115	Role	Concert / Grand Concert	3	Mr Tone Shaper	On	text	Tone −0.5, Body +1 on the ±10 scale, output 0 dB.
+insert	116	Role	Concert / Grand Concert	4	Mr Tape	Off	text	15 IPS, drive +1 dB, bump 0 dB, HF roll 15000 Hz, wow/flutter 0%, hiss off, mix 25%, output 0 dB.
+insert	117	Role	Parlor guitar	1	Mr Studio EQ	On	text	HP 80 Hz, 12 dB/oct. Bell A 490 Hz, -2 dB, Q 1.2. Bell B 185 Hz, 1 dB, Q 1.
+insert	118	Role	Parlor guitar	2	Mr Opto	On	exact	peakReduction 38 • gain 42 • limit 0 • emphasis 0.1 • keyCut 100 • mix 1
+insert	119	Role	Parlor guitar	3	Mr Tone EQ	On	text	Low shelf +1 dB at 160 Hz, high shelf +0.5 dB at 10 kHz, input and output 0 dB.
+insert	120	Role	Parlor guitar	4	Mr Saturator	Off	text	Drive +3 dB, tone 12000 Hz, output −1.5 dB, mix 35%.
+insert	121	Role	Electric guitar	1	Mr Amp	Off	exact	mode 0 • inputDb 0 • drive 0.25 • bass 5.4 • mid 4.6 • treble 6.2 • presence 5.5 • cabModel 0 • cabBypass 0 • oversample 1 • outputDb 0
+insert	122	Role	Electric guitar	2	Mr Studio EQ	On	text	HP 95 Hz, 12 dB/oct. Bell A 420 Hz, -1.5 dB, Q 1.2. Bell B 2800 Hz, -1 dB, Q 1.
+insert	123	Role	Electric guitar	3	Mr FET	Off	exact	input 5.5 • output -3.5 • attack 3 • release 6.5 • ratio 4 • all 0 • keyCut 80 • colour 0.3 • mix 1 • compress 1
+insert	124	Role	Electric guitar	4	Mr Studio EQ	On	text	LP 8.5 kHz, 12 dB/oct.
+insert	125	Role	Lead guitar	1	Mr Amp	Off	exact	mode 0 • inputDb 0 • drive 0.25 • bass 5.4 • mid 4.6 • treble 6.2 • presence 5.5 • cabModel 0 • cabBypass 0 • oversample 1 • outputDb 0
+insert	126	Role	Lead guitar	2	Mr Studio EQ	On	text	HP 110 Hz, 12 dB/oct. Bell A 440 Hz, -1.5 dB, Q 1.2. Bell B 2100 Hz, 1 dB, Q 1.
+insert	127	Role	Lead guitar	3	Mr Compressor	On	text	-20 dB, 3:1, attack 20 ms, release 140 ms, knee 6 dB, makeup 0 dB, mix 100%.
+insert	128	Role	Lead guitar	4	Mr Tape	Off	text	15 IPS, drive +1 dB, bump 0 dB, HF roll 15000 Hz, wow/flutter 0%, hiss off, mix 25%, output 0 dB.
+insert	129	Role	Electric guitar (Muted)	1	Mr Studio EQ	On	text	HP 110 Hz, 12 dB/oct. Bell A 320 Hz, -1 dB, Q 1.2. Bell B 3400 Hz, 1 dB, Q 1.
+insert	130	Role	Electric guitar (Muted)	2	Mr FET	On	exact	input 5.5 • output -3.5 • attack 3 • release 6.5 • ratio 4 • all 0 • keyCut 80 • colour 0.3 • mix 1 • compress 1
+insert	131	Role	Electric guitar (Muted)	3	Mr Transient Shaper	Off	text	Attack 8%, sustain -15%, output 0 dB.
+insert	132	Role	Electric guitar (Muted)	4	Mr Soft Clipper	Off	text	Drive +1.5 dB, ceiling −1 dB, softness 60%. Aim for under 2 dB peak reduction.
+insert	133	Role	Electric guitar (Stratocaster)	1	Mr Amp	Off	exact	mode 0 • inputDb 0 • drive 0.25 • bass 5.4 • mid 4.6 • treble 6.2 • presence 5.5 • cabModel 0 • cabBypass 0 • oversample 1 • outputDb 0
+insert	134	Role	Electric guitar (Stratocaster)	2	Mr Studio EQ	On	text	HP 95 Hz, 12 dB/oct. Bell A 220 Hz, 1 dB, Q 1.2. Bell B 3300 Hz, -2 dB, Q 1.
+insert	135	Role	Electric guitar (Stratocaster)	3	Mr FET	On	exact	input 5.5 • output -3.5 • attack 3 • release 6.5 • ratio 4 • all 0 • keyCut 80 • colour 0.3 • mix 1 • compress 1
+insert	136	Role	Electric guitar (Stratocaster)	4	Mr Tape	Off	text	15 IPS, drive +1 dB, bump 0 dB, HF roll 15000 Hz, wow/flutter 0%, hiss off, mix 25%, output 0 dB.
+insert	137	Role	Electric guitar (Stratocaster)	5	Mr Chorus	Off	text	Rate 0.35 Hz, depth 2 ms, mix 16%.
+insert	138	Role	Electric guitar (Telecaster)	1	Mr Amp	Off	exact	mode 0 • inputDb 0 • drive 0.25 • bass 5.4 • mid 4.6 • treble 6.2 • presence 5.5 • cabModel 0 • cabBypass 0 • oversample 1 • outputDb 0
+insert	139	Role	Electric guitar (Telecaster)	2	Mr Studio EQ	On	text	HP 100 Hz, 12 dB/oct. Bell A 480 Hz, -1.5 dB, Q 1.2. Bell B 3500 Hz, -2 dB, Q 1.
+insert	140	Role	Electric guitar (Telecaster)	3	Mr FET	On	exact	input 5.5 • output -3.5 • attack 3 • release 6.5 • ratio 4 • all 0 • keyCut 80 • colour 0.3 • mix 1 • compress 1
+insert	141	Role	Electric guitar (Telecaster)	4	Mr. Soother	Off	text	Window 2300–5200 Hz, Soft, depth 22%, max cut 2 dB, mix 80%.
+insert	142	Role	Electric guitar (Telecaster)	5	Mr Saturator	Off	text	Drive +3 dB, tone 12000 Hz, output −1.5 dB, mix 35%.
+insert	143	Role	Synth lead	1	Mr Studio EQ	On	text	HP 120 Hz, 12 dB/oct. Bell A 1350 Hz, -1.5 dB, Q 1.2. Bell B 3200 Hz, 0.5 dB, Q 1.
+insert	144	Role	Synth lead	2	Mr Compressor	Off	text	-16 dB, 2:1, attack 15 ms, release 100 ms, knee 6 dB, makeup 0 dB, mix 100%.
+insert	145	Role	Synth lead	3	Mr Saturator	On	text	Drive +3 dB, tone 12000 Hz, output −1.5 dB, mix 35%.
+insert	146	Role	Synth lead	4	Mr Soft Clipper	Off	text	Drive +1.5 dB, ceiling −1 dB, softness 60%. Aim for under 2 dB peak reduction.
+insert	147	Role	Pad	1	Mr Studio EQ	On	text	HP 170 Hz, 12 dB/oct. Bell A 320 Hz, -1.5 dB, Q 1.2. Bell B 2100 Hz, -1.5 dB, Q 1.
+insert	148	Role	Pad	2	Mr Chorus	Off	text	Rate 0.35 Hz, depth 2 ms, mix 16%.
+insert	149	Role	Pad	3	Mr Tremolo	Off	exact	mode 1 • sync 1 • syncRate 6 • depth 0.85 • shape 1 • phaseDeg 0 • smooth 0.18 • outputDb 0
+insert	150	Role	Pad	4	Mr. Soother	Off	text	Window 1800–8000 Hz, Soft, depth 22%, max cut 2 dB, mix 80%.
+insert	151	Role	Pluck	1	Mr Studio EQ	On	text	HP 135 Hz, 12 dB/oct. Bell A 650 Hz, -1 dB, Q 1.2. Bell B 3250 Hz, 0.5 dB, Q 1.
+insert	152	Role	Pluck	2	Mr Transient Shaper	On	text	Attack 10%, sustain -8%, output 0 dB.
+insert	153	Role	Pluck	3	Mr Saturator	Off	text	Drive +3 dB, tone 12000 Hz, output −1.5 dB, mix 35%.
+insert	154	Role	Pluck	4	Mr Soft Clipper	Off	text	Drive +1.5 dB, ceiling −1 dB, softness 60%. Aim for under 2 dB peak reduction.
+insert	155	Role	Strings	1	Mr Studio EQ	On	text	HP 42 Hz, 12 dB/oct. Bell A 460 Hz, -1 dB, Q 1.2. Bell B 3300 Hz, -0.5 dB, Q 1.
+insert	156	Role	Strings	2	Mr Opto	Off	exact	peakReduction 35 • gain 38 • limit 0 • emphasis 0 • keyCut 80 • mix 1
+insert	157	Role	Violins	1	Mr Studio EQ	On	text	HP 140 Hz, 12 dB/oct. Bell A 510 Hz, -1 dB, Q 1.2. Bell B 3600 Hz, -1 dB, Q 1.
+insert	158	Role	Violins	2	Mr. Soother	Off	text	Window 2200–5200 Hz, Soft, depth 22%, max cut 2 dB, mix 80%.
+insert	159	Role	Cellos	1	Mr Studio EQ	On	text	HP 65 Hz, 12 dB/oct. Bell A 420 Hz, -1.5 dB, Q 1.2. Bell B 220 Hz, 0.5 dB, Q 1.
+insert	160	Role	Cellos	2	Mr Opto	Off	exact	peakReduction 35 • gain 38 • limit 0 • emphasis 0 • keyCut 80 • mix 1
+insert	161	Role	Violas	1	Mr Studio EQ	On	text	HP 120 Hz, 12 dB/oct. Bell A 480 Hz, -1 dB, Q 1.2. Bell B 2600 Hz, -0.5 dB, Q 1.
+insert	162	Role	Violas	2	Mr Opto	Off	exact	peakReduction 35 • gain 38 • limit 0 • emphasis 0 • keyCut 80 • mix 1
+insert	163	Role	Brass	1	Mr Studio EQ	On	text	HP 65 Hz, 12 dB/oct. Bell A 600 Hz, -1.5 dB, Q 1.2. Bell B 2400 Hz, -1 dB, Q 1.
+insert	164	Role	Brass	2	Mr Compressor	Off	text	-15 dB, 2:1, attack 20 ms, release 110 ms, knee 6 dB, makeup 0 dB, mix 100%.
+insert	165	Role	Brass	3	Mr Tape	Off	text	15 IPS, drive +1 dB, bump 0 dB, HF roll 15000 Hz, wow/flutter 0%, hiss off, mix 25%, output 0 dB.
+insert	166	Role	Trumpets	1	Mr Studio EQ	On	text	HP 135 Hz, 12 dB/oct. Bell A 680 Hz, -1 dB, Q 1.2. Bell B 3100 Hz, -1.5 dB, Q 1.
+insert	167	Role	Trumpets	2	Mr FET	Off	exact	input 5.5 • output -3.5 • attack 3 • release 6.5 • ratio 4 • all 0 • keyCut 80 • colour 0.3 • mix 1 • compress 1
+insert	168	Role	Trumpets	3	Mr. Soother	Off	text	Window 1500–4000 Hz, Soft, depth 22%, max cut 2 dB, mix 80%.
+insert	169	Role	Trombones	1	Mr Studio EQ	On	text	HP 85 Hz, 12 dB/oct. Bell A 460 Hz, -1.5 dB, Q 1.2. Bell B 2100 Hz, -0.5 dB, Q 1.
+insert	170	Role	Trombones	2	Mr Opto	Off	exact	peakReduction 35 • gain 38 • limit 0 • emphasis 0 • keyCut 80 • mix 1
+insert	171	Role	Trombones	3	Mr Tape	Off	text	15 IPS, drive +1 dB, bump 0 dB, HF roll 15000 Hz, wow/flutter 0%, hiss off, mix 25%, output 0 dB.
+insert	172	Role	Saxophones	1	Mr Studio EQ	On	text	HP 90 Hz, 12 dB/oct. Bell A 710 Hz, -1.5 dB, Q 1.2. Bell B 2300 Hz, -1 dB, Q 1.
+insert	173	Role	Saxophones	2	Mr Opto	On	exact	peakReduction 35 • gain 38 • limit 0 • emphasis 0 • keyCut 80 • mix 1
+insert	174	Role	Saxophones	3	Mr Saturator	Off	text	Drive +3 dB, tone 12000 Hz, output −1.5 dB, mix 35%.
+insert	175	Role	Woodwind	1	Mr Studio EQ	On	text	HP 65 Hz, 12 dB/oct. Bell A 520 Hz, -1 dB, Q 1.2. Bell B 1900 Hz, -0.5 dB, Q 1.
+insert	176	Role	Woodwind	2	Mr Opto	Off	exact	peakReduction 35 • gain 38 • limit 0 • emphasis 0 • keyCut 80 • mix 1
+insert	177	Role	Flutes	1	Mr Studio EQ	On	text	HP 175 Hz, 12 dB/oct. Bell A 700 Hz, -1 dB, Q 1.2. Bell B 3100 Hz, -1.5 dB, Q 1.
+insert	178	Role	Flutes	2	Mr. Soother	Off	text	Window 2400–4400 Hz, Soft, depth 22%, max cut 2 dB, mix 80%.
+insert	179	Role	Clarinets	1	Mr Studio EQ	On	text	HP 115 Hz, 12 dB/oct. Bell A 470 Hz, -1 dB, Q 1.2. Bell B 1600 Hz, -1 dB, Q 1.
+insert	180	Role	Clarinets	2	Mr Opto	Off	exact	peakReduction 35 • gain 38 • limit 0 • emphasis 0 • keyCut 80 • mix 1
+insert	181	Role	Oboes	1	Mr Studio EQ	On	text	HP 165 Hz, 12 dB/oct. Bell A 650 Hz, -1 dB, Q 1.2. Bell B 1650 Hz, -1.5 dB, Q 1.
+insert	182	Role	Oboes	2	Mr. Soother	Off	text	Window 1000–2800 Hz, Soft, depth 22%, max cut 2 dB, mix 80%.
+insert	183	Role	Bassoons	1	Mr Studio EQ	On	text	HP 58 Hz, 12 dB/oct. Bell A 380 Hz, -1 dB, Q 1.2. Bell B 1200 Hz, -0.5 dB, Q 1.
+insert	184	Role	Bassoons	2	Mr Opto	Off	exact	peakReduction 35 • gain 38 • limit 0 • emphasis 0 • keyCut 80 • mix 1
+insert	185	Role	Effects and risers	1	Mr Studio EQ	On	text	HP 230 Hz, 12 dB/oct. Bell A 2200 Hz, -2.5 dB, Q 1.2. Bell B 5800 Hz, -1.5 dB, Q 1. LP 13 kHz.
+insert	186	Role	Effects and risers	2	Mr De-esser	On	text	Frequency 5700 Hz, threshold −28 dB, range −3 dB, wide mode off.
+insert	187	Bus	Lead vocals	1	Mr Vocal Rider	Off	exact	rideGain 0 • mode 0 • target 0 • maxUp 3 • maxDown 3 • sensitivity 65 • smoothing 140 • pauseThresh -42 • breathProtect 1
+insert	188	Bus	Lead vocals	2	Mr. Soother	Off	text	Window 1800–8000 Hz, Soft, depth 22%, max cut 2 dB, mix 80%.
+insert	189	Bus	Backing vocals	1	Mr Studio EQ	On	text	Cuts off, all gains 0 dB, dynamic range 0 dB, output 0 dB.
+insert	190	Bus	Backing vocals	2	Mr Glue	Off	text	Threshold -14 dB, 2:1, attack 30 ms, release Auto, sidechain HP 100 Hz, makeup 0 dB, mix 100%.
+insert	191	Bus	Backing vocals	3	Mr Doubler	Off	exact	timeL 14 • detuneL -8 • timeR 21 • detuneR 9 • drift 0.3 • wetHpf 200 • width 1.4 • blend 0.28
+insert	192	Bus	Vocals	1	Mr Glue	On	text	Threshold -14 dB, 2:1, attack 30 ms, release Auto, sidechain HP 100 Hz, makeup 0 dB, mix 100%.
+insert	193	Bus	Vocals	2	Mr Compero	Off	exact	s1_threshold -4 • s1_ratio 4 • s1_attack 1.5 • s1_release 0.15 • s1_hpf 95 • s1_makeup 2 • s1_vca 0 • s1_fet 1 • s1_opto 0 • s2_threshold -2 • s2_ratio 3 • s2_attack 15 • s2_release 0.55 • s2_hpf 80 • s2_makeup 1.5 • s2_vca 0 • s2_fet 0 • s2_opto 1 • s2_ext 0 • input_gain 0 • mix 1 • oversample_4x 0 • power 1
+insert	194	Bus	Vocals	3	Mr. Fab-pi	Off	exact	processingMode 1 • linearResolution 1 • characterMode 0 • displayRange 2 • analyzerPre 1 • analyzerPost 1 • b01_enabled 1 • b01_shape 2 • b01_freq 85 • b01_gain 0 • b01_q 1 • b01_slope 18 • b01_place 0 • b02_enabled 1 • b02_shape 0 • b02_freq 280 • b02_gain 0 • b02_q 1.5 • b02_slope 12 • b02_place 0 • b02_dynRange -2 • b03_enabled 1 • b03_shape 0 • b03_freq 3200 • b03_gain 2 • b03_q 1 • b03_slope 12 • b03_place 0 • b04_enabled 1 • b04_shape 3 • b04_freq 12000 • b04_gain 1.5 • b04_q 1 • b04_slope 12 • b04_place 0
+insert	195	Bus	Vocals	4	Mr. Soother	Off	text	Window 1800–8000 Hz, Soft, depth 22%, max cut 2 dB, mix 80%.
+insert	196	Bus	Drums	1	Mr Glue	On	text	Threshold -16 dB, 2:1, attack 30 ms, release Auto, sidechain HP 100 Hz, makeup 0 dB, mix 100%.
+insert	197	Bus	Drums	2	Mr Studio EQ	On	text	HP 30 Hz, 12 dB/oct. Cut 0.8 dB at 330 Hz, Q 1. High shelf +0.5 dB at 10 kHz.
+insert	198	Bus	Drums	3	Mr Tape	On	text	15 IPS, drive +1 dB, bump 0 dB, HF roll 15000 Hz, wow/flutter 0%, hiss off, mix 40%, output 0 dB.
+insert	199	Bus	Drums	4	Mr Boss	Off	exact	type 1 • drive 0.44 • mix 0.42 • out_db -1 • oversample_4x 1 • active 1
+insert	200	Bus	Drums	5	Mr Soft Clipper	On	text	Drive +1.5 dB, ceiling −1 dB, softness 60%. Aim for under 2 dB peak reduction.
+insert	201	Bus	Percussion	1	Mr Studio EQ	On	text	Cuts off, all gains 0 dB, dynamic range 0 dB, output 0 dB.
+insert	202	Bus	Percussion	2	Mr Glue	On	text	Threshold -14 dB, 2:1, attack 30 ms, release Auto, sidechain HP 100 Hz, makeup 0 dB, mix 100%.
+insert	203	Bus	Percussion	3	Mr Saturator	Off	text	Drive +3 dB, tone 12000 Hz, output −1.5 dB, mix 35%.
+insert	204	Bus	Bass	1	Mr Studio EQ	On	text	Cuts off, all gains 0 dB, dynamic range 0 dB, output 0 dB.
+insert	205	Bus	Bass	2	Mr Lovendor	Off	text	DI off. ND on, 100 Hz, boost 1.5 dB, ND out −1 dB, master 0 dB.
+insert	206	Bus	Bass	3	Mr MultiComp	Off	exact	xoverLow 140 • xoverHigh 2500 • b1Thresh -24 • b1Ratio 4.5 • b1Attack 15 • b1Release 120 • b1Makeup 1.5 • b2On 0 • b3On 0
+insert	207	Bus	Bass	4	Mr OSS	Off	exact	input_db 32 • output_db 1 • ratio 1 • attack_ms 0.9 • release_ms 145 • mix_pct 1 • sc_hpf_hz 65 • sc_mid_freq_hz 1200 • sc_mid_gain_db 0 • sc_hf_db 0 • ext_sc 0 • interstage 1 • power 1 • oversample_4x 1
+insert	208	Bus	Piano and keys	1	Mr Studio EQ	On	text	Cuts off, all gains 0 dB, dynamic range 0 dB, output 0 dB.
+insert	209	Bus	Piano and keys	2	Mr Opto	Off	exact	peakReduction 35 • gain 38 • limit 0 • emphasis 0 • keyCut 80 • mix 1
+insert	210	Bus	Piano and keys	3	Mr Tape	Off	text	15 IPS, drive +1 dB, bump 0 dB, HF roll 15000 Hz, wow/flutter 0%, hiss off, mix 25%, output 0 dB.
+insert	211	Bus	Acoustic Group	1	Mr Studio EQ	On	text	Cuts off, all gains 0 dB, dynamic range 0 dB, output 0 dB.
+insert	212	Bus	Acoustic Group	2	Mr Opto	Off	exact	peakReduction 35 • gain 38 • limit 0 • emphasis 0 • keyCut 80 • mix 1
+insert	213	Bus	Acoustic Group	3	Mr Tone Shaper	Off	text	Tone −0.5, Body +1 on the ±10 scale, output 0 dB.
+insert	214	Bus	Acoustic Group	4	Mr. Soother	Off	text	Window 1800–8000 Hz, Soft, depth 22%, max cut 2 dB, mix 80%.
+insert	215	Bus	Electric guitars	1	Mr Studio EQ	On	text	Cuts off, all gains 0 dB, dynamic range 0 dB, output 0 dB.
+insert	216	Bus	Electric guitars	2	Mr Glue	Off	text	Threshold -14 dB, 2:1, attack 30 ms, release Auto, sidechain HP 100 Hz, makeup 0 dB, mix 100%.
+insert	217	Bus	Electric guitars	3	Mr Tape	Off	text	15 IPS, drive +1 dB, bump 0 dB, HF roll 15000 Hz, wow/flutter 0%, hiss off, mix 25%, output 0 dB.
+insert	218	Bus	Electric guitars	4	Mr. Soother	Off	text	Window 1800–8000 Hz, Soft, depth 22%, max cut 2 dB, mix 80%.
+insert	219	Bus	Guitars	1	Mr Glue	Off	text	Threshold -14 dB, 2:1, attack 30 ms, release Auto, sidechain HP 100 Hz, makeup 0 dB, mix 100%.
+insert	220	Bus	Guitars	2	Mr. Fab-pi	Off	exact	processingMode 2 • linearResolution 2 • characterMode 0 • displayRange 0 • analyzerPre 1 • analyzerPost 1 • b01_enabled 1 • b01_shape 0 • b01_freq 3200 • b01_gain 0 • b01_q 2 • b01_slope 12 • b01_place 0 • b01_dynRange -2.5 • b01_spectral 1 • b01_specDensity 0.45 • b01_specTilt 1 • b02_enabled 1 • b02_shape 0 • b02_freq 7500 • b02_gain 0 • b02_q 2 • b02_slope 12 • b02_place 0 • b02_dynRange -2 • b02_spectral 1 • b02_specDensity 0.45 • b02_specTilt 1
+insert	221	Bus	Synths	1	Mr Studio EQ	On	text	Cuts off, all gains 0 dB, dynamic range 0 dB, output 0 dB.
+insert	222	Bus	Synths	2	Mr Glue	Off	text	Threshold -14 dB, 2:1, attack 30 ms, release Auto, sidechain HP 100 Hz, makeup 0 dB, mix 100%.
+insert	223	Bus	Synths	3	Mr. Soother	Off	text	Window 1800–8000 Hz, Soft, depth 22%, max cut 2 dB, mix 80%.
+insert	224	Bus	Strings	1	Mr Studio EQ	On	text	Cuts off, all gains 0 dB, dynamic range 0 dB, output 0 dB.
+insert	225	Bus	Strings	2	Mr Opto	Off	exact	peakReduction 35 • gain 38 • limit 0 • emphasis 0 • keyCut 80 • mix 1
+insert	226	Bus	Brass and horns	1	Mr Studio EQ	On	text	Cuts off, all gains 0 dB, dynamic range 0 dB, output 0 dB.
+insert	227	Bus	Brass and horns	2	Mr FET	Off	exact	input 6.5 • output -4 • attack 1.5 • release 7 • ratio 4 • all 0 • keyCut 80 • colour 0.3 • mix 1 • compress 1
+insert	228	Bus	Brass and horns	3	Mr Tape	Off	text	15 IPS, drive +1 dB, bump 0 dB, HF roll 15000 Hz, wow/flutter 0%, hiss off, mix 25%, output 0 dB.
+insert	229	Bus	Woodwinds	1	Mr Studio EQ	On	text	Cuts off, all gains 0 dB, dynamic range 0 dB, output 0 dB.
+insert	230	Bus	Woodwinds	2	Mr Opto	Off	exact	peakReduction 35 • gain 38 • limit 0 • emphasis 0 • keyCut 80 • mix 1
+insert	231	Bus	Orchestra	1	Mr. Fab-pi	Off	exact	processingMode 2 • linearResolution 2 • characterMode 0 • displayRange 0 • analyzerPre 1 • analyzerPost 1 • b01_enabled 1 • b01_shape 0 • b01_freq 3200 • b01_gain 0 • b01_q 2 • b01_slope 12 • b01_place 0 • b01_dynRange -2.5 • b01_spectral 1 • b01_specDensity 0.45 • b01_specTilt 1 • b02_enabled 1 • b02_shape 0 • b02_freq 7500 • b02_gain 0 • b02_q 2 • b02_slope 12 • b02_place 0 • b02_dynRange -2 • b02_spectral 1 • b02_specDensity 0.45 • b02_specTilt 1
+insert	232	Bus	Orchestra	2	Mr MUComp	Off	exact	input_gain 1.5 • threshold 2.5 • time_constant 5 • sc_filter 100 • dc_bias 1.5 • output_gain 1 • ext_sc 0 • mix 1
+insert	233	Bus	FX	1	Mr Studio EQ	On	text	Cuts off, all gains 0 dB, dynamic range 0 dB, output 0 dB.
+insert	234	Bus	FX	2	Mr Compressor	Off	text	-16 dB, 2:1, attack 8 ms, release 90 ms, knee 6 dB, makeup 0 dB, mix 100%.
+insert	235	Bus	FX	3	Mr Soft Clipper	On	text	Drive +1.5 dB, ceiling −1 dB, softness 60%. Aim for under 2 dB peak reduction.
+insert	236	Bus	Mix	1	Mr Glue	Off	text	Threshold -14 dB, 2:1, attack 30 ms, release Auto, sidechain HP 100 Hz, makeup 0 dB, mix 100%.
+insert	237	Bus	Mix	2	Mr Tape	Off	text	15 IPS, drive +1 dB, bump 0 dB, HF roll 15000 Hz, wow/flutter 0%, hiss off, mix 25%, output 0 dB.
+insert	238	Bus	Mix	3	Mr. Fab-pi	Off	exact	processingMode 2 • linearResolution 2 • characterMode 0 • displayRange 0 • analyzerPre 1 • analyzerPost 1 • b01_enabled 1 • b01_shape 0 • b01_freq 3200 • b01_gain 0 • b01_q 2 • b01_slope 12 • b01_place 0 • b01_dynRange -2.5 • b01_spectral 1 • b01_specDensity 0.45 • b01_specTilt 1 • b02_enabled 1 • b02_shape 0 • b02_freq 7500 • b02_gain 0 • b02_q 2 • b02_slope 12 • b02_place 0 • b02_dynRange -2 • b02_spectral 1 • b02_specDensity 0.45 • b02_specTilt 1
+insert	239	Parallel	Parallel drum crush	1	Mr Di-ODECrush	On	text	Threshold -30 dB, 6:1, attack 1 ms, recovery 100 ms, detector HP 80 Hz, makeup 0 dB, mix 100%.
+insert	240	Parallel	Parallel drum crush	2	Mr Saturator	On	text	Drive +6 dB, tone 12000 Hz, output −3 dB, mix 100%.
+insert	241	Parallel	Parallel vocal compression	1	Mr FET	On	text	Input +8 dB, output −6 dB, 8:1, attack 5 and release 7 on the 1–7 dial, detector cut 100 Hz, mix 100%.
+insert	242	Parallel	Parallel vocal compression	2	Mr Studio EQ	On	text	HP 120 Hz, −1.5 dB at 6.5 kHz, Q 1.4.
+insert	243	Parallel	Parallel bass grit	1	Mr Studio EQ	On	text	HP 200 Hz, LP 4.5 kHz, 12 dB/oct. Keep the fundamental on the main channel.
+insert	244	Parallel	Parallel bass grit	2	Mr Saturator	On	text	Drive +6 dB, tone 12000 Hz, output −3 dB, mix 100%.
+insert	245	Parallel	Parallel bass grit	3	Mr Compressor	On	text	-23 dB, 4:1, attack 12 ms, release 95 ms, knee 6 dB, makeup 0 dB, mix 100%.
+insert	246	Parallel	Parallel guitar width	1	Mr Doubler	On	exact	timeL 18 • detuneL -14 • timeR 28 • detuneR 15 • drift 0.5 • wetHpf 240 • width 1.85 • blend 1
+insert	247	Parallel	Parallel guitar width	2	Mr Studio EQ	On	text	HP 220 Hz, LP 9 kHz, 12 dB/oct.
+bus	4	leadVocals	Lead vocals	Vocals
+bus	5	backingVocals	Backing vocals	Vocals
+bus	6	vocals	Vocals	Mix
+bus	7	drums	Drums	Mix
+bus	8	percussion	Percussion	Mix
+bus	9	bass	Bass	Mix
+bus	10	pianoAndKeys	Piano and keys	Mix
+bus	11	acousticGroup	Acoustic Group	Guitars
+bus	12	electricGuitars	Electric guitars	Guitars
+bus	13	guitars	Guitars	Mix
+bus	14	synths	Synths	Mix
+bus	15	strings	Strings	Orchestra
+bus	16	brassAndHorns	Brass and horns	Orchestra
+bus	17	woodwinds	Woodwinds	Orchestra
+bus	18	orchestra	Orchestra	Mix
+bus	19	fx	FX	Mix
+bus	20	mix	Mix	Master
+insert	4	Return	Lead vocal plate	1	Mr Space Reverb	On	exact	type 2 • preDelay 45 • decay 1.5 • damping 6000 • modulation 0.2 • width 0.85 • lowCut 400 • highCut 6500 • duck -3.5 • mix 1
+return	4	vocalLeadPlate	Lead vocal plate	Mix	None	R01
+insert	5	Return	Backing vocal chamber	1	Mr Space Reverb	On	exact	type 1 • preDelay 12 • decay 2.1 • damping 4800 • modulation 0.25 • width 1 • lowCut 450 • highCut 5000 • duck -2 • mix 1
+return	5	vocalBackingChamber	Backing vocal chamber	Mix	None	R02
+insert	6	Return	Snare plate	1	Mr Space Reverb	On	exact	type 2 • preDelay 22 • decay 1.1 • damping 7000 • modulation 0.15 • width 0.9 • lowCut 300 • highCut 7000 • duck 0 • mix 1
+return	6	snarePlate	Snare plate	Mix	None	R03
+insert	7	Return	Drum glue room	1	Mr Space Reverb	On	exact	type 0 • preDelay 10 • decay 0.55 • damping 7500 • modulation 0.1 • width 0.8 • lowCut 200 • highCut 8000 • duck 0 • mix 1
+return	7	drumGlueRoom	Drum glue room	Mix	None	R04
+insert	8	Return	Acoustic guitar room	1	Mr Space Reverb	On	exact	type 1 • preDelay 25 • decay 1.25 • damping 6500 • modulation 0.15 • width 0.75 • lowCut 300 • highCut 7000 • duck 0 • mix 1
+return	8	acousticRoom	Acoustic guitar room	Mix	None	R05
+insert	9	Return	Electric guitar spring	1	Mr Space Reverb	On	exact	type 4 • preDelay 5 • decay 1.6 • damping 4500 • modulation 0.1 • width 0 • lowCut 250 • highCut 5000 • duck 0 • mix 1
+return	9	electricSpring	Electric guitar spring	Mix	None	R06
+insert	10	Return	Piano concert hall	1	Mr Space Reverb	On	exact	type 3 • preDelay 35 • decay 2.2 • damping 7500 • modulation 0.25 • width 1 • lowCut 250 • highCut 8000 • duck 0 • mix 1
+return	10	pianoConcertHall	Piano concert hall	Mix	None	R07
+insert	11	Return	Synth pad wide hall	1	Mr Space Reverb	On	exact	type 3 • preDelay 30 • decay 4.5 • damping 8500 • modulation 0.5 • width 1 • lowCut 300 • highCut 10000 • duck 0 • mix 1
+return	11	padWideHall	Synth pad wide hall	Mix	None	R08
+insert	12	Return	Lead vocal 1/8 groove	1	Mr Echo Delay	On	exact	mode 1 • character 1 • sync 1 • beatsLeft 0.5 • beatsRight 0.5 • offsetRight 10 • feedback 0.2 • saturation 0.15 • modulation 0.15 • width 0.85 • lowCut 400 • highCut 3000 • duck -3 • mix 1
+return	12	vocalEighthGroove	Lead vocal 1/8 groove	Mix	R01 at -16 dB	D01
+insert	13	Return	Lead vocal 1/4 throw	1	Mr Echo Delay	On	exact	mode 2 • character 2 • sync 1 • beatsLeft 1 • beatsRight 1 • offsetRight 0 • feedback 0.3 • saturation 0.2 • modulation 0.2 • width 1 • lowCut 450 • highCut 2800 • duck -4.5 • mix 1
+return	13	vocalQuarterThrow	Lead vocal 1/4 throw	Mix	R01 at -14 dB	D02
+insert	14	Return	Guitar lead dotted 1/8	1	Mr Echo Delay	On	exact	mode 1 • character 2 • sync 1 • beatsLeft 0.75 • beatsRight 0.75 • offsetRight 0 • feedback 0.35 • saturation 0.3 • modulation 0.25 • width 0.9 • lowCut 300 • highCut 3200 • duck -2 • mix 1
+return	14	guitarDottedEighth	Guitar lead dotted 1/8	Mix	R05 at -18 dB	D03
+insert	15	Return	Snare dub throw	1	Mr Echo Delay	On	exact	mode 2 • character 2 • sync 1 • beatsLeft 0.5 • beatsRight 0.5 • offsetRight 0 • feedback 0.42 • saturation 0.35 • modulation 0.2 • width 1 • lowCut 500 • highCut 2500 • duck 0 • mix 1
+return	15	snareDubThrow	Snare dub throw	Mix	R03 at -16 dB	D04
+insert	16	Return	Keys wide ping-pong	1	Mr Echo Delay	On	exact	mode 2 • character 0 • sync 1 • beatsLeft 0.5 • beatsRight 1 • offsetRight 0 • feedback 0.3 • saturation 0.1 • modulation 0.25 • width 1 • lowCut 350 • highCut 4500 • duck 0 • mix 1
+return	16	keysWidePingPong	Keys wide ping-pong	Mix	R07 at -18 dB	D05
+insert	17	Return	Short wooden room	1	Mr Space Reverb	On	text	Room • 0.85 s decay, 18 ms pre-delay. HP 250 Hz, LP 8400 Hz, damping 5400 Hz, width 75%, duck -1 dB, modulation 12%.
+return	17	shortWoodenRoom	Short wooden room	Mix	None	R09
+insert	18	Return	Warm acoustic chamber	1	Mr Space Reverb	On	text	Chamber • 1.2 s decay, 32 ms pre-delay. HP 225 Hz, LP 7800 Hz, damping 5100 Hz, width 82%, duck -2 dB, modulation 12%.
+return	18	warmAcousticChamber	Warm acoustic chamber	Mix	None	R10
+insert	19	Return	Natural piano chamber	1	Mr Space Reverb	On	text	Chamber • 1.65 s decay, 35 ms pre-delay. HP 220 Hz, LP 9100 Hz, damping 6200 Hz, width 88%, duck -2 dB, modulation 12%.
+return	19	naturalPianoChamber	Natural piano chamber	Mix	None	R11
+insert	20	Return	Short percussion room	1	Mr Space Reverb	On	text	Room • 0.55 s decay, 12 ms pre-delay. HP 300 Hz, LP 9300 Hz, damping 6300 Hz, width 70%, duck -1 dB, modulation 12%.
+return	20	shortPercussionRoom	Short percussion room	Mix	None	R12
+insert	21	Return	Bright guitar plate	1	Mr Space Reverb	On	text	Plate • 1.45 s decay, 35 ms pre-delay. HP 240 Hz, LP 9100 Hz, damping 6900 Hz, width 90%, duck -3 dB, modulation 12%.
+return	21	brightGuitarPlate	Bright guitar plate	Mix	None	R13
+insert	22	Return	Orchestra concert hall	1	Mr Space Reverb	On	text	Hall • 2.3 s decay, 40 ms pre-delay. HP 185 Hz, LP 8300 Hz, damping 5700 Hz, width 100%, duck -1 dB, modulation 12%.
+return	22	orchestraConcertHall	Orchestra concert hall	Mix	None	R14
+insert	23	Return	Orchestra chamber	1	Mr Space Reverb	On	text	Chamber • 1.45 s decay, 28 ms pre-delay. HP 200 Hz, LP 8800 Hz, damping 6200 Hz, width 85%, duck -1 dB, modulation 12%.
+return	23	orchestraChamber	Orchestra chamber	Mix	None	R15
+insert	24	Return	Short horn room	1	Mr Space Reverb	On	text	Room • 0.7 s decay, 18 ms pre-delay. HP 235 Hz, LP 7800 Hz, damping 5200 Hz, width 78%, duck -2 dB, modulation 12%.
+return	24	shortHornRoom	Short horn room	Mix	None	R16
+insert	25	Return	Long transition hall	1	Mr Space Reverb	On	text	Hall • 3.4 s decay, 30 ms pre-delay. HP 320 Hz, LP 7800 Hz, damping 5200 Hz, width 100%, duck -4 dB, modulation 12%.
+return	25	longTransitionHall	Long transition hall	Mix	None	R17
+insert	26	Return	Guitar slapback	1	Mr Echo Delay	On	text	Mono / Tape • L 95 and R 95 ms, feedback 9%. HP 220 Hz, LP 5400 Hz, width 0%, duck -2 dB, R offset 0 ms. Saturation 10%, modulation 8%.
+return	26	guitarSlapback	Guitar slapback	Mix	None	D06
+insert	27	Return	Guitar tape echo	1	Mr Echo Delay	On	text	Stereo / Tape • L 0.75 and R 0.5 beats, feedback 26%. HP 240 Hz, LP 5600 Hz, width 82%, duck -3 dB, R offset 0 ms. Saturation 10%, modulation 8%.
+return	27	guitarTapeEcho	Guitar tape echo	Mix	None	D07
+insert	28	Return	Synth stereo delay	1	Mr Echo Delay	On	text	Ping-pong / Digital • L 0.5 and R 0.75 beats, feedback 28%. HP 320 Hz, LP 7600 Hz, width 95%, duck -4 dB, R offset 0 ms. Saturation 10%, modulation 8%.
+return	28	synthStereoDelay	Synth stereo delay	Mix	None	D08
+insert	29	Return	Orchestral slapback	1	Mr Echo Delay	On	text	Stereo / Analog • L 85 and R 108 ms, feedback 8%. HP 300 Hz, LP 6500 Hz, width 75%, duck -2 dB, R offset 0 ms. Saturation 10%, modulation 8%.
+return	29	orchestralSlapback	Orchestral slapback	Mix	None	D09
+return	30	parallelDrumCrush	Parallel drum crush	Mix	None	P01
+return	31	parallelVocalCompression	Parallel vocal compression	Mix	None	P02
+return	32	parallelBassGrit	Parallel bass grit	Mix	None	P03
+return	33	parallelGuitarWidth	Parallel guitar width	Mix	None	P04
+send	4	leadVocal	R01	On	-14
+send	5	leadVocal	D01	On	-16
+send	6	leadVocal	D02	Silent	-∞
+send	7	leadVocal	P02	Silent	-∞
+send	8	backingVocal	R02	On	-12
+send	9	kick	P01	Silent	-∞
+send	10	snare	R03	On	-15
+send	11	snare	D04	Silent	-∞
+send	12	snare	P01	Silent	-∞
+send	13	clap	R03	On	-17
+send	14	toms	R04	On	-18
+send	15	toms	P01	Silent	-∞
+send	16	percussion	R12	On	-22
+send	17	bass	P03	Silent	-∞
+send	18	piano	R07	On	-16
+send	19	acousticPiano	R11	On	-20
+send	20	keys	D05	On	-18
+send	21	organ	R11	On	-24
+send	22	acousticGuitar	R05	On	-16
+send	23	acousticGuitar	P04	Silent	-∞
+send	24	classicalNylon	R10	On	-19
+send	25	dreadnoughtSteel	R09	On	-19
+send	26	auditoriumGuitar	R10	On	-21
+send	27	concertGuitar	R10	On	-19
+send	28	parlorGuitar	R09	On	-21
+send	29	parlorGuitar	D06	Silent	-∞
+send	30	electricGuitar	R06	On	-20
+send	31	electricGuitar	P04	Silent	-∞
+send	32	leadGuitar	D03	On	-12
+send	33	leadGuitar	R13	Silent	-∞
+send	34	mutedGuitar	D06	Silent	-∞
+send	35	electricGuitarS	R06	On	-19
+send	36	electricGuitarS	D07	Silent	-∞
+send	37	electricGuitarT	D06	On	-20
+send	38	electricGuitarT	R06	Silent	-∞
+send	39	synthLead	D08	On	-19
+send	40	pad	R08	On	-15
+send	41	pluck	D05	On	-15
+send	42	strings	R14	On	-18
+send	43	violins	R14	On	-19
+send	44	cellos	R14	On	-20
+send	45	violas	R14	On	-19
+send	46	brass	R16	On	-18
+send	47	brass	D09	Silent	-∞
+send	48	trumpets	R16	On	-20
+send	49	trombones	R16	On	-20
+send	50	saxophones	R15	On	-19
+send	51	woodwind	R15	On	-19
+send	52	flutes	R15	On	-21
+send	53	clarinets	R15	On	-20
+send	54	oboes	R15	On	-20
+send	55	bassoons	R15	On	-21
+send	56	fx	R17	Silent	-∞
+role	4	leadVocal	Close lead	Lead vocals	Center	Yes	-18
+role	5	backingVocal	Stacked harmony	Backing vocals	Center	No	-18
+role	6	kick	Kick punch	Drums	Center	Yes	-18
+role	7	snare	Snare crack	Drums	Center	Yes	-18
+role	8	clap	Layered clap	Drums	Center	No	-18
+role	9	toms	Tom fill	Drums	Center	No	-18
+role	10	hiHat	Closed hat	Drums	30% R	No	-18
+role	11	openHat	Open hat	Drums	30% R	No	-18
+role	12	ride	Ride definition	Drums	35% L	No	-18
+role	13	cymbals	Full kit overheads	Drums	Center	No	-18
+role	14	percussion	Hand percussion	Percussion	45% R	No	-18
+role	15	room	Room sustain	Drums	Center	No	-18
+role	16	drumBus	Full drum stem	Drums	Center	No	-18
+role	17	bass	Round bass	Bass	Center	Yes	-18
+role	18	synthBass	Synth foundation	Bass	Center	Yes	-18
+role	19	sub	Sub anchor	Bass	Center	Yes	-18
+role	20	piano	Piano in a band	Piano and keys	Center	No	-18
+role	21	acousticPiano	Acoustic piano • natural	Piano and keys	Center	No	-19
+role	22	keys	Electric keys	Piano and keys	Center	No	-18
+role	23	organ	Organ support	Piano and keys	Center	No	-18
+role	24	acousticGuitar	Steel string balance	Acoustic Group	40% L	No	-18
+role	25	classicalNylon	Nylon intimacy	Acoustic Group	Center	No	-18
+role	26	dreadnoughtSteel	Dreadnought rhythm	Acoustic Group	40% L	No	-18
+role	27	auditoriumGuitar	Auditorium balance	Acoustic Group	30% L	No	-18
+role	28	concertGuitar	Concert fingerstyle	Acoustic Group	Center	No	-18
+role	29	parlorGuitar	Parlor wood	Acoustic Group	40% L	No	-18
+role	30	electricGuitar	Electric rhythm	Electric guitars	40% R	No	-18
+role	31	leadGuitar	Singing lead	Electric guitars	Center	No	-18
+role	32	mutedGuitar	Muted clean groove	Electric guitars	35% R	No	-18
+role	33	electricGuitarS	Stratocaster glass	Electric guitars	30% R	No	-18
+role	34	electricGuitarT	Telecaster snap	Electric guitars	35% R	No	-18
+role	35	synthLead	Synth hook	Synths	Center	No	-18
+role	36	pad	Wide pad	Synths	Center	No	-18
+role	37	pluck	Pluck pulse	Synths	Center	No	-18
+role	38	strings	String ensemble	Strings	Center	No	-18
+role	39	violins	Violin silk	Strings	Center	No	-18
+role	40	cellos	Cello body	Strings	Center	No	-18
+role	41	violas	Viola warmth	Strings	Center	No	-18
+role	42	brass	Horn section	Brass and horns	Center	No	-18
+role	43	trumpets	Trumpet focus	Brass and horns	Center	No	-18
+role	44	trombones	Trombone weight	Brass and horns	Center	No	-18
+role	45	saxophones	Tenor sax focus	Brass and horns	Center	No	-18
+role	46	woodwind	Woodwind ensemble	Woodwinds	Center	No	-18
+role	47	flutes	Flute air	Woodwinds	Center	No	-18
+role	48	clarinets	Clarinet warmth	Woodwinds	Center	No	-18
+role	49	oboes	Oboe detail	Woodwinds	Center	No	-18
+role	50	bassoons	Bassoon depth	Woodwinds	Center	No	-18
+role	51	fx	Filtered sweep	FX	Center	No	-18

@@ -789,6 +789,22 @@ namespace ms::app::signalChains
         return set;
     }
 
+    juce::String factoryText()
+    {
+        return juce::String::fromUTF8 (ChainData::factory_chains_json, ChainData::factory_chains_jsonSize);
+    }
+
+    const model::chains::ChainSet& factory()
+    {
+        static const model::chains::ChainSet set = []
+        {
+            model::chains::ChainSet s;
+            (void) parse (factoryText(), s);
+            return s;
+        }();
+        return set;
+    }
+
     juce::File userFile (const juce::File& folder) { return folder.getChildFile (fileName); }
 
     juce::File ensureUserFile (const juce::File& folder)
@@ -862,6 +878,7 @@ namespace ms::app::signalChains
                             add (set);
                         }
                 add (builtIn());
+                add (factory());
                 return out;
             }();
             return all;
@@ -941,9 +958,9 @@ namespace ms::app::signalChains
     {
         const auto file = userFile (folder);
         if (! file.existsAsFile())
-            return { builtIn(), {} };
+            return { factory(), {} };
         model::chains::ChainSet personal;
         problems = parse (file.loadFileAsString(), personal);
-        return layer (builtIn(), personal);
+        return layer (factory(), personal);
     }
 }

@@ -22,6 +22,11 @@ namespace ms::app::signalChains
     [[nodiscard]] juce::String builtInText();
     [[nodiscard]] const model::chains::ChainSet& builtIn();
 
+    /** The approved factory chains (resources/chains/factory_chains.json, ADR-0215). Nothing uses
+        them until "New factory routing" is switched on. */
+    [[nodiscard]] juce::String factoryText();
+    [[nodiscard]] const model::chains::ChainSet& factory();
+
     /** The user's copy in `folder` (Music Studio/Signal chains), when it exists. */
     [[nodiscard]] juce::File userFile (const juce::File& folder);
     /** Writes the built-in file to `folder` unless a copy is already there. Returns the file. */
@@ -50,7 +55,7 @@ namespace ms::app::signalChains
     };
     /** Puts every chain and bus of `personal` that the user really edited over `factory`. */
     [[nodiscard]] Layered layer (const model::chains::ChainSet& factory, const model::chains::ChainSet& personal);
-    /** layer() with the built-in set and the user's file, which is only read. load() stays in use
+    /** layer() with the factory set and the user's file, which is only read. load() stays in use
         until "New factory routing" is switched on. */
     [[nodiscard]] Layered loadLayered (const juce::File& folder, juce::StringArray& problems);
 }

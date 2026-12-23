@@ -70,6 +70,7 @@ add_executable(ms_songfile_tests
     app/ProjectPackagesTests.cpp
     app/GuideLibraryTests.cpp
     app/SignalChainFileTests.cpp
+    app/FactoryChainsTests.cpp
     app/SampleLibraryFileTests.cpp
     app/StageTemplatesTests.cpp
     app/EffectPresetsTests.cpp
