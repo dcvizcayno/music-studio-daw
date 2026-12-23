@@ -502,7 +502,12 @@ namespace ms::app
     int songFormatVersionFor (const model::Project& p) noexcept
     {
         const bool factory = std::any_of (p.mixer.begin(), p.mixer.end(), [] (const auto& m)
-                                          { return ! m.factoryId.empty() || ! m.factoryChain.empty(); });
+        {
+            // An older build does not know the roles added in ADR-0215 and would drop them.
+            const auto role = model::roles::fromId (m.role);
+            return ! m.factoryId.empty() || ! m.factoryChain.empty()
+                || (role && model::roles::info (*role).parent != model::roles::Role::none);
+        });
         return factory ? 4 : 3;
     }
 

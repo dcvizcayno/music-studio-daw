@@ -751,7 +751,7 @@ namespace ms::model::starter
                     continue;
                 const auto r = roleOf (song, inst);
                 for (auto w : wanted)
-                    if (r == w)
+                    if (roles::broadRole (r) == w)
                         return inst.id;
             }
             return invalidId;

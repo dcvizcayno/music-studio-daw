@@ -364,7 +364,7 @@ namespace ms::model::patterns
     RoleFamily familyOf (roles::Role r) noexcept
     {
         using R = roles::Role;
-        switch (r)
+        switch (roles::broadRole (r))
         {
             case R::kick: case R::snare: case R::hiHat: case R::openHat: case R::toms: case R::cymbals: case R::ride:
             case R::clap: case R::percussion: case R::drumBus: case R::room:

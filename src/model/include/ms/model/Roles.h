@@ -24,7 +24,14 @@ namespace ms::model::roles
         strings, brass, woodwind,
         fx,
         // Added in ADR-0093 (Review 1 signal chains): more drum pieces and a synth bass.
-        openHat, ride, clap, room, synthBass
+        openHat, ride, clap, room, synthBass,
+        // Added in ADR-0215 (factory routing). Never guessed in a song on the original rules.
+        acousticPiano,
+        classicalNylon, dreadnoughtSteel, auditoriumGuitar, concertGuitar, parlorGuitar,
+        mutedGuitar, electricGuitarS, electricGuitarT,
+        violins, cellos, violas,
+        trumpets, trombones, saxophones,
+        flutes, clarinets, oboes, bassoons
     };
 
     struct RoleInfo
@@ -32,12 +39,16 @@ namespace ms::model::roles
         Role role = Role::none;
         const char* id = "";     ///< saved in songs; never changes once released
         const char* name = "";   ///< shown to the user
+        Role parent = Role::none;   ///< the broader role of one added in ADR-0215; none for the first 29
     };
 
     /** Every role except none, in menu order. */
     [[nodiscard]] std::span<const RoleInfo> all() noexcept;
     [[nodiscard]] const RoleInfo& info (Role) noexcept;
     [[nodiscard]] std::optional<Role> fromId (std::string_view) noexcept;
+    /** The broader role: Strings for Violins; a role without a parent gives itself. For readers
+        that only need to know the kind of part. */
+    [[nodiscard]] Role broadRole (Role) noexcept;
 
     /** A guess from a name alone ("Lead Vox", "Kick 2", "BGV", "808" ...); none when unsure.
         Pass the song's own rules wherever there is a song (ADR-0215). */

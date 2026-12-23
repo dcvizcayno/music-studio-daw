@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ms/model/Project.h>
+#include <ms/model/Roles.h>
 
 #include <functional>
 #include <map>
@@ -78,6 +79,8 @@ namespace ms::model::chains
         std::vector<ReturnSpec> returns;
 
         [[nodiscard]] const Chain* chainFor (const std::string& roleId) const;
+        /** The chain a track with this role gets: its own, else its broader role's (ADR-0215). */
+        [[nodiscard]] const Chain* chainForRole (roles::Role) const;
         [[nodiscard]] const BusSpec* bus (const std::string& id) const;
         [[nodiscard]] const ReturnSpec* returnSpec (const std::string& id) const;
     };

@@ -244,15 +244,35 @@ TEST_CASE ("A free factory group given to an instrument stops being that group",
     CHECK (at (p, 1).factoryId.empty());
 }
 
-TEST_CASE ("Both role rules agree until the new roles arrive", "[factory-routing]")
+TEST_CASE ("A song on the original rules is never given one of the new roles", "[factory-routing]")
 {
+    const auto isNew = [] (model::roles::Role r) { return model::roles::info (r).parent != model::roles::Role::none; };
     for (const auto& song : songs)
     {
-        auto p = song.make();
-        const auto before = testing::describeSong (p);
-        p.roleRules = model::RoleRules::catalog;
-        CHECK (testing::describeSong (p) == before);
+        const auto p = song.make();
+        for (int c = 1; c < static_cast<int> (p.mixer.size()); ++c)
+            CHECK_FALSE (isNew (model::roles::channelRole (p, c).role));
     }
+    for (const auto& row : model::instruments::inventory())
+        CHECK_FALSE (isNew (model::roles::guessFromName (row.displayName)));
+}
+
+TEST_CASE ("Every role can be chosen, saved and opened; the new ones need version 4", "[factory-routing]")
+{
+    for (const auto& r : model::roles::all())
+        for (const auto rules : { model::RoleRules::original, model::RoleRules::catalog })
+        {
+            INFO (r.id);
+            auto song = customRoutingSong();
+            song.roleRules = rules;
+            at (song, 1).role = r.id;
+            const auto json = app::projectToJson (song);
+            CHECK (static_cast<int> (juce::JSON::parse (json)["version"]) == (r.parent != model::roles::Role::none ? 4 : 3));
+            model::Project back;
+            REQUIRE (app::projectFromJson (json, back).ok());
+            CHECK (model::roles::channelRole (back, 1).role == r.role);   // the choice wins under both rules
+            CHECK_FALSE (model::roles::channelRole (back, 1).guessed);
+        }
 }
 
 TEST_CASE ("Factory routing baseline: the role of all 258 catalog entries", "[factory-routing]")

@@ -595,7 +595,7 @@ namespace ms::app
         else
         {
             how = juce::String (model::roles::info (role.role).name) + (role.guessed ? " (from its name, instrument or tracks)" : " (set by you)") + ". ";
-            const auto* chain = studio.signalChains().chainFor (model::roles::info (role.role).id);
+            const auto* chain = studio.signalChains().chainForRole (role.role);
             if (chain == nullptr)
                 how << "No chain for this role.";
             else if (ch::untouched (song, c))

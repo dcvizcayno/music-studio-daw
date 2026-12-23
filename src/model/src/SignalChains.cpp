@@ -128,6 +128,14 @@ namespace ms::model::chains
         return it == returns.end() ? nullptr : &*it;
     }
 
+    const Chain* ChainSet::chainForRole (roles::Role role) const
+    {
+        if (role == roles::Role::none)
+            return nullptr;
+        const auto* own = chainFor (roles::info (role).id);
+        return own != nullptr ? own : chainFor (roles::info (roles::broadRole (role)).id);
+    }
+
     const Chain* ChainSet::chainFor (const std::string& roleId) const
     {
         const auto it = std::find_if (chains.begin(), chains.end(), [&roleId] (const Chain& c) { return c.role == roleId; });
@@ -188,7 +196,7 @@ namespace ms::model::chains
             const auto role = roles::channelRole (p, channel).role;
             if (role == roles::Role::none)
                 continue;
-            const auto* chain = set.chainFor (roles::info (role).id);
+            const auto* chain = set.chainForRole (role);
             if (chain == nullptr)
                 continue;
 

@@ -99,7 +99,7 @@ namespace ms::app
         if (autoChains && track != nullptr && track->clips.size() == 1 && model::chains::untouched (song, channel))
         {
             const auto role = model::roles::channelRole (song, channel).role;
-            const auto* chain = role != model::roles::Role::none ? chainSet.chainFor (model::roles::info (role).id) : nullptr;
+            const auto* chain = chainSet.chainForRole (role);
             const auto report = applySignalChains ({ channel });
             if (chain != nullptr && report.changedSomething() && asset != nullptr && asset->buffer.getNumSamples() > 0)
             {
