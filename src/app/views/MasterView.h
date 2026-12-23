@@ -49,6 +49,14 @@ namespace ms::app
         /** Screenshots and tests: show these numbers as if measured. */
         void setMeasures (const model::mastering::Measure& master, const model::mastering::Measure& reference,
                           const juce::String& referenceName);
+        /** Finds and sets the master gain that reaches the chosen target (ADR-0212), then shows its
+            measure. One undo step; ignored while a job runs. */
+        void matchTarget();
+        /** Turns the master gain by hand. Checkpoint first. */
+        void setMasterGain (float db);
+        [[nodiscard]] ui::DragNumber& gainControl() noexcept { return gainBox; }
+        [[nodiscard]] juce::TextButton& matchButtonComponent() noexcept { return matchButton; }
+        [[nodiscard]] const juce::String& statusText() const noexcept { return status; }
         /** Waits for a running measure (screenshots and tests). */
         void waitForMeasure();
 
@@ -73,6 +81,8 @@ namespace ms::app
         void playReference (bool on);
         void showVersions();
         void exportVersions (std::vector<model::mastering::Version>, const juce::File& folder);
+        void finishMatch (const Job&);
+        void syncGain();
         void finishMeasure (model::mastering::Measure, juce::String error, int generation);
 
         [[nodiscard]] float targetLufs() const;
@@ -95,6 +105,9 @@ namespace ms::app
         Studio& studio;
         ui::Segmented targetChoice;
         juce::TextButton referenceButton { "Reference..." }, measureButton { "Measure" }, versionsButton { "Versions..." };
+        ui::DragNumber gainBox { model::mastering::minMasterGainDb, model::mastering::maxMasterGainDb, 0.1, 1 };
+        juce::Label gainLabel;
+        juce::TextButton matchButton { "Auto match" };
         ui::IconButton refToggle { "Play the reference", ui::icons::listen() };
         juce::TextButton openTranslateButton { "Open Mr Translate  ->" };
         LiveLoudnessCard liveCard;
@@ -112,6 +125,7 @@ namespace ms::app
         std::shared_ptr<Job> job;          ///< the running measure or export, if any
         juce::String status;               ///< a line under the header: progress, errors, results
         bool stale = false;                ///< the song changed since the last measure
+        bool editedDuringJob = false;      ///< the song changed while a job ran on its own copy
         int generation = 0;
         int hoverStep = -1;
         /** Check rows as last painted (for tooltips when the details do not fit). */

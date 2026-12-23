@@ -25,6 +25,25 @@ namespace ms::app::mastering
                                             const std::atomic<bool>* cancel = nullptr,
                                             const std::function<void (float)>& progress = {});
 
+    /** What a loudness match did (ADR-0212). */
+    struct Match
+    {
+        float gainDb = 0.0f;       ///< the master gain that lands closest to the target
+        float startGainDb = 0.0f, startLufs = -70.0f;
+        int passes = 0;
+        /** Loudness the limiter swallowed: how much more gain it took than loudness it gave. */
+        float lostToLimiting = 0.0f;
+    };
+
+    /** Finds the master gain that brings the whole song to `targetLufs`: renders, corrects and
+        renders again until it is within 0.1 LU (at most six passes), because a limiter gives back
+        less loudness than the gain put in. `song` is a working copy and ends up matched; `out` is
+        its full measure. Returns an error, or an empty string. */
+    [[nodiscard]] juce::String matchSong (model::Project& song, float targetLufs, float ceilingDbtp,
+                                          Match& match, model::mastering::Measure& out,
+                                          const std::atomic<bool>* cancel = nullptr,
+                                          const std::function<void (float)>& progress = {});
+
     /** Reads an audio file (up to 10 minutes) as stereo and measures it. `audio` gets the
         samples, for level-matched playback. Returns an error, or an empty string. */
     [[nodiscard]] juce::String measureFile (const juce::File&, model::mastering::Measure& out,

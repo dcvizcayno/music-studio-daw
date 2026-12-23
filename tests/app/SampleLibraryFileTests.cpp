@@ -14,6 +14,14 @@ using model::samples::Category;
 
 namespace
 {
+    /** A new folder named with decimal digits only. juce::TemporaryFile names are random hex, and the
+        sorter reads folder names too: a "bd" or "sd" in one sorts every file under it as a drum. */
+    juce::File freshFolder()
+    {
+        return juce::File::getSpecialLocation (juce::File::tempDirectory)
+            .getNonexistentChildFile ("ms-samples-" + juce::String (std::random_device {}()), {}, false);
+    }
+
     void writeWav (const juce::File& file, double seconds, auto&& fn)
     {
         (void) file.getParentDirectory().createDirectory();
@@ -50,8 +58,7 @@ namespace
 
 TEST_CASE ("Sample library file: a scan sorts files, keeps corrections and saves", "[samples]")
 {
-    juce::TemporaryFile tempDir;
-    const auto root = tempDir.getFile();
+    const auto root = freshFolder();
     REQUIRE (root.createDirectory());
     const auto named = root.getChildFile ("Kicks").getChildFile ("hit 1.wav");
     const auto unnamed = root.getChildFile ("Misc").getChildFile ("thing.wav");
@@ -104,8 +111,7 @@ TEST_CASE ("Sample library file: an unplugged folder keeps its files", "[samples
 
 TEST_CASE ("Sample library file: groove voices take a starred sample of the right kind", "[samples]")
 {
-    juce::TemporaryFile tempDir;
-    const auto root = tempDir.getFile();
+    const auto root = freshFolder();
     REQUIRE (root.createDirectory());
     app::sampleLibrary::Library lib;
     auto add = [&] (const juce::String& name, Category c, std::vector<std::string> styles = {}, int rootKey = -1)
@@ -149,8 +155,7 @@ TEST_CASE ("Sample library file: groove voices take a starred sample of the righ
 
 TEST_CASE ("Sample library file: F08 background similarity job caches, invalidates, cancels and preserves tags", "[samples][f08]")
 {
-    juce::TemporaryFile tempDir;
-    const auto root = tempDir.getFile();
+    const auto root = freshFolder();
     REQUIRE (root.createDirectory());
 
     auto writeSnare = [&] (const juce::File& file, double gain)

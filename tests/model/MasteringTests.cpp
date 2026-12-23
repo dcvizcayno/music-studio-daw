@@ -179,3 +179,86 @@ TEST_CASE ("Seven bands cover the audible range in order", "[mastering]")
         CHECK (b[i].lowHz == b[i - 1].highHz);
     CHECK (versions().size() == 4);
 }
+
+TEST_CASE ("Master gain is one number over the limiter and the fader", "[mastering][gain]")
+{
+    using namespace ms::model;
+    Project p;
+    std::string why;
+    CHECK (mastering::masterGainDb (p) == 0.0f);
+
+    // Turning down needs no limiter, only the fader.
+    REQUIRE (mastering::setMasterGainDb (p, -6.0f, why));
+    CHECK (p.mixer.front().effects.empty());
+    CHECK (std::abs (p.mixer.front().volume - 0.5012f) < 0.001f);
+    CHECK (std::abs (mastering::masterGainDb (p) + 6.0f) < 0.01f);
+
+    // Turning up adds a limiter, so peaks stay held, and puts the fader back at 0 dB.
+    REQUIRE (mastering::setMasterGainDb (p, 4.5f, why));
+    REQUIRE (p.mixer.front().effects.size() == 1);
+    CHECK (p.mixer.front().effects.front().type == "limiter");
+    CHECK (p.mixer.front().effects.front().params.at ("gain") == 4.5f);
+    CHECK (p.mixer.front().volume == 1.0f);
+    CHECK (std::abs (mastering::masterGainDb (p) - 4.5f) < 0.01f);
+
+    // Back down: the limiter's input goes to 0, and the range holds.
+    REQUIRE (mastering::setMasterGainDb (p, -100.0f, why));
+    CHECK (p.mixer.front().effects.front().params.at ("gain") == 0.0f);
+    CHECK (std::abs (mastering::masterGainDb (p) - mastering::minMasterGainDb) < 0.01f);
+}
+
+TEST_CASE ("A bypassed limiter is switched back on rather than doubled", "[mastering][gain]")
+{
+    using namespace ms::model;
+    Project p;
+    std::string why;
+    const auto limiter = p.addEffect (0, "limiter");
+    p.findEffect (limiter)->bypassed = true;
+    p.findEffect (limiter)->params["ceiling"] = -0.3f;
+    const auto eq = p.addEffect (0, "eq");
+    REQUIRE (eq != invalidId);
+    REQUIRE (mastering::prepareLimiter (p, -1.0f, why));
+    REQUIRE (p.mixer.front().effects.size() == 2);
+    CHECK (p.mixer.front().effects.back().id == limiter);          // last, after the EQ
+    CHECK_FALSE (p.mixer.front().effects.back().bypassed);
+    CHECK (p.mixer.front().effects.back().params.at ("ceiling") == -1.0f);
+
+    // A stricter ceiling of the user's own stays.
+    p.findEffect (limiter)->params["ceiling"] = -2.0f;
+    REQUIRE (mastering::prepareLimiter (p, -1.0f, why));
+    CHECK (p.findEffect (limiter)->params.at ("ceiling") == -2.0f);
+}
+
+TEST_CASE ("Master gain is refused, in words, where it could not hold", "[mastering][gain]")
+{
+    using namespace ms::model;
+    std::string why;
+    {
+        Project p;
+        p.mixer.front().effectsOn = false;
+        CHECK_FALSE (mastering::setMasterGainDb (p, 3.0f, why));
+        CHECK_FALSE (why.empty());
+        CHECK (p.mixer.front().effects.empty());
+    }
+    {
+        Project p;
+        AutomationLane lane;
+        lane.target = AutomationTarget::volume;
+        lane.channel = 0;
+        lane.points.push_back ({});
+        p.automation.push_back (lane);
+        CHECK_FALSE (mastering::setMasterGainDb (p, 3.0f, why));
+        CHECK_FALSE (why.empty());
+        p.automation.back().enabled = false;
+        CHECK (mastering::setMasterGainDb (p, 3.0f, why));
+    }
+    {
+        Project p;
+        while (p.addEffect (0, "eq") != invalidId) {}
+        const auto count = p.mixer.front().effects.size();
+        CHECK_FALSE (mastering::prepareLimiter (p, -1.0f, why));
+        CHECK_FALSE (why.empty());
+        CHECK (p.mixer.front().effects.size() == count);
+        CHECK (mastering::setMasterGainDb (p, -3.0f, why));   // down still works without one
+    }
+}

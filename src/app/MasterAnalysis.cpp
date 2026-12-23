@@ -73,6 +73,43 @@ namespace ms::app::mastering
             });
             return ! (cancel != nullptr && cancel->load());
         }
+
+        juce::String cannotMeasure (const model::Project& song)
+        {
+            const auto toBeat = song.contentEndBeat();
+            if (toBeat <= 0.0)
+                return "The song has nothing to measure yet.";
+            if (song.secondsBetween (0.0, toBeat) > maxSeconds)
+                return "The song is longer than 10 minutes, which the Master tab does not measure.";
+            return {};
+        }
+
+        constexpr const char* stopped = "Measuring was stopped.";
+        constexpr const char* silent = "The song is silent through the master. Unmute something, or check the master's output.";
+
+        /** The same song without the master's effects: the headroom the master chain gets. */
+        bool measureHeadroom (model::Project dry, juce::AudioBuffer<float>& audio, model::mastering::Measure& out,
+                              const std::atomic<bool>* cancel, const std::function<void (float)>& progress, float from, float span)
+        {
+            if (! dry.mixer.empty())
+                dry.mixer.front().effectsOn = false;
+            if (! render (dry, audio, cancel, progress, from, span))
+                return false;
+            float peak = 0.0f;
+            for (int ch = 0; ch < 2; ++ch)
+                peak = std::max (peak, audio.getMagnitude (ch, 0, audio.getNumSamples()));
+            out.preMasterPeakDbfs = juce::Decibels::gainToDecibels (peak, -120.0f);
+            return true;
+        }
+
+        float integratedOf (const juce::AudioBuffer<float>& audio)
+        {
+            dsp::LoudnessMeter meter;
+            meter.prepare (renderRate);
+            for (int i = 0; i < audio.getNumSamples(); i += 512)
+                meter.process (audio.getReadPointer (0, i), audio.getReadPointer (1, i), std::min (512, audio.getNumSamples() - i));
+            return meter.reading().integrated;
+        }
     }
 
     model::mastering::Measure measureAudio (const juce::AudioBuffer<float>& audio, double sr)
@@ -158,34 +195,85 @@ namespace ms::app::mastering
                               const std::atomic<bool>* cancel, const std::function<void (float)>& progress)
     {
         out = {};
-        const auto toBeat = song.contentEndBeat();
-        if (toBeat <= 0.0)
-            return "The song has nothing to measure yet.";
-        if (song.secondsBetween (0.0, toBeat) > maxSeconds)
-            return "The song is longer than 10 minutes, which the Master tab does not measure.";
+        if (const auto error = cannotMeasure (song); error.isNotEmpty())
+            return error;
 
         juce::AudioBuffer<float> audio;
         if (! render (song, audio, cancel, progress, 0.0f, 0.6f))
-            return "Measuring was stopped.";
+            return stopped;
         out = measureAudio (audio, renderRate);
         if (out.samplePeakDbfs <= -100.0f)
         {
             out = {};
-            return "The song is silent through the master. Unmute something, or check the master's output.";
+            return silent;
         }
-
-        // The same song without the master's effects: the headroom the master chain gets.
-        auto dry = song;
-        if (! dry.mixer.empty())
-            dry.mixer.front().effectsOn = false;
-        if (! render (dry, audio, cancel, progress, 0.6f, 0.4f))
-            return "Measuring was stopped.";
-        float peak = 0.0f;
-        for (int ch = 0; ch < 2; ++ch)
-            peak = std::max (peak, audio.getMagnitude (ch, 0, audio.getNumSamples()));
-        out.preMasterPeakDbfs = juce::Decibels::gainToDecibels (peak, -120.0f);
+        if (! measureHeadroom (song, audio, out, cancel, progress, 0.6f, 0.4f))
+            return stopped;
         if (progress)
             progress (1.0f);
+        return {};
+    }
+
+    juce::String matchSong (model::Project& song, float targetLufs, float ceilingDbtp, Match& match, model::mastering::Measure& out,
+                            const std::atomic<bool>* cancel, const std::function<void (float)>& progress)
+    {
+        namespace mm = model::mastering;
+        constexpr int maxPasses = 6;
+        constexpr float closeEnough = 0.1f;
+        out = {};
+        match = {};
+        if (const auto error = cannotMeasure (song); error.isNotEmpty())
+            return error;
+        std::string why;
+        song.clearListeners();   // a copy of an open song: its edits here must not reach the app
+        match.gainDb = match.startGainDb = mm::masterGainDb (song);
+        if (! mm::prepareLimiter (song, ceilingDbtp, why) || ! mm::setMasterGainDb (song, match.gainDb, why))
+            return juce::String::fromUTF8 (why.c_str());
+
+        // The number of passes is not known ahead, so each one takes a share of what is left.
+        float done = 0.0f;
+        juce::AudioBuffer<float> audio, best;
+        float gain = match.gainDb, bestLufs = -70.0f, lastGain = 0.0f, lastLufs = 0.0f;
+        for (int pass = 0; pass < maxPasses; ++pass)
+        {
+            (void) mm::setMasterGainDb (song, gain, why);
+            const auto share = (0.9f - done) * 0.45f;
+            if (! render (song, audio, cancel, progress, done, share))
+                return stopped;
+            done += share;
+            const auto lufs = integratedOf (audio);
+            if (lufs <= -69.0f)
+                return silent;
+            match.passes = pass + 1;
+            if (pass == 0)
+                match.startLufs = lufs;
+            if (pass == 0 || std::abs (lufs - targetLufs) < std::abs (bestLufs - targetLufs))
+            {
+                bestLufs = lufs;
+                match.gainDb = gain;
+                std::swap (best, audio);
+            }
+            if (std::abs (lufs - targetLufs) <= closeEnough)
+                break;
+            // How much loudness a decibel of gain gave last time: 1 without limiting, less with it.
+            const auto slope = pass == 0 || std::abs (gain - lastGain) < 0.01f
+                                   ? 1.0f : std::clamp ((lufs - lastLufs) / (gain - lastGain), 0.15f, 1.0f);
+            lastGain = gain;
+            lastLufs = lufs;
+            const auto next = std::clamp (gain + (targetLufs - lufs) / slope, mm::minMasterGainDb, mm::maxMasterGainDb);
+            if (std::abs (next - gain) < 0.01f)
+                break;   // at the end of the range
+            gain = next;
+        }
+
+        (void) mm::setMasterGainDb (song, match.gainDb, why);
+        out = measureAudio (best, renderRate);
+        match.lostToLimiting = std::max (0.0f, (match.gainDb - match.startGainDb) - (bestLufs - match.startLufs));
+        if (! measureHeadroom (song, audio, out, cancel, progress, done, 1.0f - done))
+        {
+            out = {};
+            return stopped;
+        }
         return {};
     }
 

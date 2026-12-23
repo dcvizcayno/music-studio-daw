@@ -59,6 +59,26 @@ namespace ms::model::mastering
         0 when either measure is missing. */
     [[nodiscard]] float matchGainDb (const Measure& master, const Measure& reference) noexcept;
 
+    /** One master gain (ADR-0212), in dB: the master's limiter input above 0, its fader below 0.
+        Raising it pushes into the limiter, so peaks stay under the ceiling; lowering it turns the
+        finished sound down without touching the limiter. */
+    inline constexpr float minMasterGainDb = -24.0f, maxMasterGainDb = 24.0f;
+    [[nodiscard]] float masterGainDb (const Project&) noexcept;
+
+    /** Why the master gain cannot be set (an automated fader or limiter, effects switched off),
+        or an empty string. */
+    [[nodiscard]] std::string masterGainBlocked (const Project&);
+
+    /** Sets the gain. Going above 0 without a working limiter on the master turns the one there
+        back on, or adds one in the last slot. Returns false, with a reason, and leaves the song
+        as it was when it cannot. Call changed() on the song afterwards. */
+    bool setMasterGainDb (Project&, float db, std::string& why);
+
+    /** Gets the master ready for a loudness match: a working limiter in the last slot, with its
+        ceiling no higher than `ceilingDbtp`. Returns false, with a reason, when it cannot. Call
+        changed() on the song afterwards. */
+    bool prepareLimiter (Project&, float ceilingDbtp, std::string& why);
+
     enum class Version { main, instrumental, acappella, forMastering };
     struct VersionInfo
     {

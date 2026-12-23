@@ -4250,6 +4250,11 @@ namespace ms::app
             setLook (guideLook, false);
             toggleGuides();
             shoot ("69-master-wide");   // the whole width, details under each check
+            masterView.matchTarget();   // the same song brought to its target (ADR-0212)
+            masterView.waitForMeasure();
+            render (0.0, 8.0);
+            shoot ("69-master-matched");
+            studio.undo();
 
             // Stage (ADR-0079): a band placed by role, one part not placed yet, two parts crowding.
             {

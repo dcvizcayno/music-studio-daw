@@ -2823,3 +2823,18 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Functional parity:** Sound, song files, tags and measuring are unchanged. Stem name patterns work as before, with the date moved to the end. Scores, MIDI files, zipped songs and command line renders keep their names.
 - **Rollback:** Revert the commit; nothing is stored in songs.
 - **Consequences:** `tests/app/LiveLoudnessTests.cpp` plays a song through the engine and checks the card; `tests/app/ExportTests.cpp` covers the names.
+
+## ADR-0212: One Master Gain, by Hand or Matched to the Target
+
+- **Status:** Accepted (23 Dec 2026, requested by the owner).
+- **Context:** The Master tab says how far a song is from its loudness target, but closing the gap meant opening a plugin on the master and turning a knob until the live reading looked right.
+- **Decision:**
+  - The toolbar gets **Gain** (-24 to +24 dB) and **Auto match**. Both set the same value, so a match can be fine-tuned by hand.
+  - Above 0 dB the gain is the master limiter's input; below 0 dB it is the master fader. Peaks stay under the ceiling on the way up, and turning down never changes how the limiter sounds. Nothing new is stored: the value is read from the limiter and the fader.
+  - Raising the gain uses the master's last working limiter, switches a bypassed one back on, or adds one. Auto match also moves it to the last slot and lowers its ceiling to the target's if it was higher; a lower ceiling stays.
+  - Auto match (`mastering::matchSong`) renders a copy of the song in the background, corrects the gain by the error and repeats until within 0.1 LU, at most six passes. A limiter returns less loudness than the gain put in, so later passes use the slope seen so far.
+  - The result is one undo step. If the song was edited during a match, the gain is still applied and the measure is marked as out of date. The status warns when the limiter swallowed more than 2 dB, and says so when a target cannot be reached.
+  - It is refused, with the reason, when the master fader or the limiter's input is automated, the master's effects are off, or no slot is free for a limiter.
+- **Functional parity:** The limiter, the fader, parameter ids, exports, saved songs and Measure work as before. Export's own loudness normalising is separate and unchanged.
+- **Rollback:** Revert the commit; songs hold only ordinary limiter and fader values.
+- **Consequences:** `tests/model/MasteringTests.cpp` covers the gain and its refusals, `tests/app/MasterAnalysisTests.cpp` matches quiet and loud songs to all three targets, `tests/app/LiveLoudnessTests.cpp` checks live gain, undo and layout.

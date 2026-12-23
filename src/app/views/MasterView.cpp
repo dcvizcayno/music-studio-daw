@@ -80,6 +80,9 @@ namespace ms::app
         std::atomic<float> progress { 0.0f };
         std::atomic<bool> cancel { false }, done { false };
         bool exporting = false;
+        bool matching = false;
+        float target = -14.0f, ceiling = -1.0f;   ///< matching only
+        mastering::Match match;
         mm::Measure measure;
         juce::String error;
         juce::StringArray lines;   ///< export results
@@ -231,6 +234,22 @@ namespace ms::app
             addAndMakeVisible (b);
         refToggle.setEnabled (false);
 
+        gainLabel.setText ("Gain", juce::dontSendNotification);
+        gainLabel.setFont (font (type::label, Weight::medium));
+        gainLabel.setColour (juce::Label::textColourId, colour::textDim);
+        gainLabel.setBorderSize ({});
+        gainBox.setTitle ("Master gain");
+        gainBox.setSuffix (" dB");
+        gainBox.setTooltip ("Master gain, live while you play: drag, scroll or click to type. Above 0 it pushes into the master's limiter, "
+                            "so peaks stay under the ceiling; below 0 it turns the master down");
+        gainBox.onGestureStart = [this] { if (mm::masterGainBlocked (studio.project()).empty()) studio.checkpoint(); };
+        gainBox.onChange = [this] (double db) { setMasterGain (static_cast<float> (db)); };
+        matchButton.setTooltip ("Sets Gain for you: measures the whole song, finds the gain that reaches the target and checks the result. One undo step");
+        matchButton.onClick = [this] { matchTarget(); };
+        for (auto* c : std::initializer_list<juce::Component*> { &gainLabel, &gainBox, &matchButton })
+            addAndMakeVisible (c);
+        syncGain();
+
         openTranslateButton.setTitle ("Open Mr Translate");
         openTranslateButton.setTooltip ("Open Mr Translate to audition your mix or reference on simulated playback devices (monitor only)");
         openTranslateButton.setColour (juce::TextButton::buttonColourId, colour::accent);
@@ -282,7 +301,7 @@ namespace ms::app
         hoverStep = -1;
 
         for (auto* c : std::initializer_list<juce::Component*> {
-                 &targetChoice, &referenceButton, &refToggle, &measureButton, &versionsButton, &openTranslateButton, &liveCard })
+                 &targetChoice, &referenceButton, &refToggle, &measureButton, &versionsButton, &openTranslateButton, &liveCard, &gainLabel, &gainBox, &matchButton })
             c->setVisible (false);
 
         translatePanel.setVisible (true);
@@ -304,7 +323,7 @@ namespace ms::app
         translatePanel.setVisible (false);
 
         for (auto* c : std::initializer_list<juce::Component*> {
-                 &targetChoice, &referenceButton, &refToggle, &measureButton, &versionsButton, &openTranslateButton, &liveCard })
+                 &targetChoice, &referenceButton, &refToggle, &measureButton, &versionsButton, &openTranslateButton, &liveCard, &gainLabel, &gainBox, &matchButton })
             c->setVisible (true);
 
         if (onTranslateExpandedChanged)
@@ -363,6 +382,8 @@ namespace ms::app
         }
         if (master.valid)
             stale = true;
+        editedDuringJob = true;
+        syncGain();
         repaint();
     }
 
@@ -388,6 +409,101 @@ namespace ms::app
         repaint();
     }
 
+    void MasterView::syncGain()
+    {
+        if (! gainBox.isEditing())
+            gainBox.setValue (mm::masterGainDb (studio.project()));
+    }
+
+    void MasterView::setMasterGain (float db)
+    {
+        const auto effectsBefore = studio.project().mixer.empty() ? size_t {} : studio.project().mixer.front().effects.size();
+        std::string why;
+        if (! mm::setMasterGainDb (studio.project(), db, why))
+        {
+            status = juce::String::fromUTF8 (why.c_str());
+            studio.setMessage (status);
+            syncGain();
+            repaint();
+            return;
+        }
+        studio.changed();
+        if (studio.project().mixer.front().effects.size() != effectsBefore)
+            studio.setMessage ("Added a limiter to the master so the extra gain cannot clip");
+        status = {};
+        repaint();
+    }
+
+    void MasterView::matchTarget()
+    {
+        if (job != nullptr)
+            return;
+        playReference (false);
+        studio.player().capturePluginStates (studio.project());
+        job = std::make_shared<Job>();
+        job->matching = true;
+        job->song = studio.project();
+        job->song.clearListeners();   // the worker edits this copy
+        job->target = targetLufs();
+        job->ceiling = ceilingDbtp();
+        job->generation = ++generation;
+        editedDuringJob = false;
+        status = "Matching...";
+        measureButton.setButtonText ("Stop");
+        matchButton.setEnabled (false);
+        gainBox.setEnabled (false);
+        auto work = job;
+        juce::Thread::launch ([work]
+        {
+            work->error = mastering::matchSong (work->song, work->target, work->ceiling, work->match, work->measure, &work->cancel,
+                                                [work] (float p) { work->progress = p; });
+            work->done = true;
+        });
+        startTimerHz (15);
+        repaint();
+    }
+
+    void MasterView::finishMatch (const Job& done)
+    {
+        if (done.generation != generation)
+            return;
+        auto say = [this] (const juce::String& text)
+        {
+            status = text;
+            studio.setMessage (text);
+            repaint();
+        };
+        if (done.error.isNotEmpty())
+            return say (done.error);
+
+        // The job worked on a copy: do the same to the song, which may have moved on meanwhile.
+        const bool edited = editedDuringJob;
+        auto next = studio.project();
+        next.clearListeners();
+        std::string why;
+        if (! mm::prepareLimiter (next, done.ceiling, why) || ! mm::setMasterGainDb (next, done.match.gainDb, why))
+            return say (juce::String::fromUTF8 (why.c_str()));
+        if (! (next.mixer == studio.project().mixer))
+        {
+            studio.checkpoint();
+            (void) mm::prepareLimiter (studio.project(), done.ceiling, why);
+            (void) mm::setMasterGainDb (studio.project(), done.match.gainDb, why);
+            studio.changed();
+        }
+        studio.player().resetLoudness();   // the live reading starts over at the new level
+        finishMeasure (done.measure, {}, done.generation);
+        stale = edited;
+
+        const auto off = done.measure.integratedLufs - done.target;
+        const auto& m = done.match;
+        const auto gain = juce::String (m.gainDb > 0.0f ? "+" : "") + db1 (m.gainDb) + " dB";
+        if (std::abs (off) > 0.5f)
+            return say ("Closest possible is " + db1 (done.measure.integratedLufs) + " LUFS at gain " + gain
+                        + (off < 0.0f ? ": the limiter cannot give more. Raise the mix or pick a quieter target." : "."));
+        say ("Matched: " + db1 (m.startLufs) + " to " + db1 (done.measure.integratedLufs) + " LUFS, gain " + gain
+             + (m.lostToLimiting > 2.0f ? ". The limiter works hard here; if it loses punch, lower Gain." : "."));
+    }
+
     void MasterView::waitForMeasure()
     {
         while (job != nullptr)
@@ -408,7 +524,7 @@ namespace ms::app
         }
         if (! job->done.load())
         {
-            status = (job->exporting ? "Exporting... " : "Measuring... ") + juce::String (juce::roundToInt (job->progress.load() * 100.0f)) + "%";
+            status = (job->exporting ? "Exporting... " : job->matching ? "Matching... " : "Measuring... ") + juce::String (juce::roundToInt (job->progress.load() * 100.0f)) + "%";
             repaint();
             return;
         }
@@ -416,6 +532,10 @@ namespace ms::app
         const auto finished = job;
         job.reset();
         measureButton.setButtonText ("Measure");
+        matchButton.setEnabled (true);
+        gainBox.setEnabled (true);
+        if (finished->matching)
+            return finishMatch (*finished);
         if (finished->exporting)
         {
             status = finished->lines.joinIntoString ("   ");
@@ -618,7 +738,12 @@ namespace ms::app
         auto bar = body.removeFromTop (toolbarHeight);
         targetChoice.setBounds (bar.removeFromLeft (std::min (280, bar.getWidth() * 30 / 100)));
         bar.removeFromLeft (space::md);
-        referenceButton.setBounds (bar.removeFromLeft (std::min (180, bar.getWidth() / 5)));
+        gainLabel.setBounds (bar.removeFromLeft (32));
+        gainBox.setBounds (bar.removeFromLeft (76));
+        bar.removeFromLeft (space::xs);
+        matchButton.setBounds (bar.removeFromLeft (92));
+        bar.removeFromLeft (space::md);
+        referenceButton.setBounds (bar.removeFromLeft (std::min (180, bar.getWidth() / 4)));
         bar.removeFromLeft (space::xs);
         refToggle.setBounds (bar.removeFromLeft (64));
         versionsButton.setBounds (bar.removeFromRight (96));
@@ -775,7 +900,8 @@ namespace ms::app
             if (text.isEmpty())
                 text = stale ? "The song changed since it was measured. Measure again for current numbers."
                              : master.valid ? juce::String() : "Mastering finishes a mix; it does not redo it. Press Measure to start.";
-            g.drawFittedText (text, line, juce::Justification::centredRight, 2, 0.9f);
+            if (line.getWidth() >= 100)   // results also go to the status bar at the bottom of the window
+                g.drawFittedText (text, line, juce::Justification::centredRight, 2, 0.9f);
         }
 
         const auto rail = railArea();
