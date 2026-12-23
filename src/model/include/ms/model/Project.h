@@ -334,6 +334,9 @@ namespace ms::model
         std::map<std::string, float> params; ///< missing ids use the effect's defaults
         bool bypassed = false;
         int sidechain = -1;                  ///< mixer channel that keys this effect, -1 = itself
+        /** Set when a factory chain made this to be keyed by a channel of that role ("kick",
+            ADR-0215). Without its key it stays off: keyed by itself it would do something else. */
+        std::string keyRole;
         SharedBlob pluginState;              ///< the plugin's own saved state, base64 (COW)
         /** Where its editor window was last (ADR-0088), screen pixels; -1 = never opened. Saved with
             the song so editors reopen where they were. */
@@ -1368,6 +1371,13 @@ namespace ms::model
         int addListener (std::function<void()> callback);
         void removeListener (int handle);
         void clearListeners() noexcept { listeners.clear(); }
+        /** Takes over an edited copy of this song, keeping this song's own listeners. Tells nobody. */
+        void adopt (Project&& edited)
+        {
+            edited.listeners = std::move (listeners);
+            edited.nextListener = nextListener;
+            *this = std::move (edited);
+        }
         [[nodiscard]] std::uint64_t revision() const noexcept { return currentRevision; }
 
         /** A ready-to-play starter song so a new user hears something immediately. */

@@ -25,6 +25,7 @@
 #include <ms/core/Paths.h>
 
 #include <algorithm>
+#include <utility>
 #include <cmath>
 
 namespace ms::app
@@ -1211,6 +1212,7 @@ namespace ms::app
     {
         dirty = true;
         ++editCount;
+        noteMissingKeys();
         validateSelection();
         refitTempoClips();
         pushToEngine();
@@ -3943,6 +3945,8 @@ namespace ms::app
 
     void Studio::timerCallback()
     {
+        if (keyWarning.isNotEmpty())
+            setMessage (std::exchange (keyWarning, {}));
         audio.projectPlayer().collectGarbage();
         audio.engineProcessor().collectTranslateGarbage();
         if (audio.projectPlayer().latencyChanged())

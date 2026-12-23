@@ -933,12 +933,18 @@ namespace ms::app
         /** On: new channels (an imported audio file, a new instrument, an imported MIDI file) get
             their role's chain and default bus. Off: only "Set up chains and buses" does. */
         void setAutoChains (bool on) noexcept { autoChains = on; }
+        /** "New factory routing" (ADR-0215): the factory chains, groups and returns instead of the
+            earlier set. Off until the owner has approved the sound; no screen offers it yet. */
+        void setFactoryRouting (bool on);
+        [[nodiscard]] bool factoryRoutingOn() const noexcept { return factoryRouting; }
         [[nodiscard]] bool autoChainsOn() const noexcept { return autoChains; }
         /** Loads chains and buses on these channels, inside the current undo step; untouched
             channels only (SignalChains.h). Says what it did in the status bar when it did something. */
         model::chains::Report applySignalChains (const std::vector<int>& channels, model::chains::Options = {});
         /** When chains load automatically: applySignalChains() on channels from `mixerSizeBefore` up. */
         void autoChainNewChannels (size_t mixerSizeBefore);
+        /** Says so when an edit took away the channel that keyed a factory effect. */
+        void noteMissingKeys();
         /** The whole song as one undo step (the mixer's Signal chains menu). */
         void setUpSignalChains (model::chains::Options = {});
 
@@ -963,6 +969,9 @@ namespace ms::app
 
         model::chains::ChainSet chainSet;
         bool autoChains = true;
+        bool factoryRouting = false;
+        size_t keysMissing = 0;       ///< effects off for want of a key, as last counted
+        juce::String keyWarning;      ///< said on the next timer tick, after the edit's own message
         [[nodiscard]] juce::String describe (const model::chains::Report&) const;
 
         void timerCallback() override;

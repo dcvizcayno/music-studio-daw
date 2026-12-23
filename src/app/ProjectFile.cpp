@@ -93,7 +93,7 @@ namespace ms::app
         {
             return key == "type" || key == "plugin" || key == "pluginState" || key == "bypassed"
                 || key == "window" || key == "windowScale" || key == "irPathA" || key == "irPathB"
-                || key == "sidechain" || key == "params";
+                || key == "sidechain" || key == "keyRole" || key == "params";
         }
 
         void loadUnknownEffectFields (const var& ev, std::map<std::string, std::string>& out)
@@ -233,6 +233,8 @@ namespace ms::app
                     set (eo, "irPathB", utf8 (e.irPathB));
                 if (routing && e.sidechain > 0)
                     set (eo, "sidechain", e.sidechain);
+                if (! e.keyRole.empty())
+                    set (eo, "keyRole", utf8 (e.keyRole));   // ADR-0215
                 auto params = obj();
                 for (const auto& [id, value] : e.params)
                     set (params, id.c_str(), value);
@@ -426,6 +428,8 @@ namespace ms::app
                     e.irPathA = str (ev["irPathA"]);
                     e.irPathB = str (ev["irPathB"]);
                     e.sidechain = routing ? static_cast<int> (num (ev["sidechain"], -1.0)) : -1;
+                    if (auto keyRole = str (ev["keyRole"]); model::roles::fromId (keyRole))
+                        e.keyRole = std::move (keyRole);
                     loadEffectParams (ev["params"], e.params);
                     loadUnknownEffectFields (ev, e.unknownFieldsJson);
                     // Safety (ADR-0141): Mr Denoise noise-only audition and live learn capture always reset OFF on session reopen.
@@ -507,7 +511,8 @@ namespace ms::app
         {
             // An older build does not know the roles added in ADR-0215 and would drop them.
             const auto role = model::roles::fromId (m.role);
-            return ! m.factoryId.empty() || ! m.factoryChain.empty()
+            const bool keyed = std::any_of (m.effects.begin(), m.effects.end(), [] (const auto& e) { return ! e.keyRole.empty(); });
+            return ! m.factoryId.empty() || ! m.factoryChain.empty() || keyed
                 || (role && model::roles::info (*role).parent != model::roles::Role::none);
         });
         return factory ? 4 : 3;

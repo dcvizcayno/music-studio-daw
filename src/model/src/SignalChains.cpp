@@ -39,7 +39,8 @@ namespace ms::model::chains
         }
 
         /** Adds one step; false when the channel is full. */
-        bool addStep (Project& p, int channel, const Step& step, const PluginFinder& findPlugin, Report& report)
+        bool addStep (Project& p, int channel, const Step& step, const PluginFinder& findPlugin, Report& report,
+                      const std::map<std::string, int>* keys = nullptr)
         {
             if (step.isRetiredNative())
             {
@@ -66,7 +67,16 @@ namespace ms::model::chains
                 if (! step.keyRole.empty())
                 {
                     const auto role = roles::fromId (step.keyRole);
+                    e->keyRole = step.keyRole;
                     e->bypassed = true;
+                    const auto chosen = keys != nullptr ? keys->find (step.keyRole) : std::map<std::string, int>::const_iterator {};
+                    if (keys != nullptr && chosen != keys->end() && chosen->second != channel
+                        && routing::setSidechain (p, channel, id, chosen->second))
+                    {
+                        if (auto* keyed = p.findEffect (id))
+                            keyed->bypassed = step.bypassed || keyed->sidechain <= 0;
+                        return true;
+                    }
                     addNotice (report, (step.label.empty() ? step.effect : step.label) + " is switched off until you choose the "
                                        + (role ? std::string (roles::info (*role).name) : step.keyRole) + " channel that keys it.");
                 }
@@ -376,6 +386,227 @@ namespace ms::model::chains
         for (int c = 1; c < static_cast<int> (p.mixer.size()); ++c)
             all.push_back (c);
         return apply (p, set, all, options, findPlugin);
+    }
+
+    int factoryChannel (const Project& p, const std::string& factoryId)
+    {
+        if (! factoryId.empty())
+            for (int c = 1; c < static_cast<int> (p.mixer.size()); ++c)
+                if (p.mixer[static_cast<size_t> (c)].factoryId == factoryId)
+                    return c;
+        return -1;
+    }
+
+    bool takesFactoryChain (const Project& p, int channel)
+    {
+        if (! validChannel (p, channel))
+            return false;
+        const auto& m = p.mixer[static_cast<size_t> (channel)];
+        return m.factoryId.empty() && m.factoryChain.empty() && m.effects.empty() && m.channelControlsAtRest()
+            && routing::usersOf (p, channel) > 0 && ! fedByAnotherChannel (p, channel);
+    }
+
+    namespace
+    {
+        /** Works on a copy of the song. Any step that fails sets `failure`, and the copy is dropped. */
+        struct FactoryPlan
+        {
+            Project song;
+            const ChainSet& set;
+            const Options& options;
+            const PluginFinder& findPlugin;
+            Report report;
+            std::string failure;
+
+            MixerChannel& at (int c) { return song.mixer[static_cast<size_t> (c)]; }
+
+            bool fail (std::string why)
+            {
+                if (failure.empty())
+                    failure = std::move (why);
+                return false;
+            }
+
+            int make (const std::string& factoryId, const std::string& name, const std::vector<Step>& steps)
+            {
+                const auto c = routing::addBus (song, name);
+                if (c < 0)
+                {
+                    (void) fail ("The mixer has no room for the " + name + " channel, so nothing was changed.");
+                    return -1;
+                }
+                at (c).factoryId = factoryId;
+                at (c).autoName = name;   // the app's name, so it says nothing about a role
+                report.busesMade.push_back (c);
+                return load (c, steps) ? c : -1;
+            }
+
+            bool load (int channel, const std::vector<Step>& steps)
+            {
+                for (const auto& step : steps)
+                {
+                    if (! addStep (song, channel, step, findPlugin, report, &options.keys))
+                        return fail ("The " + at (channel).name + " channel has no room for all its effects, so nothing was changed.");
+                }
+                return true;
+            }
+
+            bool feed (int channel, const std::string& groupId)
+            {
+                if (groupId.empty())
+                    return true;   // the master, where a new channel goes already
+                const auto to = group (groupId);
+                if (to < 0)
+                    return false;
+                return routing::setOutput (song, channel, to)
+                    || fail (at (channel).name + " cannot feed " + at (to).name + " without making a loop, so nothing was changed.");
+            }
+
+            bool send (int channel, int to, float level, bool preFader)
+            {
+                return routing::addSend (song, channel, to, level, preFader)
+                    || fail (at (channel).name + " cannot send to " + at (to).name + " without making a loop, so nothing was changed.");
+            }
+
+            // The reader has refused parents and returns that go round, so both walks end.
+            int group (const std::string& id)
+            {
+                const auto factoryId = "bus." + id;
+                if (const auto found = factoryChannel (song, factoryId); found > 0)
+                    return found;   // as the user left it
+                const auto* spec = set.bus (id);
+                if (spec == nullptr)
+                {
+                    (void) fail ("The chains file has no group \"" + id + "\", so nothing was changed.");
+                    return -1;
+                }
+                const auto c = make (factoryId, spec->name, spec->inserts);
+                return c > 0 && feed (c, spec->parent) ? c : -1;
+            }
+
+            int returnBus (const std::string& id)
+            {
+                const auto factoryId = "return." + id;
+                if (const auto found = factoryChannel (song, factoryId); found > 0)
+                    return found;
+                const auto* spec = set.returnSpec (id);
+                if (spec == nullptr)
+                {
+                    (void) fail ("The chains file has no return \"" + id + "\", so nothing was changed.");
+                    return -1;
+                }
+                const auto c = make (factoryId, spec->name, spec->inserts);
+                if (c < 0 || ! feed (c, spec->parent))
+                    return -1;
+                if (! spec->feedsInto.empty())
+                {
+                    const auto next = returnBus (spec->feedsInto);
+                    if (next < 0 || ! send (c, next, linear (spec->feedsIntoDb), false))
+                        return -1;
+                }
+                return c;
+            }
+
+            static float linear (float db) { return std::clamp (std::pow (10.0f, db / 20.0f), 0.0f, Send::maxLevel); }
+
+            bool addChannel (int channel, const Chain& chain)
+            {
+                // What the user had set before anything here runs.
+                const bool freeOutput = at (channel).output == 0 && at (channel).directOut == 0;
+                const bool freeSends = at (channel).sends.empty();
+                if (options.loadChains)
+                {
+                    if (! load (channel, chain.inserts))
+                        return false;
+                    if (at (channel).pan == 0.0f)
+                        at (channel).pan = std::clamp (chain.pan, -1.0f, 1.0f);
+                    at (channel).mono = at (channel).mono || chain.mono;
+                    if (! chain.id.empty())
+                        at (channel).factoryChain = { chain.id, {}, set.revision };
+                    report.chained.push_back (channel);
+                }
+                if (options.routeToBuses && freeOutput && ! chain.bus.empty())
+                {
+                    if (! feed (channel, busIdFor (song, channel, chain)))
+                        return false;
+                    report.routed.push_back (channel);
+                }
+                if (options.loadChains && freeSends)
+                    for (const auto& s : chain.sends)
+                    {
+                        // A personal chain can name a channel of the user's own. Only that is found by name.
+                        const auto to = s.returnId.empty() ? channelNamed (song, s.bus) : returnBus (s.returnId);
+                        if (to < 0 && s.returnId.empty())
+                        {
+                            addNotice (report, "No \"" + s.bus + "\" channel yet, so its sends were left out.");
+                            continue;
+                        }
+                        if (to < 0 || ! send (channel, to, s.isThrow ? 0.0f : linear (s.levelDb), s.preFader))
+                            return false;
+                    }
+                return true;
+            }
+        };
+    }
+
+    Report applyFactory (Project& p, const ChainSet& set, const std::vector<int>& channels, Options options, const PluginFinder& findPlugin)
+    {
+        if (! options.loadChains && ! options.routeToBuses)
+            return {};
+        // The roles come from the song as it is, not from what this adds to it.
+        std::vector<std::pair<int, const Chain*>> work;
+        for (const auto channel : channels)
+            if (takesFactoryChain (p, channel) && std::none_of (work.begin(), work.end(), [channel] (const auto& w) { return w.first == channel; }))
+                if (const auto* chain = set.chainForRole (roles::channelRole (p, channel).role))
+                    work.emplace_back (channel, chain);
+        if (work.empty())
+            return {};
+
+        FactoryPlan plan { p, set, options, findPlugin, {}, {} };
+        plan.song.clearListeners();   // nobody hears about a copy that may be dropped
+        for (const auto& [channel, chain] : work)
+            if (! plan.addChannel (channel, *chain))
+            {
+                Report refused;
+                refused.refused = true;
+                refused.notices = { plan.failure };
+                return refused;
+            }
+        if (plan.report.changedSomething())
+            p.adopt (std::move (plan.song));
+        return std::move (plan.report);
+    }
+
+    std::vector<std::string> keysNeeded (const Project& p, const ChainSet& set, const std::vector<int>& channels)
+    {
+        std::vector<std::string> out;
+        for (const auto channel : channels)
+            if (takesFactoryChain (p, channel))
+                if (const auto* chain = set.chainForRole (roles::channelRole (p, channel).role))
+                    for (const auto& step : chain->inserts)
+                        if (! step.keyRole.empty() && std::find (out.begin(), out.end(), step.keyRole) == out.end())
+                            out.push_back (step.keyRole);
+        return out;
+    }
+
+    std::vector<int> keyCandidates (const Project& p, const std::string& roleId)
+    {
+        std::vector<int> out;
+        if (const auto role = roles::fromId (roleId))
+            for (int c = 1; c < static_cast<int> (p.mixer.size()); ++c)
+                if (p.mixer[static_cast<size_t> (c)].factoryId.empty() && roles::channelRole (p, c).role == *role)
+                    out.push_back (c);
+        return out;
+    }
+
+    std::vector<MissingKey> missingKeys (const Project& p)
+    {
+        std::vector<MissingKey> out;
+        for (size_t c = 0; c < p.mixer.size(); ++c)
+            for (const auto& e : p.mixer[c].effects)
+                if (! e.keyRole.empty() && e.sidechain <= 0)
+                    out.push_back ({ static_cast<int> (c), e.id, e.keyRole });
+        return out;
     }
 
     float trimGain (float rmsDb, float targetDb) noexcept

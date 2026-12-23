@@ -159,6 +159,8 @@ namespace ms::model::chains
     {
         bool loadChains = true;     ///< effects, pan, mono and sends
         bool routeToBuses = true;   ///< the default buses
+        /** applyFactory() only: the channel the user picked for each role that keys an effect. */
+        std::map<std::string, int> keys;
     };
 
     struct Report
@@ -167,6 +169,7 @@ namespace ms::model::chains
         std::vector<int> routed;            ///< channels now feeding a default bus
         std::vector<int> busesMade;         ///< new bus channels, return buses included
         std::vector<std::string> notices;   ///< plugin fallbacks, missing send targets, full mixer
+        bool refused = false;               ///< applyFactory() changed nothing; the notice says why
         [[nodiscard]] bool changedSomething() const noexcept { return ! chained.empty() || ! routed.empty() || ! busesMade.empty(); }
     };
 
@@ -180,6 +183,37 @@ namespace ms::model::chains
 
     /** apply() on every channel of the song. */
     Report applyAll (Project&, const ChainSet&, Options = {}, const PluginFinder& = {});
+
+    // Factory routing (ADR-0215) ---------------------------------------------------------
+
+    /** The channel the app made for a factory group or return, or -1. Found by its stable id
+        ("bus.drums", "return.snarePlate"), never by its name. */
+    [[nodiscard]] int factoryChannel (const Project&, const std::string& factoryId);
+
+    /** True when a factory chain may be loaded here: something plays through the channel, nothing
+        feeds it, and it has no effects, no channel controls set and no factory chain yet. A pan, an
+        output or sends the user set do not rule it out; applyFactory() leaves those alone. */
+    [[nodiscard]] bool takesFactoryChain (const Project&, int channel);
+
+    /** Loads the chain of each listed channel's role, with the groups it feeds on the way to the
+        master and the returns it sends to, making only the ones that are missing. Everything is
+        built on a copy first: when any part cannot be done (a full mixer, a loop), the song stays
+        exactly as it was and the report says why. Does not call Project::changed(). */
+    Report applyFactory (Project&, const ChainSet&, const std::vector<int>& channels, Options = {}, const PluginFinder& = {});
+
+    /** The roles that key an effect in these channels' chains, so the user can be asked first. */
+    [[nodiscard]] std::vector<std::string> keysNeeded (const Project&, const ChainSet&, const std::vector<int>& channels);
+    /** The channels with that role. The app never picks one by itself. */
+    [[nodiscard]] std::vector<int> keyCandidates (const Project&, const std::string& roleId);
+
+    /** An effect that is off because the channel that keyed it is gone or was never chosen. */
+    struct MissingKey
+    {
+        int channel = 0;
+        Id effect = invalidId;
+        std::string role;
+    };
+    [[nodiscard]] std::vector<MissingKey> missingKeys (const Project&);
 
     /** A channel's built-in effects as chain steps, in order, with their settings and on/off
         state (ADR-0099), to keep a chain made by hand. Plugin effects cannot go in a chain file

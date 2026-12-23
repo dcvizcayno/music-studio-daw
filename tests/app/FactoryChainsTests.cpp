@@ -1,12 +1,16 @@
+#include "ProjectFile.h"
 #include "SignalChainFile.h"
 
 #include <ms/dsp/BuiltInPresets.h>
 #include <ms/dsp/Effects.h>
 #include <ms/model/Project.h>
 #include <ms/model/Roles.h>
+#include <ms/model/Routing.h>
+#include <ms/model/SignalChains.h>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <set>
@@ -338,4 +342,98 @@ TEST_CASE ("A personal lead vocal goes over the factory chains and feeds the Voc
     CHECK (over.set.bus ("vocals")->parent == "mix");
     CHECK (over.set.chains.size() == 48);
     CHECK (over.set.buses.size() == 17);
+}
+
+TEST_CASE ("Every factory role reaches the master through its groups, and a second run adds nothing", "[chains][factory]")
+{
+    const auto& set = app::signalChains::factory();
+    model::Project all;
+    std::vector<int> channels;
+    for (const auto& chain : set.chains)
+    {
+        const auto track = all.addTrack ("Part " + chain.role);
+        const auto channel = model::routing::giveTrackChannel (all, track);
+        REQUIRE (channel > 0);
+        all.mixer[static_cast<size_t> (channel)].role = chain.role;
+        channels.push_back (channel);
+    }
+    const auto check = [&set] (const model::Project& p, int channel, const model::chains::Chain& chain)
+    {
+        INFO (chain.role);
+        const auto& m = p.mixer[static_cast<size_t> (channel)];
+        CHECK (m.effects.size() == chain.inserts.size());
+        CHECK (m.sends.size() == chain.sends.size());
+        auto id = chain.bus;
+        auto at = m.output;
+        for (; ! id.empty(); id = set.bus (id)->parent)
+        {
+            CHECK (at == model::chains::factoryChannel (p, "bus." + id));
+            REQUIRE (at > 0);
+            at = p.mixer[static_cast<size_t> (at)].output;
+        }
+        CHECK (at == 0);
+        for (size_t i = 0; i < chain.sends.size(); ++i)
+        {
+            CHECK (m.sends[i].target == model::chains::factoryChannel (p, "return." + chain.sends[i].returnId));
+            CHECK ((m.sends[i].level == 0.0f) == chain.sends[i].isThrow);
+        }
+    };
+    // One at a time, each in a song of its own.
+    for (size_t i = 0; i < set.chains.size(); ++i)
+    {
+        auto one = all;
+        REQUIRE_FALSE (model::chains::applyFactory (one, set, { channels[i] }).refused);
+        check (one, channels[i], set.chains[i]);
+    }
+    const auto report = model::chains::applyFactory (all, set, channels);
+    REQUIRE_FALSE (report.refused);
+    CHECK (report.chained.size() == 48);
+    CHECK (static_cast<int> (all.mixer.size()) <= model::Project::maxMixerChannels);
+    for (size_t i = 0; i < set.chains.size(); ++i)
+        check (all, channels[i], set.chains[i]);
+
+    // Nothing the plan made was dropped from the graph as a loop.
+    size_t wanted = 0;
+    for (size_t c = 1; c < all.mixer.size(); ++c)
+        wanted += 1 + all.mixer[c].sends.size();
+    size_t made = 0;
+    for (const auto& [from, to] : all.mixGraph().edges)
+        made += from > 0 && to >= 0 ? 1 : 0;
+    CHECK (made >= wanted - static_cast<size_t> (std::count_if (all.mixer.begin() + 1, all.mixer.end(), [] (const auto& m) { return m.output == 0; })));
+
+    const auto before = all.mixer;
+    CHECK_FALSE (model::chains::applyFactory (all, set, channels).changedSomething());
+    CHECK (all.mixer == before);
+}
+
+TEST_CASE ("A song with factory routing and a missing key saves and opens the same", "[chains][factory]")
+{
+    model::Project song;
+    const auto channel = model::routing::giveTrackChannel (song, song.addTrack ("Snare"));
+    REQUIRE_FALSE (model::chains::applyFactory (song, app::signalChains::factory(), { channel }).refused);
+    song.mixer[static_cast<size_t> (channel)].effects.front().keyRole = "kick";
+    CHECK (app::songFormatVersionFor (song) == 4);
+    model::Project back;
+    REQUIRE (app::projectFromJson (app::projectToJson (song, {}), back).ok());
+    model::Project again;
+    REQUIRE (app::projectFromJson (app::projectToJson (back, {}), again).ok());
+    REQUIRE (back.mixer.size() == song.mixer.size());
+    for (size_t c = 0; c < song.mixer.size(); ++c)
+    {
+        INFO (song.mixer[c].name);
+        CHECK (back.mixer[c].factoryId == song.mixer[c].factoryId);
+        CHECK (back.mixer[c].output == song.mixer[c].output);
+        // A level is saved as decimal text, so it may move in the last digits, but never a second time.
+        REQUIRE (back.mixer[c].sends.size() == song.mixer[c].sends.size());
+        for (size_t i = 0; i < song.mixer[c].sends.size(); ++i)
+        {
+            auto opened = back.mixer[c].sends[i];
+            CHECK (std::abs (opened.level - song.mixer[c].sends[i].level) < 1.0e-6f);
+            opened.level = song.mixer[c].sends[i].level;
+            CHECK (opened == song.mixer[c].sends[i]);
+        }
+        CHECK (again.mixer[c].sends == back.mixer[c].sends);
+        CHECK (back.mixer[c].factoryChain == song.mixer[c].factoryChain);
+    }
+    CHECK (back.mixer[static_cast<size_t> (channel)].effects.front().keyRole == "kick");
 }

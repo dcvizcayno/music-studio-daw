@@ -11,12 +11,34 @@ namespace ms::app
     void Studio::reloadSignalChains()
     {
         juce::StringArray problems;
-        chainSet = signalChains::load (signalChainsFolder(), problems);
+        chainSet = factoryRouting ? signalChains::loadLayered (signalChainsFolder(), problems).set
+                                  : signalChains::load (signalChainsFolder(), problems);
         for (const auto& p : problems)
             applog::write ("Signal chains: " + p);
         if (! problems.isEmpty())
             setMessage ("Your signal chains file has " + juce::String (problems.size()) + (problems.size() == 1 ? " problem" : " problems")
                         + "; the rest loaded. First: " + problems[0]);
+    }
+
+    void Studio::setFactoryRouting (bool on)
+    {
+        if (factoryRouting == on)
+            return;
+        factoryRouting = on;
+        reloadSignalChains();
+    }
+
+    void Studio::noteMissingKeys()
+    {
+        const auto missing = model::chains::missingKeys (song);
+        if (missing.size() > keysMissing)
+        {
+            const auto& last = missing.back();
+            const auto role = model::roles::fromId (last.role);
+            keyWarning = juce::String::fromUTF8 (song.mixer[static_cast<size_t> (last.channel)].name.c_str()) + ": an effect is off because no "
+                       + (role ? juce::String (model::roles::info (*role).name) : juce::String (last.role)) + " channel keys it. Choose one in its sidechain menu.";
+        }
+        keysMissing = missing.size();
     }
 
     juce::String Studio::describe (const model::chains::Report& r) const
@@ -54,7 +76,8 @@ namespace ms::app
                     return entry.path.toStdString();
             return {};
         };
-        auto report = model::chains::apply (song, chainSet, channels, options, findPlugin);
+        auto report = factoryRouting ? model::chains::applyFactory (song, chainSet, channels, options, findPlugin)
+                                     : model::chains::apply (song, chainSet, channels, options, findPlugin);
         for (const auto& n : report.notices)
             applog::write ("Signal chains: " + juce::String::fromUTF8 (n.c_str()));
         if (report.changedSomething())
@@ -62,6 +85,8 @@ namespace ms::app
             changed();
             setMessage (describe (report));
         }
+        else if (report.refused)
+            setMessage (juce::String::fromUTF8 (report.notices.front().c_str()));
         return report;
     }
 
@@ -96,7 +121,8 @@ namespace ms::app
         model::Track* track = nullptr;
         (void) song.findClip (clipId, &track);
         const auto channel = track != nullptr ? track->mixerChannel : -1;
-        if (autoChains && track != nullptr && track->clips.size() == 1 && model::chains::untouched (song, channel))
+        if (autoChains && track != nullptr && track->clips.size() == 1
+            && (factoryRouting ? model::chains::takesFactoryChain (song, channel) : model::chains::untouched (song, channel)))
         {
             const auto role = model::roles::channelRole (song, channel).role;
             const auto* chain = chainSet.chainForRole (role);

@@ -207,3 +207,24 @@ TEST_CASE ("Matrix wheel burst key does not collide between (1, 105) and (2, 5)"
     // Two distinct undo checkpoints — NOT collapsed by legacy row*100+col == 205!
     CHECK (histAfter == hist0 + 2);
 }
+
+TEST_CASE ("Factory routing is off by default, and one undo takes all of it back", "[routing][chains][factory]")
+{
+    ScopedJuceGui gui;
+    app::Studio studio;
+    CHECK_FALSE (studio.factoryRoutingOn());
+
+    model::Project song;
+    const auto kick = model::routing::giveTrackChannel (song, song.addTrack ("Kick"));
+    REQUIRE (kick > 0);
+    studio.newSongFrom (song, {});
+    studio.setFactoryRouting (true);
+    CHECK (studio.signalChains().bus ("mix") != nullptr);
+
+    const auto before = studio.project().mixer;
+    studio.setUpSignalChains();
+    CHECK (model::chains::factoryChannel (studio.project(), "bus.mix") > 0);
+    CHECK (studio.project().mixer.size() > before.size());
+    REQUIRE (studio.undo());
+    CHECK (studio.project().mixer == before);
+}

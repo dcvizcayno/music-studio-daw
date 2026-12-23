@@ -335,3 +335,213 @@ TEST_CASE ("An effect that needs a key loads switched off and says so", "[chains
     REQUIRE_FALSE (report.notices.empty());
     CHECK (report.notices.front().find ("Kick") != std::string::npos);
 }
+
+namespace
+{
+    /** Two groups under a mix group, a return that feeds another, and a ducked bass. */
+    chains::ChainSet factorySet()
+    {
+        chains::ChainSet set;
+        set.revision = 3;
+        const auto bus = [&set] (const char* id, const char* name, const char* parent)
+        {
+            chains::BusSpec b;
+            b.id = id;
+            b.name = name;
+            b.parent = parent;
+            b.inserts = { { "studioEq", "", "", {}, false } };
+            set.buses.push_back (b);
+        };
+        bus ("drums", "Drums", "mix");
+        bus ("bass", "Bass", "mix");
+        bus ("mix", "Mix", "");
+        const auto ret = [&set] (const char* id, const char* name, const char* into)
+        {
+            chains::ReturnSpec r;
+            r.id = id;
+            r.name = name;
+            r.feedsInto = into;
+            r.parent = "mix";
+            r.inserts = { { "spaceReverb", "", "", { { "mix", 1.0f } }, false }, { "studioEq", "", "", {}, false } };
+            set.returns.push_back (r);
+        };
+        ret ("echo", "Echo", "plate");
+        ret ("plate", "Plate", "");
+        chains::Chain kick, bass;
+        kick.id = "factory.kick";
+        kick.role = "kick";
+        kick.bus = "drums";
+        kick.pan = 0.25f;
+        kick.mono = true;
+        kick.inserts = { { "studioEq", "", "", {}, false } };
+        kick.sends = { { "", -12.0f, false, "echo", false }, { "", -18.0f, false, "plate", true } };
+        bass.id = "factory.bass";
+        bass.role = "bass";
+        bass.bus = "bass";
+        bass.inserts = { { "compressor", "Kick duck", "", {}, false } };
+        bass.inserts[0].keyRole = "kick";
+        set.chains = { kick, bass };
+        return set;
+    }
+
+    int pathLength (const Project& p, int c)
+    {
+        int steps = 0;
+        while (c > 0 && steps < 20)
+        {
+            c = p.mixer[static_cast<size_t> (c)].output;
+            ++steps;
+        }
+        return c == 0 ? steps : -1;
+    }
+}
+
+TEST_CASE ("Factory routing makes the groups and returns a channel needs, once", "[chains][factory]")
+{
+    const auto set = factorySet();
+    Project p;
+    const auto kick = audioTrackWithChannel (p, "Kick");
+    const auto first = chains::applyFactory (p, set, { kick, kick });
+    CHECK_FALSE (first.refused);
+    CHECK (first.chained == std::vector<int> { kick });
+    CHECK (first.busesMade.size() == 4);                                   // drums, mix, echo, plate; no bass group
+    CHECK (chains::factoryChannel (p, "bus.bass") == -1);
+
+    const auto& k = p.mixer[static_cast<size_t> (kick)];
+    CHECK (k.output == chains::factoryChannel (p, "bus.drums"));
+    CHECK (k.pan == Approx (0.25f));
+    CHECK (k.mono);
+    CHECK (k.factoryChain.chainId == "factory.kick");
+    CHECK (k.factoryChain.revision == 3);
+    CHECK (pathLength (p, kick) == 3);                                     // drums, mix, master
+    const auto echo = chains::factoryChannel (p, "return.echo"), plate = chains::factoryChannel (p, "return.plate");
+    REQUIRE (echo > 0);
+    REQUIRE (plate > 0);
+    CHECK (pathLength (p, echo) == 2);
+    CHECK (p.mixer[static_cast<size_t> (echo)].effects.size() == 2);
+    REQUIRE (p.mixer[static_cast<size_t> (echo)].sends.size() == 1);
+    CHECK (p.mixer[static_cast<size_t> (echo)].sends[0].target == plate);
+    REQUIRE (k.sends.size() == 2);
+    CHECK (k.sends[0].level == Approx (std::pow (10.0f, -12.0f / 20.0f)));
+    CHECK (k.sends[1].level == 0.0f);
+
+    const auto before = p.mixer;
+    CHECK_FALSE (chains::applyFactory (p, set, { kick, echo, plate, k.output }).changedSomething());
+    CHECK (p.mixer == before);
+
+    // Found by id after a rename and a move.
+    p.mixer[static_cast<size_t> (p.mixer[static_cast<size_t> (kick)].output)].name = "My kit";
+    REQUIRE (routing::moveChannel (p, chains::factoryChannel (p, "bus.drums"), 1));
+    const auto second = audioTrackWithChannel (p, "Kick 2");
+    CHECK (chains::applyFactory (p, set, { second }).busesMade.empty());
+    CHECK (p.mixer[static_cast<size_t> (p.mixer[static_cast<size_t> (second)].output)].name == "My kit");
+}
+
+TEST_CASE ("Factory routing never takes over a channel by its name, or a setting the user made", "[chains][factory]")
+{
+    const auto set = factorySet();
+    Project p;
+    const auto own = routing::addBus (p, "Drums");
+    const auto ownEcho = routing::addBus (p, "Echo");
+    const auto kick = audioTrackWithChannel (p, "Kick");
+    const auto panned = audioTrackWithChannel (p, "Kick panned");
+    const auto busy = audioTrackWithChannel (p, "Kick busy");
+    REQUIRE (routing::setOutput (p, panned, own));
+    REQUIRE (routing::addSend (p, panned, ownEcho, 0.5f));
+    p.mixer[static_cast<size_t> (panned)].pan = -0.4f;
+    (void) p.addEffect (busy, "limiter");
+    const auto ownBefore = p.mixer[static_cast<size_t> (own)];
+    const auto echoBefore = p.mixer[static_cast<size_t> (ownEcho)];
+    const auto busyBefore = p.mixer[static_cast<size_t> (busy)];
+
+    (void) chains::applyFactory (p, set, { kick, panned, busy });
+    CHECK (p.mixer[static_cast<size_t> (own)] == ownBefore);
+    CHECK (p.mixer[static_cast<size_t> (ownEcho)] == echoBefore);
+    CHECK (p.mixer[static_cast<size_t> (busy)] == busyBefore);
+    CHECK (p.mixer[static_cast<size_t> (kick)].output != own);
+    const auto& mine = p.mixer[static_cast<size_t> (panned)];
+    CHECK (mine.effects.size() == 1);
+    CHECK (mine.output == own);
+    CHECK (mine.pan == Approx (-0.4f));
+    REQUIRE (mine.sends.size() == 1);
+    CHECK (mine.sends[0].target == ownEcho);
+}
+
+TEST_CASE ("Factory routing that does not fit changes nothing", "[chains][factory]")
+{
+    const auto set = factorySet();
+    Project full;
+    const auto kick = audioTrackWithChannel (full, "Kick");
+    while (static_cast<int> (full.mixer.size()) < Project::maxMixerChannels - 3)   // room for three of the four
+        REQUIRE (routing::addBus (full) > 0);
+    const auto before = full;
+    const auto report = chains::applyFactory (full, set, { kick });
+    CHECK (report.refused);
+    CHECK_FALSE (report.changedSomething());
+    REQUIRE (report.notices.size() == 1);
+    CHECK (report.notices[0].find ("no room") != std::string::npos);
+    CHECK (full.mixer == before.mixer);
+    CHECK (full.peekNextId() == before.peekNextId());
+
+    // Nobody hears about a change that was not made, and the listeners are still there after one that was.
+    int heard = 0;
+    (void) full.addListener ([&heard] { ++heard; });
+    CHECK (chains::applyFactory (full, set, { kick }).refused);
+    CHECK (heard == 0);
+    full.mixer.resize (full.mixer.size() - 3);
+    CHECK (chains::applyFactory (full, set, { kick }).changedSomething());
+    CHECK (heard == 0);
+    full.changed();
+    CHECK (heard == 1);
+
+    // A group the user routed back into the channel would make a loop.
+    Project loop;
+    const auto a = audioTrackWithChannel (loop, "Kick"), b = audioTrackWithChannel (loop, "Kick 2");
+    REQUIRE_FALSE (chains::applyFactory (loop, set, { a }).refused);
+    const auto mix = chains::factoryChannel (loop, "bus.mix");
+    REQUIRE (routing::addSend (loop, mix, b, 0.5f));
+    loop.mixer[static_cast<size_t> (b)].effects.clear();
+    const auto loopBefore = loop.mixer;
+    (void) chains::applyFactory (loop, set, { b });   // fed by another channel, so it is left alone
+    CHECK (loop.mixer == loopBefore);
+}
+
+TEST_CASE ("A ducked factory bass is off until its kick is chosen, and again when the kick goes", "[chains][factory]")
+{
+    const auto set = factorySet();
+    Project p;
+    const auto bassTrack = p.addTrack ("Bass");
+    const auto bass = routing::giveTrackChannel (p, bassTrack);
+    const auto kickTrack = p.addTrack ("Kick");
+    const auto kick = routing::giveTrackChannel (p, kickTrack);
+    CHECK (chains::keysNeeded (p, set, { bass }) == std::vector<std::string> { "kick" });
+    CHECK (chains::keyCandidates (p, "kick") == std::vector<int> { kick });
+
+    auto unasked = p;
+    const auto quiet = chains::applyFactory (unasked, set, { bass });
+    REQUIRE (unasked.mixer[static_cast<size_t> (bass)].effects.size() == 1);
+    CHECK (unasked.mixer[static_cast<size_t> (bass)].effects[0].bypassed);   // never guessed
+    CHECK (unasked.mixer[static_cast<size_t> (bass)].effects[0].sidechain == -1);
+    CHECK_FALSE (quiet.notices.empty());
+    CHECK (chains::missingKeys (unasked).size() == 1);
+    REQUIRE (routing::setSidechain (unasked, bass, unasked.mixer[static_cast<size_t> (bass)].effects[0].id, kick));
+    CHECK_FALSE (unasked.mixer[static_cast<size_t> (bass)].effects[0].bypassed);
+
+    chains::Options options;
+    options.keys["kick"] = kick;
+    (void) chains::applyFactory (p, set, { bass }, options);
+    {
+        const auto& duck = p.mixer[static_cast<size_t> (bass)].effects.at (0);
+        CHECK (duck.sidechain == kick);
+        CHECK_FALSE (duck.bypassed);
+    }
+    CHECK (chains::missingKeys (p).empty());
+    REQUIRE (routing::moveChannel (p, kick, static_cast<int> (p.mixer.size()) - 1));
+    CHECK (p.mixer[static_cast<size_t> (bass)].effects.at (0).sidechain == static_cast<int> (p.mixer.size()) - 1);
+
+    REQUIRE (routing::removeTrack (p, kickTrack).removed);
+    const auto& duck = p.mixer[static_cast<size_t> (bass)].effects.at (0);
+    CHECK (duck.sidechain == -1);
+    CHECK (duck.bypassed);
+    CHECK (chains::missingKeys (p).size() == 1);
+}
