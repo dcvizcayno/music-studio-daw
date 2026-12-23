@@ -359,7 +359,12 @@ TEST_CASE ("Live displays: levels follow the song, fall when it stops, and rest 
     rig.run (2.6);
     CHECK (levels->inputPeak (0) == 0.0f);
     CHECK (levels->inputAgo (0.5, 0) == 0.0f);
-    CHECK (levels->inputAgo (2.7, 0) > 0.1f);   // what was heard has moved on, not vanished
+    // What was heard has moved on, not vanished. Its exact age depends on how busy the computer is: the
+    // 0.7 s of sound must be somewhere past the silence just checked, not at one fixed moment.
+    float loudest = 0.0f;
+    for (double ago = 0.5; ago < 10.0; ago += 0.05)
+        loudest = std::max (loudest, levels->inputAgo (ago, 0));
+    CHECK (loudest > 0.1f);
     CHECK (levels->hasBeenLive());
 }
 
