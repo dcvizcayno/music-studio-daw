@@ -63,6 +63,13 @@ namespace ms::model::chains
             {
                 e->params = step.params;
                 e->bypassed = step.bypassed;
+                if (! step.keyRole.empty())
+                {
+                    const auto role = roles::fromId (step.keyRole);
+                    e->bypassed = true;
+                    addNotice (report, (step.label.empty() ? step.effect : step.label) + " is switched off until you choose the "
+                                       + (role ? std::string (roles::info (*role).name) : step.keyRole) + " channel that keys it.");
+                }
             }
             return true;
         }
@@ -107,7 +114,9 @@ namespace ms::model::chains
                 addNotice (report, "The mixer is full, so the " + spec->name + " return could not be made.");
                 return -1;
             }
-            (void) addStep (p, bus, spec->insert, findPlugin, report);
+            for (const auto& step : spec->inserts)
+                if (! addStep (p, bus, step, findPlugin, report))
+                    break;
             report.busesMade.push_back (bus);
             if (! spec->feedsInto.empty())
             {
@@ -120,6 +129,119 @@ namespace ms::model::chains
             }
             return bus;
         }
+    }
+
+    bool applyChange (Chain& chain, const VariantChange& change, std::string& why)
+    {
+        using K = VariantChange::Kind;
+        const auto count = static_cast<int> (chain.inserts.size());
+        const auto exists = [&] (int slot)
+        {
+            if (slot >= 1 && slot <= count)
+                return true;
+            why = "there is no slot " + std::to_string (slot);
+            return false;
+        };
+        const auto fits = [&] (size_t steps)
+        {
+            if (steps <= static_cast<size_t> (MixerChannel::maxEffects))
+                return true;
+            why = "a chain holds " + std::to_string (MixerChannel::maxEffects) + " effects at most";
+            return false;
+        };
+        const auto at = [&chain] (int slot) { return chain.inserts.begin() + (slot - 1); };
+        switch (change.kind)
+        {
+            case K::editSlot:
+                if (! exists (change.slot))
+                    return false;
+                for (const auto& [id, value] : change.params)
+                    at (change.slot)->params[id] = value;
+                if (change.on)
+                    at (change.slot)->bypassed = ! *change.on;
+                return true;
+            case K::replaceSlot:
+                if (! exists (change.slot) || change.steps.size() != 1)
+                    return false;
+                *at (change.slot) = change.steps.front();
+                return true;
+            case K::insertSlot:
+                if (change.slot != count + 1 && ! exists (change.slot))
+                    return false;
+                if (change.steps.size() != 1 || ! fits (chain.inserts.size() + 1))
+                    return false;
+                chain.inserts.insert (at (change.slot), change.steps.front());
+                return true;
+            case K::moveSlot:
+            {
+                if (! exists (change.slot) || ! exists (change.to))
+                    return false;
+                auto step = std::move (*at (change.slot));
+                chain.inserts.erase (at (change.slot));
+                chain.inserts.insert (at (change.to), std::move (step));
+                return true;
+            }
+            case K::replaceChain:
+                if (! fits (change.steps.size()))
+                    return false;
+                chain.inserts = change.steps;
+                return true;
+            case K::setSend:
+            {
+                auto it = std::find_if (chain.sends.begin(), chain.sends.end(), [&] (const ChainSend& s) { return s.returnId == change.returnId; });
+                if (it == chain.sends.end())
+                {
+                    chain.sends.emplace_back();
+                    it = chain.sends.end() - 1;
+                    it->returnId = change.returnId;
+                }
+                it->isThrow = change.silent;
+                if (! change.silent)
+                    it->levelDb = change.levelDb;
+                return true;
+            }
+            case K::silenceSends:
+                for (auto& s : chain.sends)
+                    s.isThrow = true;
+                return true;
+            case K::setPan:  chain.pan = change.pan;   return true;
+            case K::setMono: chain.mono = change.mono; return true;
+        }
+        return false;
+    }
+
+    std::optional<Chain> withVariant (const Chain& base, const std::string& variantId, const std::string& choiceId)
+    {
+        const auto find = [] (const std::vector<Variant>& list, const std::string& id)
+        {
+            const auto it = std::find_if (list.begin(), list.end(), [&id] (const Variant& v) { return v.id == id; });
+            return it == list.end() ? nullptr : &*it;
+        };
+        const auto* variant = find (base.variants, variantId);
+        const auto* choice = variant != nullptr && ! choiceId.empty() ? find (variant->choices, choiceId) : nullptr;
+        if (variant == nullptr || (! choiceId.empty() && choice == nullptr))
+            return std::nullopt;
+        auto chain = base;
+        std::string why;
+        for (const auto* part : { variant, choice })
+            if (part != nullptr)
+                for (const auto& change : part->changes)
+                    if (! applyChange (chain, change, why))
+                        return std::nullopt;
+        return chain;
+    }
+
+    std::optional<ReturnSpec> withVariant (const ReturnSpec& base, const std::string& variantId, const std::string& choiceId)
+    {
+        Chain chain;
+        chain.inserts = base.inserts;
+        chain.variants = base.variants;
+        auto changed = withVariant (chain, variantId, choiceId);
+        if (! changed)
+            return std::nullopt;
+        auto out = base;
+        out.inserts = std::move (changed->inserts);
+        return out;
     }
 
     const ReturnSpec* ChainSet::returnSpec (const std::string& id) const

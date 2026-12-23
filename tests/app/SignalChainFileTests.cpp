@@ -140,8 +140,8 @@ TEST_CASE ("Chains can use built-in presets and send to returns", "[chains][retu
     const auto* plate = set.returnSpec ("vocalLeadPlate");
     REQUIRE (plate != nullptr);
     CHECK (plate->name == "Lead vocal plate");
-    CHECK (plate->insert.effect == "spaceReverb");
-    CHECK (plate->insert.params.at ("mix") == 1.0f);
+    CHECK (plate->inserts.at (0).effect == "spaceReverb");
+    CHECK (plate->inserts.at (0).params.at ("mix") == 1.0f);
     const auto* groove = set.returnSpec ("vocalEighthGroove");
     REQUIRE (groove != nullptr);
     CHECK (groove->feedsInto == "vocalLeadPlate");
@@ -690,4 +690,177 @@ TEST_CASE ("Built-in signal chains exclude retired Mr. Vocal Studio while legacy
     CHECK (proj.mixer[1].effects[0].type == "mrAutoPitch");
     CHECK (proj.mixer[1].effects[1].type == "mrVocalRider");
     CHECK_FALSE (report.notices.empty());
+}
+namespace
+{
+    const char* const version2 = R"({
+        "version": 2, "revision": 5, "future": { "a": [ 1, 2 ] },
+        "buses": [ { "id": "mix", "name": "Mix" },
+                   { "id": "drums", "name": "Drums", "parent": "mix", "colour": "red", "inserts": [ { "effect": "studioEq", "params": { "lowCut": 30 } } ] } ],
+        "returns": [ { "id": "crush", "name": "Drum crush", "parent": "mix", "feedsInto": "snarePlate", "feedsIntoDb": -20,
+                       "inserts": [ { "effect": "compressor", "params": { "ratio": 10 } }, { "effect": "saturator" } ],
+                       "variants": [ { "id": "glue", "name": "Glue crush", "changes": [ { "slot": 1, "effect": { "effect": "mrGlue" } } ] } ] } ],
+        "chains": [ { "id": "chain.kick", "name": "Kick punch", "role": "kick", "bus": "drums", "source": "Roles row 6",
+            "inserts": [ { "effect": "studioEq", "params": { "lowCut": 30 }, "source": "Inserts row 20" },
+                         { "effect": "compressor", "label": "Duck", "key": "bass" } ],
+            "sends": [ { "return": "crush", "throw": true, "levelDb": -18, "why": "blend" } ],
+            "variants": [ { "id": "tight", "name": "Tight", "notes": "Listen", "changes": [
+                                { "slot": 1, "params": { "lowCut": 45 } }, { "slot": 2, "on": false }, { "insertAt": 3, "effect": { "effect": "softClipper" } },
+                                { "move": 3, "to": 1 }, { "silenceSends": true }, { "return": "crush", "levelDb": -12 }, { "pan": 0.5 }, { "mono": true } ],
+                            "choices": [ { "id": "dry", "name": "Dry", "changes": [ { "return": "crush", "silent": true } ] } ] },
+                          { "id": "new", "name": "New", "changes": [ { "chain": [ { "effect": "gate" } ] }, { "slot": 1, "effect": { "effect": "deEsser" } } ] } ] } ] })";
+}
+
+TEST_CASE ("A version 2 chain file reads and saves without losing anything", "[chains][v2]")
+{
+    model::chains::ChainSet set;
+    const auto problems = app::signalChains::parse (version2, set);
+    INFO (problems.joinIntoString ("\n"));
+    REQUIRE (problems.isEmpty());
+    CHECK (set.revision == 5);
+    CHECK (set.bus ("drums")->parent == "mix");
+    REQUIRE (set.returnSpec ("crush") != nullptr);
+    CHECK (set.returnSpec ("crush")->inserts.size() == 2);
+    CHECK (set.returnSpec ("crush")->feedsInto == "snarePlate");
+    const auto glue = model::chains::withVariant (*set.returnSpec ("crush"), "glue");
+    REQUIRE (glue.has_value());
+    CHECK (glue->inserts.front().effect == "mrGlue");
+    CHECK (glue->inserts.size() == 2);
+    const auto* kick = set.chainFor ("kick");
+    REQUIRE (kick != nullptr);
+    CHECK (kick->id == "chain.kick");
+    CHECK (kick->inserts[1].keyRole == "bass");
+    REQUIRE (kick->variants.size() == 2);
+    const auto tight = model::chains::withVariant (*kick, "tight", "dry");
+    REQUIRE (tight.has_value());
+    CHECK (tight->inserts.front().effect == "softClipper");
+    CHECK (tight->sends.front().isThrow);
+    CHECK (model::chains::withVariant (*kick, "new")->inserts.front().effect == "deEsser");
+
+    const auto saved = app::signalChains::toJson (set);
+    model::chains::ChainSet back;
+    CHECK (app::signalChains::parse (saved, back).isEmpty());
+    CHECK (app::signalChains::toJson (back) == saved);
+    const auto root = juce::JSON::parse (saved);
+    CHECK (static_cast<int> (root["version"]) == 2);
+    CHECK (root["future"]["a"].size() == 2);                       // fields this version does not know
+    CHECK (root["buses"][1]["colour"].toString() == "red");
+    CHECK (root["chains"][0]["source"].toString() == "Roles row 6");
+    CHECK (root["chains"][0]["inserts"][0]["source"].toString() == "Inserts row 20");
+    CHECK (root["chains"][0]["sends"][0]["why"].toString() == "blend");
+    CHECK (root["chains"][0]["variants"][0]["changes"].size() == 8);
+}
+
+TEST_CASE ("The factory file saves as version 1 and gives the same chains through the new reader", "[chains][v2]")
+{
+    const auto saved = app::signalChains::toJson (app::signalChains::builtIn());
+    CHECK (static_cast<int> (juce::JSON::parse (saved)["version"]) == 1);
+    model::chains::ChainSet back;
+    CHECK (app::signalChains::parse (saved, back).isEmpty());
+    CHECK (app::signalChains::toJson (back) == saved);
+    const auto layered = app::signalChains::layer (app::signalChains::builtIn(), back);
+    CHECK (layered.personalRoles.empty());
+    CHECK (app::signalChains::toJson (layered.set) == saved);
+}
+
+TEST_CASE ("Wrong references in a chain file say where they are", "[chains][v2]")
+{
+    model::chains::ChainSet set;
+    const auto problems = app::signalChains::parse (R"({ "version": 2,
+        "buses": [ { "id": "a", "name": "A", "parent": "b" }, { "id": "b", "name": "B", "parent": "a" }, { "id": "c", "name": "C", "parent": "zz" } ],
+        "returns": [ { "id": "r", "name": "R", "parent": "zz", "feedsInto": "none" },
+                     { "id": "p", "name": "P", "feedsInto": "q" }, { "id": "q", "name": "Q", "feedsInto": "p", "inserts": [ { "effect": "mrGlue" } ],
+                       "variants": [ { "id": "pan", "changes": [ { "pan": 1 } ] } ] } ],
+        "chains": [ { "role": "kick", "inserts": [ { "effect": "studioEq" }, { "effect": "studioEq", "params": { "nope": 1 }, "source": "Inserts row 21" },
+                                                   { "effect": "compressor", "key": "kazoo" } ],
+                      "variants": [ { "id": "v", "source": "Variants row 9", "changes": [ { "slot": 1, "on": false }, { "slot": 7, "on": true } ] },
+                                    { "id": "w", "changes": [ { "return": "none", "levelDb": -10 } ] },
+                                    { "id": "x", "changes": [ { "slot": 1, "params": { "lowCut": 1e9 } } ] },
+                                    { "id": "y", "changes": [ { "mono": true } ] }, { "id": "y", "changes": [] } ] },
+                    { "role": "snare", "id": "same" }, { "role": "clap", "id": "same", "source": "Roles row 8" } ] })", set);
+    const auto all = problems.joinIntoString ("\n");
+    INFO (all);
+    for (const auto* part : { "parents go round in a circle", "P: its returns feed each other in a circle", "can only change its effects",
+                              "the id \"same\" was left out, Roles row 8", "C: no bus \"zz\"", "R: no bus \"zz\"", "R: no return \"none\"", "slot 2, Inserts row 21", "unknown role \"kazoo\"",
+                              "variant \"v\", Variants row 9, change 2: there is no slot 7", "no return \"none\"", "variant \"x\", change 1", "id of its own" })
+    {
+        INFO (part);
+        CHECK (all.contains (part));
+    }
+    REQUIRE (set.chainFor ("kick") != nullptr);
+    REQUIRE (set.chainFor ("kick")->variants.size() == 1);   // half a variant is never kept
+    CHECK (set.chainFor ("kick")->variants.front().id == "y");
+}
+
+TEST_CASE ("A chain file from a newer version is refused and never written over", "[chains][v2]")
+{
+    const auto folder = juce::File::createTempFile ("chains-newer");
+    REQUIRE (folder.createDirectory());
+    const auto file = app::signalChains::userFile (folder);
+    const juce::String newer = R"({ "version": 3, "chains": [ { "role": "kick", "inserts": [ { "effect": "gate" } ] } ] })";
+    REQUIRE (file.replaceWithText (newer));
+    juce::StringArray problems;
+    CHECK (app::signalChains::load (folder, problems).chains.size() == app::signalChains::builtIn().chains.size());
+    CHECK (problems.joinIntoString ("\n").contains ("newer"));
+    CHECK (app::signalChains::loadLayered (folder, problems).personalRoles.empty());
+    CHECK (app::signalChains::saveUserFile (folder, app::signalChains::builtIn()).failed());
+    CHECK (file.loadFileAsString() == newer);
+    folder.deleteRecursively();
+}
+
+TEST_CASE ("Only chains the user edited go over the factory set", "[chains][v2]")
+{
+    const auto folder = juce::File::createTempFile ("chains-layered");
+    auto personal = app::signalChains::builtIn();
+    for (auto& c : personal.chains)
+        if (c.role == "kick")
+            c.inserts.resize (1);
+    REQUIRE (app::signalChains::saveUserFile (folder, personal).wasOk());
+    const auto file = app::signalChains::userFile (folder);
+    const auto before = file.loadFileAsString();
+
+    juce::StringArray problems;
+    const auto now = app::signalChains::loadLayered (folder, problems);
+    CHECK (problems.isEmpty());
+    CHECK (now.personalRoles == std::vector<std::string> { "kick" });
+    CHECK (now.set.chainFor ("kick")->inserts.size() == 1);
+    CHECK (file.loadFileAsString() == before);   // only read
+
+    // A newer factory set: a new role, a changed snare, and none of the old buses.
+    model::chains::ChainSet newer;
+    newer.buses.push_back ({ "kit", "Kit", {}, "", {} });
+    model::chains::Chain violins, snare;
+    violins.role = "violins";
+    snare.role = "snare";
+    snare.bus = "kit";
+    newer.chains = { violins, snare };
+    model::chains::ChainSet mine;
+    (void) app::signalChains::parse (before, mine);
+    const auto over = app::signalChains::layer (newer, mine);
+    CHECK (over.set.chainFor ("violins") != nullptr);                  // from the factory
+    CHECK (over.set.chainFor ("snare")->bus == "kit");                 // an unedited old copy gives way
+    REQUIRE (over.set.chainFor ("kick") != nullptr);                   // the user's own stays
+    CHECK (over.set.bus (over.set.chainFor ("kick")->bus) != nullptr); // with the bus it needs
+    CHECK (over.set.chainFor ("piano") == nullptr);
+
+    // An edited group from a file that cannot name a parent still feeds what the factory says.
+    model::chains::ChainSet tree;
+    tree.buses.push_back ({ "mix", "Mix", {}, "", {} });
+    tree.buses.push_back ({ "drums", "Drums", {}, "mix", {} });
+    model::chains::ChainSet edited;
+    edited.buses.push_back ({ "drums", "My drums", {}, "", {} });
+    const auto kept = app::signalChains::layer (tree, edited);
+    CHECK (kept.set.bus ("drums")->name == "My drums");
+    CHECK (kept.set.bus ("drums")->parent == "mix");
+    folder.deleteRecursively();
+}
+
+TEST_CASE ("An unedited copy of an older factory chain is not taken for the user's", "[chains][v2]")
+{
+    model::chains::ChainSet old;   // the first shipped version of this chain, which no current file has
+    (void) app::signalChains::parse (R"json({ "buses": [ { "id": "vocals", "name": "Bus" } ], "chains": [ {"role": "leadVocal", "bus": "vocals", "mono": true, "inserts": [{"effect": "studioEq", "label": "Clean-up EQ", "params": {"lowCut": 90, "f3": 300, "g3": -2.5, "q3": 1.6, "f5": 2500, "g5": -1.5, "q5": 2.0}}, {"effect": "deEsser", "label": "De-esser (first pass)", "params": {"freq": 6500, "threshold": -30, "range": -3, "wide": 0}}, {"effect": "compressor", "label": "Fast peak catcher", "params": {"threshold": -20, "ratio": 4, "attack": 2, "release": 60, "knee": 3, "makeup": 2, "mix": 1.0}}, {"effect": "compressor", "label": "Smooth leveller", "params": {"threshold": -24, "ratio": 2, "attack": 30, "release": 250, "knee": 10, "makeup": 2, "mix": 1.0}}, {"effect": "studioEq", "label": "Tone EQ", "params": {"f5": 4000, "g5": 1.5, "q5": 0.9, "f1": 180, "g1": 1.0, "f7": 11000, "g7": 2.0}}, {"effect": "saturator", "label": "Warmth", "params": {"drive": 4, "tone": 12000, "output": -2.5, "mix": 0.5}}, {"effect": "deEsser", "label": "De-esser (polish)", "params": {"freq": 7500, "threshold": -32, "range": -2, "wide": 0}}], "sends": [{"bus": "Reverb bus", "levelDb": -18}, {"bus": "Delay bus", "levelDb": -22}], "trimTargetDb": -18.0} ] })json", old);
+    REQUIRE (old.chains.size() == 1);
+    CHECK (app::signalChains::wasShipped (old.chains.front()));
+    old.chains.front().trimTargetDb -= 3.0f;
+    CHECK_FALSE (app::signalChains::wasShipped (old.chains.front()));
 }

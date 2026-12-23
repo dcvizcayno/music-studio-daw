@@ -6,7 +6,9 @@
 #include <ms/dsp/Effects.h>
 #include <ms/model/Roles.h>
 
+#include <algorithm>
 #include <cmath>
+#include <set>
 
 namespace ms::app::signalChains
 {
@@ -23,13 +25,22 @@ namespace ms::app::signalChains
             return fallback;
         }
 
-        bool isKnownStepField (const std::string& key) noexcept
+        using Fields = std::initializer_list<const char*>;
+        constexpr Fields stepFields { "effect", "label", "plugin", "bypassed", "preset", "pluginState", "params", "key" };
+        constexpr Fields sendFields { "bus", "return", "throw", "levelDb", "preFader" };
+        constexpr Fields busFields { "id", "name", "inserts", "parent" };
+        constexpr Fields returnFields { "id", "name", "inserts", "parent", "feedsInto", "feedsIntoDb", "variants" };
+        constexpr Fields variantFields { "id", "name", "notes", "changes", "choices" };
+        constexpr Fields chainFields { "id", "name", "role", "bus", "pan", "mono", "trimTargetDb", "inserts", "sends", "variants" };
+        constexpr Fields rootFields { "about", "version", "revision", "buses", "returns", "chains" };
+
+        bool isKnown (Fields known, const std::string& key) noexcept
         {
-            return key == "effect" || key == "label" || key == "plugin" || key == "bypassed"
-                || key == "preset" || key == "pluginState" || key == "params";
+            return std::any_of (known.begin(), known.end(), [&key] (const char* k) { return key == k; });
         }
 
-        void loadUnknownStepFields (const juce::var& v, std::map<std::string, std::string>& out)
+        /** Keeps what this build does not know, so saving never loses it. */
+        void loadUnknown (const juce::var& v, Fields known, std::map<std::string, std::string>& out)
         {
             auto* dyn = v.getDynamicObject();
             if (dyn == nullptr)
@@ -40,7 +51,7 @@ namespace ms::app::signalChains
             for (const auto& prop : dyn->getProperties())
             {
                 const auto key = prop.name.toString().toStdString();
-                if (key.empty() || isKnownStepField (key))
+                if (key.empty() || isKnown (known, key))
                     continue;
                 if (++kept > maxUnknownKeys)
                     break;
@@ -52,13 +63,13 @@ namespace ms::app::signalChains
             }
         }
 
-        void writeUnknownStepFields (juce::DynamicObject* o, const std::map<std::string, std::string>& fields)
+        void writeUnknown (juce::DynamicObject* o, Fields known, const std::map<std::string, std::string>& fields)
         {
             if (o == nullptr)
                 return;
             for (const auto& [key, encoded] : fields)
             {
-                if (key.empty() || isKnownStepField (key))
+                if (key.empty() || isKnown (known, key))
                     continue;
                 juce::var wrapper;
                 if (juce::JSON::parse (juce::String::fromUTF8 (encoded.c_str()), wrapper).wasOk()
@@ -105,7 +116,7 @@ namespace ms::app::signalChains
                         step.params[p.name.toString().toStdString()] = static_cast<float> (d);
                     }
                 }
-                loadUnknownStepFields (v, step.unknownFieldsJson);
+                loadUnknown (v, stepFields, step.unknownFieldsJson);
                 if (nonFatalNotice != nullptr)
                 {
                     const auto* label = dsp::retiredNativeEffectLabel (step.effect);
@@ -117,6 +128,10 @@ namespace ms::app::signalChains
             const auto type = dsp::effectTypeFromString (step.effect);
             if (! type)
                 return "unknown effect \"" + juce::String (step.effect) + "\"";
+            step.keyRole = str (v["key"]).toStdString();
+            if (! step.keyRole.empty() && ! model::roles::fromId (step.keyRole))
+                return juce::String (step.effect) + " is keyed by an unknown role \"" + juce::String (step.keyRole) + "\"";
+            loadUnknown (v, stepFields, step.unknownFieldsJson);
             // "preset": a built-in preset of this effect (ADR-0103) fills every setting; "params" may then change some.
             if (const auto presetId = str (v["preset"]).toStdString(); ! presetId.empty())
             {
@@ -148,11 +163,20 @@ namespace ms::app::signalChains
             return {};
         }
 
+        /** Where a factory record comes from ("Inserts row 45"), for messages. */
+        juce::String sourceOf (const juce::var& v)
+        {
+            const auto source = str (v["source"]);
+            return source.isEmpty() ? juce::String() : ", " + source;
+        }
+
         void readSteps (const juce::var& list, std::vector<model::chains::Step>& out, const juce::String& where, juce::StringArray& problems)
         {
+            int slot = 0;
             if (auto* arr = list.getArray())
                 for (const auto& v : *arr)
                 {
+                    ++slot;
                     if (static_cast<int> (out.size()) >= model::MixerChannel::maxEffects)
                     {
                         problems.add (where + ": more than " + juce::String (model::MixerChannel::maxEffects) + " inserts, the rest left out");
@@ -161,7 +185,7 @@ namespace ms::app::signalChains
                     model::chains::Step step;
                     juce::String notice;
                     if (const auto error = readStep (v, step, &notice); error.isNotEmpty())
-                        problems.add (where + ": " + error + ", insert left out");
+                        problems.add (where + ": " + error + ", insert left out (slot " + juce::String (slot) + sourceOf (v) + ")");
                     else
                     {
                         if (notice.isNotEmpty())
@@ -169,6 +193,154 @@ namespace ms::app::signalChains
                         out.push_back (std::move (step));
                     }
                 }
+        }
+
+        /** One change of a variant, checked against the chain it will change; what is wrong, or empty. */
+        juce::String readChange (const juce::var& v, const model::chains::Chain& chain, const model::chains::ChainSet& set,
+                                 model::chains::VariantChange& out)
+        {
+            using K = model::chains::VariantChange::Kind;
+            if (! v.isObject())
+                return "a change is not an object";
+            const auto whole = [&v] (const char* key) { return v[key].isInt() ? static_cast<int> (v[key]) : 0; };
+            const auto oneStep = [&]() -> juce::String
+            {
+                out.steps.emplace_back();
+                return readStep (v["effect"], out.steps.back());
+            };
+            if (v.hasProperty ("insertAt"))
+            {
+                out.kind = K::insertSlot;
+                out.slot = whole ("insertAt");
+                return oneStep();
+            }
+            if (v.hasProperty ("move"))
+            {
+                out.kind = K::moveSlot;
+                out.slot = whole ("move");
+                out.to = whole ("to");
+                return {};
+            }
+            if (v.hasProperty ("slot"))
+            {
+                out.slot = whole ("slot");
+                if (v.hasProperty ("effect"))
+                {
+                    out.kind = K::replaceSlot;
+                    return oneStep();
+                }
+                out.kind = K::editSlot;
+                if (v["on"].isBool())
+                    out.on = static_cast<bool> (v["on"]);
+                if (out.slot < 1 || out.slot > static_cast<int> (chain.inserts.size()))
+                    return "there is no slot " + juce::String (out.slot);
+                if (v.hasProperty ("params"))
+                {
+                    // Read as a step of the effect in that slot, so ids and ranges get the same checks.
+                    auto* o = new juce::DynamicObject();
+                    const juce::var asStep (o);
+                    o->setProperty ("effect", juce::String (chain.inserts[static_cast<size_t> (out.slot - 1)].effect));
+                    o->setProperty ("params", v["params"]);
+                    model::chains::Step step;
+                    if (const auto error = readStep (asStep, step); error.isNotEmpty())
+                        return error;
+                    out.params = std::move (step.params);
+                }
+                return {};
+            }
+            if (auto* steps = v["chain"].getArray())
+            {
+                out.kind = K::replaceChain;
+                for (const auto& s : *steps)
+                {
+                    out.steps.emplace_back();
+                    if (const auto error = readStep (s, out.steps.back()); error.isNotEmpty())
+                        return error;
+                }
+                return {};
+            }
+            if (v.hasProperty ("return"))
+            {
+                out.kind = K::setSend;
+                out.returnId = str (v["return"]).toStdString();
+                if (set.returnSpec (out.returnId) == nullptr)
+                    return "no return \"" + juce::String (out.returnId) + "\"";
+                out.silent = static_cast<bool> (v["silent"]);
+                out.levelDb = juce::jlimit (-60.0f, model::Send::maxLevelDb, number (v["levelDb"], -18.0f));
+                return {};
+            }
+            if (static_cast<bool> (v["silenceSends"])) { out.kind = K::silenceSends; return {}; }
+            if (v.hasProperty ("pan"))
+            {
+                out.kind = K::setPan;
+                out.pan = juce::jlimit (-1.0f, 1.0f, number (v["pan"], 0.0f));
+                return {};
+            }
+            if (v.hasProperty ("mono"))
+            {
+                out.kind = K::setMono;
+                out.mono = static_cast<bool> (v["mono"]);
+                return {};
+            }
+            return "a change this version does not know";
+        }
+
+        /** Reads a list of variants. One that does not fit its chain is left out whole: half a
+            variant would sound like neither version. */
+        void readVariants (const juce::var& list, const model::chains::Chain& base, const model::chains::ChainSet& set,
+                           std::vector<model::chains::Variant>& out, const juce::String& where, juce::StringArray& problems,
+                           bool insertsOnly = false, bool choices = false)
+        {
+            if (auto* arr = list.getArray())
+                for (const auto& v : *arr)
+                {
+                    model::chains::Variant variant;
+                    variant.id = str (v["id"]).toStdString();
+                    variant.name = str (v["name"]).toStdString();
+                    variant.notes = str (v["notes"]).toStdString();
+                    const auto label = where + (choices ? ", choice \"" : ", variant \"") + juce::String::fromUTF8 (variant.id.c_str()) + "\"" + sourceOf (v);
+                    if (variant.id.empty() || std::any_of (out.begin(), out.end(), [&] (const auto& o) { return o.id == variant.id; }))
+                    {
+                        problems.add (label + ": needs an id of its own, left out");
+                        continue;
+                    }
+                    auto chain = base;
+                    bool good = true;
+                    int n = 0;
+                    if (auto* changes = v["changes"].getArray())
+                        for (const auto& c : *changes)
+                        {
+                            ++n;
+                            model::chains::VariantChange change;
+                            auto error = readChange (c, chain, set, change);
+                            using K = model::chains::VariantChange::Kind;
+                            if (insertsOnly && error.isEmpty()
+                                && (change.kind == K::setSend || change.kind == K::silenceSends || change.kind == K::setPan || change.kind == K::setMono))
+                                error = "a return's variant can only change its effects";
+                            if (std::string why; error.isEmpty() && ! model::chains::applyChange (chain, change, why))
+                                error = why.empty() ? juce::String ("it does not fit the chain") : juce::String (why);
+                            if (error.isNotEmpty())
+                            {
+                                problems.add (label + ", change " + juce::String (n) + ": " + error + ", variant left out");
+                                good = false;
+                                break;
+                            }
+                            variant.changes.push_back (std::move (change));
+                        }
+                    if (! good)
+                        continue;
+                    if (! choices)
+                        readVariants (v["choices"], chain, set, variant.choices, label, problems, insertsOnly, true);
+                    loadUnknown (v, variantFields, variant.unknownFieldsJson);
+                    out.push_back (std::move (variant));
+                }
+        }
+
+        int versionOf (const juce::var& root) { return root.isObject() && root.hasProperty ("version") ? static_cast<int> (root["version"]) : 1; }
+
+        juce::String tooNew (int version)
+        {
+            return "The signal chains file is version " + juce::String (version) + ", made by a newer Music Studio. It was left as it is.";
         }
     }
 
@@ -183,6 +355,14 @@ namespace ms::app::signalChains
             return problems;
         }
 
+        if (const auto version = versionOf (root); version > newestVersion)
+        {
+            problems.add (tooNew (version));
+            return problems;
+        }
+        out.revision = static_cast<int> (juce::jlimit (0.0f, 1.0e6f, number (root["revision"], 0.0f)));
+        loadUnknown (root, rootFields, out.unknownFieldsJson);
+
         // Every Space reverb and Echo delay preset can be a return bus (ADR-0103); sends name them by id.
         for (auto type : { dsp::EffectType::spaceReverb, dsp::EffectType::echoDelay })
             for (const auto& preset : dsp::builtInPresets (type))
@@ -190,12 +370,13 @@ namespace ms::app::signalChains
                 model::chains::ReturnSpec ret;
                 ret.id = preset.id;
                 ret.name = preset.name;
-                ret.insert.effect = dsp::toString (type);
-                ret.insert.label = preset.name;
+                auto& insert = ret.inserts.emplace_back();
+                insert.effect = dsp::toString (type);
+                insert.label = preset.name;
                 const auto values = dsp::valuesFor (type, preset);
                 const auto& specs = dsp::paramSpecs (type);
                 for (size_t i = 0; i < specs.size(); ++i)
-                    ret.insert.params[specs[i].id] = values[i];
+                    insert.params[specs[i].id] = values[i];
                 ret.feedsInto = preset.feedsInto;
                 ret.feedsIntoDb = preset.feedsIntoDb;
                 out.returns.push_back (std::move (ret));
@@ -212,9 +393,89 @@ namespace ms::app::signalChains
                     problems.add ("A bus without an id or name was left out");
                     continue;
                 }
+                if (out.bus (bus.id) != nullptr)
+                {
+                    problems.add ("A second bus \"" + juce::String (bus.id) + "\" was left out" + sourceOf (b));
+                    continue;
+                }
+                bus.parent = str (b["parent"]).toStdString();
                 readSteps (b["inserts"], bus.inserts, juce::String (bus.name), problems);
+                loadUnknown (b, busFields, bus.unknownFieldsJson);
                 out.buses.push_back (std::move (bus));
             }
+        // A group feeds a group that exists, and following the parents always ends at the master.
+        for (auto& bus : out.buses)
+        {
+            if (! bus.parent.empty() && out.bus (bus.parent) == nullptr)
+            {
+                problems.add (juce::String::fromUTF8 (bus.name.c_str()) + ": no bus \"" + juce::String (bus.parent) + "\" to feed, it goes to the master");
+                bus.parent.clear();
+            }
+            size_t steps = 0;
+            for (const auto* b = &bus; b != nullptr && ! b->parent.empty(); b = out.bus (b->parent))
+                if (++steps > out.buses.size())
+                {
+                    problems.add (juce::String::fromUTF8 (bus.name.c_str()) + ": its parents go round in a circle, it goes to the master");
+                    bus.parent.clear();
+                    break;
+                }
+        }
+
+        if (auto* returns = root["returns"].getArray())
+        {
+            for (const auto& r : *returns)
+            {
+                model::chains::ReturnSpec ret;
+                ret.id = str (r["id"]).toStdString();
+                ret.name = str (r["name"]).trim().toStdString();
+                if (ret.id.empty() || ret.name.empty())
+                {
+                    problems.add ("A return without an id or name was left out" + sourceOf (r));
+                    continue;
+                }
+                const auto same = std::find_if (out.returns.begin(), out.returns.end(), [&ret] (const auto& o) { return o.id == ret.id; });
+                if (same != out.returns.end() && same->fromFile)
+                {
+                    problems.add ("A second return \"" + juce::String (ret.id) + "\" was left out" + sourceOf (r));
+                    continue;
+                }
+                ret.fromFile = true;
+                ret.feedsInto = str (r["feedsInto"]).toStdString();
+                ret.feedsIntoDb = juce::jlimit (-60.0f, model::Send::maxLevelDb, number (r["feedsIntoDb"], -18.0f));
+                ret.parent = str (r["parent"]).toStdString();
+                if (! ret.parent.empty() && out.bus (ret.parent) == nullptr)
+                {
+                    problems.add (juce::String::fromUTF8 (ret.name.c_str()) + ": no bus \"" + juce::String (ret.parent) + "\" to feed, it goes to the master");
+                    ret.parent.clear();
+                }
+                readSteps (r["inserts"], ret.inserts, juce::String::fromUTF8 (ret.name.c_str()), problems);
+                model::chains::Chain effects;
+                effects.inserts = ret.inserts;
+                readVariants (r["variants"], effects, out, ret.variants, juce::String::fromUTF8 (ret.name.c_str()), problems, true);
+                loadUnknown (r, returnFields, ret.unknownFieldsJson);
+                if (same != out.returns.end())
+                    *same = std::move (ret);   // the file's own version of a built-in return
+                else
+                    out.returns.push_back (std::move (ret));
+            }
+            for (auto& ret : out.returns)
+                if (! ret.feedsInto.empty() && (ret.feedsInto == ret.id || out.returnSpec (ret.feedsInto) == nullptr))
+                {
+                    problems.add (juce::String::fromUTF8 (ret.name.c_str()) + ": no return \"" + juce::String (ret.feedsInto) + "\" to feed");
+                    ret.feedsInto.clear();
+                }
+            for (auto& ret : out.returns)
+            {
+                size_t steps = 0;
+                for (const auto* at = &ret; at != nullptr && ! at->feedsInto.empty(); at = out.returnSpec (at->feedsInto))
+                    if (++steps > out.returns.size())
+                    {
+                        problems.add (juce::String::fromUTF8 (ret.name.c_str()) + ": its returns feed each other in a circle, so it feeds none");
+                        ret.feedsInto.clear();
+                        break;
+                    }
+            }
+        }
 
         if (auto* chains = root["chains"].getArray())
             for (const auto& c : *chains)
@@ -264,11 +525,21 @@ namespace ms::app::signalChains
                         }
                         send.levelDb = juce::jlimit (-60.0f, model::Send::maxLevelDb, number (s["levelDb"], fallbackDb));
                         send.preFader = static_cast<bool> (s["preFader"]);
+                        loadUnknown (s, sendFields, send.unknownFieldsJson);
                         if (send.bus.empty() && send.returnId.empty())
                             problems.add (juce::String (chain.role) + ": a send without a bus was left out");
                         else
                             chain.sends.push_back (std::move (send));
                     }
+                chain.id = str (c["id"]).toStdString();
+                chain.name = str (c["name"]).toStdString();
+                if (! chain.id.empty() && std::any_of (out.chains.begin(), out.chains.end(), [&chain] (const auto& o) { return o.id == chain.id; }))
+                {
+                    problems.add ("A second chain with the id \"" + juce::String (chain.id) + "\" was left out" + sourceOf (c));
+                    continue;
+                }
+                loadUnknown (c, chainFields, chain.unknownFieldsJson);
+                readVariants (c["variants"], chain, out, chain.variants, juce::String (chain.role), problems);
                 out.chains.push_back (std::move (chain));
             }
         return problems;
@@ -293,6 +564,8 @@ namespace ms::app::signalChains
                     o->setProperty ("pluginState", juce::String::fromUTF8 (step.pluginState.c_str()));
                 if (step.bypassed)
                     o->setProperty ("bypassed", true);
+                if (! step.keyRole.empty())
+                    o->setProperty ("key", juce::String (step.keyRole));
                 auto* params = new juce::DynamicObject();
                 // In the effect's own parameter order, so the file reads like the editor.
                 if (const auto type = dsp::effectTypeFromString (step.effect))
@@ -307,64 +580,184 @@ namespace ms::app::signalChains
                         params->setProperty (juce::Identifier (id), std::round (static_cast<double> (val) * 1000.0) / 1000.0);
                 }
                 o->setProperty ("params", juce::var (params));
-                writeUnknownStepFields (o, step.unknownFieldsJson);
+                writeUnknown (o, stepFields, step.unknownFieldsJson);
                 list.add (juce::var (o));
             }
             return list;
         }
     }
 
-    juce::String toJson (const model::chains::ChainSet& set)
+    namespace
     {
-        auto* root = new juce::DynamicObject();
-        juce::var builtInRoot;
-        if (juce::JSON::parse (builtInText(), builtInRoot).wasOk())
-            root->setProperty ("about", builtInRoot["about"]);
-        root->setProperty ("version", 1);
-        juce::Array<juce::var> buses;
-        for (const auto& b : set.buses)
+        juce::String text (const std::string& t) { return juce::String::fromUTF8 (t.c_str()); }
+        double rounded (float v, double steps) { return std::round (static_cast<double> (v) * steps) / steps; }
+
+        void setText (juce::DynamicObject* o, const char* key, const std::string& value)
         {
-            auto* o = new juce::DynamicObject();
-            o->setProperty ("id", juce::String::fromUTF8 (b.id.c_str()));
-            o->setProperty ("name", juce::String::fromUTF8 (b.name.c_str()));
-            o->setProperty ("inserts", stepsJson (b.inserts));
-            buses.add (juce::var (o));
+            if (! value.empty())
+                o->setProperty (key, text (value));
         }
-        root->setProperty ("buses", buses);
-        juce::Array<juce::var> chains;
-        for (const auto& c : set.chains)
+
+        juce::var changeJson (const model::chains::VariantChange& c)
+        {
+            using K = model::chains::VariantChange::Kind;
+            auto* o = new juce::DynamicObject();
+            const juce::var out (o);
+            const auto step = [&c] { return stepsJson (c.steps)[0]; };
+            switch (c.kind)
+            {
+                case K::editSlot:
+                    o->setProperty ("slot", c.slot);
+                    if (c.on)
+                        o->setProperty ("on", *c.on);
+                    if (! c.params.empty())
+                    {
+                        auto* params = new juce::DynamicObject();
+                        for (const auto& [id, value] : c.params)
+                            params->setProperty (juce::Identifier (id), rounded (value, 1000.0));
+                        o->setProperty ("params", juce::var (params));
+                    }
+                    break;
+                case K::replaceSlot:  o->setProperty ("slot", c.slot);     o->setProperty ("effect", step()); break;
+                case K::insertSlot:   o->setProperty ("insertAt", c.slot); o->setProperty ("effect", step()); break;
+                case K::moveSlot:     o->setProperty ("move", c.slot);     o->setProperty ("to", c.to); break;
+                case K::replaceChain: o->setProperty ("chain", stepsJson (c.steps)); break;
+                case K::setSend:
+                    o->setProperty ("return", text (c.returnId));
+                    if (c.silent) o->setProperty ("silent", true);
+                    else          o->setProperty ("levelDb", rounded (c.levelDb, 10.0));
+                    break;
+                case K::silenceSends: o->setProperty ("silenceSends", true); break;
+                case K::setPan:       o->setProperty ("pan", rounded (c.pan, 1000.0)); break;
+                case K::setMono:      o->setProperty ("mono", c.mono); break;
+            }
+            return out;
+        }
+
+        juce::var variantsJson (const std::vector<model::chains::Variant>& variants)
+        {
+            juce::Array<juce::var> list;
+            for (const auto& v : variants)
+            {
+                auto* o = new juce::DynamicObject();
+                setText (o, "id", v.id);
+                setText (o, "name", v.name);
+                setText (o, "notes", v.notes);
+                juce::Array<juce::var> changes;
+                for (const auto& c : v.changes)
+                    changes.add (changeJson (c));
+                o->setProperty ("changes", changes);
+                if (! v.choices.empty())
+                    o->setProperty ("choices", variantsJson (v.choices));
+                writeUnknown (o, variantFields, v.unknownFieldsJson);
+                list.add (juce::var (o));
+            }
+            return list;
+        }
+
+        juce::var busJson (const model::chains::BusSpec& b)
         {
             auto* o = new juce::DynamicObject();
-            o->setProperty ("role", juce::String::fromUTF8 (c.role.c_str()));
-            if (! c.bus.empty())
-                o->setProperty ("bus", juce::String::fromUTF8 (c.bus.c_str()));
+            o->setProperty ("id", text (b.id));
+            o->setProperty ("name", text (b.name));
+            setText (o, "parent", b.parent);
+            o->setProperty ("inserts", stepsJson (b.inserts));
+            writeUnknown (o, busFields, b.unknownFieldsJson);
+            return juce::var (o);
+        }
+
+        juce::var returnJson (const model::chains::ReturnSpec& r)
+        {
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("id", text (r.id));
+            o->setProperty ("name", text (r.name));
+            setText (o, "parent", r.parent);
+            if (! r.feedsInto.empty())
+            {
+                o->setProperty ("feedsInto", text (r.feedsInto));
+                o->setProperty ("feedsIntoDb", rounded (r.feedsIntoDb, 10.0));
+            }
+            o->setProperty ("inserts", stepsJson (r.inserts));
+            if (! r.variants.empty())
+                o->setProperty ("variants", variantsJson (r.variants));
+            writeUnknown (o, returnFields, r.unknownFieldsJson);
+            return juce::var (o);
+        }
+
+        juce::var chainJson (const model::chains::Chain& c)
+        {
+            auto* o = new juce::DynamicObject();
+            setText (o, "id", c.id);
+            setText (o, "name", c.name);
+            o->setProperty ("role", text (c.role));
+            setText (o, "bus", c.bus);
             if (std::abs (c.pan) > 0.0001f)
-                o->setProperty ("pan", std::round (static_cast<double> (c.pan) * 1000.0) / 1000.0);
+                o->setProperty ("pan", rounded (c.pan, 1000.0));
             if (c.mono)
                 o->setProperty ("mono", true);
-            o->setProperty ("trimTargetDb", std::round (static_cast<double> (c.trimTargetDb) * 10.0) / 10.0);
+            o->setProperty ("trimTargetDb", rounded (c.trimTargetDb, 10.0));
             o->setProperty ("inserts", stepsJson (c.inserts));
             juce::Array<juce::var> sends;
             for (const auto& snd : c.sends)
             {
                 auto* so = new juce::DynamicObject();
-                if (! snd.bus.empty())
-                    so->setProperty ("bus", juce::String::fromUTF8 (snd.bus.c_str()));
-                if (! snd.returnId.empty())
-                    so->setProperty ("return", juce::String::fromUTF8 (snd.returnId.c_str()));   // ADR-0103
+                setText (so, "bus", snd.bus);
+                setText (so, "return", snd.returnId);   // ADR-0103
                 if (snd.isThrow)
                     so->setProperty ("throw", true);
-                so->setProperty ("levelDb", std::round (static_cast<double> (snd.levelDb) * 10.0) / 10.0);
+                so->setProperty ("levelDb", rounded (snd.levelDb, 10.0));
                 if (snd.preFader)
                     so->setProperty ("preFader", true);
+                writeUnknown (so, sendFields, snd.unknownFieldsJson);
                 sends.add (juce::var (so));
             }
             if (! sends.isEmpty())
                 o->setProperty ("sends", sends);
-            chains.add (juce::var (o));
+            if (! c.variants.empty())
+                o->setProperty ("variants", variantsJson (c.variants));
+            writeUnknown (o, chainFields, c.unknownFieldsJson);
+            return juce::var (o);
         }
+
+        /** True when the set holds something a version 1 reader would lose. */
+        bool needsVersion2 (const model::chains::ChainSet& set)
+        {
+            const auto keyed = [] (const std::vector<model::chains::Step>& steps)
+            {
+                return std::any_of (steps.begin(), steps.end(), [] (const auto& s) { return ! s.keyRole.empty(); });
+            };
+            return set.revision > 0
+                || std::any_of (set.returns.begin(), set.returns.end(), [] (const auto& r) { return r.fromFile; })
+                || std::any_of (set.buses.begin(), set.buses.end(), [&] (const auto& b) { return ! b.parent.empty() || keyed (b.inserts); })
+                || std::any_of (set.chains.begin(), set.chains.end(), [&] (const auto& c)
+                                { return ! c.id.empty() || ! c.name.empty() || ! c.variants.empty() || keyed (c.inserts); });
+        }
+    }
+
+    juce::String toJson (const model::chains::ChainSet& set)
+    {
+        auto* root = new juce::DynamicObject();
+        const juce::var out (root);
+        juce::var builtInRoot;
+        if (juce::JSON::parse (builtInText(), builtInRoot).wasOk())
+            root->setProperty ("about", builtInRoot["about"]);
+        root->setProperty ("version", needsVersion2 (set) ? 2 : 1);
+        if (set.revision > 0)
+            root->setProperty ("revision", set.revision);
+        juce::Array<juce::var> buses, returns, chains;
+        for (const auto& b : set.buses)
+            buses.add (busJson (b));
+        root->setProperty ("buses", buses);
+        for (const auto& r : set.returns)
+            if (r.fromFile)
+                returns.add (returnJson (r));
+        if (! returns.isEmpty())
+            root->setProperty ("returns", returns);
+        for (const auto& c : set.chains)
+            chains.add (chainJson (c));
         root->setProperty ("chains", chains);
-        return juce::JSON::toString (juce::var (root));
+        writeUnknown (root, rootFields, set.unknownFieldsJson);
+        return juce::JSON::toString (out);
     }
 
     juce::Result saveUserFile (const juce::File& folder, const model::chains::ChainSet& set)
@@ -372,6 +765,9 @@ namespace ms::app::signalChains
         if (! folder.createDirectory())
             return juce::Result::fail ("Cannot make the folder " + folder.getFullPathName());
         const auto file = userFile (folder);
+        // A newer file was not loaded, so writing here would replace chains nobody has seen.
+        if (juce::var root; file.existsAsFile() && juce::JSON::parse (file.loadFileAsString(), root).wasOk() && versionOf (root) > newestVersion)
+            return juce::Result::fail (tooNew (versionOf (root)));
         if (! file.replaceWithText (toJson (set)))
             return juce::Result::fail ("Cannot write " + file.getFullPathName());
         return juce::Result::ok();
@@ -419,5 +815,135 @@ namespace ms::app::signalChains
             return builtIn();
         }
         return set;
+    }
+
+    namespace
+    {
+        /** The settings as text, with every setting written out, so a file saved before an effect
+            gained a setting still compares as the same sound. */
+        std::vector<model::chains::Step> completed (std::vector<model::chains::Step> steps)
+        {
+            for (auto& step : steps)
+                if (const auto type = dsp::effectTypeFromString (step.effect))
+                    for (const auto& spec : dsp::paramSpecs (*type))
+                        step.params.emplace (spec.id, spec.defaultValue);
+            return steps;
+        }
+
+        juce::String fingerprint (model::chains::Chain c)
+        {
+            c.inserts = completed (std::move (c.inserts));
+            return juce::JSON::toString (chainJson (c), true);
+        }
+
+        juce::String fingerprint (model::chains::BusSpec b)
+        {
+            b.inserts = completed (std::move (b.inserts));
+            return juce::JSON::toString (busJson (b), true);
+        }
+
+        const std::set<juce::String>& shipped()
+        {
+            static const auto all = []
+            {
+                std::set<juce::String> out;
+                const auto add = [&out] (const model::chains::ChainSet& set)
+                {
+                    for (const auto& c : set.chains) out.insert (fingerprint (c));
+                    for (const auto& b : set.buses)  out.insert (fingerprint (b));
+                };
+                juce::var root;
+                if (juce::JSON::parse (juce::String::fromUTF8 (ChainData::shipped_chains_json, ChainData::shipped_chains_jsonSize), root).wasOk())
+                    if (auto* sets = root["sets"].getArray())
+                        for (const auto& s : *sets)
+                        {
+                            model::chains::ChainSet set;
+                            (void) parse (juce::JSON::toString (s), set);
+                            add (set);
+                        }
+                add (builtIn());
+                return out;
+            }();
+            return all;
+        }
+    }
+
+    bool wasShipped (const model::chains::Chain& c) { return shipped().count (fingerprint (c)) > 0; }
+    bool wasShipped (const model::chains::BusSpec& b) { return shipped().count (fingerprint (b)) > 0; }
+
+    Layered layer (const model::chains::ChainSet& factory, const model::chains::ChainSet& personal)
+    {
+        Layered out { factory, {} };
+        auto& set = out.set;
+        const auto putBus = [&set] (const model::chains::BusSpec& bus)
+        {
+            for (auto& b : set.buses)
+                if (b.id == bus.id)
+                {
+                    // An older file cannot say what a group feeds, so the factory's answer stays.
+                    const auto parent = bus.parent.empty() ? b.parent : bus.parent;
+                    b = bus;
+                    b.parent = parent;
+                    return;
+                }
+            set.buses.push_back (bus);
+        };
+        for (const auto& bus : personal.buses)
+            if (! wasShipped (bus))
+                putBus (bus);
+        for (const auto& ret : personal.returns)
+            if (ret.fromFile)
+            {
+                const auto same = std::find_if (set.returns.begin(), set.returns.end(), [&ret] (const auto& r) { return r.id == ret.id; });
+                if (same != set.returns.end()) *same = ret;
+                else                           set.returns.push_back (ret);
+            }
+        for (const auto& chain : personal.chains)
+        {
+            if (wasShipped (chain))
+                continue;
+            out.personalRoles.push_back (chain.role);
+            const auto same = std::find_if (set.chains.begin(), set.chains.end(), [&chain] (const auto& c) { return c.role == chain.role; });
+            if (same != set.chains.end()) *same = chain;
+            else                          set.chains.push_back (chain);
+            // The buses it names must still be there, even when a newer factory set has none of them.
+            for (const auto& bus : personal.buses)
+                if ((bus.id == chain.bus || (chain.bus == model::chains::instrumentsBus && bus.id.rfind (model::chains::instrumentsBus, 0) == 0))
+                    && set.bus (bus.id) == nullptr)
+                    set.buses.push_back (bus);
+        }
+        // An edited bus can name a parent only the personal file has. The list grows, so by index.
+        for (size_t i = 0; i < set.buses.size(); ++i)
+        {
+            const auto parent = set.buses[i].parent;
+            if (parent.empty() || set.bus (parent) != nullptr)
+                continue;
+            if (const auto* own = personal.bus (parent))
+                set.buses.push_back (*own);
+            else
+                set.buses[i].parent.clear();
+        }
+        // Factory and personal parents together could still go round.
+        for (auto& bus : set.buses)
+        {
+            size_t steps = 0;
+            for (const auto* b = &bus; b != nullptr && ! b->parent.empty(); b = set.bus (b->parent))
+                if (++steps > set.buses.size())
+                {
+                    bus.parent.clear();
+                    break;
+                }
+        }
+        return out;
+    }
+
+    Layered loadLayered (const juce::File& folder, juce::StringArray& problems)
+    {
+        const auto file = userFile (folder);
+        if (! file.existsAsFile())
+            return { builtIn(), {} };
+        model::chains::ChainSet personal;
+        problems = parse (file.loadFileAsString(), personal);
+        return layer (builtIn(), personal);
     }
 }

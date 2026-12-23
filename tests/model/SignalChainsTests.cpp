@@ -183,9 +183,9 @@ TEST_CASE ("A channel's built-in effects become chain steps; plugins are counted
 TEST_CASE ("Sends to a return make the return bus once, with its insert and its onward send", "[chains][returns]")
 {
     auto set = testSet();
-    chains::ReturnSpec plate { "plate", "Vocal plate", { "spaceReverb", "Vocal plate", "", { { "mix", 1.0f } }, false }, "", -18.0f };
-    chains::ReturnSpec echo { "echo", "Vocal echo", { "echoDelay", "Vocal echo", "", { { "mix", 1.0f } }, false }, "plate", -16.0f };
-    chains::ReturnSpec throwEcho { "throw", "Vocal throw", { "echoDelay", "Vocal throw", "", {}, false }, "plate", -14.0f };
+    chains::ReturnSpec plate { "plate", "Vocal plate", { { "spaceReverb", "Vocal plate", "", { { "mix", 1.0f } }, false } }, "", -18.0f };
+    chains::ReturnSpec echo { "echo", "Vocal echo", { { "echoDelay", "Vocal echo", "", { { "mix", 1.0f } }, false } }, "plate", -16.0f };
+    chains::ReturnSpec throwEcho { "throw", "Vocal throw", { { "echoDelay", "Vocal throw", "", {}, false } }, "plate", -14.0f };
     set.returns = { plate, echo, throwEcho };
     set.chains[0].sends = { { "", -14.0f, false, "plate", false }, { "", -16.0f, false, "echo", false }, { "", -18.0f, false, "throw", true },
                             { "", -18.0f, false, "missing", false } };
@@ -280,4 +280,58 @@ TEST_CASE ("activeTrimGain ignores silent intros and respects the -3 dBFS peak c
     std::vector<float> silent (4800, 0.0f);
     const float* schs[1] { silent.data() };
     CHECK (chains::activeTrimGain (schs, 1, 4800, sr, -18.0f) == 1.0f);
+}
+
+TEST_CASE ("A variant changes a copy of its chain in order, and never half of it", "[chains][variants]")
+{
+    using K = chains::VariantChange::Kind;
+    chains::Chain base;
+    base.role = "sub";
+    base.inserts = { { "studioEq", "EQ", "", { { "lowCut", 30.0f } }, false }, { "saturator", "Drive", "", {}, true }, { "softClipper", "Clip", "", {}, false } };
+    base.sends = { { "", -20.0f, false, "room", false } };
+
+    chains::VariantChange cut;    cut.slot = 1;                         cut.params = { { "lowCut", 45.0f } };
+    chains::VariantChange on;     on.slot = 2;                          on.on = true;
+    chains::VariantChange duck;   duck.kind = K::insertSlot;            duck.slot = 3; duck.steps = { { "compressor", "Duck", "", {}, false } };
+    chains::VariantChange quiet;  quiet.kind = K::silenceSends;
+    chains::VariantChange hall;   hall.kind = K::setSend;               hall.returnId = "hall"; hall.levelDb = -18.0f;
+    chains::VariantChange first;  first.kind = K::moveSlot;             first.slot = 4; first.to = 1;
+    chains::VariantChange bad;    bad.slot = 9;
+    chains::VariantChange low;    low.slot = 2;                         low.params = { { "lowCut", 60.0f } };
+    base.variants = { { "duck", "Duck", "", { cut, on, duck, quiet, hall, first }, { { "low", "Low", "", { low }, {}, {} } }, {} },
+                      { "broken", "Broken", "", { cut, bad }, {}, {} } };
+
+    const auto made = chains::withVariant (base, "duck");
+    REQUIRE (made.has_value());
+    REQUIRE (made->inserts.size() == 4);
+    CHECK (made->inserts[0].effect == "softClipper");
+    CHECK (made->inserts[1].params.at ("lowCut") == Approx (45.0f));
+    CHECK_FALSE (made->inserts[2].bypassed);
+    CHECK (made->inserts[3].effect == "compressor");
+    REQUIRE (made->sends.size() == 2);
+    CHECK (made->sends[0].isThrow);
+    CHECK (made->sends[1].returnId == "hall");
+    CHECK_FALSE (made->sends[1].isThrow);
+    CHECK (base.inserts.size() == 3);   // the base is untouched
+
+    const auto choice = chains::withVariant (base, "duck", "low");
+    REQUIRE (choice.has_value());
+    CHECK (choice->inserts[1].params.at ("lowCut") == Approx (60.0f));
+    CHECK_FALSE (chains::withVariant (base, "duck", "none").has_value());
+    CHECK_FALSE (chains::withVariant (base, "broken").has_value());
+    CHECK_FALSE (chains::withVariant (base, "missing").has_value());
+}
+
+TEST_CASE ("An effect that needs a key loads switched off and says so", "[chains]")
+{
+    auto set = testSet();
+    set.chains[0].inserts = { { "compressor", "Kick duck", "", {}, false } };
+    set.chains[0].inserts[0].keyRole = "kick";
+    Project p;
+    const auto c = audioTrackWithChannel (p, "Lead vox");
+    const auto report = chains::applyAll (p, set);
+    REQUIRE (p.mixer[static_cast<size_t> (c)].effects.size() == 1);
+    CHECK (p.mixer[static_cast<size_t> (c)].effects[0].bypassed);
+    REQUIRE_FALSE (report.notices.empty());
+    CHECK (report.notices.front().find ("Kick") != std::string::npos);
 }

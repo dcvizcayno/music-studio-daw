@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -30,6 +31,9 @@ namespace ms::model::chains
         std::string preset;                    ///< raw preset id preserved for retired legacy steps
         std::string pluginState;               ///< opaque state preserved for retired legacy steps
         std::map<std::string, std::string> unknownFieldsJson; ///< extra JSON fields preserved for lossless round-trip
+        /** A role id whose channel should key this effect ("kick" for a duck). The user picks the
+            channel, so the effect loads switched off until then (ADR-0215). */
+        std::string keyRole;
 
         [[nodiscard]] bool isRetiredNative() const noexcept { return isRetiredNativeEffectType (effect); }
     };
@@ -41,17 +45,52 @@ namespace ms::model::chains
         bool preFader = false;
         std::string returnId;                  ///< or a ReturnSpec id: that return is made when first needed (ADR-0103)
         bool isThrow = false;                  ///< made at zero level, for automating on chosen words or hits
+        std::map<std::string, std::string> unknownFieldsJson;
     };
 
-    /** A return bus made from a built-in Space or Echo preset (ADR-0103): a bus channel named
-        `name` holding `insert` at 100% wet. A delay return may send on into a reverb return. */
+    /** One change a variant makes. Changes run in order, and slots (from 1) mean the chain as the
+        changes before it left it. */
+    struct VariantChange
+    {
+        enum class Kind { editSlot, replaceSlot, insertSlot, moveSlot, replaceChain, setSend, silenceSends, setPan, setMono };
+        Kind kind = Kind::editSlot;
+        int slot = 0;
+        int to = 0;                            ///< moveSlot
+        std::optional<bool> on;                ///< editSlot: switch it on or off
+        std::map<std::string, float> params;   ///< editSlot
+        std::vector<Step> steps;               ///< one for replaceSlot and insertSlot, all of them for replaceChain
+        std::string returnId;                  ///< setSend
+        float levelDb = -18.0f;
+        bool silent = false;                   ///< setSend: keep the send at zero level
+        float pan = 0.0f;
+        bool mono = false;
+    };
+
+    /** Another version of a chain (ADR-0215), as a list of changes to it. `choices` are for a
+        variant the user has to narrow down (baritone, tenor or alto); one is applied after `changes`. */
+    struct Variant
+    {
+        std::string id, name;
+        std::string notes;                     ///< shown to the user, never applied
+        std::vector<VariantChange> changes;
+        std::vector<Variant> choices;          ///< one level only
+        std::map<std::string, std::string> unknownFieldsJson;
+    };
+
+    /** A return bus: a bus channel named `name` holding `inserts` in order, at 100% wet. Every
+        built-in Space and Echo preset is one (ADR-0103); a chain file can define more (ADR-0215).
+        A delay return may send on into a reverb return. */
     struct ReturnSpec
     {
         std::string id;                        ///< the preset id ("vocalLeadPlate")
         std::string name;                      ///< channel name ("Lead vocal plate")
-        Step insert;
+        std::vector<Step> inserts;
         std::string feedsInto;                 ///< another ReturnSpec id, or empty
         float feedsIntoDb = -18.0f;
+        std::string parent;                    ///< the BusSpec id it feeds; empty = the master
+        bool fromFile = false;                 ///< defined in the chain file, not by a built-in preset
+        std::vector<Variant> variants;         ///< these may only change the inserts
+        std::map<std::string, std::string> unknownFieldsJson;
     };
 
     struct Chain
@@ -63,13 +102,27 @@ namespace ms::model::chains
         float trimTargetDb = -18.0f;           ///< average level imported audio clips are set to
         std::vector<Step> inserts;
         std::vector<ChainSend> sends;
+        std::string id;                        ///< stable id saved in songs; empty in a version 1 file
+        std::string name;                      ///< "Kick punch"
+        std::vector<Variant> variants;
+        std::map<std::string, std::string> unknownFieldsJson;
     };
+
+    /** Makes one change. False, with the reason in `why` and the chain as it was, when it cannot. */
+    [[nodiscard]] bool applyChange (Chain&, const VariantChange&, std::string& why);
+    /** The chain with a variant, and one of its choices when `choiceId` is given; none when either
+        does not exist or a change does not fit. */
+    [[nodiscard]] std::optional<Chain> withVariant (const Chain&, const std::string& variantId, const std::string& choiceId = {});
+    /** The same for a return. A return is shared, so this changes every channel that sends to it. */
+    [[nodiscard]] std::optional<ReturnSpec> withVariant (const ReturnSpec&, const std::string& variantId, const std::string& choiceId = {});
 
     struct BusSpec
     {
         std::string id;                        ///< "vocals", "drums", "instrumentsAudio", "instrumentsMidi"
         std::string name;                      ///< channel name, e.g. "Drums bus"
         std::vector<Step> inserts;
+        std::string parent;                    ///< the BusSpec id it feeds; empty = the master (ADR-0215)
+        std::map<std::string, std::string> unknownFieldsJson;
     };
 
     struct ChainSet
@@ -77,6 +130,8 @@ namespace ms::model::chains
         std::vector<BusSpec> buses;
         std::vector<Chain> chains;
         std::vector<ReturnSpec> returns;
+        int revision = 0;                      ///< which factory data this is; 0 = not said (ADR-0215)
+        std::map<std::string, std::string> unknownFieldsJson;
 
         [[nodiscard]] const Chain* chainFor (const std::string& roleId) const;
         /** The chain a track with this role gets: its own, else its broader role's (ADR-0215). */
