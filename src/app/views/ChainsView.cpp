@@ -93,7 +93,7 @@ namespace ms::app
     ChainsView::ChainsView (Studio& s) : studio (s), panel (s)
     {
         factoryToggle.setClickingTogglesState (false);
-        factoryToggle.setTooltip ("On: new channels get the new factory chains, groups and returns. Off: they work as before. Songs you have are not changed");
+        factoryToggle.setTooltip ("On: new channels get the new factory chains, groups and returns. Off: they work as before. Songs made before this keep their earlier chains");
         factoryToggle.onClick = [this]
         {
             closeSwitchPanel();
@@ -217,7 +217,7 @@ namespace ms::app
         switchButton.setEnabled (ChainSwitchPanel::worksOn (studio.project(), c));
         if (panel.isVisible() && (! factory || c != panel.channel()))
             panel.setVisible (false);   // it was about another channel
-        thisChannelButton.setEnabled (factory ? ch::takesFactoryChain (studio.project(), c) : ch::untouched (studio.project(), c));
+        thisChannelButton.setEnabled (studio.factoryRoutingHere() ? ch::takesFactoryChain (studio.project(), c) : ch::untouched (studio.project(), c));
         addStepButton.setVisible (picked() != nullptr);
         takeButton.setVisible (picked() != nullptr);
         takeButton.setEnabled (c > 0 && c < static_cast<int> (studio.project().mixer.size())
@@ -300,7 +300,7 @@ namespace ms::app
             return {};
         // With factory routing on, the set is the factory's with the user's chains over it. Only the
         // chain that was edited belongs in the user's file.
-        const auto saved = studio.factoryRoutingOn() ? signalChains::saveUserChain (studio.signalChainsFolder(), *target, set)
+        const auto saved = studio.factoryRoutingHere() ? signalChains::saveUserChain (studio.signalChainsFolder(), *target, set)
                                                      : signalChains::saveUserFile (studio.signalChainsFolder(), set);
         if (saved.failed())
             return saved.getErrorMessage();
@@ -602,7 +602,7 @@ namespace ms::app
     {
         drawCard (g, card.toFloat(), colour::line, size::radius);
         auto r = card.reduced (space::md);
-        const bool factory = studio.factoryRoutingOn();
+        const bool factory = studio.factoryRoutingHere();
         sectionLabel (g, r.removeFromTop (16).withTrimmedRight (factoryToggle.getWidth()), factory ? "Factory groups" : "Default buses for new parts");
         r.removeFromTop (factoryToggle.getHeight() - 16 + space::xs);   // the chips start below the switch
         const auto& song = studio.project();
@@ -636,6 +636,13 @@ namespace ms::app
         {
             g.drawFittedText (juce::String (notYet) + " more groups are made when a channel first needs one. Channels with effects are never "
                               "changed unless you ask with Change its chain. An output or sends you set stay as they are.",
+                              r.removeFromTop (44), juce::Justification::topLeft, 3);
+            return;
+        }
+        if (studio.factoryRoutingOn())
+        {
+            g.drawFittedText ("This song was made with the earlier chains and buses, so new channels here get those. Change its chain loads a "
+                              "factory chain on one channel. New songs get the factory groups.",
                               r.removeFromTop (44), juce::Justification::topLeft, 3);
             return;
         }
@@ -674,7 +681,7 @@ namespace ms::app
                 how << "No chain for this role.";
             else if (studio.factoryRoutingOn() && ! song.mixer[static_cast<size_t> (c)].factoryChain.empty())
                 how << "It has a factory chain. Change its chain compares other presets and versions.";
-            else if (studio.factoryRoutingOn() ? ch::takesFactoryChain (song, c) : ch::untouched (song, c))
+            else if (studio.factoryRoutingHere() ? ch::takesFactoryChain (song, c) : ch::untouched (song, c))
                 how << "It gets the " << roleName (chain->role) << " chain: " << juce::String (chain->inserts.size()) << " effects, to " << busName (studio.signalChains(), *chain) << ".";
             else
                 how << "It has effects, sends or a bus of its own, so chains leave it alone.";

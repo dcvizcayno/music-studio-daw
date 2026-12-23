@@ -1,3 +1,4 @@
+#include "ProjectFile.h"
 #include "Studio.h"
 #include "views/ChainSwitchPanel.h"
 
@@ -17,6 +18,19 @@ namespace
         const auto c = model::routing::giveTrackChannel (p, p.addTrack (name));
         p.mixer[static_cast<size_t> (c)].role = role;
         return c;
+    }
+
+    /** A trumpet from the instrument list, on a channel of its own, as the picker adds it. */
+    const model::MixerChannel& addTrumpet (app::Studio& studio)
+    {
+        auto& song = studio.project();
+        const auto before = song.mixer.size();
+        const auto id = song.addInstrument ("Trumpet", model::InstrumentKind::soundfont);
+        song.findInstrument (id)->program = 56;
+        const auto c = song.findInstrument (id)->mixerChannel;
+        REQUIRE (c == static_cast<int> (before));
+        studio.autoChainNewChannels (before);
+        return song.mixer.at (static_cast<size_t> (c));
     }
 
     struct Rig
@@ -134,6 +148,70 @@ TEST_CASE ("New songs use the new roles only while factory routing is on", "[cha
     CHECK (studio.project().roleRules == model::RoleRules::original);   // the open song keeps its rules
     studio.newSong (false, {});
     CHECK (studio.project().roleRules == model::RoleRules::catalog);
+    studio.newSong (true, {});
+    CHECK (studio.project().roleRules == model::RoleRules::catalog);   // the demo is a new song too
+    CHECK (studio.newSongRules() == model::RoleRules::catalog);        // Basic and the first song use this
+
+    // Off again: new songs and new channels are as before.
+    studio.setFactoryRouting (false);
+    CHECK (studio.newSongRules() == model::RoleRules::original);
+    studio.newSong (false, {});
+    CHECK (studio.project().roleRules == model::RoleRules::original);
+    CHECK (addTrumpet (studio).factoryChain.empty());
+}
+
+TEST_CASE ("The app turns factory routing on unless the user turned it off", "[chains][factory][view]")
+{
+    STATIC_REQUIRE (app::Studio::factoryRoutingByDefault);
+}
+
+TEST_CASE ("A new song's new channel gets the factory chain", "[chains][factory][view]")
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    app::Studio studio;
+    studio.setFactoryRouting (true);
+    studio.newSong (false, {});
+    CHECK (addTrumpet (studio).factoryChain.chainId == "factory.trumpets");
+    CHECK (model::chains::factoryChannel (studio.project(), "bus.mix") > 0);
+}
+
+TEST_CASE ("An earlier song keeps its format and its chains while factory routing is on", "[chains][factory][view]")
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    app::Studio studio;
+    studio.setFactoryRouting (true);
+    const auto folder = juce::File (juce::String::fromUTF8 (MS_SOURCE_DIR)).getChildFile ("tests/fixtures/factory-routing");
+    for (const auto* name : { "chosen-roles", "custom-routing", "guessed-roles", "missing-plugin", "shared-channels" })
+    {
+        INFO (name);
+        model::Project song;
+        REQUIRE (app::loadProject (folder.getChildFile (juce::String (name) + ".mssong"), song).ok());
+        const auto saved = app::projectToJson (song);
+        const auto info = song.info;
+        studio.newSongFrom (song, info);
+        CHECK (studio.project().roleRules == model::RoleRules::original);
+        CHECK (studio.project().mixer == song.mixer);   // opening it changes nothing
+
+        const auto& added = addTrumpet (studio);
+        CHECK (added.factoryChain.empty());
+        CHECK_FALSE (added.effects.empty());            // the earlier brass chain, as before
+        const auto& now = studio.project().mixer;
+        for (size_t c = 0; c < song.mixer.size(); ++c)
+            CHECK (now[c] == song.mixer[c]);
+        for (const auto& m : now)
+            CHECK (m.factoryId.empty());
+        // The version line is the same, so the build that made the song still opens it.
+        const auto version = [] (const juce::String& json) { return static_cast<int> (juce::JSON::parse (json)["version"]); };
+        CHECK (version (saved) == 3);
+        CHECK (version (app::projectToJson (studio.project())) == 3);
+    }
+
+    // A factory chain is still there for the asking.
+    const auto last = static_cast<int> (studio.project().mixer.size()) - 1;
+    const auto before = studio.project().mixer;
+    REQUIRE (studio.switchChain (last, { "factory.trumpets", {}, {} }, true).changedSomething());
+    REQUIRE (studio.undo());
+    CHECK (studio.project().mixer == before);
 }
 
 TEST_CASE ("A switch that removes an unused return keeps hold of its own channel", "[chains][factory][view]")

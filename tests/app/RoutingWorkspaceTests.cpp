@@ -208,7 +208,7 @@ TEST_CASE ("Matrix wheel burst key does not collide between (1, 105) and (2, 5)"
     CHECK (histAfter == hist0 + 2);
 }
 
-TEST_CASE ("Factory routing is off by default, and one undo takes all of it back", "[routing][chains][factory]")
+TEST_CASE ("Factory routing starts off in a bare Studio, and one undo takes all of it back", "[routing][chains][factory]")
 {
     ScopedJuceGui gui;
     app::Studio studio;
@@ -217,6 +217,7 @@ TEST_CASE ("Factory routing is off by default, and one undo takes all of it back
     model::Project song;
     const auto kick = model::routing::giveTrackChannel (song, song.addTrack ("Kick"));
     REQUIRE (kick > 0);
+    song.roleRules = model::RoleRules::catalog;
     studio.newSongFrom (song, {});
     studio.setFactoryRouting (true);
     CHECK (studio.signalChains().bus ("mix") != nullptr);
@@ -236,6 +237,7 @@ TEST_CASE ("Switching a variant is one undo step, and asking changes nothing", "
     model::Project song;
     const auto kick = model::routing::giveTrackChannel (song, song.addTrack ("Classical guitar"));
     song.mixer[static_cast<size_t> (kick)].role = "classicalNylon";
+    song.roleRules = model::RoleRules::catalog;
     studio.newSongFrom (song, {});
     studio.setFactoryRouting (true);
     studio.setUpSignalChains();
