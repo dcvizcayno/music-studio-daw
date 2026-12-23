@@ -1692,16 +1692,17 @@ namespace ms::app
         const auto name = studio.file().existsAsFile() ? studio.file().getFileNameWithoutExtension()
                                                        : juce::File::createLegalFileName (studio.songTitle());
         chooser = std::make_unique<juce::FileChooser> ("Export DAWproject (.dawproject)",
-                                                       folder.getChildFile (name + dawproject::fileExtension),
+                                                       stampedExportFile (folder, withoutExportStamp (name), dawproject::fileExtension, juce::Time::getCurrentTime()),
                                                        juce::String ("*") + dawproject::fileExtension);
         chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
                               [safe = juce::Component::SafePointer<MainComponent> (this)] (const juce::FileChooser& fc)
                               {
                                   if (safe == nullptr)
                                       return;
-                                  const auto file = fc.getResult();
-                                  if (file == juce::File())
+                                  const auto chosen = fc.getResult();
+                                  if (chosen == juce::File())
                                       return;
+                                  const auto file = stampedExportChoice (chosen, dawproject::fileExtension, juce::Time::getCurrentTime());
 
                                   auto runExport = [safe, file] (bool renderFallbacks)
                                   {
@@ -2765,6 +2766,7 @@ namespace ms::app
             transport.tick();
             mixer.tick();
             rack.tick();
+            masterView.liveLoudness().refresh();
             const auto image = createComponentSnapshot (getLocalBounds(), true, 1.0f);
             juce::PNGImageFormat png;
             juce::FileOutputStream out (folder.getChildFile (name + ".png"));
@@ -4239,6 +4241,7 @@ namespace ms::app
                     ref.bandDb[b] = juce::jlimit (-36.0f, 0.0f, ref.bandDb[b] + (b == 0 ? 4.0f : b >= 5 ? 3.0f : -0.5f));
                 masterView.setMeasures (masterView.masterMeasure(), ref, "Night Drive (mine)");
             }
+            render (0.0, 8.0);   // live loudness (ADR-0211) reads what plays
             for (const auto& look : shotLooks())
             {
                 setLook (look.id, false);

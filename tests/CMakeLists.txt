@@ -433,6 +433,7 @@ target_compile_definitions(ms_routing_bench PRIVATE MS_SOURCE_DIR="${PROJECT_SOU
 # Mr Translate UI & UX integration regression suite (UX01..UX07, ADR-0200).
 add_executable(ms_translate_view_tests
     app/MrTranslateViewTests.cpp
+    app/LiveLoudnessTests.cpp
     ${PROJECT_SOURCE_DIR}/src/app/Studio.cpp
     ${PROJECT_SOURCE_DIR}/src/app/StudioWorkflows.cpp
     ${PROJECT_SOURCE_DIR}/src/app/StudioLaunch.cpp
@@ -443,6 +444,7 @@ add_executable(ms_translate_view_tests
     ${PROJECT_SOURCE_DIR}/src/app/ui/LookAndFeel.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/ViewUtils.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/AutomationUi.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/LiveLoudnessCard.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MasterView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrTranslatePanel.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/ControlRoomDialog.cpp)

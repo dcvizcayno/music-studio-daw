@@ -280,6 +280,30 @@ TEST_CASE ("integrated loudness ignores passages below the relative gate", "[dsp
     CHECK (m.reading().truePeakDb < -39.0f);
 }
 
+TEST_CASE ("the loudest short-term and momentary values are kept until a reset", "[dsp][loudness]")
+{
+    LoudnessMeter m;
+    m.prepare (48000.0);
+    const auto loud = sine (48000.0, 4.0, 997.0, 0.1f);     // -20 LUFS
+    const auto soft = sine (48000.0, 6.0, 997.0, 0.01f);    // -40 LUFS
+
+    // One second fills the 400 ms window but not the 3 s one.
+    m.process (loud.l.data(), loud.r.data(), 48000);
+    CHECK (m.reading().maxMomentary == Approx (-20.0f).margin (0.1f));
+    CHECK (m.reading().maxShortTerm == Approx (LoudnessReading::silence));
+
+    m.process (loud.l.data(), loud.r.data(), static_cast<int> (loud.l.size()));
+    m.process (soft.l.data(), soft.r.data(), static_cast<int> (soft.l.size()));
+    CHECK (m.reading().shortTerm == Approx (-40.0f).margin (0.2f));
+    CHECK (m.reading().maxMomentary == Approx (-20.0f).margin (0.1f));
+    CHECK (m.reading().maxShortTerm == Approx (-20.0f).margin (0.1f));
+
+    m.requestReset();
+    m.process (soft.l.data(), soft.r.data(), static_cast<int> (soft.l.size()));
+    CHECK (m.reading().maxMomentary == Approx (-40.0f).margin (0.2f));
+    CHECK (m.reading().maxShortTerm == Approx (-40.0f).margin (0.2f));
+}
+
 TEST_CASE ("true peak finds the peak between samples", "[dsp][loudness]")
 {
     LoudnessMeter m;

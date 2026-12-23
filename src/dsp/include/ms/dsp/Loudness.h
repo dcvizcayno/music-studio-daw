@@ -16,6 +16,8 @@ namespace ms::dsp
         float integrated = silence;   ///< LUFS, gated, since the last reset
         float truePeakDb = -120.0f;   ///< dBTP, highest since the last reset (4x oversampled estimate)
         float range = 0.0f;           ///< LU, loudness range (EBU Tech 3342) since the last reset; 0 until 3 s
+        float maxMomentary = silence; ///< LUFS, highest full 400 ms window since the last reset
+        float maxShortTerm = silence; ///< LUFS, highest full 3 s window since the last reset
     };
 
     /** Stereo loudness meter after ITU-R BS.1770-4 / EBU R 128: K-weighting, 400 ms momentary,
@@ -80,6 +82,7 @@ namespace ms::dsp
         std::atomic<bool> resetRequested { false };
         std::atomic<float> momentaryOut { LoudnessReading::silence }, shortTermOut { LoudnessReading::silence },
                            integratedOut { LoudnessReading::silence }, truePeakOut { -120.0f },
-                           rangeOut { 0.0f };
+                           rangeOut { 0.0f }, maxMomentaryOut { LoudnessReading::silence },
+                           maxShortTermOut { LoudnessReading::silence };
     };
 }

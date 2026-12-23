@@ -281,6 +281,7 @@ target_sources(MusicStudio PRIVATE
     views/AutomationClipEditor.cpp
     views/LyricsLane.cpp
     views/GuidePanel.cpp
+    views/LiveLoudnessCard.cpp
     views/MasterView.cpp
     views/MrTranslatePanel.cpp
     views/StageView.cpp

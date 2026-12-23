@@ -137,7 +137,7 @@ namespace ms::app
             addAndMakeVisible (*c);
 
         exportButton.setLabel ("Export...");
-        exportButton.setTooltip ("Choose where to save, then render (Ctrl+E opens this dialog)");
+        exportButton.setTooltip ("Choose where to save, then render (Ctrl+E opens this dialog). The file name ends with the date and time");
         exportButton.onClick = [this] { chooseFileAndStart(); };
         cancelButton.setLabel ("Cancel");
         cancelButton.setFlat (true);
@@ -305,13 +305,14 @@ namespace ms::app
             const auto ext = juce::String (extensionFor (safe->format()));
             const auto folder = safe->studio.userLibraryFolder().getChildFile ("Exports");
             folder.createDirectory();
-            safe->chooser = std::make_unique<juce::FileChooser> ("Export audio", folder.getChildFile (juce::File::createLegalFileName (safe->studio.songTitle()) + ext), "*" + ext);
+            safe->chooser = std::make_unique<juce::FileChooser> ("Export audio",
+                stampedExportFile (folder, withoutExportStamp (juce::File::createLegalFileName (safe->studio.songTitle())), ext, juce::Time::getCurrentTime()), "*" + ext);
             safe->chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting,
                                         [safe, ext] (const juce::FileChooser& fc)
                                         {
                                             const auto file = fc.getResult();
                                             if (safe != nullptr && file != juce::File())
-                                                safe->start (file.withFileExtension (ext));
+                                                safe->start (stampedExportChoice (file, ext, juce::Time::getCurrentTime()));
                                         });
         };
 
@@ -377,11 +378,8 @@ namespace ms::app
         if (lastFailedTarget == juce::File())
             return;
         const auto ext = juce::String (extensionFor (format()));
-        const auto base = lastFailedTarget.getFileNameWithoutExtension() + " (unverified)";
-        auto candidate = lastFailedTarget.getSiblingFile (base + ext);
-        for (int n = 2; candidate.existsAsFile(); ++n)
-            candidate = lastFailedTarget.getSiblingFile (base + " " + juce::String (n) + ext);
-        start (candidate, true);
+        const auto name = withoutExportStamp (lastFailedTarget.getFileNameWithoutExtension()) + " (unverified)";
+        start (stampedExportFile (lastFailedTarget.getParentDirectory(), name, ext, juce::Time::getCurrentTime()), true);
     }
 
     void ExportDialog::start (const juce::File& file, bool allowUnverifiedWrite)

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "LiveLoudnessCard.h"
 #include "MrTranslatePanel.h"
 #include "ViewUtils.h"
 
@@ -11,7 +12,7 @@
 namespace ms::app
 {
     /** The Master tab (ADR-0078): the seven mastering steps as a rail, the song's loudness and
-        peaks measured through the master chain, its tonal balance beside a reference track
+        peaks measured through the master chain, its live loudness while it plays (ADR-0211), its tonal balance beside a reference track
         played back at the same loudness, plain-language checks for each step, and export of
         the master, instrumental, a cappella and a mix for mastering in one go. Measuring and
         exporting render offline in the background; playback is untouched. */
@@ -52,6 +53,7 @@ namespace ms::app
         void waitForMeasure();
 
         [[nodiscard]] const model::mastering::Measure& masterMeasure() const noexcept { return master; }
+        [[nodiscard]] LiveLoudnessCard& liveLoudness() noexcept { return liveCard; }
         [[nodiscard]] int targetIndex() const noexcept { return targetChoice.getSelected(); }
 
         /** A step on the rail was clicked: open it in the Mastering guide. */
@@ -76,6 +78,11 @@ namespace ms::app
         [[nodiscard]] float targetLufs() const;
         [[nodiscard]] float ceilingDbtp() const;
         [[nodiscard]] juce::Rectangle<int> railArea() const;
+        /** The right-hand column: live loudness on top, the checks below it. */
+        [[nodiscard]] juce::Rectangle<int> rightColumnBounds() const;
+        /** Too short for the full live card above every check. */
+        [[nodiscard]] bool shortColumn() const;
+        [[nodiscard]] juce::Rectangle<int> liveCardBounds() const;
         [[nodiscard]] juce::Rectangle<int> checksCardBounds() const;
         [[nodiscard]] int stepAt (juce::Point<int>) const;
         void syncSharedReferenceToStudio();
@@ -90,6 +97,7 @@ namespace ms::app
         juce::TextButton referenceButton { "Reference..." }, measureButton { "Measure" }, versionsButton { "Versions..." };
         ui::IconButton refToggle { "Play the reference", ui::icons::listen() };
         juce::TextButton openTranslateButton { "Open Mr Translate  ->" };
+        LiveLoudnessCard liveCard;
         MrTranslatePanel translatePanel;
         bool translateExpanded = false;
         int lastSongGeneration = 0;
