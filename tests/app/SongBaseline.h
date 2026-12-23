@@ -66,13 +66,14 @@ namespace ms::testing
 
     /** The role each of the 258 catalog entries gets on the channel a new track is given, named
         as the instrument picker names it: "ledgerId<tab>name<tab>role". */
-    inline std::string describeCatalogRoles()
+    inline std::string describeCatalogRoles (model::RoleRules rules = model::RoleRules::original)
     {
         using namespace ms::model;
         std::string out;
         for (const auto& row : instruments::inventory())
         {
             Project p;
+            p.roleRules = rules;
             std::string name = row.displayName;
             auto kind = InstrumentKind::sampler;
             if (row.scope == instruments::LedgerScope::originalLead)

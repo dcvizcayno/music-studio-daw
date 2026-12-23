@@ -56,13 +56,20 @@ namespace ms::model::roles
     /** A guess from an instrument: built-in drum voices, synth presets, General MIDI programs. */
     [[nodiscard]] Role guessFromInstrument (const Instrument&, RoleRules = RoleRules::original) noexcept;
 
+    /** The approved role of a catalog entry, by ledger id ("P01", "G054" ...); none for N05 (ADR-0215). */
+    [[nodiscard]] std::optional<Role> catalogRoleFor (std::string_view ledgerId);
+    /** The approved role of the exact catalog sound an instrument plays; none when it plays something
+        else: a plugin, a sample, the user's own SoundFont. */
+    [[nodiscard]] std::optional<Role> catalogRole (const Instrument&);
+
     struct ChannelRole
     {
         Role role = Role::none;
         bool guessed = true;   ///< false when set by hand
     };
     /** The role of mixer channel `channel` (1.. ; the master has none). A role set by hand wins;
-        otherwise the channel's name, then the instruments and tracks routed to it. Follows the
-        song's own roleRules. */
+        otherwise the song's own roleRules decide. Original: the channel's name, then the
+        instruments, then the tracks routed to it. Catalog (ADR-0215): the exact catalog sound, then
+        a channel name the user typed, then the kind of instrument, then the tracks. */
     [[nodiscard]] ChannelRole channelRole (const Project&, int channel);
 }

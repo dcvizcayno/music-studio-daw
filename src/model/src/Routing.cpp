@@ -550,7 +550,7 @@ namespace ms::model::routing
             || static_cast<int> (p.mixer.size()) >= Project::maxMixerChannels)
             return -1;
         MixerChannel m;
-        m.name = t->name;
+        m.name = m.autoName = t->name;
         m.volume = 1.0f;   // unity: the track sounds as it did straight into the master
         p.mixer.push_back (std::move (m));
         t->mixerChannel = static_cast<int> (p.mixer.size()) - 1;

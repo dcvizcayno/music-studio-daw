@@ -261,6 +261,22 @@ namespace ms::model::roles
 
     Role guessFromInstrument (const Instrument& inst, RoleRules rules) noexcept
     {
+        if (rules == RoleRules::catalog)
+        {
+            if (const auto exact = catalogRole (inst))
+                return *exact;
+            // The original rules leaned on the channel being named after the preset. That name no
+            // longer counts, so the sound itself has to say what it is.
+            if (inst.kind == InstrumentKind::plucked)
+            {
+                if (inst.preset == "nylon") return Role::classicalNylon;
+                if (inst.preset == "harp")  return Role::pluck;
+            }
+            if (inst.kind == InstrumentKind::synth)
+                if (const auto* preset = synth::findPreset (inst.preset))
+                    if (const auto r = guessFromName (preset->name, rules); r != Role::none)
+                        return r == Role::bass ? Role::synthBass : r;
+        }
         switch (inst.kind)
         {
             case InstrumentKind::kick:    return Role::kick;
@@ -342,20 +358,12 @@ namespace ms::model::roles
         }
     }
 
-    ChannelRole channelRole (const Project& project, int channel)
+    /** What plays through a channel. One kind of instrument gives its role, several of one family
+        the broader role, and different drum voices the whole kit. With `exactOnly`, none unless
+        every instrument there is an exact catalog sound. */
+    struct Played { Role role = Role::none; bool mixed = false; };
+    static Played playedThrough (const Project& project, int channel, bool exactOnly)
     {
-        if (channel <= 0 || channel >= static_cast<int> (project.mixer.size()))
-            return {};
-        const auto& ch = project.mixer[static_cast<size_t> (channel)];
-        if (! ch.role.empty())
-            if (const auto r = fromId (ch.role))
-                return { *r, false };
-
-        if (const auto r = guessFromName (ch.name, project.roleRules); r != Role::none)
-            return { r, true };
-
-        // What plays through the channel: one kind of instrument gives its role; several
-        // different drum voices on one channel make it a drum bus.
         Role found = Role::none;
         bool mixed = false, allDrums = true;
         int count = 0;
@@ -363,6 +371,8 @@ namespace ms::model::roles
         {
             if (inst.mixerChannel != channel)
                 continue;
+            if (exactOnly && ! catalogRole (inst))
+                return {};
             const auto r = guessFromInstrument (inst, project.roleRules);
             allDrums = allDrums && isDrum (inst.kind);
             if (r == Role::none)
@@ -382,8 +392,29 @@ namespace ms::model::roles
         }
         if (mixed)
             return { allDrums ? Role::drumBus : Role::none, true };
-        if (found != Role::none)
-            return { found, true };
+        return { found, false };
+    }
+
+    ChannelRole channelRole (const Project& project, int channel)
+    {
+        if (channel <= 0 || channel >= static_cast<int> (project.mixer.size()))
+            return {};
+        const auto& ch = project.mixer[static_cast<size_t> (channel)];
+        if (! ch.role.empty())
+            if (const auto r = fromId (ch.role))
+                return { *r, false };
+
+        const bool catalog = project.roleRules == RoleRules::catalog;
+        if (catalog)
+            if (const auto exact = playedThrough (project, channel, true); exact.role != Role::none)
+                return { exact.role, true };
+
+        if (! catalog || ch.name != ch.autoName)
+            if (const auto r = guessFromName (ch.name, project.roleRules); r != Role::none)
+                return { r, true };
+
+        if (const auto played = playedThrough (project, channel, false); played.mixed || played.role != Role::none)
+            return { played.role, true };
 
         for (const auto& track : project.tracks)
             if (track.mixerChannel == channel)

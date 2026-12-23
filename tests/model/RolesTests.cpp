@@ -352,3 +352,60 @@ TEST_CASE ("An orchestra and a set of guitars placed by role do not crowd themse
         CHECK (stage::crowded (p).empty());
     }
 }
+
+TEST_CASE ("The catalog rules: chosen, exact sound, typed name, kind of instrument, track", "[roles]")
+{
+    Project p;
+    p.roleRules = RoleRules::catalog;
+    const auto id = p.addInstrument ("Voice Oohs", InstrumentKind::soundfont);
+    auto* inst = p.findInstrument (id);
+    const auto c = inst->mixerChannel;
+    const auto role = [&] { return channelRole (p, c).role; };
+    inst->program = 53;
+    CHECK (role() == Role::backingVocal);          // never a lead vocal
+    p.mixer[static_cast<size_t> (c)].name = "Lead Vox";
+    CHECK (role() == Role::backingVocal);          // the exact sound beats a typed name
+    inst->program = 56;
+    CHECK (role() == Role::trumpets);              // follows the patch while automatic
+    p.mixer[static_cast<size_t> (c)].role = "piano";
+    inst->program = 40;
+    CHECK (role() == Role::piano);                 // a chosen role never moves
+    p.mixer[static_cast<size_t> (c)].role.clear();
+
+    inst->soundFont = "mine.sf2";                  // program numbers mean nothing certain now
+    CHECK (role() == Role::leadVocal);             // so the typed name counts
+    p.mixer[static_cast<size_t> (c)].name = "Voice Oohs";
+    CHECK (role() == Role::strings);               // the app's own name does not; the family does
+
+    // A track's name is the last resort.
+    inst->kind = InstrumentKind::plugin;
+    inst->name = "Some plugin";
+    CHECK (role() == Role::none);
+    p.findTrack (p.addTrack ("Oboe"))->mixerChannel = c;
+    CHECK (role() == Role::oboes);
+}
+
+TEST_CASE ("The catalog rules on shared channels, the sampler and other presets", "[roles]")
+{
+    Project p;
+    p.roleRules = RoleRules::catalog;
+    const auto add = [&] (InstrumentKind kind, const char* name, const char* preset = "keys")
+    {
+        const auto id = p.addInstrument (name, kind);
+        p.findInstrument (id)->preset = preset;
+        return p.findInstrument (id)->mixerChannel;
+    };
+    const auto kick = add (InstrumentKind::kick, "Kick");
+    CHECK (channelRole (p, kick).role == Role::kick);
+    p.findInstrument (p.addInstrument ("Snare", InstrumentKind::snare))->mixerChannel = kick;
+    CHECK (channelRole (p, kick).role == Role::drumBus);
+
+    CHECK (channelRole (p, add (InstrumentKind::sampler, "Mr Sampler")).role == Role::none);   // the user decides
+    CHECK (channelRole (p, add (InstrumentKind::plucked, "Nylon Classical", "nylon")).role == Role::classicalNylon);
+    CHECK (channelRole (p, add (InstrumentKind::plucked, "Concert Harp", "harp")).role == Role::pluck);
+    CHECK (channelRole (p, add (InstrumentKind::plucked, "Warm Finger Bass", "bass")).role == Role::bass);
+    CHECK (channelRole (p, add (InstrumentKind::synth, "Brass", "brass")).role == Role::brass);
+    CHECK (channelRole (p, add (InstrumentKind::synth, "Bass", "bass")).role == Role::synthBass);
+    CHECK (channelRole (p, add (InstrumentKind::synth, "Reese", "reese")).role == Role::synthBass);
+    CHECK (channelRole (p, add (InstrumentKind::synth, "Wobble bass", "wobble")).role == Role::synthBass);
+}

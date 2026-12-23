@@ -334,6 +334,8 @@ namespace ms::app
                 m.muted = flag (v["muted"], false);
                 m.solo = flag (v["solo"], false);
                 m.factoryId = factoryIdFrom (v["factoryId"]);
+                if (flag (v["autoName"], false))
+                    m.autoName = m.name;
                 if (const auto& chain = v["factoryChain"]; chain.isObject())
                     if (auto id = factoryIdFrom (chain["id"]); ! id.empty())
                     {
@@ -1111,7 +1113,13 @@ namespace ms::app
 
         juce::Array<var> mixer;
         for (const auto& m : p.mixer)
-            mixer.add (channelToVar (m, true));
+        {
+            auto channel = channelToVar (m, true);
+            // Only the catalog rules ask who named a channel, so earlier songs are saved as before.
+            if (p.roleRules == model::RoleRules::catalog && ! m.name.empty() && m.name == m.autoName)
+                set (channel, "autoName", true);
+            mixer.add (channel);
+        }
         set (root, "mixer", mixer);
 
         // Automation. Effect ids are not stored, so a lane names its effect by its

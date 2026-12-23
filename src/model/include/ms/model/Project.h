@@ -705,6 +705,9 @@ namespace ms::model
             again. Never matched by name, so a user's own channel is never taken over. */
         std::string factoryId;
         FactoryChainRef factoryChain;
+        /** The name the app gave this channel, from an instrument or track (ADR-0215). While `name`
+            still equals it, nobody typed the name, so it says nothing about the channel's role. */
+        std::string autoName;
 
         static constexpr int maxEffects = 10;   ///< insert slots per channel (ADR-0063)
         static constexpr int maxSends = mixerChannelLimit - 2;   ///< any channel to any other (ADR-0069)

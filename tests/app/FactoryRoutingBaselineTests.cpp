@@ -12,6 +12,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <map>
+
 using namespace ms;
 
 namespace
@@ -299,4 +301,59 @@ TEST_CASE ("Factory routing baseline: a personal chain file replaces the factory
     CHECK (set.chainFor ("snare") == nullptr);
     CHECK (app::signalChains::builtIn().chainFor ("snare") != nullptr);
     (void) folder.deleteRecursively();
+}
+
+TEST_CASE ("All 258 catalog entries get the approved role in a song on the catalog rules", "[factory-routing]")
+{
+    const auto read = [] (const juce::String& text)
+    {
+        std::map<std::string, std::string> out;
+        for (const auto& line : juce::StringArray::fromLines (text.trimEnd()))
+        {
+            const auto cells = juce::StringArray::fromTokens (line, "\t", "");
+            out[cells[0].toStdString()] = cells[2].toStdString();
+        }
+        return out;
+    };
+    const auto approved = read (fixture ("catalog-roles-approved.tsv").loadFileAsString());
+    const auto before = read (fixture ("catalog-roles.tsv").loadFileAsString());
+    const auto now = read (juce::String::fromUTF8 (testing::describeCatalogRoles (model::RoleRules::catalog).c_str()));
+    REQUIRE (approved.size() == 258);
+    REQUIRE (now.size() == 258);
+    int changed = 0;
+    for (const auto& [id, role] : approved)
+    {
+        INFO (id);
+        const auto table = model::roles::catalogRoleFor (id);
+        CHECK ((table ? testing::roleId (*table) : "none") == role);
+        // A drum key (D35 to D81) plays as part of a kit, and N03 is the whole six-voice kit, so
+        // for those the table is the test; the rest go through a real channel.
+        if (id[0] == 'D' || id == "N03")
+            continue;
+        CHECK (now.at (id) == role);
+        changed += now.at (id) != before.at (id) ? 1 : 0;
+    }
+    CHECK (changed == 74);
+}
+
+TEST_CASE ("Who named a channel survives saving, and earlier songs do not mention it", "[factory-routing]")
+{
+    model::Project p;
+    p.roleRules = model::RoleRules::catalog;
+    const auto id = p.addInstrument ("Voice Oohs", model::InstrumentKind::plugin, "x.vst3");
+    const auto channel = p.findInstrument (id)->mixerChannel;
+    p.findInstrument (id)->name = "Some plugin";
+    CHECK (model::roles::channelRole (p, channel).role == model::roles::Role::none);   // the app's name is no evidence
+
+    model::Project back;
+    REQUIRE (app::projectFromJson (app::projectToJson (p), back).ok());
+    CHECK (model::roles::channelRole (back, channel).role == model::roles::Role::none);
+
+    at (back, channel).name = "Violin";   // typed by the user
+    REQUIRE (app::projectFromJson (app::projectToJson (back), p).ok());
+    CHECK (model::roles::channelRole (p, channel).role == model::roles::Role::violins);
+
+    p.roleRules = model::RoleRules::original;
+    at (p, channel).name = at (p, channel).autoName = "Voice Oohs";
+    CHECK_FALSE (app::projectToJson (p).contains ("autoName"));
 }
