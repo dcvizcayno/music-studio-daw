@@ -6,6 +6,10 @@
 
 #include <ms/dsp/Interpolation.h>
 
+#include <algorithm>
+#include <array>
+#include <cmath>
+
 namespace ms::app
 {
     using namespace ui;
@@ -426,6 +430,58 @@ namespace ms::app
             juce::OwnedArray<IconButton> buttons;
         };
 
+        // ------------------------------------------------------------------ callback histogram
+        /** How long the audio callbacks took: one bar per 5 % of a buffer, then one for everything
+            over 100 %. Heights are logarithmic, so a single slow buffer among thousands still shows. */
+        class LoadHistogram final : public juce::Component
+        {
+        public:
+            LoadHistogram() { setInterceptsMouseClicks (false, false); }
+
+            void setReading (const core::CallbackStats::Reading& r)
+            {
+                std::array<std::uint64_t, bars> next {};
+                for (size_t i = 0; i < r.histogram.size(); ++i)
+                    next[std::min (bars - 1, i * core::CallbackStats::binPercent / 5)] += r.histogram[i];
+                if (next == counts)
+                    return;
+                counts = next;
+                repaint();
+            }
+
+            void paint (juce::Graphics& g) override
+            {
+                auto area = getLocalBounds().toFloat();
+                auto captions = area.removeFromBottom (16.0f);
+                g.setColour (colour::canvas);
+                g.fillRoundedRectangle (area, size::radiusSmall);
+                g.setColour (colour::hairline);
+                g.drawRoundedRectangle (area.reduced (0.5f), size::radiusSmall, 1.0f);
+
+                const auto plot = area.reduced (4.0f);
+                const auto step = plot.getWidth() / static_cast<float> (bars);
+                const auto top = std::log1p (static_cast<double> (*std::max_element (counts.begin(), counts.end())));
+                for (size_t i = 0; i < bars; ++i)
+                {
+                    if (counts[i] == 0)
+                        continue;
+                    const auto h = std::max (2.0f, plot.getHeight() * static_cast<float> (std::log1p (static_cast<double> (counts[i])) / top));
+                    g.setColour (i == bars - 1 ? colour::danger : colour::accent);
+                    g.fillRect (plot.getX() + step * static_cast<float> (i) + 1.0f, plot.getBottom() - h, step - 2.0f, h);
+                }
+
+                g.setColour (colour::textDim);
+                g.setFont (font (type::caption));
+                g.drawText ("0%", captions, juce::Justification::centredLeft);
+                g.drawText ("Share of each buffer's time used", captions, juce::Justification::centred);
+                g.drawText ("Over 100%", captions, juce::Justification::centredRight);
+            }
+
+        private:
+            static constexpr size_t bars = 21;
+            std::array<std::uint64_t, bars> counts {};
+        };
+
         // ------------------------------------------------------------------ audio page
         class AudioPage final : public FormPage, private juce::ChangeListener
         {
@@ -452,6 +508,13 @@ namespace ms::app
                 bufferHint = &hint ({});
                 row ("Health", health);
 
+                section ("Performance check");
+                row ("Buffer time", histogram, nullptr, 0, 76);
+                row ("Load", loadText, &restartCheck, 120);
+                row ("Deadlines", missText);
+                row ("Clipping", clipText);
+                verdict = &hint ({}, true, colour::textDim);
+
                 section ("Playback");
                 row ("Resampling", resamplingBox);
                 hint ("How audio clips are read between their samples: when a file's sample rate differs from the device's, "
@@ -471,13 +534,19 @@ namespace ms::app
                 bufferSlider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
                 bufferSlider.onDragEnd = [this] { chooseBuffer(); };
                 bufferSlider.onValueChange = [this] { showBufferValue(); if (! bufferSlider.isMouseButtonDown()) chooseBuffer(); };
-                bufferSlider.setTooltip ("Shorter: quicker response to your playing, more CPU. Longer: safer playback.");
+                bufferSlider.setTooltip ("Shorter: quicker response to your playing, more CPU. Longer: usually safer playback, but not with every driver.");
                 styleButton (driverPanel, "Open the driver's panel...",
                              "The driver's own settings window: buffer size, clock source, inputs and outputs");
                 driverPanel.onClick = [this] { openDriverPanel(); };
                 status.setSingleLine (false);
                 health.setSingleLine (true);
                 bufferValue.setSingleLine (true);
+                loadText.setSingleLine (true);
+                missText.setSingleLine (true);
+                clipText.setSingleLine (true);
+                styleButton (restartCheck, "Start again", "Clear these numbers and measure from now");
+                restartCheck.onClick = [this] { studio.engine().resetCallbackReport(); };
+                verdict->onTextChanged = [this] { relayout(); };
 
                 resamplingBox.addItem (dsp::resamplingName (dsp::Resampling::linear), 1);
                 resamplingBox.addItem (dsp::resamplingName (dsp::Resampling::cubic), 2);
@@ -570,12 +639,18 @@ namespace ms::app
 
                 const bool panel = device != nullptr && device->hasControlPanel();
                 setRowVisible (driverPanel, panel);
-                bufferHint->setText (panel
+                const auto deadline = driverDeadlineMs (device);
+                const auto shortDeadline = deadline > 0.0
+                    ? "This driver reports " + juce::String (deadline, 1) + " ms to deliver each "
+                      + juce::String (st::samplesToMs (current, device->getCurrentSampleRate()), 1)
+                      + " ms buffer, so a longer buffer may not be safer. If playback breaks up, try a shorter one. "
+                    : juce::String();
+                bufferHint->setText (shortDeadline + (panel
                     ? "This driver may only offer some buffer lengths here; its own panel has the full set. "
                       "Around 256 to 512 samples (5 to 11 ms at 48 kHz) suits mixing; lower it while you record or play live, "
                       "until you hear clicks."
                     : "Around 256 to 512 samples (5 to 11 ms at 48 kHz) suits mixing; lower it while you record or play live, "
-                      "until you hear clicks. Below about 128 samples the CPU load climbs quickly for little gain.");
+                      "until you hear clicks. Below about 128 samples the CPU load climbs quickly for little gain."));
 
                 const auto deviceName = device != nullptr ? device->getName() : juce::String();
                 const auto inputName = setup.inputDeviceName;
@@ -597,6 +672,7 @@ namespace ms::app
                     status.setText ("No audio device is open. Choose a driver and an output above. If you switched the "
                                     "engine off, Transport > Audio engine on opens the last device again.");
                     health.setText ("-");
+                    showPerformance ({});
                     return;
                 }
                 const auto rate = device->getCurrentSampleRate();
@@ -616,9 +692,31 @@ namespace ms::app
                 health.setText ((underruns < 0 ? juce::String ("This driver does not count underruns")
                                                 : juce::String (underruns) + (underruns == 1 ? " underrun" : " underruns") + " since the device opened")
                                 + "   |   audio thread " + juce::String (load) + "% busy");
+                const auto deadline = driverDeadlineMs (device);
+                showPerformance (studio.engine().callbackReport(),
+                                 deadline > 0.0 ? deadline / st::samplesToMs (device->getCurrentBufferSizeSamples(), rate) : 1.0);
             }
 
         private:
+            /** ms this driver allows per buffer when that is less than the buffer lasts, otherwise 0. */
+            static double driverDeadlineMs (juce::AudioIODevice* device)
+            {
+                return device == nullptr ? 0.0
+                                         : st::shortDriverDeadlineMs (device->getTypeName(), device->getOutputLatencyInSamples(),
+                                                                      device->getCurrentBufferSizeSamples(), device->getCurrentSampleRate());
+            }
+
+            void showPerformance (const engine::JuceAudioEngine::CallbackReport& report, double deadlineShare = 1.0)
+            {
+                histogram.setReading (report.timing);
+                loadText.setText (st::describeLoad (report.timing));
+                missText.setWarning (report.timing.missed > 0 || report.timing.late > 0);
+                missText.setText (st::describeMisses (report.timing));
+                clipText.setWarning (report.clippedBuffers > 0);
+                clipText.setText (juce::String (report.clippedBuffers) + (report.clippedBuffers == 1 ? " buffer" : " buffers") + " over 0 dBFS");
+                verdict->setText (st::performanceVerdict (report.timing, report.clippedBuffers, deadlineShare));
+            }
+
             static juce::String driverAdvice (const juce::String& type)
             {
                 if (type == "ASIO")
@@ -736,6 +834,12 @@ namespace ms::app
             TokenLabel status { colour::text, type::label, Weight::regular, true };
             TokenLabel health { colour::text, type::label, Weight::regular, true };
             IconButton driverPanel { "Driver panel", icons::gear() };
+            LoadHistogram histogram;
+            TokenLabel loadText { colour::text, type::label, Weight::regular, true };
+            TokenLabel missText { colour::text, type::label, Weight::regular, true };
+            TokenLabel clipText { colour::text, type::label, Weight::regular, true };
+            IconButton restartCheck { "Start again", icons::undo() };
+            TokenLabel* verdict = nullptr;
             TokenLabel* driverHint = nullptr;
             TokenLabel* bufferHint = nullptr;
             TokenLabel* wireless = nullptr;

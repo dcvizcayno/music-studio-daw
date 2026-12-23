@@ -123,6 +123,9 @@ namespace ms::engine
             fault catches (ADR-0121). Any thread. */
         [[nodiscard]] std::uint32_t outputGuardTrips() const noexcept { return guard.trips() + player.outputFaults(); }
 
+        /** Buffers sent to the speakers that went over 0 dBFS and were clipped (ADR-0214). Any thread. */
+        [[nodiscard]] std::uint32_t clippedBuffers() const noexcept { return guard.clippedBlocks(); }
+
     private:
         struct PeakHold
         {

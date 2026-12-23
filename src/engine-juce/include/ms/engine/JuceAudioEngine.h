@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ms/core/CallbackStats.h>
 #include <ms/engine/AudioEngine.h>
 #include <ms/engine/EngineProcessor.h>
 #include <ms/engine/MidiMonitor.h>
@@ -60,6 +61,15 @@ namespace ms::engine
         /** Buffer underruns the driver reported since the device opened, or -1 when it does
             not count them. */
         [[nodiscard]] int underrunCount() const;
+        /** How long each audio callback took and how late the driver started it (ADR-0214). Starts
+            again when a device opens, its settings change or resetCallbackReport() is called. */
+        struct CallbackReport
+        {
+            core::CallbackStats::Reading timing;
+            std::uint32_t clippedBuffers = 0;   ///< went over 0 dBFS
+        };
+        [[nodiscard]] CallbackReport callbackReport() const;
+        void resetCallbackReport() noexcept;
         void closeDevice() override;
         [[nodiscard]] DeviceStatus deviceStatus() const override;
 
@@ -106,6 +116,10 @@ namespace ms::engine
                                                    const juce::AudioIODeviceCallbackContext&) override;
         private:
             EngineProcessor& processor;
+
+        public:
+            core::CallbackStats stats;
+            std::atomic<std::uint32_t> clippedAtReset { 0 };
         };
 
         class MidiInputForwarder final : public juce::MidiInputCallback

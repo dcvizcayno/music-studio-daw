@@ -2847,3 +2847,19 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Functional parity:** Parameters, ids, ranges, 21 presets, latency, automation, external sidechain and saved songs are unchanged. With all three detector filters off, nothing changes in the sound. With SC HPF on, low notes sound different: that is the fix. On short plucked notes with the bass preset the change is small (peaks about 1 dB lower).
 - **Rollback:** Revert the commit; nothing is stored in songs.
 - **Consequences:** `tests/dsp/MrOssTests.cpp` holds low notes at several filter, attack and drive settings and requires the gain to stay within 1 dB.
+
+## ADR-0214: A Performance Check That Says Whose Fault a Break Is
+
+- **Status:** Proposed (23 Dec 2026, requested by the owner).
+- **Context:** Sound broke up on a Windows PC at 2048 samples while Setup > Audio showed "25% busy". That figure is a smoothed average, and many ASIO drivers do not report underruns, so nothing on screen separated a slow engine from a late driver or a clipped mix.
+- **Decision:**
+  - `core::CallbackStats` times every device callback. Load is processing time as a share of the time the buffer lasts, kept as a histogram in 1 % steps with the average, the 99th percentile and the maximum.
+  - **Missed** counts callbacks that took longer than their buffer: the engine was too slow. **Started late** counts callbacks that began more than half a buffer after they were due although the one before finished in time: the driver or the system was late. The callback after a missed one is not counted as late.
+  - `OutputGuard` also counts the blocks it held at 0 dBFS, because heavy clipping sounds like broken playback and no buffer length changes it.
+  - Setup > Audio gets a **Performance check** section with the histogram, the three counts, one plain sentence on what they mean, and **Start again**. It starts again by itself when a device opens or its settings change, so buffer lengths can be compared.
+  - An ASIO driver may report an output delay shorter than the buffer (17.5 ms at 42.7 ms on the owner's interface). It then asks for the sound that long before it plays, so a longer buffer adds work but hardly any time. The buffer hint says so, and when the 99th percentile reaches 80 % of that delay, or the longest buffer reaches it, the check advises a shorter buffer instead of a longer one. On that PC 1024 samples removed nearly all breaks that 2048 had.
+- **Limits:** The deadline is inferred from the delay the driver reports, and only for ASIO; Core Audio and Windows Audio report it differently. A driver or interface can lose audio after the callback returns, without starting the next one late. A clean check with an audible break points there, and the text says so. Some drivers hand over buffers unevenly by design; half a buffer of tolerance keeps that out of the count.
+- **Real-time safety:** The audio thread only reads the clock and writes atomics. Nothing is sent or saved.
+- **Functional parity:** Sound, songs, exports, the Health line and the CPU meter are unchanged.
+- **Rollback:** Revert the commit; nothing is stored.
+- **Consequences:** `tests/core/CallbackStatsTests.cpp` covers the counts, `tests/dsp/OutputGuardTests.cpp` the clipped blocks and `tests/app/SetupSettingsTests.cpp` the wording.

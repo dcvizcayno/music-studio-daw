@@ -149,6 +149,18 @@ namespace ms::engine
         return -1;
     }
 
+    JuceAudioEngine::CallbackReport JuceAudioEngine::callbackReport() const
+    {
+        return { callback.stats.read(),
+                 processor.clippedBuffers() - callback.clippedAtReset.load (std::memory_order_relaxed) };
+    }
+
+    void JuceAudioEngine::resetCallbackReport() noexcept
+    {
+        callback.clippedAtReset.store (processor.clippedBuffers(), std::memory_order_relaxed);
+        callback.stats.requestReset();
+    }
+
     void JuceAudioEngine::closeDevice()
     {
         devices.closeAudioDevice();
@@ -230,6 +242,8 @@ namespace ms::engine
                            device->getCurrentBufferSizeSamples(),
                            device->getActiveInputChannels().countNumberOfSetBits(),
                            device->getActiveOutputChannels().countNumberOfSetBits());
+        stats.prepare (device->getCurrentSampleRate());
+        clippedAtReset.store (processor.clippedBuffers(), std::memory_order_relaxed);
     }
 
     void JuceAudioEngine::DeviceCallback::audioDeviceStopped()
@@ -242,6 +256,8 @@ namespace ms::engine
                                                                            int numSamples,
                                                                            const juce::AudioIODeviceCallbackContext&)
     {
+        stats.begin (juce::Time::getMillisecondCounterHiRes());
         processor.process (inputs, numInputs, outputs, numOutputs, numSamples);
+        stats.end (juce::Time::getMillisecondCounterHiRes(), numSamples);
     }
 }

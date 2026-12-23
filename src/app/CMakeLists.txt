@@ -8,7 +8,7 @@ ms_enable_warnings(ms_songfile)
 # separate so tests can use them.
 add_library(ms_setup STATIC SetupSettings.cpp Secrets.cpp TranslatePreferences.cpp)
 target_include_directories(ms_setup PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(ms_setup PUBLIC ms_dsp ms_juce)
+target_link_libraries(ms_setup PUBLIC ms_core ms_dsp ms_juce)
 if(WIN32)
     target_link_libraries(ms_setup PRIVATE crypt32)   # DPAPI
 endif()
