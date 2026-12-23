@@ -2863,3 +2863,34 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Functional parity:** Sound, songs, exports, the Health line and the CPU meter are unchanged.
 - **Rollback:** Revert the commit; nothing is stored.
 - **Consequences:** `tests/core/CallbackStatsTests.cpp` covers the counts, `tests/dsp/OutputGuardTests.cpp` the clipped blocks and `tests/app/SetupSettingsTests.cpp` the wording.
+
+## ADR-0215: Factory Routing Keeps Earlier Songs and Personal Chains as They Are
+
+- **Status:** Accepted (23 Dec 2026), approved by the owner.
+- **Context:** The approved workbook adds 19 track roles, a role for each of the 258 catalog instruments, a starting chain per role, 17 groups that feed each other, more returns and 36 variants. Four things in the app stand in the way:
+  - A song without a saved role has it guessed every time it opens, so better guesses would change old songs.
+  - A new channel is named after its instrument and the name is read first, so "Voice Oohs" becomes a lead vocal.
+  - Groups are found by name, so a user's own "Bass" channel could be taken over.
+  - One personal chain file replaces the whole factory set, and its version number is never read.
+- **Decision:**
+  - **Role rules:** a song stores `roleRules`. Missing means 1, today's rules, which stay in the code unchanged. New songs use 2. Every reader of a role follows the song's rules.
+  - **Order under rules 2:** a role chosen by hand, then the exact catalog entry, then a channel name the user typed, then the instrument family, then the track name. A name the app gave the channel is never evidence. A chosen role never changes by itself.
+  - **Exact entry:** `CatalogRoles.cpp` holds the approved role of each ledger id. It applies only when every instrument on the channel is a catalog sound. A SoundFont the user picked is not one, because its program numbers can hold anything. A channel saves `autoName` while its name is still the one the app gave it.
+  - **Song format:** version 4 is written only when a song holds a new role, a stable group or return id, or a chain reference. Any other song, `roleRules` 2 included, stays at 3. Builds before this one refuse version 4 with their existing message.
+  - **New roles:** the 19 saved ids are permanent: `acousticPiano`, `classicalNylon`, `dreadnoughtSteel`, `auditoriumGuitar`, `concertGuitar`, `parlorGuitar`, `mutedGuitar`, `electricGuitarS`, `electricGuitarT`, `violins`, `cellos`, `violas`, `trumpets`, `trombones`, `saxophones`, `flutes`, `clarinets`, `oboes`, `bassoons`. Each has a broader role (Violins: Strings), used where only the kind of part matters, by a channel holding several of them, and for its starting chain until it has its own. The two model guitars have neutral ids so their display names can change.
+  - **Stable ids:** a group or return the app makes carries its factory id. The app finds it by that id and never by name.
+  - **All or nothing:** `applyFactory()` builds groups, returns, sends and keys on a copy of the song. If any part cannot be done, the song is left exactly as it was. It fills pan, output and sends only where the user set none.
+  - **Switching:** `switchChain()` always starts from a fresh copy of the chain and compares the channel with the chain and variant saved on it. It lists the user's own changes and any automation that would go, and changes nothing until they agree. An effect in both versions keeps its id. Pan, mono and a send change only where the two versions differ. A return the switch leaves unused goes, unless the user changed it. A return is shared, so changing one names every channel that sends to it.
+  - **Notes:** advice such as "record a second take" is shown and never carried out.
+  - **Keys:** an effect a factory chain made to be keyed saves `keyRole`. The user picks the channel. Without one, or when it is deleted, the effect is off and the app says so.
+  - **Chain file version 2:** adds stable ids, a parent per group, several effects on a return, variants as lists of changes, and a request for a sidechain key. Version 1 still loads. A newer version is refused and the file is left alone.
+  - **Personal chains:** the factory set and the personal file are both loaded. A personal chain or bus wins when it differs from every version shipped before. One that equals a shipped version is an old copy, not an edit, so the current factory one is used. The personal file is never rewritten unless the user saves it. When a personal chain hides a newer factory one, the Chains view says so and offers it for that role. `shipped_chains.json` lists every earlier version; the outgoing file is added to it whenever the factory file changes. The comparison uses parsed settings, because the app saves presets as plain values, so the same chain can look different as text.
+  - **Lead vocal PitchTune:** loads bypassed in slot 10, from `mrAutoPitchNatural` with `followSongKey` 1. Only the user turns it on; setting a key never does.
+  - **Mr Sampler (N05):** has no default role. Its content decides, so the user does.
+  - **Switch:** all of it sits behind "New factory routing" in the Chains view (setting `factoryRouting`), off until the owner has approved the sound. On, it applies to new channels, and new songs use role rules 2. The open song keeps its rules.
+  - **Older songs:** they are never upgraded in place. "Try the new instrument roles on a copy" lists the channels whose role changes and saves a separate file. When the default changes, the switch stays for one release, so turning it off brings back the earlier behaviour for new tracks.
+- **Alternatives:** saving every guessed role into old songs was rejected because it rewrites them. Raising every song to version 4 was rejected because it locks out older builds for no gain. Finding groups by name with a warning was rejected because it can still take over a user's channel.
+- **Limits:** a new song that uses factory groups or chains will not open in an older build. An older build that opens a version 3 song made under rules 2 guesses its roles the old way, and saving it there drops the marker.
+- **Security:** no network access, telemetry or new dependency. Chain files stay size and range checked.
+- **Rollback:** turn the switch off for new tracks. Reverting the code is safe only while no version 4 song has been saved.
+- **Consequences:** `tests/app/FactoryRoutingBaselineTests.cpp` and `tests/fixtures/factory-routing` record what the untouched app does: five songs, the role of all 258 entries, and the personal file replacing the factory set. `ms_song_baseline` records and compares real songs without starting the app.

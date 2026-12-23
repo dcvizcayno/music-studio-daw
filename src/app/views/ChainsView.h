@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ChainSwitchPanel.h"
 #include "ViewUtils.h"
 
 #include <ms/model/SignalChains.h>
@@ -27,8 +28,17 @@ namespace ms::app
 
         /** The selected mixer channel (the mixer's current one). */
         std::function<int()> currentChannel;
+        /** Selects a mixer channel: a changed channel keeps the selection when its number changes. */
+        std::function<void (int)> onSelectChannel;
         /** The switch changed, to save it. */
         std::function<void (bool)> onAutoChainsChanged;
+
+        /** "New factory routing" was switched on or off (ADR-0215), to save it. */
+        std::function<void (bool)> onFactoryRoutingChanged;
+        /** Opens the panel that changes the selected channel's chain, over the rest of the view. */
+        void openSwitchPanel();
+        void closeSwitchPanel();
+        [[nodiscard]] ChainSwitchPanel& switchPanel() noexcept { return panel; }
 
         /** Picks a role in the list by its id ("leadVocal"); for screenshots and tests. */
         void showRole (const std::string& roleId);
@@ -59,6 +69,9 @@ namespace ms::app
         int firstRow = 0;   ///< the list scrolls by whole rows
         juce::Rectangle<int> busesCard, channelCard;
         std::vector<juce::Rectangle<int>> insertCards;   ///< where each insert of the picked chain was drawn
+        ChainSwitchPanel panel;
+        ui::PillToggle factoryToggle { "New factory routing", ui::colour::accent };
+        juce::TextButton switchButton { "Change its chain..." };
         ui::PillToggle autoToggle { "Load on new channels", ui::colour::accent };
         juce::TextButton setUpButton { "Set up the song now" }, busesOnlyButton { "Buses only" },
                          editButton { "Edit the chains file..." }, reloadButton { "Reload" }, thisChannelButton { "Load on this channel" },

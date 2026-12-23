@@ -139,7 +139,14 @@ namespace ms::model::rack
                 continue;
             }
             inst->mixerChannel = target;
-            song.mixer[static_cast<size_t> (target)].name = inst->name;
+            auto& channel = song.mixer[static_cast<size_t> (target)];
+            channel.name = channel.autoName = inst->name;
+            if (target != before)
+            {
+                // A free factory group or return put to another use is no longer that group (ADR-0215).
+                channel.factoryId.clear();
+                channel.factoryChain = {};
+            }
             if (target != before)
                 ++moved;
         }

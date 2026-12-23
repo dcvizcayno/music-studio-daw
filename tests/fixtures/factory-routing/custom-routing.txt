@@ -1,0 +1,11 @@
+channel 0 | Master | saved=- | role=none guessed | family=other | stage=0.0000,0.0000 | suggested=- | lowCut=0.0000 | vocal=no | out=0 direct=0 | volume=1.0000 pan=0.0000 mono=no
+channel 1 | Kick | saved=- | role=kick guessed | family=drums | stage=0.0000,0.0000 | suggested=0.0000,0.1000 | lowCut=30.0000 | vocal=no | out=0 direct=0 | volume=1.0000 pan=0.0000 mono=no
+channel 2 | Bass DI | saved=- | role=bass guessed | family=bass | stage=0.0000,0.0000 | suggested=0.0000,0.1000 | lowCut=30.0000 | vocal=no | out=5 direct=0 | volume=1.0000 pan=0.0000 mono=no
+  effect compressor on key=1
+channel 3 | Violin | saved=- | role=strings guessed | family=orchestral | stage=0.0000,0.0000 | suggested=-0.6000,0.7500 | lowCut=100.0000 | vocal=no | out=6 direct=0 | volume=1.0000 pan=0.0000 mono=no
+  send 7 level=0.2500 pre
+  effect mrAutoPitch off key=-1 followSongKey=1.0000
+channel 4 | Shaker | saved=- | role=percussion guessed | family=drums | stage=0.0000,0.0000 | suggested=0.5500,0.5500 | lowCut=150.0000 | vocal=no | out=7 direct=0 | volume=1.0000 pan=0.0000 mono=no
+channel 5 | Bass | saved=- | role=bass guessed | family=bass | stage=0.0000,0.0000 | suggested=0.0000,0.1000 | lowCut=30.0000 | vocal=no | out=0 direct=0 | volume=1.0000 pan=0.0000 mono=no
+channel 6 | Strings | saved=- | role=strings guessed | family=orchestral | stage=0.0000,0.0000 | suggested=-0.6000,0.7500 | lowCut=100.0000 | vocal=no | out=0 direct=0 | volume=1.0000 pan=0.0000 mono=no
+channel 7 | Percussion | saved=- | role=percussion guessed | family=drums | stage=0.0000,0.0000 | suggested=0.5500,0.5500 | lowCut=150.0000 | vocal=no | out=6 direct=0 | volume=1.0000 pan=0.0000 mono=no

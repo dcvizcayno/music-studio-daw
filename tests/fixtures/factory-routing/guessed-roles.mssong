@@ -1,0 +1,423 @@
+{
+  "format": "music-studio-song",
+  "version": 3,
+  "nextId": "19",
+  "bpm": 120.0,
+  "timeSignature": "4/4",
+  "loopEnabled": true,
+  "loopStart": 0.0,
+  "loopEnd": 16.0,
+  "instruments": [
+    {
+      "id": "10",
+      "name": "Acoustic Grand Piano",
+      "kind": "soundfont",
+      "plugin": "",
+      "preset": "keys",
+      "bank": 0,
+      "program": 0,
+      "colour": "ff7c5cff",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "mixerChannel": 10
+    },
+    {
+      "id": "11",
+      "name": "Electric Piano 1",
+      "kind": "soundfont",
+      "plugin": "",
+      "preset": "keys",
+      "bank": 0,
+      "program": 4,
+      "colour": "ff22c3ee",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "mixerChannel": 11
+    },
+    {
+      "id": "12",
+      "name": "Acoustic Guitar (nylon)",
+      "kind": "soundfont",
+      "plugin": "",
+      "preset": "keys",
+      "bank": 0,
+      "program": 24,
+      "colour": "ff3ddc97",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "mixerChannel": 12
+    },
+    {
+      "id": "13",
+      "name": "Violin",
+      "kind": "soundfont",
+      "plugin": "",
+      "preset": "keys",
+      "bank": 0,
+      "program": 40,
+      "colour": "fff5a524",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "mixerChannel": 13
+    },
+    {
+      "id": "14",
+      "name": "Voice Oohs",
+      "kind": "soundfont",
+      "plugin": "",
+      "preset": "keys",
+      "bank": 0,
+      "program": 53,
+      "colour": "ffff5a5f",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "mixerChannel": 14
+    },
+    {
+      "id": "15",
+      "name": "Trumpet",
+      "kind": "soundfont",
+      "plugin": "",
+      "preset": "keys",
+      "bank": 0,
+      "program": 56,
+      "colour": "ffe879f9",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "mixerChannel": 15
+    },
+    {
+      "id": "16",
+      "name": "Alto Sax",
+      "kind": "soundfont",
+      "plugin": "",
+      "preset": "keys",
+      "bank": 0,
+      "program": 65,
+      "colour": "ff60a5fa",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "mixerChannel": 16
+    },
+    {
+      "id": "17",
+      "name": "Lead 6 (voice)",
+      "kind": "soundfont",
+      "plugin": "",
+      "preset": "keys",
+      "bank": 0,
+      "program": 85,
+      "colour": "ffa3e635",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "mixerChannel": 17
+    },
+    {
+      "id": "18",
+      "name": "Pad 4 (choir)",
+      "kind": "soundfont",
+      "plugin": "",
+      "preset": "keys",
+      "bank": 0,
+      "program": 91,
+      "colour": "fffb923c",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "mixerChannel": 18
+    }
+  ],
+  "patterns": [],
+  "tracks": [
+    {
+      "id": "1",
+      "name": "Lead vox",
+      "kind": "audio",
+      "colour": "fff5a524",
+      "muted": false,
+      "armed": false,
+      "mixerChannel": 1,
+      "clips": []
+    },
+    {
+      "id": "2",
+      "name": "BGV",
+      "kind": "audio",
+      "colour": "ffff5a5f",
+      "muted": false,
+      "armed": false,
+      "mixerChannel": 2,
+      "clips": []
+    },
+    {
+      "id": "3",
+      "name": "Kick",
+      "kind": "audio",
+      "colour": "ffe879f9",
+      "muted": false,
+      "armed": false,
+      "mixerChannel": 3,
+      "clips": []
+    },
+    {
+      "id": "4",
+      "name": "Room",
+      "kind": "audio",
+      "colour": "ff60a5fa",
+      "muted": false,
+      "armed": false,
+      "mixerChannel": 4,
+      "clips": []
+    },
+    {
+      "id": "5",
+      "name": "808",
+      "kind": "audio",
+      "colour": "ffa3e635",
+      "muted": false,
+      "armed": false,
+      "mixerChannel": 5,
+      "clips": []
+    },
+    {
+      "id": "6",
+      "name": "Violin",
+      "kind": "audio",
+      "colour": "fffb923c",
+      "muted": false,
+      "armed": false,
+      "mixerChannel": 6,
+      "clips": []
+    },
+    {
+      "id": "7",
+      "name": "Nylon guitar",
+      "kind": "audio",
+      "colour": "ff94a3b8",
+      "muted": false,
+      "armed": false,
+      "mixerChannel": 7,
+      "clips": []
+    },
+    {
+      "id": "8",
+      "name": "Sax",
+      "kind": "audio",
+      "colour": "ff7c5cff",
+      "muted": false,
+      "armed": false,
+      "mixerChannel": 8,
+      "clips": []
+    },
+    {
+      "id": "9",
+      "name": "Something else",
+      "kind": "audio",
+      "colour": "ff22c3ee",
+      "muted": false,
+      "armed": false,
+      "mixerChannel": 9,
+      "clips": []
+    }
+  ],
+  "mixer": [
+    {
+      "name": "Master",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Lead vox",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "BGV",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Kick",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Room",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "808",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Violin",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Nylon guitar",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Sax",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Something else",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Acoustic Grand Piano",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Electric Piano 1",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Acoustic Guitar (nylon)",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Violin",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Voice Oohs",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Trumpet",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Alto Sax",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Lead 6 (voice)",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Pad 4 (choir)",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    }
+  ]
+}

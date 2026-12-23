@@ -1,0 +1,110 @@
+{
+  "format": "music-studio-song",
+  "version": 3,
+  "nextId": "5",
+  "bpm": 120.0,
+  "timeSignature": "4/4",
+  "loopEnabled": true,
+  "loopStart": 0.0,
+  "loopEnd": 16.0,
+  "instruments": [],
+  "patterns": [],
+  "tracks": [
+    {
+      "id": "1",
+      "name": "Piano",
+      "kind": "audio",
+      "colour": "fff5a524",
+      "muted": false,
+      "armed": false,
+      "mixerChannel": 1,
+      "clips": []
+    },
+    {
+      "id": "2",
+      "name": "Audio 2",
+      "kind": "audio",
+      "colour": "ffff5a5f",
+      "muted": false,
+      "armed": false,
+      "mixerChannel": 2,
+      "clips": []
+    },
+    {
+      "id": "3",
+      "name": "Kick",
+      "kind": "audio",
+      "colour": "ffe879f9",
+      "muted": false,
+      "armed": false,
+      "mixerChannel": 3,
+      "clips": []
+    },
+    {
+      "id": "4",
+      "name": "Snare",
+      "kind": "audio",
+      "colour": "ff60a5fa",
+      "muted": false,
+      "armed": false,
+      "mixerChannel": 4,
+      "clips": []
+    }
+  ],
+  "mixer": [
+    {
+      "name": "Master",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Piano",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "role": "pad",
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Audio 2",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "role": "leadGuitar",
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Kick",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "role": "drumBus",
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Snare",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "role": "fromTheFuture",
+      "output": 0,
+      "effects": [],
+      "sends": []
+    }
+  ]
+}

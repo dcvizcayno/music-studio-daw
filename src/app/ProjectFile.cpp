@@ -93,7 +93,7 @@ namespace ms::app
         {
             return key == "type" || key == "plugin" || key == "pluginState" || key == "bypassed"
                 || key == "window" || key == "windowScale" || key == "irPathA" || key == "irPathB"
-                || key == "sidechain" || key == "params";
+                || key == "sidechain" || key == "keyRole" || key == "params";
         }
 
         void loadUnknownEffectFields (const var& ev, std::map<std::string, std::string>& out)
@@ -198,6 +198,16 @@ namespace ms::app
                     set (o, "graphLayout", gl);
                 }
                 set (o, "output", m.output);
+                // What the app made this channel from (ADR-0215): the song's, not the sound's.
+                if (! m.factoryId.empty()) set (o, "factoryId", utf8 (m.factoryId));
+                if (! m.factoryChain.empty())
+                {
+                    auto chain = obj();
+                    set (chain, "id", utf8 (m.factoryChain.chainId));
+                    if (! m.factoryChain.variantId.empty()) set (chain, "variant", utf8 (m.factoryChain.variantId));
+                    set (chain, "revision", m.factoryChain.revision);
+                    set (o, "factoryChain", chain);
+                }
             }
             juce::Array<var> effects;
             for (const auto& e : m.effects)
@@ -223,6 +233,8 @@ namespace ms::app
                     set (eo, "irPathB", utf8 (e.irPathB));
                 if (routing && e.sidechain > 0)
                     set (eo, "sidechain", e.sidechain);
+                if (! e.keyRole.empty())
+                    set (eo, "keyRole", utf8 (e.keyRole));   // ADR-0215
                 auto params = obj();
                 for (const auto& [id, value] : e.params)
                     set (params, id.c_str(), value);
@@ -279,6 +291,17 @@ namespace ms::app
             }
         }
 
+        /** A factory id from a song file, which is untrusted: short, plain characters, else empty. */
+        std::string factoryIdFrom (const var& v)
+        {
+            if (! v.isString())
+                return {};
+            const auto id = v.toString();
+            const bool plain = id.length() <= 64
+                && id.containsOnly ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.:_-");
+            return plain ? id.toStdString() : std::string();
+        }
+
         /** The reverse of channelToVar(). Effect ids are left for the caller to give. */
         model::MixerChannel channelFromVar (const var& v, bool routing)
         {
@@ -312,6 +335,17 @@ namespace ms::app
             {
                 m.muted = flag (v["muted"], false);
                 m.solo = flag (v["solo"], false);
+                m.factoryId = factoryIdFrom (v["factoryId"]);
+                if (flag (v["autoName"], false))
+                    m.autoName = m.name;
+                if (const auto& chain = v["factoryChain"]; chain.isObject())
+                    if (auto id = factoryIdFrom (chain["id"]); ! id.empty())
+                    {
+                        m.factoryChain.chainId = std::move (id);
+                        m.factoryChain.variantId = factoryIdFrom (chain["variant"]);
+                        const auto revision = isNumber (chain["revision"]) ? static_cast<double> (chain["revision"]) : 0.0;
+                        m.factoryChain.revision = std::isfinite (revision) ? static_cast<int> (juce::jlimit (0.0, 1.0e6, revision)) : 0;
+                    }
                 m.dock = model::mixerDockFromName (str (v["dock"]));
                 m.directOut = juce::jlimit (-1, 32, static_cast<int> (num (v["directOut"], 0.0)));
                 if (const auto* g = v["graph"].getArray(); g != nullptr && g->size() == 2 && isNumber ((*g)[0]) && isNumber ((*g)[1]))
@@ -394,6 +428,8 @@ namespace ms::app
                     e.irPathA = str (ev["irPathA"]);
                     e.irPathB = str (ev["irPathB"]);
                     e.sidechain = routing ? static_cast<int> (num (ev["sidechain"], -1.0)) : -1;
+                    if (auto keyRole = str (ev["keyRole"]); model::roles::fromId (keyRole))
+                        e.keyRole = std::move (keyRole);
                     loadEffectParams (ev["params"], e.params);
                     loadUnknownEffectFields (ev, e.unknownFieldsJson);
                     // Safety (ADR-0141): Mr Denoise noise-only audition and live learn capture always reset OFF on session reopen.
@@ -469,11 +505,24 @@ namespace ms::app
     {
     }
 
+    int songFormatVersionFor (const model::Project& p) noexcept
+    {
+        const bool factory = std::any_of (p.mixer.begin(), p.mixer.end(), [] (const auto& m)
+        {
+            // An older build does not know the roles added in ADR-0215 and would drop them.
+            const auto role = model::roles::fromId (m.role);
+            const bool keyed = std::any_of (m.effects.begin(), m.effects.end(), [] (const auto& e) { return ! e.keyRole.empty(); });
+            return ! m.factoryId.empty() || ! m.factoryChain.empty() || keyed
+                || (role && model::roles::info (*role).parent != model::roles::Role::none);
+        });
+        return factory ? 4 : 3;
+    }
+
     juce::String projectToJson (const model::Project& p, const juce::var& extras)
     {
         auto root = obj();
         set (root, "format", "music-studio-song");
-        set (root, "version", songFormatVersion);
+        set (root, "version", songFormatVersionFor (p));
         set (root, "nextId", idText (p.peekNextId()));
         set (root, "bpm", p.bpm);
         set (root, "timeSignature", juce::String (p.timeSigNumerator) + "/" + juce::String (p.timeSigDenominator));
@@ -481,6 +530,8 @@ namespace ms::app
             set (root, "swing", p.swing);   // ADR-0075
         if (p.panLaw != model::PanLaw::linear0dB)
             set (root, "panLaw", model::panLawName (p.panLaw));   // ADR-0128
+        if (p.roleRules != model::RoleRules::original)
+            set (root, "roleRules", static_cast<int> (p.roleRules));   // ADR-0215
         set (root, "loopEnabled", p.loopEnabled);
         set (root, "loopStart", p.loopStartBeat);
         set (root, "loopEnd", p.loopEndBeat);
@@ -1067,7 +1118,13 @@ namespace ms::app
 
         juce::Array<var> mixer;
         for (const auto& m : p.mixer)
-            mixer.add (channelToVar (m, true));
+        {
+            auto channel = channelToVar (m, true);
+            // Only the catalog rules ask who named a channel, so earlier songs are saved as before.
+            if (p.roleRules == model::RoleRules::catalog && ! m.name.empty() && m.name == m.autoName)
+                set (channel, "autoName", true);
+            mixer.add (channel);
+        }
         set (root, "mixer", mixer);
 
         // Automation. Effect ids are not stored, so a lane names its effect by its
@@ -1630,6 +1687,9 @@ namespace ms::app
         }
         p.swing = juce::jlimit (0.0, 1.0, num (root["swing"], 0.0));
         p.panLaw = model::panLawFromName (str (root["panLaw"]));
+        // Missing, damaged or from before the choice: the original rules (ADR-0215).
+        if (const auto& rules = root["roleRules"]; isNumber (rules) && static_cast<double> (rules) >= 2.0)
+            p.roleRules = model::RoleRules::catalog;
         p.loopEnabled = flag (root["loopEnabled"], true);
         p.loopStartBeat = num (root["loopStart"], 0.0);
         p.loopEndBeat = num (root["loopEnd"], 16.0);

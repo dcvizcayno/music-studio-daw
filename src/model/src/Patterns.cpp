@@ -364,7 +364,7 @@ namespace ms::model::patterns
     RoleFamily familyOf (roles::Role r) noexcept
     {
         using R = roles::Role;
-        switch (r)
+        switch (roles::broadRole (r))
         {
             case R::kick: case R::snare: case R::hiHat: case R::openHat: case R::toms: case R::cymbals: case R::ride:
             case R::clap: case R::percussion: case R::drumBus: case R::room:
@@ -385,14 +385,14 @@ namespace ms::model::patterns
         return RoleFamily::none;
     }
 
-    RoleFamily soundFamily (const Instrument& inst) noexcept
+    RoleFamily soundFamily (const Instrument& inst, RoleRules rules) noexcept
     {
         // Ambiguous groups (pads, leads, strings ...) count as no clear family, so they never redirect.
         auto clear = [] (RoleFamily f) { return f == RoleFamily::other ? RoleFamily::none : f; };
         if (inst.kind != InstrumentKind::plugin && inst.kind != InstrumentKind::sampler)
-            if (const auto f = clear (familyOf (roles::guessFromInstrument (inst))); f != RoleFamily::none)
+            if (const auto f = clear (familyOf (roles::guessFromInstrument (inst, rules))); f != RoleFamily::none)
                 return f;
-        return clear (familyOf (roles::guessFromName (inst.name)));
+        return clear (familyOf (roles::guessFromName (inst.name, rules)));
     }
 
     DestinationCheck checkDestination (const Project& song, Id targetPattern, RoleFamily sound)

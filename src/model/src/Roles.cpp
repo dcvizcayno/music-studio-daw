@@ -8,7 +8,7 @@ namespace ms::model::roles
 {
     namespace
     {
-        constexpr std::array<RoleInfo, 29> table { {
+        constexpr std::array<RoleInfo, 48> table { {
             { Role::leadVocal, "leadVocal", "Lead vocal" },
             { Role::backingVocal, "backingVocal", "Backing vocal" },
             { Role::kick, "kick", "Kick" },
@@ -21,22 +21,41 @@ namespace ms::model::roles
             { Role::cymbals, "cymbals", "Cymbals and overheads" },
             { Role::percussion, "percussion", "Percussion" },
             { Role::room, "room", "Room mics" },
-            { Role::drumBus, "drumBus", "Drum bus" },
+            { Role::drumBus, "drumBus", "Full drum stem" },
             { Role::bass, "bass", "Bass" },
             { Role::sub, "sub", "Sub or 808" },
             { Role::synthBass, "synthBass", "Synth bass" },
             { Role::piano, "piano", "Piano" },
+            { Role::acousticPiano, "acousticPiano", "Acoustic Piano", Role::piano },
             { Role::keys, "keys", "Keys" },
             { Role::organ, "organ", "Organ" },
             { Role::pad, "pad", "Pad" },
             { Role::synthLead, "synthLead", "Synth lead" },
             { Role::pluck, "pluck", "Pluck" },
             { Role::acousticGuitar, "acousticGuitar", "Acoustic guitar" },
+            { Role::classicalNylon, "classicalNylon", "Classical nylon", Role::acousticGuitar },
+            { Role::dreadnoughtSteel, "dreadnoughtSteel", "Dreadnought steel", Role::acousticGuitar },
+            { Role::auditoriumGuitar, "auditoriumGuitar", "Auditorium / Grand Auditorium", Role::acousticGuitar },
+            { Role::concertGuitar, "concertGuitar", "Concert / Grand Concert", Role::acousticGuitar },
+            { Role::parlorGuitar, "parlorGuitar", "Parlor guitar", Role::acousticGuitar },
             { Role::electricGuitar, "electricGuitar", "Electric guitar" },
+            { Role::mutedGuitar, "mutedGuitar", "Electric guitar (Muted)", Role::electricGuitar },
+            { Role::electricGuitarS, "electricGuitarS", "Electric guitar (Stratocaster)", Role::electricGuitar },
+            { Role::electricGuitarT, "electricGuitarT", "Electric guitar (Telecaster)", Role::electricGuitar },
             { Role::leadGuitar, "leadGuitar", "Lead guitar" },
             { Role::strings, "strings", "Strings" },
+            { Role::violins, "violins", "Violins", Role::strings },
+            { Role::cellos, "cellos", "Cellos", Role::strings },
+            { Role::violas, "violas", "Violas", Role::strings },
             { Role::brass, "brass", "Brass" },
+            { Role::trumpets, "trumpets", "Trumpets", Role::brass },
+            { Role::trombones, "trombones", "Trombones", Role::brass },
+            { Role::saxophones, "saxophones", "Saxophones", Role::brass },
             { Role::woodwind, "woodwind", "Woodwind" },
+            { Role::flutes, "flutes", "Flutes", Role::woodwind },
+            { Role::clarinets, "clarinets", "Clarinets", Role::woodwind },
+            { Role::oboes, "oboes", "Oboes", Role::woodwind },
+            { Role::bassoons, "bassoons", "Bassoons", Role::woodwind },
             { Role::fx, "fx", "Effects and risers" },
         } };
 
@@ -90,7 +109,16 @@ namespace ms::model::roles
         return std::nullopt;
     }
 
-    Role guessFromName (std::string_view name) noexcept
+    Role broadRole (Role r) noexcept
+    {
+        const auto parent = info (r).parent;
+        return parent == Role::none ? r : parent;
+    }
+
+    static_assert (table.back().role == Role::fx, "fill every row of the role table");
+
+    // The original rules are frozen: songs without a saved role depend on them (ADR-0215).
+    static Role originalGuessFromName (std::string_view name) noexcept
     {
         const auto t = lower (name);
         if (t.empty())
@@ -161,8 +189,94 @@ namespace ms::model::roles
         return Role::none;
     }
 
-    Role guessFromInstrument (const Instrument& inst) noexcept
+    // The catalog rules only make an original answer more exact ("Violin 1": Strings to Violins)
+    // or name a part the original rules did not know ("Oboes").
+    static Role refineFromName (std::string_view name, Role guess) noexcept
     {
+        const auto t = lower (name);
+        const bool guitar = hasAny (t, { "gtr", "gtrs", "guitar", "guitars", "egtr", "acg", "acoustic" });
+        const bool piano = hasAny (t, { "piano", "pianos", "pno" });
+        // "Grand Auditorium" and "Grand Concert guitar" are guitars, not grand pianos.
+        const bool grandGuitar = guess == Role::piano && ! piano && (guitar || hasAny (t, { "grand auditorium", "grand concert" }));
+        // "Parlor guitar" and "Classical guitar" name an acoustic body; the original rules call any
+        // plain "guitar" electric.
+        const bool bodyGuitar = guess == Role::electricGuitar && ! hasAny (t, { "elec", "electric", "egtr" })
+                             && hasAny (t, { "classical", "dreadnought", "auditorium", "concert", "parlor", "parlour" });
+        const auto base = grandGuitar || bodyGuitar ? Role::acousticGuitar : guess;
+
+        if (base == Role::piano)
+            return hasAny (t, { "acoustic", "grand", "upright" }) && ! hasAny (t, { "electric", "rhodes", "wurli", "ep" })
+                ? Role::acousticPiano : base;
+
+        Role found = Role::none;
+        bool several = false;
+        const auto consider = [&] (Role r, bool matches)
+        {
+            if (! matches || (base != Role::none && base != broadRole (r)))
+                return;
+            several = several || (found != Role::none && found != r);
+            found = r;
+        };
+        // A body needs a guitar word beside it when the word alone could be a hall or a concert.
+        consider (Role::classicalNylon, hasAny (t, { "nylon" }) || (guitar && hasAny (t, { "classical" })));
+        consider (Role::dreadnoughtSteel, hasAny (t, { "dreadnought" }));
+        consider (Role::auditoriumGuitar, hasAny (t, { "grand auditorium" }) || (guitar && hasAny (t, { "auditorium" })));
+        consider (Role::concertGuitar, hasAny (t, { "grand concert" }) || (guitar && hasAny (t, { "concert" })));
+        consider (Role::parlorGuitar, guitar && hasAny (t, { "parlor", "parlour" }));
+        if (base == Role::electricGuitar)
+        {
+            consider (Role::electricGuitarS, hasAny (t, { "strat", "stratocaster" }));
+            consider (Role::electricGuitarT, hasAny (t, { "tele", "telecaster" }));
+            // How it is played decides before which model it is; a model's lead part is a lead guitar.
+            if (hasAny (t, { "muted", "palm mute", "palm muted" }))
+                return Role::mutedGuitar;
+            if (found != Role::none && hasAny (t, { "lead", "solo" }))
+                return Role::leadGuitar;
+        }
+        else if (base == Role::none)
+        {
+            consider (Role::electricGuitarS, hasAny (t, { "stratocaster" }));
+            consider (Role::electricGuitarT, hasAny (t, { "telecaster" }));
+        }
+        consider (Role::violins, hasAny (t, { "violin", "violins", "fiddle" }));
+        consider (Role::violas, hasAny (t, { "viola", "violas" }));
+        consider (Role::cellos, hasAny (t, { "cello", "cellos", "celli" }));
+        consider (Role::trumpets, hasAny (t, { "trumpet", "trumpets" }));
+        consider (Role::trombones, hasAny (t, { "trombone", "trombones" }));
+        consider (Role::saxophones, hasAny (t, { "sax", "saxes", "saxophone", "saxophones" }));
+        consider (Role::flutes, hasAny (t, { "flute", "flutes", "piccolo", "recorder", "shakuhachi" }));
+        consider (Role::clarinets, hasAny (t, { "clarinet", "clarinets" }));
+        consider (Role::oboes, hasAny (t, { "oboe", "oboes" }));
+        consider (Role::bassoons, hasAny (t, { "bassoon", "bassoons" }));
+        if (several)   // "Violins and violas": the section they share, if the rules know one
+            return base;
+        return found != Role::none ? found : base;
+    }
+
+    Role guessFromName (std::string_view name, RoleRules rules) noexcept
+    {
+        const auto guess = originalGuessFromName (name);
+        return rules == RoleRules::original ? guess : refineFromName (name, guess);
+    }
+
+    Role guessFromInstrument (const Instrument& inst, RoleRules rules) noexcept
+    {
+        if (rules == RoleRules::catalog)
+        {
+            if (const auto exact = catalogRole (inst))
+                return *exact;
+            // The original rules leaned on the channel being named after the preset. That name no
+            // longer counts, so the sound itself has to say what it is.
+            if (inst.kind == InstrumentKind::plucked)
+            {
+                if (inst.preset == "nylon") return Role::classicalNylon;
+                if (inst.preset == "harp")  return Role::pluck;
+            }
+            if (inst.kind == InstrumentKind::synth)
+                if (const auto* preset = synth::findPreset (inst.preset))
+                    if (const auto r = guessFromName (preset->name, rules); r != Role::none)
+                        return r == Role::bass ? Role::synthBass : r;
+        }
         switch (inst.kind)
         {
             case InstrumentKind::kick:    return Role::kick;
@@ -213,7 +327,7 @@ namespace ms::model::roles
                         case E::soundDesign:      return Role::fx;
                     }
                 }
-                return guessFromName (inst.name);
+                return guessFromName (inst.name, rules);
             }
             case InstrumentKind::soundfont:
             {
@@ -240,8 +354,45 @@ namespace ms::model::roles
             case InstrumentKind::plugin:
             case InstrumentKind::sampler:
             default:
-                return guessFromName (inst.name);
+                return guessFromName (inst.name, rules);
         }
+    }
+
+    /** What plays through a channel. One kind of instrument gives its role, several of one family
+        the broader role, and different drum voices the whole kit. With `exactOnly`, none unless
+        every instrument there is an exact catalog sound. */
+    struct Played { Role role = Role::none; bool mixed = false; };
+    static Played playedThrough (const Project& project, int channel, bool exactOnly)
+    {
+        Role found = Role::none;
+        bool mixed = false, allDrums = true;
+        int count = 0;
+        for (const auto& inst : project.instruments)
+        {
+            if (inst.mixerChannel != channel)
+                continue;
+            if (exactOnly && ! catalogRole (inst))
+                return {};
+            const auto r = guessFromInstrument (inst, project.roleRules);
+            allDrums = allDrums && isDrum (inst.kind);
+            if (r == Role::none)
+                continue;
+            // Violins with violas are Strings; flutes with violins stay mixed. The original rules
+            // never give a role with a parent, so nothing changes for them.
+            if (count++ > 0 && r != found)
+            {
+                if (broadRole (r) == broadRole (found))
+                {
+                    found = broadRole (r);
+                    continue;
+                }
+                mixed = true;
+            }
+            found = r;
+        }
+        if (mixed)
+            return { allDrums ? Role::drumBus : Role::none, true };
+        return { found, false };
     }
 
     ChannelRole channelRole (const Project& project, int channel)
@@ -253,34 +404,21 @@ namespace ms::model::roles
             if (const auto r = fromId (ch.role))
                 return { *r, false };
 
-        if (const auto r = guessFromName (ch.name); r != Role::none)
-            return { r, true };
+        const bool catalog = project.roleRules == RoleRules::catalog;
+        if (catalog)
+            if (const auto exact = playedThrough (project, channel, true); exact.role != Role::none)
+                return { exact.role, true };
 
-        // What plays through the channel: one kind of instrument gives its role; several
-        // different drum voices on one channel make it a drum bus.
-        Role found = Role::none;
-        bool mixed = false, allDrums = true;
-        int count = 0;
-        for (const auto& inst : project.instruments)
-        {
-            if (inst.mixerChannel != channel)
-                continue;
-            const auto r = guessFromInstrument (inst);
-            allDrums = allDrums && isDrum (inst.kind);
-            if (r == Role::none)
-                continue;
-            if (count++ > 0 && r != found)
-                mixed = true;
-            found = r;
-        }
-        if (mixed)
-            return { allDrums ? Role::drumBus : Role::none, true };
-        if (found != Role::none)
-            return { found, true };
+        if (! catalog || ch.name != ch.autoName)
+            if (const auto r = guessFromName (ch.name, project.roleRules); r != Role::none)
+                return { r, true };
+
+        if (const auto played = playedThrough (project, channel, false); played.mixed || played.role != Role::none)
+            return { played.role, true };
 
         for (const auto& track : project.tracks)
             if (track.mixerChannel == channel)
-                if (const auto r = guessFromName (track.name); r != Role::none)
+                if (const auto r = guessFromName (track.name, project.roleRules); r != Role::none)
                     return { r, true };
         return {};
     }

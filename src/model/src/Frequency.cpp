@@ -15,7 +15,7 @@ namespace ms::model::frequency
 
         struct Entry { Role role; RoleAdvice advice; int priority; };
         // Our own starting points, from common mixing practice. Ranges in Hz.
-        const std::array<Entry, 30> table { {
+        const std::array<Entry, 49> table { {
             { Role::none,           { 0,   {},              {},             "" }, 0 },
             { Role::leadVocal,      { 90,  { 150, 1000 },   { 2000, 5000 },  "The words live between 2 and 5 kHz; clear room for them there before boosting anything." }, 10 },
             { Role::backingVocal,   { 150, { 200, 1500 },   { 3000, 8000 },  "Keep backing vocals thinner than the lead: a higher low cut and a little less around 3 kHz." }, 6 },
@@ -46,6 +46,26 @@ namespace ms::model::frequency
             { Role::room,           { 80,  { 100, 8000 },   { 200, 2000 },   "Room mics give the kit size; keep them dark so the cymbal wash stays away from the vocal." }, 3 },
             { Role::synthBass,      { 30,  { 35, 300 },     { 600, 2000 },   "A synth bass carries its notes in its harmonics around 1 kHz; the weight sits below 120 Hz." }, 9 },
             { Role::fx,             { 200, { 300, 10000 },  {},              "Effects and risers rarely need lows; cut them so they never cloud the beat." }, 1 },
+            // ADR-0215: more exact roles, each with its broader role's priority.
+            { Role::acousticPiano,    { 50,  { 80, 4000 },    { 2000, 5000 },  "Let an exposed piano keep its low strings; thin them only when a bass plays." }, 5 },
+            { Role::classicalNylon,   { 80,  { 100, 4000 },   { 2000, 4000 },  "Nylon strings are warm at 200 to 400 Hz and soft on top; add air gently or the nails click." }, 5 },
+            { Role::dreadnoughtSteel, { 90,  { 100, 5000 },   { 3000, 6000 },  "A dreadnought booms around 100 to 200 Hz; tame that before you brighten the strum." }, 5 },
+            { Role::auditoriumGuitar, { 90,  { 120, 5000 },   { 3000, 6000 },  "An auditorium body is already even; small cuts around 200 Hz are usually enough." }, 5 },
+            { Role::concertGuitar,    { 100, { 150, 5000 },   { 2500, 5000 },  "A concert body is light in the lows; keep the finger detail at 2.5 to 5 kHz clear." }, 5 },
+            { Role::parlorGuitar,     { 110, { 200, 4500 },   { 1500, 4000 },  "A parlor guitar is mostly middle; check 400 to 900 Hz for a boxy tone in the full mix." }, 5 },
+            { Role::mutedGuitar,      { 100, { 150, 3500 },   { 1500, 3000 },  "Muted notes thump around 150 to 250 Hz; keep that clear of the bass and let the pick through." }, 5 },
+            { Role::electricGuitarS,  { 90,  { 150, 5000 },   { 2500, 5000 },  "A bright single coil gets glassy at 3 to 5 kHz; dip there when the vocal sings." }, 5 },
+            { Role::electricGuitarT,  { 90,  { 150, 5000 },   { 2000, 4000 },  "The bridge pickup bites at 2 to 4 kHz; soften that edge before cutting the body." }, 5 },
+            { Role::violins,          { 180, { 200, 8000 },   { 2000, 5000 },  "Violins have nothing useful below 190 Hz; watch the bow's edge at 2 to 5 kHz." }, 4 },
+            { Role::cellos,           { 60,  { 65, 4000 },    { 800, 2500 },   "Cellos reach down to 65 Hz and meet the bass there; decide who carries that octave." }, 4 },
+            { Role::violas,           { 120, { 130, 5000 },   { 1000, 3000 },  "Violas fill 200 Hz to 1 kHz between violins and cellos; keep that range uncrowded." }, 4 },
+            { Role::trumpets,         { 150, { 180, 6000 },   { 2000, 5000 },  "Trumpets cut hardest at 2 to 5 kHz; ease them there when the vocal sings." }, 4 },
+            { Role::trombones,        { 70,  { 80, 4000 },    { 500, 2000 },   "Trombones carry weight at 100 to 300 Hz; keep it clear of the bass and guitars." }, 4 },
+            { Role::saxophones,       { 90,  { 120, 5000 },   { 1000, 3500 },  "A sax sits right where a voice does; give one of them the 1 to 3 kHz range at a time." }, 4 },
+            { Role::flutes,           { 200, { 250, 7000 },   { 2000, 6000 },  "A flute is a clean tone plus breath; the air is at 5 to 9 kHz, and lows are only room noise." }, 4 },
+            { Role::clarinets,        { 120, { 150, 5000 },   { 1000, 3000 },  "A clarinet is woody at 200 to 500 Hz and can turn hollow; go easy on cuts there." }, 4 },
+            { Role::oboes,            { 200, { 230, 6000 },   { 1000, 3000 },  "An oboe is nasal at 1 to 1.5 kHz; a small dip there helps it blend." }, 4 },
+            { Role::bassoons,         { 50,  { 58, 3000 },    { 400, 1200 },   "A bassoon reaches the bass range; keep its lows when it carries the line, thin them when it doubles." }, 4 },
         } };
 
         const Entry& entryFor (Role r) noexcept

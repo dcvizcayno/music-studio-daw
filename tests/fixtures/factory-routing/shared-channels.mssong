@@ -1,0 +1,166 @@
+{
+  "format": "music-studio-song",
+  "version": 3,
+  "nextId": "7",
+  "bpm": 120.0,
+  "timeSignature": "4/4",
+  "loopEnabled": true,
+  "loopStart": 0.0,
+  "loopEnd": 16.0,
+  "instruments": [
+    {
+      "id": "1",
+      "name": "Voice",
+      "kind": "kick",
+      "plugin": "",
+      "preset": "keys",
+      "colour": "ff7c5cff",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "mixerChannel": 1
+    },
+    {
+      "id": "2",
+      "name": "Voice",
+      "kind": "snare",
+      "plugin": "",
+      "preset": "keys",
+      "colour": "ff22c3ee",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "mixerChannel": 1
+    },
+    {
+      "id": "3",
+      "name": "Violin",
+      "kind": "soundfont",
+      "plugin": "",
+      "preset": "keys",
+      "bank": 0,
+      "program": 40,
+      "colour": "ff3ddc97",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "mixerChannel": 3
+    },
+    {
+      "id": "4",
+      "name": "Viola",
+      "kind": "soundfont",
+      "plugin": "",
+      "preset": "keys",
+      "bank": 0,
+      "program": 41,
+      "colour": "fff5a524",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "mixerChannel": 3
+    },
+    {
+      "id": "5",
+      "name": "Flute",
+      "kind": "soundfont",
+      "plugin": "",
+      "preset": "keys",
+      "bank": 0,
+      "program": 73,
+      "colour": "ffff5a5f",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "mixerChannel": 5
+    },
+    {
+      "id": "6",
+      "name": "Violin",
+      "kind": "soundfont",
+      "plugin": "",
+      "preset": "keys",
+      "bank": 0,
+      "program": 40,
+      "colour": "ffe879f9",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "mixerChannel": 5
+    }
+  ],
+  "patterns": [],
+  "tracks": [],
+  "mixer": [
+    {
+      "name": "Master",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Insert 1",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Voice",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Insert 3",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Viola",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Insert 5",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Violin",
+      "volume": 0.8,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    }
+  ]
+}

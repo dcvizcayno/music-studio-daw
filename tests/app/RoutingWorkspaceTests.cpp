@@ -207,3 +207,50 @@ TEST_CASE ("Matrix wheel burst key does not collide between (1, 105) and (2, 5)"
     // Two distinct undo checkpoints — NOT collapsed by legacy row*100+col == 205!
     CHECK (histAfter == hist0 + 2);
 }
+
+TEST_CASE ("Factory routing is off by default, and one undo takes all of it back", "[routing][chains][factory]")
+{
+    ScopedJuceGui gui;
+    app::Studio studio;
+    CHECK_FALSE (studio.factoryRoutingOn());
+
+    model::Project song;
+    const auto kick = model::routing::giveTrackChannel (song, song.addTrack ("Kick"));
+    REQUIRE (kick > 0);
+    studio.newSongFrom (song, {});
+    studio.setFactoryRouting (true);
+    CHECK (studio.signalChains().bus ("mix") != nullptr);
+
+    const auto before = studio.project().mixer;
+    studio.setUpSignalChains();
+    CHECK (model::chains::factoryChannel (studio.project(), "bus.mix") > 0);
+    CHECK (studio.project().mixer.size() > before.size());
+    REQUIRE (studio.undo());
+    CHECK (studio.project().mixer == before);
+}
+
+TEST_CASE ("Switching a variant is one undo step, and asking changes nothing", "[routing][chains][factory]")
+{
+    ScopedJuceGui gui;
+    app::Studio studio;
+    model::Project song;
+    const auto kick = model::routing::giveTrackChannel (song, song.addTrack ("Classical guitar"));
+    song.mixer[static_cast<size_t> (kick)].role = "classicalNylon";
+    studio.newSongFrom (song, {});
+    studio.setFactoryRouting (true);
+    studio.setUpSignalChains();
+    const auto base = studio.project().mixer;
+    REQUIRE (studio.switchChain (kick, { "factory.classicalNylon", "nylonRhythm", {} }).changedSomething());
+    const auto rhythm = studio.project().mixer;
+    CHECK (rhythm.size() == base.size() + 1);
+    REQUIRE (studio.undo());
+    CHECK (studio.project().mixer == base);
+
+    studio.project().mixer[static_cast<size_t> (kick)].effects[0].params["lowCut"] = 200.0f;
+    const auto edited = studio.project().mixer;
+    CHECK (studio.switchChain (kick, { "factory.classicalNylon", "nylonRhythm", {} }).needsYes);
+    CHECK (studio.project().mixer == edited);
+    REQUIRE (studio.switchChain (kick, { "factory.classicalNylon", "nylonRhythm", {} }, true).changedSomething());
+    REQUIRE (studio.undo());
+    CHECK (studio.project().mixer == edited);
+}

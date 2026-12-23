@@ -42,6 +42,17 @@ namespace ms::model::stage
             { roles::Role::openHat, 0.5f, 0.4f },          { roles::Role::ride, -0.45f, 0.45f },
             { roles::Role::clap, -0.15f, 0.25f },          { roles::Role::room, 0.0f, 0.9f },
             { roles::Role::synthBass, 0.0f, 0.12f },
+            // ADR-0215: the orchestra in its usual seats, the guitars around their broader role.
+            { roles::Role::acousticPiano, -0.3f, 0.4f },
+            { roles::Role::classicalNylon, -0.55f, 0.4f },   { roles::Role::dreadnoughtSteel, -0.8f, 0.3f },
+            { roles::Role::auditoriumGuitar, -0.65f, 0.25f }, { roles::Role::concertGuitar, -0.5f, 0.25f },
+            { roles::Role::parlorGuitar, -0.85f, 0.45f },    { roles::Role::mutedGuitar, 0.55f, 0.45f },
+            { roles::Role::electricGuitarS, 0.8f, 0.3f },    { roles::Role::electricGuitarT, 0.6f, 0.2f },
+            { roles::Role::violins, -0.65f, 0.6f },          { roles::Role::violas, 0.3f, 0.62f },
+            { roles::Role::cellos, 0.6f, 0.6f },             { roles::Role::trumpets, 0.45f, 0.8f },
+            { roles::Role::trombones, 0.7f, 0.8f },          { roles::Role::saxophones, -0.4f, 0.5f },
+            { roles::Role::flutes, -0.15f, 0.65f },          { roles::Role::oboes, 0.1f, 0.65f },
+            { roles::Role::clarinets, -0.15f, 0.82f },       { roles::Role::bassoons, 0.1f, 0.82f },
         };
 
         bool crowds (Placement a, Placement b) noexcept

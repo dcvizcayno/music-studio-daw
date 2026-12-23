@@ -90,8 +90,24 @@ namespace ms::app
         }
     }
 
-    ChainsView::ChainsView (Studio& s) : studio (s)
+    ChainsView::ChainsView (Studio& s) : studio (s), panel (s)
     {
+        factoryToggle.setClickingTogglesState (false);
+        factoryToggle.setTooltip ("On: new channels get the new factory chains, groups and returns. Off: they work as before. Songs you have are not changed");
+        factoryToggle.onClick = [this]
+        {
+            closeSwitchPanel();
+            studio.setFactoryRouting (! studio.factoryRoutingOn());
+            if (onFactoryRoutingChanged)
+                onFactoryRoutingChanged (studio.factoryRoutingOn());
+            pickedIndex = std::clamp (pickedIndex, 0, std::max (0, static_cast<int> (studio.signalChains().chains.size()) - 1));
+            firstRow = 0;
+            refresh();
+        };
+        switchButton.setTooltip ("Compare and change the selected channel's factory preset, version and routing");
+        switchButton.onClick = [this] { openSwitchPanel(); };
+        panel.onClose = [this] { closeSwitchPanel(); };
+        panel.onApplied = [this] (int c) { if (onSelectChannel) onSelectChannel (c); };
         autoToggle.setClickingTogglesState (false);
         autoToggle.setTooltip ("On: an imported audio file, a new instrument or an imported MIDI file gets its role's chain and default bus");
         autoToggle.onClick = [this]
@@ -154,8 +170,10 @@ namespace ms::app
         for (auto* b : { static_cast<juce::Component*> (&addStepButton), static_cast<juce::Component*> (&takeButton),
                          static_cast<juce::Component*> (&autoToggle), static_cast<juce::Component*> (&setUpButton),
                          static_cast<juce::Component*> (&busesOnlyButton), static_cast<juce::Component*> (&editButton),
-                         static_cast<juce::Component*> (&reloadButton), static_cast<juce::Component*> (&thisChannelButton) })
+                         static_cast<juce::Component*> (&reloadButton), static_cast<juce::Component*> (&thisChannelButton),
+                         static_cast<juce::Component*> (&factoryToggle), static_cast<juce::Component*> (&switchButton) })
             addAndMakeVisible (b);
+        addChildComponent (panel);
         studio.addListener (this);
         refresh();
     }
@@ -164,13 +182,42 @@ namespace ms::app
 
     void ChainsView::projectChanged() { if (isShowing()) refresh(); }
     void ChainsView::selectionChanged() { if (isShowing()) refresh(); }
+
+    void ChainsView::openSwitchPanel()
+    {
+        const auto c = currentChannel ? currentChannel() : -1;
+        if (! ChainSwitchPanel::worksOn (studio.project(), c))
+            return;
+        panel.setBounds (getLocalBounds().withTrimmedLeft (listWidth));
+        panel.open (c);
+        panel.setVisible (true);
+        panel.toFront (false);
+        if (panel.isShowing())
+            panel.grabKeyboardFocus();
+    }
+
+    void ChainsView::closeSwitchPanel()
+    {
+        if (! panel.isVisible())
+            return;
+        panel.setVisible (false);
+        refresh();
+        if (switchButton.isShowing())
+            switchButton.grabKeyboardFocus();
+    }
     void ChainsView::visibilityChanged() { if (isVisible()) refresh(); }
 
     void ChainsView::refresh()
     {
         autoToggle.setToggleState (studio.autoChainsOn(), juce::dontSendNotification);
         const auto c = currentChannel ? currentChannel() : -1;
-        thisChannelButton.setEnabled (ch::untouched (studio.project(), c));
+        const bool factory = studio.factoryRoutingOn();
+        factoryToggle.setToggleState (factory, juce::dontSendNotification);
+        switchButton.setVisible (factory);
+        switchButton.setEnabled (ChainSwitchPanel::worksOn (studio.project(), c));
+        if (panel.isVisible() && (! factory || c != panel.channel()))
+            panel.setVisible (false);   // it was about another channel
+        thisChannelButton.setEnabled (factory ? ch::takesFactoryChain (studio.project(), c) : ch::untouched (studio.project(), c));
         addStepButton.setVisible (picked() != nullptr);
         takeButton.setVisible (picked() != nullptr);
         takeButton.setEnabled (c > 0 && c < static_cast<int> (studio.project().mixer.size())
@@ -207,12 +254,14 @@ namespace ms::app
     void ChainsView::resized()
     {
         auto r = getLocalBounds().withTrimmedLeft (listWidth).reduced (space::md);
+        panel.setBounds (getLocalBounds().withTrimmedLeft (listWidth));
         // The chain on top, then the buses card and the channel card side by side at the bottom.
         auto bottom = r.removeFromBottom (juce::jmin (150, r.getHeight() / 2));
         channelCard = bottom.removeFromRight (juce::jmin (380, bottom.getWidth() / 2));
         bottom.removeFromRight (space::md);
         busesCard = bottom;
 
+        factoryToggle.setBounds (busesCard.reduced (space::md).removeFromTop (24).removeFromRight (juce::jmin (180, busesCard.getWidth() / 2)));
         auto buttons = busesCard.reduced (space::md).removeFromBottom (size::controlHeight);
         autoToggle.setBounds (buttons.removeFromLeft (160));
         buttons.removeFromLeft (space::sm);
@@ -223,7 +272,10 @@ namespace ms::app
         reloadButton.setBounds (fileRow.removeFromRight (80));
         fileRow.removeFromRight (space::xs);
         editButton.setBounds (fileRow);
-        thisChannelButton.setBounds (channelCard.reduced (space::md).removeFromBottom (size::controlHeight).removeFromLeft (170));
+        auto channelRow = channelCard.reduced (space::md).removeFromBottom (size::controlHeight);
+        thisChannelButton.setBounds (channelRow.removeFromLeft (juce::jmin (170, (channelRow.getWidth() - space::sm) / 2)));
+        channelRow.removeFromLeft (space::sm);
+        switchButton.setBounds (channelRow.removeFromLeft (170));
 
         // On the "Inserts, in order" line, at the right.
         auto main = getLocalBounds().withTrimmedLeft (listWidth).reduced (space::md);
@@ -246,7 +298,10 @@ namespace ms::app
                 target = &c;
         if (target == nullptr || ! fn (*target))
             return {};
-        const auto saved = signalChains::saveUserFile (studio.signalChainsFolder(), set);
+        // With factory routing on, the set is the factory's with the user's chains over it. Only the
+        // chain that was edited belongs in the user's file.
+        const auto saved = studio.factoryRoutingOn() ? signalChains::saveUserChain (studio.signalChainsFolder(), *target, set)
+                                                     : signalChains::saveUserFile (studio.signalChainsFolder(), set);
         if (saved.failed())
             return saved.getErrorMessage();
         studio.reloadSignalChains();
@@ -547,12 +602,24 @@ namespace ms::app
     {
         drawCard (g, card.toFloat(), colour::line, size::radius);
         auto r = card.reduced (space::md);
-        sectionLabel (g, r.removeFromTop (16), "Default buses for new parts");
-        r.removeFromTop (space::xs);
+        const bool factory = studio.factoryRoutingOn();
+        sectionLabel (g, r.removeFromTop (16).withTrimmedRight (factoryToggle.getWidth()), factory ? "Factory groups" : "Default buses for new parts");
+        r.removeFromTop (factoryToggle.getHeight() - 16 + space::xs);   // the chips start below the switch
         const auto& song = studio.project();
         auto chips = r.removeFromTop (26);
+        int notYet = 0;
         for (const auto& bus : studio.signalChains().buses)
         {
+            if (factory)
+            {
+                // Seventeen groups do not fit, so only the ones this song has.
+                const auto made = ch::factoryChannel (song, "bus." + bus.id);
+                if (made < 0)
+                    ++notYet;
+                else if (chips.getWidth() > 90)
+                    chip (g, chips, utf8 (song.mixer[static_cast<size_t> (made)].name), colour::accent, colour::text);
+                continue;
+            }
             int index = -1, feeding = 0;
             for (int c = 1; c < static_cast<int> (song.mixer.size()); ++c)
                 if (song.mixer[static_cast<size_t> (c)].name == bus.name)
@@ -565,6 +632,13 @@ namespace ms::app
         }
         g.setColour (colour::textDim);
         g.setFont (font (type::caption));
+        if (factory)
+        {
+            g.drawFittedText (juce::String (notYet) + " more groups are made when a channel first needs one. Channels with effects are never "
+                              "changed unless you ask with Change its chain. An output or sends you set stay as they are.",
+                              r.removeFromTop (44), juce::Justification::topLeft, 3);
+            return;
+        }
         g.drawFittedText ("Drums takes kick, snare, clap, toms, hi-hats, ride, cymbals, percussion and room mics. Other audio parts go to "
                           "Instruments (audio), other MIDI parts to Instruments (MIDI). Channels with effects, sends or a bus of their own are never changed.",
                           r.removeFromTop (44), juce::Justification::topLeft, 3);
@@ -595,10 +669,12 @@ namespace ms::app
         else
         {
             how = juce::String (model::roles::info (role.role).name) + (role.guessed ? " (from its name, instrument or tracks)" : " (set by you)") + ". ";
-            const auto* chain = studio.signalChains().chainFor (model::roles::info (role.role).id);
+            const auto* chain = studio.signalChains().chainForRole (role.role);
             if (chain == nullptr)
                 how << "No chain for this role.";
-            else if (ch::untouched (song, c))
+            else if (studio.factoryRoutingOn() && ! song.mixer[static_cast<size_t> (c)].factoryChain.empty())
+                how << "It has a factory chain. Change its chain compares other presets and versions.";
+            else if (studio.factoryRoutingOn() ? ch::takesFactoryChain (song, c) : ch::untouched (song, c))
                 how << "It gets the " << roleName (chain->role) << " chain: " << juce::String (chain->inserts.size()) << " effects, to " << busName (studio.signalChains(), *chain) << ".";
             else
                 how << "It has effects, sends or a bus of its own, so chains leave it alone.";

@@ -1,0 +1,5 @@
+channel 0 | Master | saved=- | role=none guessed | family=other | stage=0.0000,0.0000 | suggested=- | lowCut=0.0000 | vocal=no | out=0 direct=0 | volume=1.0000 pan=0.0000 mono=no
+channel 1 | Piano | saved=pad | role=pad chosen | family=keysSynths | stage=0.0000,0.0000 | suggested=0.0000,0.8500 | lowCut=150.0000 | vocal=no | out=0 direct=0 | volume=1.0000 pan=0.0000 mono=no
+channel 2 | Audio 2 | saved=leadGuitar | role=leadGuitar chosen | family=guitars | stage=0.0000,0.0000 | suggested=-0.2500,0.2000 | lowCut=100.0000 | vocal=no | out=0 direct=0 | volume=1.0000 pan=0.0000 mono=no
+channel 3 | Kick | saved=drumBus | role=drumBus chosen | family=drums | stage=0.0000,0.0000 | suggested=0.0000,0.2000 | lowCut=25.0000 | vocal=no | out=0 direct=0 | volume=1.0000 pan=0.0000 mono=no
+channel 4 | Snare | saved=- | role=snare guessed | family=drums | stage=0.0000,0.0000 | suggested=0.0000,0.2000 | lowCut=80.0000 | vocal=no | out=0 direct=0 | volume=1.0000 pan=0.0000 mono=no

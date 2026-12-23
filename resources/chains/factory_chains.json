@@ -1,0 +1,2240 @@
+{
+  "about": "The factory chains (ADR-0215): one chain per role, the groups they feed on the way to the master, and the returns they send to. \"source\" names the design workbook row each record came from. Groups without a parent feed the master. Variants are changes to a chain, made on a fresh copy of it; their notes are shown and never applied.",
+  "version": 2,
+  "revision": 1,
+  "buses": [
+    {
+      "id": "leadVocals",
+      "name": "Lead vocals",
+      "parent": "vocals",
+      "source": "Buses row 4",
+      "inserts": [
+        {"effect": "mrVocalRider", "label": "Gentle +-3 dB Ride", "preset": "mrVocalRiderGentle3dB", "bypassed": true, "source": "Inserts row 187"},
+        {"effect": "mrSoother", "label": "Soft resonance control", "params": {"mode": 0, "depth": 22, "lowHz": 1800, "highHz": 8000, "maxCutDb": 2, "mix": 80}, "bypassed": true, "source": "Inserts row 188"}
+      ]
+    },
+    {
+      "id": "backingVocals",
+      "name": "Backing vocals",
+      "parent": "vocals",
+      "source": "Buses row 5",
+      "inserts": [
+        {"effect": "studioEq", "label": "Neutral group", "params": {"lowCut": 20, "highCut": 20000, "dynRange": 0, "output": 0}, "source": "Inserts row 189"},
+        {"effect": "mrGlue", "label": "Stereo cohesion", "params": {"threshold": -14, "ratio": 0, "attack": 5, "release": 4, "scHpf": 100, "makeup": 0, "mix": 1}, "bypassed": true, "source": "Inserts row 190"},
+        {"effect": "mrDoubler", "label": "Lead Vocal Subtle", "preset": "mrDoublerLeadSubtle", "bypassed": true, "source": "Inserts row 191"}
+      ]
+    },
+    {
+      "id": "vocals",
+      "name": "Vocals",
+      "parent": "mix",
+      "source": "Buses row 6",
+      "inserts": [
+        {"effect": "mrGlue", "label": "Stereo cohesion", "params": {"threshold": -14, "ratio": 0, "attack": 5, "release": 4, "scHpf": 100, "makeup": 0, "mix": 1}, "source": "Inserts row 192"},
+        {"effect": "mrCompero", "label": "Radio Vocal Chain", "preset": "mrComperoVocalRadioChain", "bypassed": true, "source": "Inserts row 193"},
+        {"effect": "mrFabPi", "label": "V01 Lead Vocal - Clean Pop Presence", "preset": "mrFabPiV01CleanPopPresence", "bypassed": true, "source": "Inserts row 194"},
+        {"effect": "mrSoother", "label": "Soft resonance control", "params": {"mode": 0, "depth": 22, "lowHz": 1800, "highHz": 8000, "maxCutDb": 2, "mix": 80}, "bypassed": true, "source": "Inserts row 195"}
+      ]
+    },
+    {
+      "id": "drums",
+      "name": "Drums",
+      "parent": "mix",
+      "source": "Buses row 7",
+      "inserts": [
+        {"effect": "mrGlue", "label": "Stereo cohesion", "params": {"threshold": -16, "ratio": 0, "attack": 5, "release": 4, "scHpf": 100, "makeup": 0, "mix": 1}, "source": "Inserts row 196"},
+        {"effect": "studioEq", "label": "Kit contour", "params": {"lowCut": 30, "steep": 0, "f7": 10000, "g7": 0.5, "f3": 330, "g3": -0.8, "q3": 1}, "source": "Inserts row 197"},
+        {"effect": "mrTape", "label": "Tape color", "params": {"speed": 1, "driveDb": 1, "bumpDb": 0, "hfRollHz": 15000, "wowFlutter": 0, "noiseOn": 0, "mix": 0.4, "outputDb": 0}, "source": "Inserts row 198"},
+        {"effect": "mrBoss", "label": "D01 Drum Bus - Crunchy Glue", "preset": "mrBossD01DrumBusCrunchyGlue", "bypassed": true, "source": "Inserts row 199"},
+        {"effect": "softClipper", "label": "Peak rounding", "params": {"drive": 1.5, "ceiling": -1, "softness": 0.6}, "source": "Inserts row 200"}
+      ]
+    },
+    {
+      "id": "percussion",
+      "name": "Percussion",
+      "parent": "mix",
+      "source": "Buses row 8",
+      "inserts": [
+        {"effect": "studioEq", "label": "Neutral group", "params": {"lowCut": 20, "highCut": 20000, "dynRange": 0, "output": 0}, "source": "Inserts row 201"},
+        {"effect": "mrGlue", "label": "Stereo cohesion", "params": {"threshold": -14, "ratio": 0, "attack": 5, "release": 4, "scHpf": 100, "makeup": 0, "mix": 1}, "source": "Inserts row 202"},
+        {"effect": "saturator", "label": "Harmonics", "params": {"drive": 3, "tone": 12000, "output": -1.5, "mix": 0.35}, "bypassed": true, "source": "Inserts row 203"}
+      ]
+    },
+    {
+      "id": "bass",
+      "name": "Bass",
+      "parent": "mix",
+      "source": "Buses row 9",
+      "inserts": [
+        {"effect": "studioEq", "label": "Neutral group", "params": {"lowCut": 20, "highCut": 20000, "dynRange": 0, "output": 0}, "source": "Inserts row 204"},
+        {"effect": "mrLovendor", "label": "Low harmonics", "params": {"diPower": 0, "ndPower": 1, "ndFrequency": 100, "ndBoost": 1.5, "ndOutput": -1, "masterVolume": 0}, "bypassed": true, "source": "Inserts row 205"},
+        {"effect": "mrMultiComp", "label": "Tight Sub & Bass Lock", "preset": "mrMultiCompTightBass", "bypassed": true, "source": "Inserts row 206"},
+        {"effect": "mrOss", "label": "Bass Guitar - Variable-Mu Tube Lock & Growl", "preset": "mrOssBassVintageTubeLock", "bypassed": true, "source": "Inserts row 207"}
+      ]
+    },
+    {
+      "id": "pianoAndKeys",
+      "name": "Piano and keys",
+      "parent": "mix",
+      "source": "Buses row 10",
+      "inserts": [
+        {"effect": "studioEq", "label": "Neutral group", "params": {"lowCut": 20, "highCut": 20000, "dynRange": 0, "output": 0}, "source": "Inserts row 208"},
+        {"effect": "optoLeveler", "label": "Keys gentle level", "preset": "keysGentle", "bypassed": true, "source": "Inserts row 209"},
+        {"effect": "mrTape", "label": "Tape color", "params": {"speed": 1, "driveDb": 1, "bumpDb": 0, "hfRollHz": 15000, "wowFlutter": 0, "noiseOn": 0, "mix": 0.25, "outputDb": 0}, "bypassed": true, "source": "Inserts row 210"}
+      ]
+    },
+    {
+      "id": "acousticGroup",
+      "name": "Acoustic Group",
+      "parent": "guitars",
+      "source": "Buses row 11",
+      "inserts": [
+        {"effect": "studioEq", "label": "Neutral group", "params": {"lowCut": 20, "highCut": 20000, "dynRange": 0, "output": 0}, "source": "Inserts row 211"},
+        {"effect": "optoLeveler", "label": "Keys gentle level", "preset": "keysGentle", "bypassed": true, "source": "Inserts row 212"},
+        {"effect": "mrToneShaper", "label": "Body lift", "params": {"tone": -0.5, "body": 1, "outputDb": 0}, "bypassed": true, "source": "Inserts row 213"},
+        {"effect": "mrSoother", "label": "Soft resonance control", "params": {"mode": 0, "depth": 22, "lowHz": 1800, "highHz": 8000, "maxCutDb": 2, "mix": 80}, "bypassed": true, "source": "Inserts row 214"}
+      ]
+    },
+    {
+      "id": "electricGuitars",
+      "name": "Electric guitars",
+      "parent": "guitars",
+      "source": "Buses row 12",
+      "inserts": [
+        {"effect": "studioEq", "label": "Neutral group", "params": {"lowCut": 20, "highCut": 20000, "dynRange": 0, "output": 0}, "source": "Inserts row 215"},
+        {"effect": "mrGlue", "label": "Stereo cohesion", "params": {"threshold": -14, "ratio": 0, "attack": 5, "release": 4, "scHpf": 100, "makeup": 0, "mix": 1}, "bypassed": true, "source": "Inserts row 216"},
+        {"effect": "mrTape", "label": "Tape color", "params": {"speed": 1, "driveDb": 1, "bumpDb": 0, "hfRollHz": 15000, "wowFlutter": 0, "noiseOn": 0, "mix": 0.25, "outputDb": 0}, "bypassed": true, "source": "Inserts row 217"},
+        {"effect": "mrSoother", "label": "Soft resonance control", "params": {"mode": 0, "depth": 22, "lowHz": 1800, "highHz": 8000, "maxCutDb": 2, "mix": 80}, "bypassed": true, "source": "Inserts row 218"}
+      ]
+    },
+    {
+      "id": "guitars",
+      "name": "Guitars",
+      "parent": "mix",
+      "source": "Buses row 13",
+      "inserts": [
+        {"effect": "mrGlue", "label": "Stereo cohesion", "params": {"threshold": -14, "ratio": 0, "attack": 5, "release": 4, "scHpf": 100, "makeup": 0, "mix": 1}, "bypassed": true, "source": "Inserts row 219"},
+        {"effect": "mrFabPi", "label": "M03 Master - Spectral Harshness Tamer", "preset": "mrFabPiM03SpectralHarshnessTamer", "bypassed": true, "source": "Inserts row 220"}
+      ]
+    },
+    {
+      "id": "synths",
+      "name": "Synths",
+      "parent": "mix",
+      "source": "Buses row 14",
+      "inserts": [
+        {"effect": "studioEq", "label": "Neutral group", "params": {"lowCut": 20, "highCut": 20000, "dynRange": 0, "output": 0}, "source": "Inserts row 221"},
+        {"effect": "mrGlue", "label": "Stereo cohesion", "params": {"threshold": -14, "ratio": 0, "attack": 5, "release": 4, "scHpf": 100, "makeup": 0, "mix": 1}, "bypassed": true, "source": "Inserts row 222"},
+        {"effect": "mrSoother", "label": "Soft resonance control", "params": {"mode": 0, "depth": 22, "lowHz": 1800, "highHz": 8000, "maxCutDb": 2, "mix": 80}, "bypassed": true, "source": "Inserts row 223"}
+      ]
+    },
+    {
+      "id": "strings",
+      "name": "Strings",
+      "parent": "orchestra",
+      "source": "Buses row 15",
+      "inserts": [
+        {"effect": "studioEq", "label": "Neutral group", "params": {"lowCut": 20, "highCut": 20000, "dynRange": 0, "output": 0}, "source": "Inserts row 224"},
+        {"effect": "optoLeveler", "label": "Keys gentle level", "preset": "keysGentle", "bypassed": true, "source": "Inserts row 225"}
+      ]
+    },
+    {
+      "id": "brassAndHorns",
+      "name": "Brass and horns",
+      "parent": "orchestra",
+      "source": "Buses row 16",
+      "inserts": [
+        {"effect": "studioEq", "label": "Neutral group", "params": {"lowCut": 20, "highCut": 20000, "dynRange": 0, "output": 0}, "source": "Inserts row 226"},
+        {"effect": "fetCompressor", "label": "Drum shell snap", "preset": "drumShellSnap", "bypassed": true, "source": "Inserts row 227"},
+        {"effect": "mrTape", "label": "Tape color", "params": {"speed": 1, "driveDb": 1, "bumpDb": 0, "hfRollHz": 15000, "wowFlutter": 0, "noiseOn": 0, "mix": 0.25, "outputDb": 0}, "bypassed": true, "source": "Inserts row 228"}
+      ]
+    },
+    {
+      "id": "woodwinds",
+      "name": "Woodwinds",
+      "parent": "orchestra",
+      "source": "Buses row 17",
+      "inserts": [
+        {"effect": "studioEq", "label": "Neutral group", "params": {"lowCut": 20, "highCut": 20000, "dynRange": 0, "output": 0}, "source": "Inserts row 229"},
+        {"effect": "optoLeveler", "label": "Keys gentle level", "preset": "keysGentle", "bypassed": true, "source": "Inserts row 230"}
+      ]
+    },
+    {
+      "id": "orchestra",
+      "name": "Orchestra",
+      "parent": "mix",
+      "source": "Buses row 18",
+      "inserts": [
+        {"effect": "mrFabPi", "label": "M03 Master - Spectral Harshness Tamer", "preset": "mrFabPiM03SpectralHarshnessTamer", "bypassed": true, "source": "Inserts row 231"},
+        {"effect": "mrMuComp", "label": "Master Bus Polish", "preset": "mrMuCompMasterBusPolish", "bypassed": true, "source": "Inserts row 232"}
+      ]
+    },
+    {
+      "id": "fx",
+      "name": "FX",
+      "parent": "mix",
+      "source": "Buses row 19",
+      "inserts": [
+        {"effect": "studioEq", "label": "Neutral group", "params": {"lowCut": 20, "highCut": 20000, "dynRange": 0, "output": 0}, "source": "Inserts row 233"},
+        {"effect": "compressor", "label": "Level control", "params": {"threshold": -16, "ratio": 2, "attack": 8, "release": 90, "knee": 6, "makeup": 0, "mix": 1}, "bypassed": true, "source": "Inserts row 234"},
+        {"effect": "softClipper", "label": "Peak rounding", "params": {"drive": 1.5, "ceiling": -1, "softness": 0.6}, "source": "Inserts row 235"}
+      ]
+    },
+    {
+      "id": "mix",
+      "name": "Mix",
+      "source": "Buses row 20",
+      "inserts": [
+        {"effect": "mrGlue", "label": "Stereo cohesion", "params": {"threshold": -14, "ratio": 0, "attack": 5, "release": 4, "scHpf": 100, "makeup": 0, "mix": 1}, "bypassed": true, "source": "Inserts row 236"},
+        {"effect": "mrTape", "label": "Tape color", "params": {"speed": 1, "driveDb": 1, "bumpDb": 0, "hfRollHz": 15000, "wowFlutter": 0, "noiseOn": 0, "mix": 0.25, "outputDb": 0}, "bypassed": true, "source": "Inserts row 237"},
+        {"effect": "mrFabPi", "label": "M03 Master - Spectral Harshness Tamer", "preset": "mrFabPiM03SpectralHarshnessTamer", "bypassed": true, "source": "Inserts row 238"}
+      ]
+    }
+  ],
+  "returns": [
+    {
+      "id": "vocalLeadPlate",
+      "name": "Lead vocal plate",
+      "parent": "mix",
+      "code": "R01",
+      "source": "Returns row 4",
+      "inserts": [
+        {"effect": "spaceReverb", "label": "Lead vocal plate", "preset": "vocalLeadPlate", "source": "Returns row 4"}
+      ]
+    },
+    {
+      "id": "vocalBackingChamber",
+      "name": "Backing vocal chamber",
+      "parent": "mix",
+      "code": "R02",
+      "source": "Returns row 5",
+      "inserts": [
+        {"effect": "spaceReverb", "label": "Backing vocal chamber", "preset": "vocalBackingChamber", "source": "Returns row 5"}
+      ]
+    },
+    {
+      "id": "snarePlate",
+      "name": "Snare plate",
+      "parent": "mix",
+      "code": "R03",
+      "source": "Returns row 6",
+      "inserts": [
+        {"effect": "spaceReverb", "label": "Snare plate", "preset": "snarePlate", "source": "Returns row 6"}
+      ]
+    },
+    {
+      "id": "drumGlueRoom",
+      "name": "Drum glue room",
+      "parent": "mix",
+      "code": "R04",
+      "source": "Returns row 7",
+      "inserts": [
+        {"effect": "spaceReverb", "label": "Drum glue room", "preset": "drumGlueRoom", "source": "Returns row 7"}
+      ]
+    },
+    {
+      "id": "acousticRoom",
+      "name": "Acoustic guitar room",
+      "parent": "mix",
+      "code": "R05",
+      "source": "Returns row 8",
+      "inserts": [
+        {"effect": "spaceReverb", "label": "Acoustic guitar room", "preset": "acousticRoom", "source": "Returns row 8"}
+      ]
+    },
+    {
+      "id": "electricSpring",
+      "name": "Electric guitar spring",
+      "parent": "mix",
+      "code": "R06",
+      "source": "Returns row 9",
+      "inserts": [
+        {"effect": "spaceReverb", "label": "Electric guitar spring", "preset": "electricSpring", "source": "Returns row 9"}
+      ]
+    },
+    {
+      "id": "pianoConcertHall",
+      "name": "Piano concert hall",
+      "parent": "mix",
+      "code": "R07",
+      "source": "Returns row 10",
+      "inserts": [
+        {"effect": "spaceReverb", "label": "Piano concert hall", "preset": "pianoConcertHall", "source": "Returns row 10"}
+      ]
+    },
+    {
+      "id": "padWideHall",
+      "name": "Synth pad wide hall",
+      "parent": "mix",
+      "code": "R08",
+      "source": "Returns row 11",
+      "inserts": [
+        {"effect": "spaceReverb", "label": "Synth pad wide hall", "preset": "padWideHall", "source": "Returns row 11"}
+      ]
+    },
+    {
+      "id": "vocalEighthGroove",
+      "name": "Lead vocal 1/8 groove",
+      "parent": "mix",
+      "code": "D01",
+      "source": "Returns row 12",
+      "feedsInto": "vocalLeadPlate",
+      "feedsIntoDb": -16,
+      "inserts": [
+        {"effect": "echoDelay", "label": "Lead vocal 1/8 groove", "preset": "vocalEighthGroove", "source": "Returns row 12"}
+      ]
+    },
+    {
+      "id": "vocalQuarterThrow",
+      "name": "Lead vocal 1/4 throw",
+      "parent": "mix",
+      "code": "D02",
+      "source": "Returns row 13",
+      "feedsInto": "vocalLeadPlate",
+      "feedsIntoDb": -14,
+      "inserts": [
+        {"effect": "echoDelay", "label": "Lead vocal 1/4 throw", "preset": "vocalQuarterThrow", "source": "Returns row 13"}
+      ]
+    },
+    {
+      "id": "guitarDottedEighth",
+      "name": "Guitar lead dotted 1/8",
+      "parent": "mix",
+      "code": "D03",
+      "source": "Returns row 14",
+      "feedsInto": "acousticRoom",
+      "feedsIntoDb": -18,
+      "inserts": [
+        {"effect": "echoDelay", "label": "Guitar lead dotted 1/8", "preset": "guitarDottedEighth", "source": "Returns row 14"}
+      ]
+    },
+    {
+      "id": "snareDubThrow",
+      "name": "Snare dub throw",
+      "parent": "mix",
+      "code": "D04",
+      "source": "Returns row 15",
+      "feedsInto": "snarePlate",
+      "feedsIntoDb": -16,
+      "inserts": [
+        {"effect": "echoDelay", "label": "Snare dub throw", "preset": "snareDubThrow", "source": "Returns row 15"}
+      ]
+    },
+    {
+      "id": "keysWidePingPong",
+      "name": "Keys wide ping-pong",
+      "parent": "mix",
+      "code": "D05",
+      "source": "Returns row 16",
+      "feedsInto": "pianoConcertHall",
+      "feedsIntoDb": -18,
+      "inserts": [
+        {"effect": "echoDelay", "label": "Keys wide ping-pong", "preset": "keysWidePingPong", "source": "Returns row 16"}
+      ]
+    },
+    {
+      "id": "shortWoodenRoom",
+      "name": "Short wooden room",
+      "parent": "mix",
+      "code": "R09",
+      "source": "Returns row 17",
+      "inserts": [
+        {"effect": "spaceReverb", "label": "Short wooden room", "params": {"type": 0, "preDelay": 18, "decay": 0.85, "damping": 5400, "modulation": 0.12, "width": 0.75, "lowCut": 250, "highCut": 8400, "duck": -1, "mix": 1}, "source": "Returns row 17"}
+      ]
+    },
+    {
+      "id": "warmAcousticChamber",
+      "name": "Warm acoustic chamber",
+      "parent": "mix",
+      "code": "R10",
+      "source": "Returns row 18",
+      "inserts": [
+        {"effect": "spaceReverb", "label": "Warm acoustic chamber", "params": {"type": 1, "preDelay": 32, "decay": 1.2, "damping": 5100, "modulation": 0.12, "width": 0.82, "lowCut": 225, "highCut": 7800, "duck": -2, "mix": 1}, "source": "Returns row 18"}
+      ]
+    },
+    {
+      "id": "naturalPianoChamber",
+      "name": "Natural piano chamber",
+      "parent": "mix",
+      "code": "R11",
+      "source": "Returns row 19",
+      "inserts": [
+        {"effect": "spaceReverb", "label": "Natural piano chamber", "params": {"type": 1, "preDelay": 35, "decay": 1.65, "damping": 6200, "modulation": 0.12, "width": 0.88, "lowCut": 220, "highCut": 9100, "duck": -2, "mix": 1}, "source": "Returns row 19"}
+      ]
+    },
+    {
+      "id": "shortPercussionRoom",
+      "name": "Short percussion room",
+      "parent": "mix",
+      "code": "R12",
+      "source": "Returns row 20",
+      "inserts": [
+        {"effect": "spaceReverb", "label": "Short percussion room", "params": {"type": 0, "preDelay": 12, "decay": 0.55, "damping": 6300, "modulation": 0.12, "width": 0.7, "lowCut": 300, "highCut": 9300, "duck": -1, "mix": 1}, "source": "Returns row 20"}
+      ]
+    },
+    {
+      "id": "brightGuitarPlate",
+      "name": "Bright guitar plate",
+      "parent": "mix",
+      "code": "R13",
+      "source": "Returns row 21",
+      "inserts": [
+        {"effect": "spaceReverb", "label": "Bright guitar plate", "params": {"type": 2, "preDelay": 35, "decay": 1.45, "damping": 6900, "modulation": 0.12, "width": 0.9, "lowCut": 240, "highCut": 9100, "duck": -3, "mix": 1}, "source": "Returns row 21"}
+      ]
+    },
+    {
+      "id": "orchestraConcertHall",
+      "name": "Orchestra concert hall",
+      "parent": "mix",
+      "code": "R14",
+      "source": "Returns row 22",
+      "inserts": [
+        {"effect": "spaceReverb", "label": "Orchestra concert hall", "params": {"type": 3, "preDelay": 40, "decay": 2.3, "damping": 5700, "modulation": 0.12, "width": 1, "lowCut": 185, "highCut": 8300, "duck": -1, "mix": 1}, "source": "Returns row 22"}
+      ]
+    },
+    {
+      "id": "orchestraChamber",
+      "name": "Orchestra chamber",
+      "parent": "mix",
+      "code": "R15",
+      "source": "Returns row 23",
+      "inserts": [
+        {"effect": "spaceReverb", "label": "Orchestra chamber", "params": {"type": 1, "preDelay": 28, "decay": 1.45, "damping": 6200, "modulation": 0.12, "width": 0.85, "lowCut": 200, "highCut": 8800, "duck": -1, "mix": 1}, "source": "Returns row 23"}
+      ]
+    },
+    {
+      "id": "shortHornRoom",
+      "name": "Short horn room",
+      "parent": "mix",
+      "code": "R16",
+      "source": "Returns row 24",
+      "inserts": [
+        {"effect": "spaceReverb", "label": "Short horn room", "params": {"type": 0, "preDelay": 18, "decay": 0.7, "damping": 5200, "modulation": 0.12, "width": 0.78, "lowCut": 235, "highCut": 7800, "duck": -2, "mix": 1}, "source": "Returns row 24"}
+      ]
+    },
+    {
+      "id": "longTransitionHall",
+      "name": "Long transition hall",
+      "parent": "mix",
+      "code": "R17",
+      "source": "Returns row 25",
+      "inserts": [
+        {"effect": "spaceReverb", "label": "Long transition hall", "params": {"type": 3, "preDelay": 30, "decay": 3.4, "damping": 5200, "modulation": 0.12, "width": 1, "lowCut": 320, "highCut": 7800, "duck": -4, "mix": 1}, "source": "Returns row 25"}
+      ]
+    },
+    {
+      "id": "guitarSlapback",
+      "name": "Guitar slapback",
+      "parent": "mix",
+      "code": "D06",
+      "source": "Returns row 26",
+      "inserts": [
+        {"effect": "echoDelay", "label": "Guitar slapback", "params": {"mode": 0, "character": 2, "sync": 0, "msLeft": 95, "msRight": 95, "offsetRight": 0, "feedback": 0.09, "saturation": 0.1, "modulation": 0.08, "width": 0, "lowCut": 220, "highCut": 5400, "duck": -2, "mix": 1}, "source": "Returns row 26"}
+      ]
+    },
+    {
+      "id": "guitarTapeEcho",
+      "name": "Guitar tape echo",
+      "parent": "mix",
+      "code": "D07",
+      "source": "Returns row 27",
+      "inserts": [
+        {"effect": "echoDelay", "label": "Guitar tape echo", "params": {"mode": 1, "character": 2, "sync": 1, "beatsLeft": 0.75, "beatsRight": 0.5, "offsetRight": 0, "feedback": 0.26, "saturation": 0.1, "modulation": 0.08, "width": 0.82, "lowCut": 240, "highCut": 5600, "duck": -3, "mix": 1}, "source": "Returns row 27"}
+      ]
+    },
+    {
+      "id": "synthStereoDelay",
+      "name": "Synth stereo delay",
+      "parent": "mix",
+      "code": "D08",
+      "source": "Returns row 28",
+      "inserts": [
+        {"effect": "echoDelay", "label": "Synth stereo delay", "params": {"mode": 2, "character": 0, "sync": 1, "beatsLeft": 0.5, "beatsRight": 0.75, "offsetRight": 0, "feedback": 0.28, "saturation": 0.1, "modulation": 0.08, "width": 0.95, "lowCut": 320, "highCut": 7600, "duck": -4, "mix": 1}, "source": "Returns row 28"}
+      ]
+    },
+    {
+      "id": "orchestralSlapback",
+      "name": "Orchestral slapback",
+      "parent": "mix",
+      "code": "D09",
+      "source": "Returns row 29",
+      "inserts": [
+        {"effect": "echoDelay", "label": "Orchestral slapback", "params": {"mode": 1, "character": 1, "sync": 0, "msLeft": 85, "msRight": 108, "offsetRight": 0, "feedback": 0.08, "saturation": 0.1, "modulation": 0.08, "width": 0.75, "lowCut": 300, "highCut": 6500, "duck": -2, "mix": 1}, "source": "Returns row 29"}
+      ]
+    },
+    {
+      "id": "parallelDrumCrush",
+      "name": "Parallel drum crush",
+      "parent": "mix",
+      "code": "P01",
+      "source": "Returns row 30",
+      "inserts": [
+        {"effect": "mrDiodeCrush", "label": "Room compression", "params": {"threshold": -30, "ratio": 4, "attack": 1, "release": 0, "sc_filter": 80, "makeup_gain": 0, "mix": 1}, "source": "Inserts row 239"},
+        {"effect": "saturator", "label": "Harmonics", "params": {"drive": 6, "tone": 12000, "output": -3, "mix": 1}, "source": "Inserts row 240"}
+      ],
+      "variants": [
+        {
+          "id": "hardParallelDrumBlend",
+          "name": "Hard parallel drum blend",
+          "notes": "P01 is shared, so this changes every track that sends to it. Say so before applying.",
+          "source": "Variants row 39",
+          "changes": [
+            {"slot": 1, "effect": {"effect": "mrGlue", "label": "Hard blend", "params": {"threshold": -26, "ratio": 2, "attack": 2, "release": 0, "scHpf": 80, "makeup": 0, "mix": 1}}}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "parallelVocalCompression",
+      "name": "Parallel vocal compression",
+      "parent": "mix",
+      "code": "P02",
+      "source": "Returns row 31",
+      "inserts": [
+        {"effect": "fetCompressor", "label": "Vocal density", "params": {"input": 8, "output": -6, "attack": 5, "release": 7, "ratio": 8, "keyCut": 100, "mix": 1}, "source": "Inserts row 241"},
+        {"effect": "studioEq", "label": "Return cleanup", "params": {"lowCut": 120, "steep": 0, "f5": 6500, "g5": -1.5, "q5": 1.4}, "source": "Inserts row 242"}
+      ]
+    },
+    {
+      "id": "parallelBassGrit",
+      "name": "Parallel bass grit",
+      "parent": "mix",
+      "code": "P03",
+      "source": "Returns row 32",
+      "inserts": [
+        {"effect": "studioEq", "label": "Return cleanup", "params": {"lowCut": 200, "highCut": 4500, "steep": 0}, "source": "Inserts row 243"},
+        {"effect": "saturator", "label": "Harmonics", "params": {"drive": 6, "tone": 12000, "output": -3, "mix": 1}, "source": "Inserts row 244"},
+        {"effect": "compressor", "label": "Level control", "params": {"threshold": -23, "ratio": 4, "attack": 12, "release": 95, "knee": 6, "makeup": 0, "mix": 1}, "source": "Inserts row 245"}
+      ]
+    },
+    {
+      "id": "parallelGuitarWidth",
+      "name": "Parallel guitar width",
+      "parent": "mix",
+      "code": "P04",
+      "source": "Returns row 33",
+      "inserts": [
+        {"effect": "mrDoubler", "label": "Backing Vocal Return (100% Wet)", "preset": "mrDoublerReturnWet", "source": "Inserts row 246"},
+        {"effect": "studioEq", "label": "Return cleanup", "params": {"lowCut": 220, "highCut": 9000, "steep": 0}, "source": "Inserts row 247"}
+      ]
+    }
+  ],
+  "chains": [
+    {
+      "id": "factory.leadVocal",
+      "name": "Close lead",
+      "role": "leadVocal",
+      "bus": "leadVocals",
+      "mono": true,
+      "trimTargetDb": -18,
+      "source": "Roles row 4",
+      "inserts": [
+        {"effect": "studioEq", "label": "Clean-up EQ", "params": {"lowCut": 90, "f3": 300, "g3": -2.5, "q3": 1.6, "f5": 2500, "g5": -1.5, "q5": 2}, "source": "Inserts row 4"},
+        {"effect": "deEsser", "label": "De-esser (first pass)", "params": {"freq": 6500, "threshold": -30, "range": -3, "wide": 0}, "source": "Inserts row 5"},
+        {"effect": "fetCompressor", "label": "Lead vocal catch", "preset": "vocalLeadCatch", "source": "Inserts row 6"},
+        {"effect": "optoLeveler", "label": "Lead vocal level", "preset": "vocalLeadLevel", "source": "Inserts row 7"},
+        {"effect": "studioEq", "label": "Tone EQ", "params": {"f5": 4000, "g5": 1.5, "q5": 0.9, "f1": 180, "g1": 1, "f7": 11000, "g7": 2}, "source": "Inserts row 8"},
+        {"effect": "saturator", "label": "Warmth", "params": {"drive": 4, "tone": 12000, "output": -2.5, "mix": 0.5}, "source": "Inserts row 9"},
+        {"effect": "deEsser", "label": "De-esser (polish)", "params": {"freq": 7500, "threshold": -32, "range": -2, "wide": 0}, "source": "Inserts row 10"},
+        {"effect": "mrOss", "label": "Lead Vocal - Warm Variable-Mu Tube", "preset": "mrOssVocalLeadVintageTube", "source": "Inserts row 11"},
+        {"effect": "mrBoss", "label": "V01 Lead Vocal - Silky Presence", "preset": "mrBossV01LeadVocalSilkyPresence", "source": "Inserts row 12"},
+        {"effect": "mrAutoPitch", "label": "Natural Lead", "preset": "mrAutoPitchNatural", "params": {"followSongKey": 1}, "bypassed": true, "source": "Inserts row 13"}
+      ],
+      "sends": [
+        {"return": "vocalLeadPlate", "levelDb": -14, "source": "Sends row 4"},
+        {"return": "vocalEighthGroove", "levelDb": -16, "source": "Sends row 5"},
+        {"return": "vocalQuarterThrow", "throw": true, "source": "Sends row 6"},
+        {"return": "parallelVocalCompression", "throw": true, "source": "Sends row 7"}
+      ],
+      "variants": [
+        {
+          "id": "earlyPitchCorrection",
+          "name": "Early pitch correction",
+          "notes": "Confirm the key, then turn it on.",
+          "source": "Variants row 4",
+          "changes": [
+            {"move": 10, "to": 1}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.backingVocal",
+      "name": "Stacked harmony",
+      "role": "backingVocal",
+      "bus": "backingVocals",
+      "trimTargetDb": -18,
+      "source": "Roles row 5",
+      "inserts": [
+        {"effect": "studioEq", "label": "Clean-up EQ", "params": {"lowCut": 150, "f3": 300, "g3": -3, "q3": 1.4, "f5": 3000, "g5": -1.5, "q5": 1.5}, "source": "Inserts row 14"},
+        {"effect": "deEsser", "label": "De-esser", "params": {"freq": 6500, "threshold": -32, "range": -4, "wide": 0}, "source": "Inserts row 15"},
+        {"effect": "optoLeveler", "label": "Backing vocal stack", "preset": "vocalBackingStack", "source": "Inserts row 16"},
+        {"effect": "studioEq", "label": "Tone EQ", "params": {"f7": 10000, "g7": 1}, "source": "Inserts row 17"}
+      ],
+      "sends": [
+        {"return": "vocalBackingChamber", "levelDb": -12, "source": "Sends row 8"}
+      ]
+    },
+    {
+      "id": "factory.kick",
+      "name": "Kick punch",
+      "role": "kick",
+      "bus": "drums",
+      "mono": true,
+      "trimTargetDb": -18,
+      "source": "Roles row 6",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 30, "steep": 0, "f3": 330, "g3": -2, "q3": 1.2, "f5": 65, "g5": 1, "q5": 1}, "source": "Inserts row 18"},
+        {"effect": "transientShaper", "label": "Attack and tail", "params": {"attack": 0.16, "sustain": -0.07, "output": 0}, "source": "Inserts row 19"},
+        {"effect": "compressor", "label": "Level control", "params": {"threshold": -18, "ratio": 4, "attack": 24, "release": 75, "knee": 6, "makeup": 0, "mix": 1}, "source": "Inserts row 20"},
+        {"effect": "studioEq", "label": "Finish", "params": {"f5": 3500, "g5": 1, "q5": 1}, "source": "Inserts row 21"},
+        {"effect": "saturator", "label": "Harmonics", "params": {"drive": 3, "tone": 12000, "output": -1.5, "mix": 0.35}, "source": "Inserts row 22"},
+        {"effect": "softClipper", "label": "Peak rounding", "params": {"drive": 1.5, "ceiling": -1, "softness": 0.6}, "source": "Inserts row 23"}
+      ],
+      "sends": [
+        {"return": "parallelDrumCrush", "throw": true, "source": "Sends row 9"}
+      ]
+    },
+    {
+      "id": "factory.snare",
+      "name": "Snare crack",
+      "role": "snare",
+      "bus": "drums",
+      "mono": true,
+      "trimTargetDb": -18,
+      "source": "Roles row 7",
+      "inserts": [
+        {"effect": "gate", "label": "Spill control", "params": {"threshold": -38, "attack": 0.5, "hold": 45, "release": 135, "range": -18}, "source": "Inserts row 24"},
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 85, "steep": 0, "f3": 550, "g3": -2, "q3": 1.2, "f5": 190, "g5": 1, "q5": 1}, "source": "Inserts row 25"},
+        {"effect": "fetCompressor", "label": "Drum shell snap", "preset": "drumShellSnap", "source": "Inserts row 26"},
+        {"effect": "studioEq", "label": "Finish", "params": {"f7": 9000, "g7": 0.5, "f5": 4000, "g5": 1.5, "q5": 1}, "source": "Inserts row 27"},
+        {"effect": "saturator", "label": "Harmonics", "params": {"drive": 3, "tone": 12000, "output": -1.5, "mix": 0.35}, "source": "Inserts row 28"},
+        {"effect": "softClipper", "label": "Peak rounding", "params": {"drive": 1.5, "ceiling": -1, "softness": 0.6}, "bypassed": true, "source": "Inserts row 29"}
+      ],
+      "sends": [
+        {"return": "snarePlate", "levelDb": -15, "source": "Sends row 10"},
+        {"return": "snareDubThrow", "throw": true, "source": "Sends row 11"},
+        {"return": "parallelDrumCrush", "throw": true, "source": "Sends row 12"}
+      ]
+    },
+    {
+      "id": "factory.clap",
+      "name": "Layered clap",
+      "role": "clap",
+      "bus": "drums",
+      "trimTargetDb": -18,
+      "source": "Roles row 8",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 180, "steep": 0, "f3": 750, "g3": -1.5, "q3": 1.2, "f5": 3200, "g5": 1, "q5": 1}, "source": "Inserts row 30"},
+        {"effect": "transientShaper", "label": "Attack and tail", "params": {"attack": -0.08, "sustain": -0.05, "output": 0}, "source": "Inserts row 31"},
+        {"effect": "compressor", "label": "Level control", "params": {"threshold": -16, "ratio": 2, "attack": 12, "release": 80, "knee": 6, "makeup": 0, "mix": 1}, "source": "Inserts row 32"},
+        {"effect": "saturator", "label": "Harmonics", "params": {"drive": 3, "tone": 12000, "output": -1.5, "mix": 0.35}, "source": "Inserts row 33"}
+      ],
+      "sends": [
+        {"return": "snarePlate", "levelDb": -17, "source": "Sends row 13"}
+      ]
+    },
+    {
+      "id": "factory.toms",
+      "name": "Tom fill",
+      "role": "toms",
+      "bus": "drums",
+      "trimTargetDb": -18,
+      "source": "Roles row 9",
+      "inserts": [
+        {"effect": "gate", "label": "Spill control", "params": {"threshold": -38, "attack": 0.5, "hold": 90, "release": 260, "range": -18}, "source": "Inserts row 34"},
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 55, "steep": 0, "f3": 430, "g3": -2, "q3": 1.2, "f5": 110, "g5": 1, "q5": 1}, "source": "Inserts row 35"},
+        {"effect": "compressor", "label": "Level control", "params": {"threshold": -18, "ratio": 3, "attack": 25, "release": 120, "knee": 6, "makeup": 0, "mix": 1}, "source": "Inserts row 36"},
+        {"effect": "studioEq", "label": "Finish", "params": {"highCut": 10000, "steep": 0, "f5": 4000, "g5": 1, "q5": 1}, "source": "Inserts row 37"},
+        {"effect": "saturator", "label": "Harmonics", "params": {"drive": 3, "tone": 12000, "output": -1.5, "mix": 0.35}, "bypassed": true, "source": "Inserts row 38"}
+      ],
+      "sends": [
+        {"return": "drumGlueRoom", "levelDb": -18, "source": "Sends row 14"},
+        {"return": "parallelDrumCrush", "throw": true, "source": "Sends row 15"}
+      ]
+    },
+    {
+      "id": "factory.hiHat",
+      "name": "Closed hat",
+      "role": "hiHat",
+      "bus": "drums",
+      "pan": 0.3,
+      "trimTargetDb": -18,
+      "source": "Roles row 10",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 270, "steep": 0, "f3": 3500, "g3": -1.5, "q3": 1.2, "f5": 10500, "g5": 0.5, "q5": 1}, "source": "Inserts row 39"},
+        {"effect": "deEsser", "label": "Split-band control", "params": {"freq": 7500, "threshold": -28, "range": -3, "wide": 0}, "source": "Inserts row 40"},
+        {"effect": "transientShaper", "label": "Attack and tail", "params": {"attack": -0.1, "sustain": -0.08, "output": 0}, "bypassed": true, "source": "Inserts row 41"},
+        {"effect": "mrTape", "label": "Tape color", "params": {"speed": 1, "driveDb": 1, "bumpDb": 0, "hfRollHz": 15000, "wowFlutter": 0, "noiseOn": 0, "mix": 0.25, "outputDb": 0}, "bypassed": true, "source": "Inserts row 42"}
+      ],
+      "variants": [
+        {
+          "id": "dryProgrammedHats",
+          "name": "Dry programmed hats",
+          "notes": "The base has no room send to remove.",
+          "source": "Variants row 5",
+          "changes": [
+            {"slot": 2, "on": false}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.openHat",
+      "name": "Open hat",
+      "role": "openHat",
+      "bus": "drums",
+      "pan": 0.3,
+      "trimTargetDb": -18,
+      "source": "Roles row 11",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 300, "steep": 0, "f3": 900, "g3": -1.5, "q3": 1.2, "f5": 3800, "g5": -1, "q5": 1}, "source": "Inserts row 43"},
+        {"effect": "deEsser", "label": "Split-band control", "params": {"freq": 6500, "threshold": -28, "range": -3, "wide": 0}, "source": "Inserts row 44"},
+        {"effect": "transientShaper", "label": "Attack and tail", "params": {"attack": -0.05, "sustain": -0.22, "output": 0}, "source": "Inserts row 45"},
+        {"effect": "saturator", "label": "Harmonics", "params": {"drive": 3, "tone": 12000, "output": -1.5, "mix": 0.35}, "bypassed": true, "source": "Inserts row 46"}
+      ]
+    },
+    {
+      "id": "factory.ride",
+      "name": "Ride definition",
+      "role": "ride",
+      "bus": "drums",
+      "pan": -0.35,
+      "trimTargetDb": -18,
+      "source": "Roles row 12",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 220, "steep": 0, "f3": 650, "g3": -2, "q3": 1.2, "f5": 3000, "g5": 0.5, "q5": 1}, "source": "Inserts row 47"},
+        {"effect": "mrSoother", "label": "Soft resonance control", "params": {"mode": 0, "depth": 22, "lowHz": 2400, "highHz": 10500, "maxCutDb": 2, "mix": 80}, "bypassed": true, "source": "Inserts row 48"},
+        {"effect": "transientShaper", "label": "Attack and tail", "params": {"attack": 0.05, "sustain": -0.12, "output": 0}, "bypassed": true, "source": "Inserts row 49"}
+      ]
+    },
+    {
+      "id": "factory.cymbals",
+      "name": "Full kit overheads",
+      "role": "cymbals",
+      "bus": "drums",
+      "trimTargetDb": -18,
+      "source": "Roles row 13",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 90, "steep": 0, "f3": 550, "g3": -1, "q3": 1.2, "f5": 3700, "g5": -1, "q5": 1}, "source": "Inserts row 50"},
+        {"effect": "deEsser", "label": "Split-band control", "params": {"freq": 7200, "threshold": -28, "range": -3, "wide": 0}, "source": "Inserts row 51"},
+        {"effect": "mrGlue", "label": "Stereo cohesion", "params": {"threshold": -14, "ratio": 0, "attack": 5, "release": 4, "scHpf": 100, "makeup": 0, "mix": 1}, "bypassed": true, "source": "Inserts row 52"},
+        {"effect": "mrTape", "label": "Tape color", "params": {"speed": 1, "driveDb": 1, "bumpDb": 0, "hfRollHz": 15000, "wowFlutter": 0, "noiseOn": 0, "mix": 0.25, "outputDb": 0}, "bypassed": true, "source": "Inserts row 53"}
+      ],
+      "variants": [
+        {
+          "id": "cymbalSpots",
+          "name": "Cymbal spots",
+          "notes": "Bell B replaces the base 3700 Hz band. Glue is already off.",
+          "source": "Variants row 6",
+          "changes": [
+            {"slot": 1, "params": {"lowCut": 250, "f5": 4000, "g5": -1.5, "q5": 1.5}}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.percussion",
+      "name": "Hand percussion",
+      "role": "percussion",
+      "bus": "percussion",
+      "pan": 0.45,
+      "trimTargetDb": -18,
+      "source": "Roles row 14",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 95, "steep": 0, "f3": 380, "g3": -1.5, "q3": 1.2, "f5": 3600, "g5": 0.5, "q5": 1}, "source": "Inserts row 54"},
+        {"effect": "transientShaper", "label": "Attack and tail", "params": {"attack": -0.08, "sustain": -0.04, "output": 0}, "source": "Inserts row 55"},
+        {"effect": "compressor", "label": "Level control", "params": {"threshold": -16, "ratio": 2, "attack": 20, "release": 100, "knee": 6, "makeup": 0, "mix": 1}, "bypassed": true, "source": "Inserts row 56"},
+        {"effect": "saturator", "label": "Harmonics", "params": {"drive": 3, "tone": 12000, "output": -1.5, "mix": 0.35}, "bypassed": true, "source": "Inserts row 57"}
+      ],
+      "sends": [
+        {"return": "shortPercussionRoom", "levelDb": -22, "source": "Sends row 16"}
+      ],
+      "variants": [
+        {
+          "id": "shakerAndTambourine",
+          "name": "Shaker and tambourine",
+          "source": "Variants row 7",
+          "changes": [
+            {"slot": 1, "params": {"lowCut": 230}},
+            {"slot": 2, "params": {"attack": -0.12, "sustain": -0.06}},
+            {"return": "shortPercussionRoom", "levelDb": -24}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.room",
+      "name": "Room sustain",
+      "role": "room",
+      "bus": "drums",
+      "trimTargetDb": -18,
+      "source": "Roles row 15",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 75, "steep": 0, "f3": 460, "g3": -2, "q3": 1.2, "f5": 7400, "g5": -1, "q5": 1}, "source": "Inserts row 58"},
+        {"effect": "mrDiodeCrush", "label": "Room compression", "params": {"threshold": -22, "ratio": 4, "attack": 2, "release": 0, "sc_filter": 80, "makeup_gain": 0, "mix": 1}, "source": "Inserts row 59"},
+        {"effect": "saturator", "label": "Harmonics", "params": {"drive": 3, "tone": 12000, "output": -1.5, "mix": 0.35}, "source": "Inserts row 60"},
+        {"effect": "studioEq", "label": "Finish", "params": {"f7": 7000, "g7": -1.5}, "source": "Inserts row 61"}
+      ],
+      "variants": [
+        {
+          "id": "naturalRoom",
+          "name": "Natural room",
+          "notes": "Start the fader at −18 dB and blend under the kit.",
+          "source": "Preset choices row 5",
+          "changes": [
+            {"slot": 2, "on": false},
+            {"slot": 3, "on": false}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.drumBus",
+      "name": "Full drum stem",
+      "role": "drumBus",
+      "bus": "drums",
+      "trimTargetDb": -18,
+      "source": "Roles row 16",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 28, "steep": 0, "f3": 320, "g3": -0.5, "q3": 1.2, "f5": 10000, "g5": 0.5, "q5": 1}, "source": "Inserts row 62"},
+        {"effect": "compressor", "label": "Level control", "params": {"threshold": -14, "ratio": 2, "attack": 30, "release": 100, "knee": 6, "makeup": 0, "mix": 1}, "bypassed": true, "source": "Inserts row 63"},
+        {"effect": "mrCompero", "label": "Punchy Drum Bus", "preset": "mrComperoDrumBusPunch", "bypassed": true, "source": "Inserts row 64"}
+      ]
+    },
+    {
+      "id": "factory.bass",
+      "name": "Round bass",
+      "role": "bass",
+      "bus": "bass",
+      "mono": true,
+      "trimTargetDb": -18,
+      "source": "Roles row 17",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 30, "steep": 0, "f3": 300, "g3": -2, "q3": 1.2, "f5": 850, "g5": 1, "q5": 1}, "source": "Inserts row 65"},
+        {"effect": "fetCompressor", "label": "Bass punch", "preset": "bassPunch", "source": "Inserts row 66"},
+        {"effect": "optoLeveler", "label": "Bass smooth level", "preset": "bassSmoothLevel", "source": "Inserts row 67"},
+        {"effect": "mrLovendor", "label": "Low harmonics", "params": {"diPower": 0, "ndPower": 1, "ndFrequency": 100, "ndBoost": 1.5, "ndOutput": -1, "masterVolume": 0}, "bypassed": true, "source": "Inserts row 68"},
+        {"effect": "saturator", "label": "Harmonics", "params": {"drive": 3, "tone": 6500, "output": -1.5, "mix": 0.35}, "source": "Inserts row 69"},
+        {"effect": "mrOss", "label": "Bass Guitar - Variable-Mu Tube Lock & Growl", "preset": "mrOssBassVintageTubeLock", "bypassed": true, "source": "Inserts row 70"}
+      ],
+      "sends": [
+        {"return": "parallelBassGrit", "throw": true, "source": "Sends row 17"}
+      ],
+      "variants": [
+        {
+          "id": "gentleKickDuck",
+          "name": "Gentle kick duck",
+          "notes": "Aim for 1–2 dB. Bypassed with a message if no kick is chosen.",
+          "source": "Variants row 8",
+          "changes": [
+            {"insertAt": 7, "effect": {"effect": "compressor", "label": "Kick duck", "params": {"threshold": -18, "ratio": 2, "attack": 4, "release": 85, "makeup": 0, "knee": 6, "mix": 1}, "key": "kick"}}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.synthBass",
+      "name": "Synth foundation",
+      "role": "synthBass",
+      "bus": "bass",
+      "mono": true,
+      "trimTargetDb": -18,
+      "source": "Roles row 18",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 26, "steep": 0, "f3": 320, "g3": -1.5, "q3": 1.2, "f5": 1100, "g5": 1, "q5": 1}, "source": "Inserts row 71"},
+        {"effect": "saturator", "label": "Harmonics", "params": {"drive": 3, "tone": 6500, "output": -1.5, "mix": 0.35}, "source": "Inserts row 72"},
+        {"effect": "compressor", "label": "Level control", "params": {"threshold": -16, "ratio": 2, "attack": 18, "release": 90, "knee": 6, "makeup": 0, "mix": 1}, "bypassed": true, "source": "Inserts row 73"},
+        {"effect": "mrMultiComp", "label": "Tight Sub & Bass Lock", "preset": "mrMultiCompTightBass", "bypassed": true, "source": "Inserts row 74"}
+      ],
+      "variants": [
+        {
+          "id": "stereoUpperLayer",
+          "name": "Stereo upper layer",
+          "notes": "Needs a separate upper-layer track. On that track: mono off, slot 1 low cut 120 Hz.",
+          "source": "Variants row 9",
+          "changes": []
+        }
+      ]
+    },
+    {
+      "id": "factory.sub",
+      "name": "Sub anchor",
+      "role": "sub",
+      "bus": "bass",
+      "mono": true,
+      "trimTargetDb": -18,
+      "source": "Roles row 19",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 22, "steep": 0, "f3": 240, "g3": -1, "q3": 1.2, "f5": 900, "g5": 0.5, "q5": 1}, "source": "Inserts row 75"},
+        {"effect": "mrLovendor", "label": "Low harmonics", "params": {"diPower": 0, "ndPower": 1, "ndFrequency": 75, "ndBoost": 1.5, "ndOutput": -1, "masterVolume": 0}, "bypassed": true, "source": "Inserts row 76"},
+        {"effect": "saturator", "label": "Harmonics", "params": {"drive": 2, "tone": 6500, "output": -1, "mix": 0.2}, "bypassed": true, "source": "Inserts row 77"},
+        {"effect": "softClipper", "label": "Peak rounding", "params": {"drive": 1, "ceiling": -1, "softness": 0.6}, "source": "Inserts row 78"}
+      ],
+      "variants": [
+        {
+          "id": "electronicDuck",
+          "name": "Electronic duck",
+          "notes": "Aim for 3–6 dB. Bypassed with a message if no kick is chosen.",
+          "source": "Variants row 10",
+          "changes": [
+            {"insertAt": 4, "effect": {"effect": "compressor", "label": "Kick duck", "params": {"threshold": -22, "ratio": 4, "attack": 2, "release": 70, "makeup": 0, "knee": 6, "mix": 1}, "key": "kick"}}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.piano",
+      "name": "Piano in a band",
+      "role": "piano",
+      "bus": "pianoAndKeys",
+      "trimTargetDb": -18,
+      "source": "Roles row 20",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 90, "steep": 0, "f3": 280, "g3": -2, "q3": 1.2, "f5": 3000, "g5": 0.5, "q5": 1}, "source": "Inserts row 79"},
+        {"effect": "fetCompressor", "label": "Piano peak tame", "preset": "keysPeakTame", "bypassed": true, "source": "Inserts row 80"},
+        {"effect": "optoLeveler", "label": "Keys gentle level", "preset": "keysGentle", "source": "Inserts row 81"},
+        {"effect": "studioEq", "label": "Finish", "params": {"f7": 10000, "g7": 0.5}, "source": "Inserts row 82"}
+      ],
+      "sends": [
+        {"return": "pianoConcertHall", "levelDb": -16, "source": "Sends row 18"}
+      ],
+      "variants": [
+        {
+          "id": "soloPiano",
+          "name": "Solo piano",
+          "notes": "FET is already off.",
+          "source": "Variants row 11",
+          "changes": [
+            {"slot": 1, "params": {"lowCut": 45}},
+            {"slot": 3, "on": false},
+            {"return": "pianoConcertHall", "levelDb": -18}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.acousticPiano",
+      "name": "Acoustic piano • natural",
+      "role": "acousticPiano",
+      "bus": "pianoAndKeys",
+      "trimTargetDb": -19,
+      "source": "Roles row 21",
+      "inserts": [
+        {"effect": "mrUtility", "label": "Unity Neutral", "preset": "mrUtilityNeutral", "source": "Inserts row 83"},
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 45, "steep": 0, "f3": 250, "g3": -1, "q3": 1.2, "f5": 3400, "g5": -0.5, "q5": 1}, "source": "Inserts row 84"},
+        {"effect": "optoLeveler", "label": "Keys gentle level", "preset": "keysGentle", "bypassed": true, "source": "Inserts row 85"},
+        {"effect": "mrTape", "label": "Tape color", "params": {"speed": 1, "driveDb": 1, "bumpDb": 0, "hfRollHz": 15000, "wowFlutter": 0, "noiseOn": 0, "mix": 0.25, "outputDb": 0}, "bypassed": true, "source": "Inserts row 86"},
+        {"effect": "studioEq", "label": "Finish", "params": {"f7": 12000, "g7": 0.5}, "source": "Inserts row 87"}
+      ],
+      "sends": [
+        {"return": "naturalPianoChamber", "levelDb": -20, "source": "Sends row 19"}
+      ],
+      "variants": [
+        {
+          "id": "acousticPianoInABand",
+          "name": "Acoustic piano in a band",
+          "notes": "Slot 1 width 80% only if the piano crowds the band.",
+          "source": "Variants row 12",
+          "changes": [
+            {"slot": 2, "params": {"lowCut": 90}},
+            {"slot": 3, "on": true},
+            {"return": "naturalPianoChamber", "levelDb": -21}
+          ]
+        },
+        {
+          "id": "liveHallPiano",
+          "name": "Live hall piano",
+          "notes": "Utility is already neutral.",
+          "source": "Variants row 13",
+          "changes": [
+            {"return": "naturalPianoChamber", "silent": true}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.keys",
+      "name": "Electric keys",
+      "role": "keys",
+      "bus": "pianoAndKeys",
+      "trimTargetDb": -18,
+      "source": "Roles row 22",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 120, "steep": 0, "f3": 350, "g3": -1.5, "q3": 1.2, "f5": 2200, "g5": 0.5, "q5": 1}, "source": "Inserts row 88"},
+        {"effect": "optoLeveler", "label": "Keys gentle level", "preset": "keysGentle", "source": "Inserts row 89"},
+        {"effect": "chorus", "label": "Slow width", "params": {"rate": 0.35, "depth": 2, "mix": 0.16}, "bypassed": true, "source": "Inserts row 90"},
+        {"effect": "mrTremolo", "label": "Classic EP AutoPan", "preset": "mrTremoloRhodesAutoPan", "bypassed": true, "source": "Inserts row 91"}
+      ],
+      "sends": [
+        {"return": "keysWidePingPong", "levelDb": -18, "source": "Sends row 20"}
+      ]
+    },
+    {
+      "id": "factory.organ",
+      "name": "Organ support",
+      "role": "organ",
+      "bus": "pianoAndKeys",
+      "trimTargetDb": -18,
+      "source": "Roles row 23",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 100, "steep": 0, "f3": 340, "g3": -1.5, "q3": 1.2, "f5": 2600, "g5": -1, "q5": 1}, "source": "Inserts row 92"},
+        {"effect": "optoLeveler", "label": "Keys gentle level", "preset": "keysGentle", "bypassed": true, "source": "Inserts row 93"},
+        {"effect": "saturator", "label": "Harmonics", "params": {"drive": 3, "tone": 12000, "output": -1.5, "mix": 0.35}, "bypassed": true, "source": "Inserts row 94"}
+      ],
+      "sends": [
+        {"return": "naturalPianoChamber", "levelDb": -24, "source": "Sends row 21"}
+      ]
+    },
+    {
+      "id": "factory.acousticGuitar",
+      "name": "Steel string balance",
+      "role": "acousticGuitar",
+      "bus": "acousticGroup",
+      "pan": -0.4,
+      "trimTargetDb": -18,
+      "source": "Roles row 24",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 85, "steep": 0, "f3": 190, "g3": -2, "q3": 1.2, "f5": 3100, "g5": 0.5, "q5": 1}, "source": "Inserts row 95"},
+        {"effect": "deEsser", "label": "Split-band control", "params": {"freq": 4800, "threshold": -28, "range": -3, "wide": 0}, "source": "Inserts row 96"},
+        {"effect": "fetCompressor", "label": "Acoustic pick control", "preset": "acousticPick", "source": "Inserts row 97"},
+        {"effect": "optoLeveler", "label": "Acoustic shimmer", "preset": "acousticShimmer", "source": "Inserts row 98"},
+        {"effect": "studioEq", "label": "Finish", "params": {"f7": 10000, "g7": 1}, "source": "Inserts row 99"},
+        {"effect": "saturator", "label": "Harmonics", "params": {"drive": 3, "tone": 12000, "output": -1.5, "mix": 0.35}, "source": "Inserts row 100"}
+      ],
+      "sends": [
+        {"return": "acousticRoom", "levelDb": -16, "source": "Sends row 22"},
+        {"return": "parallelGuitarWidth", "throw": true, "source": "Sends row 23"}
+      ],
+      "variants": [
+        {
+          "id": "singerSongwriter",
+          "name": "Singer-songwriter",
+          "source": "Variants row 14",
+          "changes": [
+            {"pan": 0},
+            {"slot": 1, "params": {"lowCut": 80}},
+            {"slot": 3, "on": false},
+            {"slot": 6, "on": false},
+            {"return": "acousticRoom", "levelDb": -19}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.classicalNylon",
+      "name": "Nylon intimacy",
+      "role": "classicalNylon",
+      "bus": "acousticGroup",
+      "trimTargetDb": -18,
+      "source": "Roles row 25",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 70, "steep": 0, "f3": 240, "g3": -1.5, "q3": 1.2, "f5": 3500, "g5": -0.5, "q5": 1}, "source": "Inserts row 101"},
+        {"effect": "optoLeveler", "label": "Acoustic shimmer", "preset": "acousticShimmer", "bypassed": true, "source": "Inserts row 102"},
+        {"effect": "mrToneShaper", "label": "Body lift", "params": {"tone": -0.5, "body": 1, "outputDb": 0}, "bypassed": true, "source": "Inserts row 103"}
+      ],
+      "sends": [
+        {"return": "warmAcousticChamber", "levelDb": -19, "source": "Sends row 24"}
+      ],
+      "variants": [
+        {
+          "id": "nylonRhythm",
+          "name": "Nylon rhythm",
+          "notes": "Opto is already off.",
+          "source": "Variants row 15",
+          "changes": [
+            {"slot": 1, "params": {"lowCut": 95}},
+            {"return": "warmAcousticChamber", "silent": true},
+            {"return": "shortWoodenRoom", "levelDb": -21}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.dreadnoughtSteel",
+      "name": "Dreadnought rhythm",
+      "role": "dreadnoughtSteel",
+      "bus": "acousticGroup",
+      "pan": -0.4,
+      "trimTargetDb": -18,
+      "source": "Roles row 26",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 90, "steep": 0, "f3": 160, "g3": -2.5, "q3": 1.2, "f5": 3800, "g5": -1, "q5": 1}, "source": "Inserts row 104"},
+        {"effect": "fetCompressor", "label": "Acoustic pick control", "preset": "acousticPick", "source": "Inserts row 105"},
+        {"effect": "deEsser", "label": "Split-band control", "params": {"freq": 4500, "threshold": -28, "range": -3, "wide": 0}, "source": "Inserts row 106"},
+        {"effect": "studioEq", "label": "Finish", "params": {"f7": 9000, "g7": 0.5}, "source": "Inserts row 107"},
+        {"effect": "mrTape", "label": "Tape color", "params": {"speed": 1, "driveDb": 1, "bumpDb": 0, "hfRollHz": 15000, "wowFlutter": 0, "noiseOn": 0, "mix": 0.25, "outputDb": 0}, "source": "Inserts row 108"}
+      ],
+      "sends": [
+        {"return": "shortWoodenRoom", "levelDb": -19, "source": "Sends row 25"}
+      ],
+      "variants": [
+        {
+          "id": "doubleTrackedRhythm",
+          "name": "Double-tracked rhythm",
+          "notes": "Needs two recorded takes. Never copy one take to fake a double.",
+          "source": "Variants row 16",
+          "changes": [
+            {"slot": 1, "params": {"lowCut": 115}},
+            {"return": "shortWoodenRoom", "levelDb": -23}
+          ],
+          "choices": [
+            {
+              "id": "left",
+              "name": "Left take",
+              "changes": [
+                {"pan": -0.8}
+              ]
+            },
+            {
+              "id": "right",
+              "name": "Right take",
+              "changes": [
+                {"pan": 0.8}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.auditoriumGuitar",
+      "name": "Auditorium balance",
+      "role": "auditoriumGuitar",
+      "bus": "acousticGroup",
+      "pan": -0.3,
+      "trimTargetDb": -18,
+      "source": "Roles row 27",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 80, "steep": 0, "f3": 225, "g3": -1.5, "q3": 1.2, "f5": 4200, "g5": -0.5, "q5": 1}, "source": "Inserts row 109"},
+        {"effect": "optoLeveler", "label": "Acoustic shimmer", "preset": "acousticShimmer", "source": "Inserts row 110"},
+        {"effect": "deEsser", "label": "Split-band control", "params": {"freq": 5000, "threshold": -28, "range": -3, "wide": 0}, "bypassed": true, "source": "Inserts row 111"},
+        {"effect": "mrToneEq", "label": "Broad contour", "params": {"lowGain": 1, "lowFreq": 160, "highFreq": 10000, "highGain": 0.5, "input": 0, "output": 0}, "bypassed": true, "source": "Inserts row 112"}
+      ],
+      "sends": [
+        {"return": "warmAcousticChamber", "levelDb": -21, "source": "Sends row 26"}
+      ],
+      "variants": [
+        {
+          "id": "fullBandStrum",
+          "name": "Full-band strum",
+          "source": "Variants row 17",
+          "changes": [
+            {"slot": 1, "params": {"lowCut": 105}},
+            {"return": "warmAcousticChamber", "silent": true},
+            {"return": "guitarSlapback", "levelDb": -22}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.concertGuitar",
+      "name": "Concert fingerstyle",
+      "role": "concertGuitar",
+      "bus": "acousticGroup",
+      "trimTargetDb": -18,
+      "source": "Roles row 28",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 75, "steep": 0, "f3": 190, "g3": 1, "q3": 1.2, "f5": 4100, "g5": -1, "q5": 1}, "source": "Inserts row 113"},
+        {"effect": "optoLeveler", "label": "Acoustic shimmer", "preset": "acousticShimmer", "bypassed": true, "source": "Inserts row 114"},
+        {"effect": "mrToneShaper", "label": "Body lift", "params": {"tone": -0.5, "body": 1, "outputDb": 0}, "source": "Inserts row 115"},
+        {"effect": "mrTape", "label": "Tape color", "params": {"speed": 1, "driveDb": 1, "bumpDb": 0, "hfRollHz": 15000, "wowFlutter": 0, "noiseOn": 0, "mix": 0.25, "outputDb": 0}, "bypassed": true, "source": "Inserts row 116"}
+      ],
+      "sends": [
+        {"return": "warmAcousticChamber", "levelDb": -19, "source": "Sends row 27"}
+      ],
+      "variants": [
+        {
+          "id": "soloFingerstyle",
+          "name": "Solo fingerstyle",
+          "notes": "Already centered with Tape off.",
+          "source": "Variants row 18",
+          "changes": [
+            {"slot": 1, "params": {"lowCut": 70}},
+            {"return": "warmAcousticChamber", "levelDb": -18}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.parlorGuitar",
+      "name": "Parlor wood",
+      "role": "parlorGuitar",
+      "bus": "acousticGroup",
+      "pan": -0.4,
+      "trimTargetDb": -18,
+      "source": "Roles row 29",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 80, "steep": 0, "f3": 490, "g3": -2, "q3": 1.2, "f5": 185, "g5": 1, "q5": 1}, "source": "Inserts row 117"},
+        {"effect": "optoLeveler", "label": "Acoustic shimmer", "preset": "acousticShimmer", "source": "Inserts row 118"},
+        {"effect": "mrToneEq", "label": "Broad contour", "params": {"lowGain": 1, "lowFreq": 160, "highFreq": 10000, "highGain": 0.5, "input": 0, "output": 0}, "source": "Inserts row 119"},
+        {"effect": "saturator", "label": "Harmonics", "params": {"drive": 3, "tone": 12000, "output": -1.5, "mix": 0.35}, "bypassed": true, "source": "Inserts row 120"}
+      ],
+      "sends": [
+        {"return": "shortWoodenRoom", "levelDb": -21, "source": "Sends row 28"},
+        {"return": "guitarSlapback", "throw": true, "source": "Sends row 29"}
+      ],
+      "variants": [
+        {
+          "id": "parlorSlap",
+          "name": "Parlor slap",
+          "source": "Variants row 19",
+          "changes": [
+            {"slot": 1, "params": {"lowCut": 90}},
+            {"return": "guitarSlapback", "levelDb": -20},
+            {"return": "shortWoodenRoom", "silent": true}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.electricGuitar",
+      "name": "Electric rhythm",
+      "role": "electricGuitar",
+      "bus": "electricGuitars",
+      "pan": 0.4,
+      "trimTargetDb": -18,
+      "source": "Roles row 30",
+      "inserts": [
+        {"effect": "mrAmp", "label": "Sparkling Clean 1x12", "preset": "mrAmpClean1x12", "bypassed": true, "source": "Inserts row 121"},
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 95, "steep": 0, "f3": 420, "g3": -1.5, "q3": 1.2, "f5": 2800, "g5": -1, "q5": 1}, "source": "Inserts row 122"},
+        {"effect": "fetCompressor", "label": "Lead vocal catch", "preset": "vocalLeadCatch", "bypassed": true, "source": "Inserts row 123"},
+        {"effect": "studioEq", "label": "Finish", "params": {"highCut": 8500, "steep": 0}, "source": "Inserts row 124"}
+      ],
+      "sends": [
+        {"return": "electricSpring", "levelDb": -20, "source": "Sends row 30"},
+        {"return": "parallelGuitarWidth", "throw": true, "source": "Sends row 31"}
+      ],
+      "variants": [
+        {
+          "id": "cleanDi",
+          "name": "Clean DI",
+          "notes": "For a DI recording only.",
+          "source": "Variants row 20",
+          "changes": [
+            {"slot": 1, "on": true},
+            {"return": "electricSpring", "levelDb": -19}
+          ]
+        },
+        {
+          "id": "amplifiedClean",
+          "name": "Amplified clean",
+          "notes": "Amp is already off and R06 already −20 dB.",
+          "source": "Variants row 21",
+          "changes": [
+            {"slot": 3, "on": true}
+          ]
+        },
+        {
+          "id": "overdrivenRhythm",
+          "name": "Overdriven rhythm",
+          "notes": "Amp and FET are already off.",
+          "source": "Variants row 22",
+          "changes": [
+            {"slot": 4, "params": {"highCut": 8000}},
+            {"return": "electricSpring", "silent": true}
+          ]
+        },
+        {
+          "id": "distortedDoubles",
+          "name": "Distorted doubles",
+          "notes": "Needs two recorded takes.",
+          "source": "Variants row 23",
+          "changes": [
+            {"slot": 2, "params": {"lowCut": 100}},
+            {"slot": 4, "params": {"highCut": 7500}},
+            {"silenceSends": true}
+          ],
+          "choices": [
+            {
+              "id": "left",
+              "name": "Left take",
+              "changes": [
+                {"pan": -0.9}
+              ]
+            },
+            {
+              "id": "right",
+              "name": "Right take",
+              "changes": [
+                {"pan": 0.9}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.leadGuitar",
+      "name": "Singing lead",
+      "role": "leadGuitar",
+      "bus": "electricGuitars",
+      "trimTargetDb": -18,
+      "source": "Roles row 31",
+      "inserts": [
+        {"effect": "mrAmp", "label": "Sparkling Clean 1x12", "preset": "mrAmpClean1x12", "bypassed": true, "source": "Inserts row 125"},
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 110, "steep": 0, "f3": 440, "g3": -1.5, "q3": 1.2, "f5": 2100, "g5": 1, "q5": 1}, "source": "Inserts row 126"},
+        {"effect": "compressor", "label": "Level control", "params": {"threshold": -20, "ratio": 3, "attack": 20, "release": 140, "knee": 6, "makeup": 0, "mix": 1}, "source": "Inserts row 127"},
+        {"effect": "mrTape", "label": "Tape color", "params": {"speed": 1, "driveDb": 1, "bumpDb": 0, "hfRollHz": 15000, "wowFlutter": 0, "noiseOn": 0, "mix": 0.25, "outputDb": 0}, "bypassed": true, "source": "Inserts row 128"}
+      ],
+      "sends": [
+        {"return": "guitarDottedEighth", "levelDb": -12, "source": "Sends row 32"},
+        {"return": "brightGuitarPlate", "throw": true, "source": "Sends row 33"}
+      ],
+      "variants": [
+        {
+          "id": "leadSolo",
+          "name": "Lead solo",
+          "notes": "Already centered.",
+          "source": "Variants row 24",
+          "changes": [
+            {"return": "guitarDottedEighth", "levelDb": -15},
+            {"return": "brightGuitarPlate", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "drivenLead",
+          "name": "Driven lead",
+          "notes": "Amp is already off and Compressor already on.",
+          "source": "Preset choices row 17",
+          "changes": [
+            {"slot": 4, "on": true, "params": {"mix": 0.2}},
+            {"return": "guitarDottedEighth", "levelDb": -17},
+            {"return": "brightGuitarPlate", "levelDb": -22}
+          ]
+        },
+        {
+          "id": "distortedLead",
+          "name": "Distorted lead",
+          "notes": "Turn slot 3 off if the source is already limited.",
+          "source": "Preset choices row 18",
+          "changes": [
+            {"slot": 2, "params": {"highCut": 8000}},
+            {"return": "guitarDottedEighth", "levelDb": -19},
+            {"return": "brightGuitarPlate", "silent": true}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.mutedGuitar",
+      "name": "Muted clean groove",
+      "role": "mutedGuitar",
+      "bus": "electricGuitars",
+      "pan": 0.35,
+      "trimTargetDb": -18,
+      "source": "Roles row 32",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 110, "steep": 0, "f3": 320, "g3": -1, "q3": 1.2, "f5": 3400, "g5": 1, "q5": 1}, "source": "Inserts row 129"},
+        {"effect": "fetCompressor", "label": "Lead vocal catch", "preset": "vocalLeadCatch", "source": "Inserts row 130"},
+        {"effect": "transientShaper", "label": "Attack and tail", "params": {"attack": 0.08, "sustain": -0.15, "output": 0}, "bypassed": true, "source": "Inserts row 131"},
+        {"effect": "softClipper", "label": "Peak rounding", "params": {"drive": 1.5, "ceiling": -1, "softness": 0.6}, "bypassed": true, "source": "Inserts row 132"}
+      ],
+      "sends": [
+        {"return": "guitarSlapback", "throw": true, "source": "Sends row 34"}
+      ],
+      "variants": [
+        {
+          "id": "heavyPalmMute",
+          "name": "Heavy palm mute",
+          "notes": "Sends are already silent. Set the threshold by ear.",
+          "source": "Variants row 25",
+          "changes": [
+            {"slot": 2, "on": false},
+            {"slot": 1, "params": {"lowCut": 85, "highCut": 7500, "dynFreq": 170, "dynRange": -3, "dynThreshold": -24, "dynQ": 2, "dynAttack": 5, "dynRelease": 120}}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.electricGuitarS",
+      "name": "Stratocaster glass",
+      "role": "electricGuitarS",
+      "bus": "electricGuitars",
+      "pan": 0.3,
+      "trimTargetDb": -18,
+      "source": "Roles row 33",
+      "inserts": [
+        {"effect": "mrAmp", "label": "Sparkling Clean 1x12", "preset": "mrAmpClean1x12", "bypassed": true, "source": "Inserts row 133"},
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 95, "steep": 0, "f3": 220, "g3": 1, "q3": 1.2, "f5": 3300, "g5": -2, "q5": 1}, "source": "Inserts row 134"},
+        {"effect": "fetCompressor", "label": "Lead vocal catch", "preset": "vocalLeadCatch", "source": "Inserts row 135"},
+        {"effect": "mrTape", "label": "Tape color", "params": {"speed": 1, "driveDb": 1, "bumpDb": 0, "hfRollHz": 15000, "wowFlutter": 0, "noiseOn": 0, "mix": 0.25, "outputDb": 0}, "bypassed": true, "source": "Inserts row 136"},
+        {"effect": "chorus", "label": "Slow width", "params": {"rate": 0.35, "depth": 2, "mix": 0.16}, "bypassed": true, "source": "Inserts row 137"}
+      ],
+      "sends": [
+        {"return": "electricSpring", "levelDb": -19, "source": "Sends row 35"},
+        {"return": "guitarTapeEcho", "throw": true, "source": "Sends row 36"}
+      ],
+      "variants": [
+        {
+          "id": "glassAndTape",
+          "name": "Glass and tape",
+          "source": "Variants row 26",
+          "changes": [
+            {"slot": 5, "on": true, "params": {"mix": 0.12}},
+            {"return": "guitarTapeEcho", "levelDb": -21},
+            {"return": "electricSpring", "levelDb": -23}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.electricGuitarT",
+      "name": "Telecaster snap",
+      "role": "electricGuitarT",
+      "bus": "electricGuitars",
+      "pan": 0.35,
+      "trimTargetDb": -18,
+      "source": "Roles row 34",
+      "inserts": [
+        {"effect": "mrAmp", "label": "Sparkling Clean 1x12", "preset": "mrAmpClean1x12", "bypassed": true, "source": "Inserts row 138"},
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 100, "steep": 0, "f3": 480, "g3": -1.5, "q3": 1.2, "f5": 3500, "g5": -2, "q5": 1}, "source": "Inserts row 139"},
+        {"effect": "fetCompressor", "label": "Lead vocal catch", "preset": "vocalLeadCatch", "source": "Inserts row 140"},
+        {"effect": "mrSoother", "label": "Soft resonance control", "params": {"mode": 0, "depth": 22, "lowHz": 2300, "highHz": 5200, "maxCutDb": 2, "mix": 80}, "bypassed": true, "source": "Inserts row 141"},
+        {"effect": "saturator", "label": "Harmonics", "params": {"drive": 3, "tone": 12000, "output": -1.5, "mix": 0.35}, "bypassed": true, "source": "Inserts row 142"}
+      ],
+      "sends": [
+        {"return": "guitarSlapback", "levelDb": -20, "source": "Sends row 37"},
+        {"return": "electricSpring", "throw": true, "source": "Sends row 38"}
+      ],
+      "variants": [
+        {
+          "id": "countryTwang",
+          "name": "Country twang",
+          "notes": "Turn slot 4 on only if pick attacks are sharp.",
+          "source": "Variants row 27",
+          "changes": [
+            {"return": "guitarSlapback", "levelDb": -17},
+            {"return": "electricSpring", "levelDb": -24}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.synthLead",
+      "name": "Synth hook",
+      "role": "synthLead",
+      "bus": "synths",
+      "trimTargetDb": -18,
+      "source": "Roles row 35",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 120, "steep": 0, "f3": 1350, "g3": -1.5, "q3": 1.2, "f5": 3200, "g5": 0.5, "q5": 1}, "source": "Inserts row 143"},
+        {"effect": "compressor", "label": "Level control", "params": {"threshold": -16, "ratio": 2, "attack": 15, "release": 100, "knee": 6, "makeup": 0, "mix": 1}, "bypassed": true, "source": "Inserts row 144"},
+        {"effect": "saturator", "label": "Harmonics", "params": {"drive": 3, "tone": 12000, "output": -1.5, "mix": 0.35}, "source": "Inserts row 145"},
+        {"effect": "softClipper", "label": "Peak rounding", "params": {"drive": 1.5, "ceiling": -1, "softness": 0.6}, "bypassed": true, "source": "Inserts row 146"}
+      ],
+      "sends": [
+        {"return": "synthStereoDelay", "levelDb": -19, "source": "Sends row 39"}
+      ]
+    },
+    {
+      "id": "factory.pad",
+      "name": "Wide pad",
+      "role": "pad",
+      "bus": "synths",
+      "trimTargetDb": -18,
+      "source": "Roles row 36",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 170, "steep": 0, "f3": 320, "g3": -1.5, "q3": 1.2, "f5": 2100, "g5": -1.5, "q5": 1}, "source": "Inserts row 147"},
+        {"effect": "chorus", "label": "Slow width", "params": {"rate": 0.35, "depth": 2, "mix": 0.16}, "bypassed": true, "source": "Inserts row 148"},
+        {"effect": "mrTremolo", "label": "1/4 Triangle Pan", "preset": "mrTremoloWidePingPan", "bypassed": true, "source": "Inserts row 149"},
+        {"effect": "mrSoother", "label": "Soft resonance control", "params": {"mode": 0, "depth": 22, "lowHz": 1800, "highHz": 8000, "maxCutDb": 2, "mix": 80}, "bypassed": true, "source": "Inserts row 150"}
+      ],
+      "sends": [
+        {"return": "padWideHall", "levelDb": -15, "source": "Sends row 40"}
+      ]
+    },
+    {
+      "id": "factory.pluck",
+      "name": "Pluck pulse",
+      "role": "pluck",
+      "bus": "synths",
+      "trimTargetDb": -18,
+      "source": "Roles row 37",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 135, "steep": 0, "f3": 650, "g3": -1, "q3": 1.2, "f5": 3250, "g5": 0.5, "q5": 1}, "source": "Inserts row 151"},
+        {"effect": "transientShaper", "label": "Attack and tail", "params": {"attack": 0.1, "sustain": -0.08, "output": 0}, "source": "Inserts row 152"},
+        {"effect": "saturator", "label": "Harmonics", "params": {"drive": 3, "tone": 12000, "output": -1.5, "mix": 0.35}, "bypassed": true, "source": "Inserts row 153"},
+        {"effect": "softClipper", "label": "Peak rounding", "params": {"drive": 1.5, "ceiling": -1, "softness": 0.6}, "bypassed": true, "source": "Inserts row 154"}
+      ],
+      "sends": [
+        {"return": "keysWidePingPong", "levelDb": -15, "source": "Sends row 41"}
+      ]
+    },
+    {
+      "id": "factory.strings",
+      "name": "String ensemble",
+      "role": "strings",
+      "bus": "strings",
+      "trimTargetDb": -18,
+      "source": "Roles row 38",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 42, "steep": 0, "f3": 460, "g3": -1, "q3": 1.2, "f5": 3300, "g5": -0.5, "q5": 1}, "source": "Inserts row 155"},
+        {"effect": "optoLeveler", "label": "Keys gentle level", "preset": "keysGentle", "bypassed": true, "source": "Inserts row 156"}
+      ],
+      "sends": [
+        {"return": "orchestraConcertHall", "levelDb": -18, "source": "Sends row 42"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -22}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.violins",
+      "name": "Violin silk",
+      "role": "violins",
+      "bus": "strings",
+      "trimTargetDb": -18,
+      "source": "Roles row 39",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 140, "steep": 0, "f3": 510, "g3": -1, "q3": 1.2, "f5": 3600, "g5": -1, "q5": 1}, "source": "Inserts row 157"},
+        {"effect": "mrSoother", "label": "Soft resonance control", "params": {"mode": 0, "depth": 22, "lowHz": 2200, "highHz": 5200, "maxCutDb": 2, "mix": 80}, "bypassed": true, "source": "Inserts row 158"}
+      ],
+      "sends": [
+        {"return": "orchestraConcertHall", "levelDb": -19, "source": "Sends row 43"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -22}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.cellos",
+      "name": "Cello body",
+      "role": "cellos",
+      "bus": "strings",
+      "trimTargetDb": -18,
+      "source": "Roles row 40",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 65, "steep": 0, "f3": 420, "g3": -1.5, "q3": 1.2, "f5": 220, "g5": 0.5, "q5": 1}, "source": "Inserts row 159"},
+        {"effect": "optoLeveler", "label": "Keys gentle level", "preset": "keysGentle", "bypassed": true, "source": "Inserts row 160"}
+      ],
+      "sends": [
+        {"return": "orchestraConcertHall", "levelDb": -20, "source": "Sends row 44"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -22}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.violas",
+      "name": "Viola warmth",
+      "role": "violas",
+      "bus": "strings",
+      "trimTargetDb": -18,
+      "source": "Roles row 41",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 120, "steep": 0, "f3": 480, "g3": -1, "q3": 1.2, "f5": 2600, "g5": -0.5, "q5": 1}, "source": "Inserts row 161"},
+        {"effect": "optoLeveler", "label": "Keys gentle level", "preset": "keysGentle", "bypassed": true, "source": "Inserts row 162"}
+      ],
+      "sends": [
+        {"return": "orchestraConcertHall", "levelDb": -19, "source": "Sends row 45"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -22}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.brass",
+      "name": "Horn section",
+      "role": "brass",
+      "bus": "brassAndHorns",
+      "trimTargetDb": -18,
+      "source": "Roles row 42",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 65, "steep": 0, "f3": 600, "g3": -1.5, "q3": 1.2, "f5": 2400, "g5": -1, "q5": 1}, "source": "Inserts row 163"},
+        {"effect": "compressor", "label": "Level control", "params": {"threshold": -15, "ratio": 2, "attack": 20, "release": 110, "knee": 6, "makeup": 0, "mix": 1}, "bypassed": true, "source": "Inserts row 164"},
+        {"effect": "mrTape", "label": "Tape color", "params": {"speed": 1, "driveDb": 1, "bumpDb": 0, "hfRollHz": 15000, "wowFlutter": 0, "noiseOn": 0, "mix": 0.25, "outputDb": 0}, "bypassed": true, "source": "Inserts row 165"}
+      ],
+      "sends": [
+        {"return": "shortHornRoom", "levelDb": -18, "source": "Sends row 46"},
+        {"return": "orchestralSlapback", "throw": true, "source": "Sends row 47"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "shortHornRoom", "levelDb": -19}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.trumpets",
+      "name": "Trumpet focus",
+      "role": "trumpets",
+      "bus": "brassAndHorns",
+      "trimTargetDb": -18,
+      "source": "Roles row 43",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 135, "steep": 0, "f3": 680, "g3": -1, "q3": 1.2, "f5": 3100, "g5": -1.5, "q5": 1}, "source": "Inserts row 166"},
+        {"effect": "fetCompressor", "label": "Lead vocal catch", "preset": "vocalLeadCatch", "bypassed": true, "source": "Inserts row 167"},
+        {"effect": "mrSoother", "label": "Soft resonance control", "params": {"mode": 0, "depth": 22, "lowHz": 1500, "highHz": 4000, "maxCutDb": 2, "mix": 80}, "bypassed": true, "source": "Inserts row 168"}
+      ],
+      "sends": [
+        {"return": "shortHornRoom", "levelDb": -20, "source": "Sends row 48"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "shortHornRoom", "levelDb": -19}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.trombones",
+      "name": "Trombone weight",
+      "role": "trombones",
+      "bus": "brassAndHorns",
+      "trimTargetDb": -18,
+      "source": "Roles row 44",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 85, "steep": 0, "f3": 460, "g3": -1.5, "q3": 1.2, "f5": 2100, "g5": -0.5, "q5": 1}, "source": "Inserts row 169"},
+        {"effect": "optoLeveler", "label": "Keys gentle level", "preset": "keysGentle", "bypassed": true, "source": "Inserts row 170"},
+        {"effect": "mrTape", "label": "Tape color", "params": {"speed": 1, "driveDb": 1, "bumpDb": 0, "hfRollHz": 15000, "wowFlutter": 0, "noiseOn": 0, "mix": 0.25, "outputDb": 0}, "bypassed": true, "source": "Inserts row 171"}
+      ],
+      "sends": [
+        {"return": "shortHornRoom", "levelDb": -20, "source": "Sends row 49"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "shortHornRoom", "levelDb": -19}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.saxophones",
+      "name": "Tenor sax focus",
+      "role": "saxophones",
+      "bus": "brassAndHorns",
+      "trimTargetDb": -18,
+      "source": "Roles row 45",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 90, "steep": 0, "f3": 710, "g3": -1.5, "q3": 1.2, "f5": 2300, "g5": -1, "q5": 1}, "source": "Inserts row 172"},
+        {"effect": "optoLeveler", "label": "Keys gentle level", "preset": "keysGentle", "source": "Inserts row 173"},
+        {"effect": "saturator", "label": "Harmonics", "params": {"drive": 3, "tone": 12000, "output": -1.5, "mix": 0.35}, "bypassed": true, "source": "Inserts row 174"}
+      ],
+      "sends": [
+        {"return": "orchestraChamber", "levelDb": -19, "source": "Sends row 50"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -22}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        },
+        {
+          "id": "saxRegister",
+          "name": "Sax register",
+          "notes": "Three choices in one variant. Tenor equals the base.",
+          "source": "Variants row 31",
+          "changes": [],
+          "choices": [
+            {
+              "id": "baritone",
+              "name": "Baritone",
+              "changes": [
+                {"slot": 1, "params": {"lowCut": 60}}
+              ]
+            },
+            {
+              "id": "tenor",
+              "name": "Tenor",
+              "changes": [
+                {"slot": 1, "params": {"lowCut": 90}}
+              ]
+            },
+            {
+              "id": "alto",
+              "name": "Alto",
+              "changes": [
+                {"slot": 1, "params": {"lowCut": 130}}
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.woodwind",
+      "name": "Woodwind ensemble",
+      "role": "woodwind",
+      "bus": "woodwinds",
+      "trimTargetDb": -18,
+      "source": "Roles row 46",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 65, "steep": 0, "f3": 520, "g3": -1, "q3": 1.2, "f5": 1900, "g5": -0.5, "q5": 1}, "source": "Inserts row 175"},
+        {"effect": "optoLeveler", "label": "Keys gentle level", "preset": "keysGentle", "bypassed": true, "source": "Inserts row 176"}
+      ],
+      "sends": [
+        {"return": "orchestraChamber", "levelDb": -19, "source": "Sends row 51"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -22}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.flutes",
+      "name": "Flute air",
+      "role": "flutes",
+      "bus": "woodwinds",
+      "trimTargetDb": -18,
+      "source": "Roles row 47",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 175, "steep": 0, "f3": 700, "g3": -1, "q3": 1.2, "f5": 3100, "g5": -1.5, "q5": 1}, "source": "Inserts row 177"},
+        {"effect": "mrSoother", "label": "Soft resonance control", "params": {"mode": 0, "depth": 22, "lowHz": 2400, "highHz": 4400, "maxCutDb": 2, "mix": 80}, "bypassed": true, "source": "Inserts row 178"}
+      ],
+      "sends": [
+        {"return": "orchestraChamber", "levelDb": -21, "source": "Sends row 52"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -22}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.clarinets",
+      "name": "Clarinet warmth",
+      "role": "clarinets",
+      "bus": "woodwinds",
+      "trimTargetDb": -18,
+      "source": "Roles row 48",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 115, "steep": 0, "f3": 470, "g3": -1, "q3": 1.2, "f5": 1600, "g5": -1, "q5": 1}, "source": "Inserts row 179"},
+        {"effect": "optoLeveler", "label": "Keys gentle level", "preset": "keysGentle", "bypassed": true, "source": "Inserts row 180"}
+      ],
+      "sends": [
+        {"return": "orchestraChamber", "levelDb": -20, "source": "Sends row 53"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -22}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        },
+        {
+          "id": "bassClarinet",
+          "name": "Bass clarinet",
+          "notes": "Opto is already off.",
+          "source": "Variants row 32",
+          "changes": [
+            {"slot": 1, "params": {"lowCut": 65}}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.oboes",
+      "name": "Oboe detail",
+      "role": "oboes",
+      "bus": "woodwinds",
+      "trimTargetDb": -18,
+      "source": "Roles row 49",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 165, "steep": 0, "f3": 650, "g3": -1, "q3": 1.2, "f5": 1650, "g5": -1.5, "q5": 1}, "source": "Inserts row 181"},
+        {"effect": "mrSoother", "label": "Soft resonance control", "params": {"mode": 0, "depth": 22, "lowHz": 1000, "highHz": 2800, "maxCutDb": 2, "mix": 80}, "bypassed": true, "source": "Inserts row 182"}
+      ],
+      "sends": [
+        {"return": "orchestraChamber", "levelDb": -20, "source": "Sends row 54"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -22}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.bassoons",
+      "name": "Bassoon depth",
+      "role": "bassoons",
+      "bus": "woodwinds",
+      "trimTargetDb": -18,
+      "source": "Roles row 50",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 58, "steep": 0, "f3": 380, "g3": -1, "q3": 1.2, "f5": 1200, "g5": -0.5, "q5": 1}, "source": "Inserts row 183"},
+        {"effect": "optoLeveler", "label": "Keys gentle level", "preset": "keysGentle", "bypassed": true, "source": "Inserts row 184"}
+      ],
+      "sends": [
+        {"return": "orchestraChamber", "levelDb": -21, "source": "Sends row 55"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -22}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.fx",
+      "name": "Filtered sweep",
+      "role": "fx",
+      "bus": "fx",
+      "trimTargetDb": -18,
+      "source": "Roles row 51",
+      "inserts": [
+        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 230, "highCut": 13000, "steep": 0, "f3": 2200, "g3": -2.5, "q3": 1.2, "f5": 5800, "g5": -1.5, "q5": 1}, "source": "Inserts row 185"},
+        {"effect": "deEsser", "label": "Split-band control", "params": {"freq": 5700, "threshold": -28, "range": -3, "wide": 0}, "source": "Inserts row 186"}
+      ],
+      "sends": [
+        {"return": "longTransitionHall", "throw": true, "source": "Sends row 56"}
+      ],
+      "variants": [
+        {
+          "id": "whiteNoiseRiser",
+          "name": "White noise riser",
+          "notes": "R17 starts silent. Draw the rise to −15 dB.",
+          "source": "Variants row 33",
+          "changes": [
+            {
+              "chain": [
+                {"effect": "studioEq", "label": "Clean-up EQ", "params": {"lowCut": 280, "highCut": 13000, "steep": 0}},
+                {"effect": "deEsser", "label": "Harshness", "params": {"freq": 6000, "threshold": -28, "range": -3, "wide": 0}},
+                {"effect": "mrTremolo", "label": "Movement", "bypassed": true}
+              ]
+            }
+          ]
+        },
+        {
+          "id": "synthRiser",
+          "name": "Synth riser",
+          "notes": "Draw the 1–12 kHz sweep.",
+          "source": "Variants row 34",
+          "changes": [
+            {
+              "chain": [
+                {"effect": "studioEq", "label": "Clean-up EQ", "params": {"lowCut": 180, "steep": 0}},
+                {"effect": "filter", "label": "Sweep", "params": {"cutoff": 1000, "steep": 0}},
+                {"effect": "saturator", "label": "Warmth", "bypassed": true}
+              ]
+            }
+          ]
+        },
+        {
+          "id": "reverseCymbal",
+          "name": "Reverse cymbal",
+          "source": "Variants row 35",
+          "changes": [
+            {
+              "chain": [
+                {"effect": "studioEq", "label": "Clean-up EQ", "params": {"lowCut": 250, "steep": 0}},
+                {"effect": "transientShaper", "label": "Attack and tail", "bypassed": true}
+              ]
+            },
+            {"silenceSends": true}
+          ]
+        },
+        {
+          "id": "cinematicImpact",
+          "name": "Cinematic impact",
+          "source": "Variants row 36",
+          "changes": [
+            {
+              "chain": [
+                {"effect": "studioEq", "label": "Clean-up EQ", "params": {"lowCut": 40, "steep": 0}},
+                {"effect": "softClipper", "label": "Peak rounding", "params": {"drive": 1.5, "ceiling": -1, "softness": 0.6}}
+              ]
+            },
+            {"silenceSends": true}
+          ]
+        },
+        {
+          "id": "subDrop",
+          "name": "Sub drop",
+          "source": "Variants row 37",
+          "changes": [
+            {
+              "chain": [
+                {"effect": "studioEq", "label": "Clean-up EQ", "params": {"lowCut": 35, "steep": 0}},
+                {"effect": "mrLovendor", "label": "Low weight", "bypassed": true},
+                {"effect": "softClipper", "label": "Peak rounding", "params": {"drive": 1, "ceiling": -1, "softness": 0.6}}
+              ]
+            },
+            {"mono": true},
+            {"silenceSends": true}
+          ]
+        },
+        {
+          "id": "transitionSweep",
+          "name": "Transition sweep",
+          "notes": "R17 at −20 dB is optional.",
+          "source": "Variants row 38",
+          "changes": [
+            {
+              "chain": [
+                {"effect": "studioEq", "label": "Clean-up EQ", "params": {"lowCut": 220, "steep": 0}},
+                {"effect": "phaser", "label": "Movement", "bypassed": true},
+                {"effect": "mrTremolo", "label": "Pulse", "bypassed": true}
+              ]
+            },
+            {"return": "longTransitionHall", "silent": true}
+          ]
+        }
+      ]
+    }
+  ]
+}

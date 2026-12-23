@@ -551,6 +551,7 @@ namespace ms::model
         if (static_cast<int> (mixer.size()) < maxMixerChannels)
         {
             mixer.push_back ({ inst.name, 0.8f, 0.0f, false, false, {}, {}, 0 });
+            mixer.back().autoName = inst.name;
             inst.mixerChannel = static_cast<int> (mixer.size()) - 1;
         }
         else

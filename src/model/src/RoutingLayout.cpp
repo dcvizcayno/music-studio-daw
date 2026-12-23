@@ -85,7 +85,10 @@ namespace ms::model
             return RoutingRoleFamily::other;
 
         const auto cr = roles::channelRole (song, channel);
-        switch (cr.role)
+        // Room mics sit with the drums they belong to in songs on the catalog rules (ADR-0215).
+        if (cr.role == roles::Role::room && song.roleRules == RoleRules::catalog)
+            return RoutingRoleFamily::drums;
+        switch (roles::broadRole (cr.role))
         {
             case roles::Role::leadVocal:
             case roles::Role::backingVocal:

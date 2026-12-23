@@ -81,7 +81,7 @@ namespace ms::model::patterns
     [[nodiscard]] RoleFamily familyOf (roles::Role) noexcept;
     /** A sound's family: its built-in kind or General MIDI program first, then its name;
         none when unsure (a plugin with an unknown name, an untitled sample). */
-    [[nodiscard]] RoleFamily soundFamily (const Instrument&) noexcept;
+    [[nodiscard]] RoleFamily soundFamily (const Instrument&, RoleRules = RoleRules::original) noexcept;
 
     /** The advisory destination check for adding a sound to a pattern. `mismatch` only when
         both the sound and the pattern have a clear, different family; `suggestions` then lists

@@ -195,9 +195,12 @@ namespace ms::model::routing
         auto it = std::find_if (effects.begin(), effects.end(), [effectId] (const Effect& e) { return e.id == effectId; });
         if (it == effects.end())
             return false;
+        const bool waiting = ! it->keyRole.empty() && it->sidechain <= 0;
         if (key <= 0 || key == channel)
         {
             it->sidechain = -1;
+            if (! it->keyRole.empty())
+                it->bypassed = true;   // ADR-0215: off without the key it was made for
             return true;
         }
         if (! valid (p, key))
@@ -209,6 +212,8 @@ namespace ms::model::routing
         if (! test.canRoute (key, channel))
             return false;
         it->sidechain = key;
+        if (waiting)
+            it->bypassed = false;
         return true;
     }
 
@@ -266,7 +271,11 @@ namespace ms::model::routing
             m.sends.erase (std::remove_if (m.sends.begin(), m.sends.end(), [channel] (const Send& s) { return s.target == channel; }), m.sends.end());
             for (auto& s : m.sends) shift (s.target, 0);
             for (auto& e : m.effects)
+            {
+                if (e.sidechain == channel && ! e.keyRole.empty())
+                    e.bypassed = true;   // its key is gone (ADR-0215)
                 if (e.sidechain > 0) shift (e.sidechain, -1);
+            }
         }
         arrangements::forEachTrack (p, [&shift] (Track& t)
         {
@@ -389,6 +398,7 @@ namespace ms::model::routing
         m.separation = std::clamp (state.separation, -1.0f, 1.0f);
         m.swapSides = state.swapSides;
         m.delayMs = std::clamp (state.delayMs, 0.0f, MixerChannel::maxDelayMs);
+        m.factoryChain = {};   // another sound: no longer the factory chain (ADR-0215)
         m.effects.clear();
         for (auto& e : state.effects)
         {
@@ -396,6 +406,8 @@ namespace ms::model::routing
                 break;
             e.id = p.newId();
             e.sidechain = -1;
+            if (! e.keyRole.empty())
+                e.bypassed = true;
             m.effects.push_back (std::move (e));
         }
         p.pruneAutomation();
@@ -549,7 +561,7 @@ namespace ms::model::routing
             || static_cast<int> (p.mixer.size()) >= Project::maxMixerChannels)
             return -1;
         MixerChannel m;
-        m.name = t->name;
+        m.name = m.autoName = t->name;
         m.volume = 1.0f;   // unity: the track sounds as it did straight into the master
         p.mixer.push_back (std::move (m));
         t->mixerChannel = static_cast<int> (p.mixer.size()) - 1;

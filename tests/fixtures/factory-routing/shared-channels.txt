@@ -1,0 +1,7 @@
+channel 0 | Master | saved=- | role=none guessed | family=other | stage=0.0000,0.0000 | suggested=- | lowCut=0.0000 | vocal=no | out=0 direct=0 | volume=1.0000 pan=0.0000 mono=no
+channel 1 | Insert 1 | saved=- | role=drumBus guessed | family=drums | stage=0.0000,0.0000 | suggested=0.0000,0.2000 | lowCut=25.0000 | vocal=no | out=0 direct=0 | volume=0.8000 pan=0.0000 mono=no
+channel 2 | Voice | saved=- | role=leadVocal guessed | family=vocals | stage=0.0000,0.0000 | suggested=0.0000,0.0000 | lowCut=90.0000 | vocal=yes | out=0 direct=0 | volume=0.8000 pan=0.0000 mono=no
+channel 3 | Insert 3 | saved=- | role=strings guessed | family=orchestral | stage=0.0000,0.0000 | suggested=-0.6000,0.7500 | lowCut=100.0000 | vocal=no | out=0 direct=0 | volume=0.8000 pan=0.0000 mono=no
+channel 4 | Viola | saved=- | role=strings guessed | family=orchestral | stage=0.0000,0.0000 | suggested=-0.6000,0.7500 | lowCut=100.0000 | vocal=no | out=0 direct=0 | volume=0.8000 pan=0.0000 mono=no
+channel 5 | Insert 5 | saved=- | role=none guessed | family=other | stage=0.0000,0.0000 | suggested=- | lowCut=0.0000 | vocal=no | out=0 direct=0 | volume=0.8000 pan=0.0000 mono=no
+channel 6 | Violin | saved=- | role=strings guessed | family=orchestral | stage=0.0000,0.0000 | suggested=-0.6000,0.7500 | lowCut=100.0000 | vocal=no | out=0 direct=0 | volume=0.8000 pan=0.0000 mono=no

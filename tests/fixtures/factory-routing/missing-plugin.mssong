@@ -1,0 +1,53 @@
+{
+  "format": "music-studio-song",
+  "version": 3,
+  "nextId": "3",
+  "bpm": 120.0,
+  "timeSignature": "4/4",
+  "loopEnabled": true,
+  "loopStart": 0.0,
+  "loopEnd": 16.0,
+  "instruments": [],
+  "patterns": [],
+  "tracks": [
+    {
+      "id": "1",
+      "name": "Lead vocal",
+      "kind": "audio",
+      "colour": "fff5a524",
+      "muted": false,
+      "armed": false,
+      "mixerChannel": 1,
+      "clips": []
+    }
+  ],
+  "mixer": [
+    {
+      "name": "Master",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Lead vocal",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [
+        {
+          "type": "plugin",
+          "plugin": "C:/Not Installed/Example.vst3",
+          "params": {
+          }
+        }
+      ],
+      "sends": []
+    }
+  ]
+}

@@ -222,6 +222,17 @@ namespace ms::model::icons
             case R::strings: return find ("strings");
             case R::brass: return find ("trumpet");
             case R::woodwind: return find ("flute");
+            case R::acousticPiano: return find ("grand-piano");
+            case R::classicalNylon: case R::dreadnoughtSteel: case R::auditoriumGuitar:
+            case R::concertGuitar: case R::parlorGuitar: return find ("acoustic-guitar");
+            case R::mutedGuitar: case R::electricGuitarS: case R::electricGuitarT: return find ("electric-guitar");
+            case R::violins: case R::violas: return find ("violin");
+            case R::cellos: return find ("cello");
+            case R::trumpets: return find ("trumpet");
+            case R::trombones: return find ("trombone");
+            case R::saxophones: return find ("saxophone");
+            case R::flutes: return find ("flute");
+            case R::clarinets: case R::oboes: case R::bassoons: return find ("clarinet");
             case R::fx: case R::none: break;
         }
         return {};
@@ -276,8 +287,8 @@ namespace ms::model::icons
         return forChannel (project, track.mixerChannel);
     }
 
-    Icon forInstrument (const Instrument& instrument)
+    Icon forInstrument (const Instrument& instrument, RoleRules roleRules)
     {
-        return forPart (instrument.name, roles::guessFromInstrument (instrument));
+        return forPart (instrument.name, roles::guessFromInstrument (instrument, roleRules));
     }
 }

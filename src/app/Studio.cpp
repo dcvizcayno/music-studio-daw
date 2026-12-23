@@ -25,6 +25,7 @@
 #include <ms/core/Paths.h>
 
 #include <algorithm>
+#include <utility>
 #include <cmath>
 
 namespace ms::app
@@ -1211,6 +1212,7 @@ namespace ms::app
     {
         dirty = true;
         ++editCount;
+        noteMissingKeys();
         validateSelection();
         refitTempoClips();
         pushToEngine();
@@ -3742,6 +3744,8 @@ namespace ms::app
         // "+ Track" menu adds audio or instrument tracks as the song needs them.
         model::Project p;
         p.info = model::sanitised (info);
+        if (factoryRouting)
+            p.roleRules = model::RoleRules::catalog;   // ADR-0215; a song that exists keeps its own rules
         replaceProject (std::move (p));
     }
 
@@ -3943,6 +3947,8 @@ namespace ms::app
 
     void Studio::timerCallback()
     {
+        if (keyWarning.isNotEmpty())
+            setMessage (std::exchange (keyWarning, {}));
         audio.projectPlayer().collectGarbage();
         audio.engineProcessor().collectTranslateGarbage();
         if (audio.projectPlayer().latencyChanged())

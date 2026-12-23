@@ -933,12 +933,50 @@ namespace ms::app
         /** On: new channels (an imported audio file, a new instrument, an imported MIDI file) get
             their role's chain and default bus. Off: only "Set up chains and buses" does. */
         void setAutoChains (bool on) noexcept { autoChains = on; }
+        /** "New factory routing" (ADR-0215): the factory chains, groups and returns instead of the
+            earlier set. Off until the owner has approved the sound; no screen offers it yet. */
+        void setFactoryRouting (bool on);
+        [[nodiscard]] bool factoryRoutingOn() const noexcept { return factoryRouting; }
         [[nodiscard]] bool autoChainsOn() const noexcept { return autoChains; }
         /** Loads chains and buses on these channels, inside the current undo step; untouched
             channels only (SignalChains.h). Says what it did in the status bar when it did something. */
         model::chains::Report applySignalChains (const std::vector<int>& channels, model::chains::Options = {});
         /** When chains load automatically: applySignalChains() on channels from `mixerSizeBefore` up. */
         void autoChainNewChannels (size_t mixerSizeBefore);
+        /** Channels whose role would differ under the approved instrument roles (ADR-0215), as
+            "Channel: Piano becomes Keys". Empty when the song uses them already or nothing differs. */
+        [[nodiscard]] juce::StringArray newRoleChanges() const;
+        /** Saves a copy of the song that uses the approved instrument roles. The open song and its
+            file stay as they are, and a file that exists is never replaced. */
+        core::Result saveCopyWithNewRoles (const juce::File& target);
+
+        /** What switchChain() would do, worked out on a copy: nothing in the song changes. */
+        struct SwitchPreview
+        {
+            model::chains::SwitchReport report;   ///< with the lists the user has to agree to
+            model::Project after;                 ///< the song as it would be; the same as now when refused
+        };
+        [[nodiscard]] SwitchPreview previewSwitch (int channel, const model::chains::ChainPick&, model::chains::Options = {}) const;
+        [[nodiscard]] SwitchPreview previewReturn (const std::string& returnId, const std::string& variantId) const;
+        /** The user's own chain for the channel's role, from their chains file. It loads only where
+            applyFactory() would load it: on a channel with no effects and no factory chain. */
+        [[nodiscard]] SwitchPreview previewOwnChain (int channel, model::chains::Options = {}) const;
+        model::chains::SwitchReport applyOwnChain (int channel, model::chains::Options = {});
+        /** Roles whose chain comes from the user's file. Empty while factory routing is off. */
+        [[nodiscard]] const std::vector<std::string>& personalChainRoles() const noexcept { return personalRoles; }
+        /** What to do before turning Vocal PitchTune on. The app never turns it on by itself. */
+        [[nodiscard]] static juce::String pitchTuneHint (bool songHasKey)
+        {
+            return songHasKey ? "Ready. Turn on after checking a single voice." : "Set the song key first.";
+        }
+        /** Puts another factory chain or variant on a channel, as one undo step (ADR-0215). When it
+            would replace something of the user's, nothing changes and the report lists it: show
+            that, then call again with `yes`. */
+        model::chains::SwitchReport switchChain (int channel, const model::chains::ChainPick&, bool yes = false, model::chains::Options = {});
+        /** The same for a shared return; an empty variant goes back to the return itself. */
+        model::chains::SwitchReport switchReturn (const std::string& returnId, const std::string& variantId, bool yes = false);
+        /** Says so when an edit took away the channel that keyed a factory effect. */
+        void noteMissingKeys();
         /** The whole song as one undo step (the mixer's Signal chains menu). */
         void setUpSignalChains (model::chains::Options = {});
 
@@ -963,6 +1001,12 @@ namespace ms::app
 
         model::chains::ChainSet chainSet;
         bool autoChains = true;
+        std::vector<std::string> personalRoles;
+        bool factoryRouting = false;
+        size_t keysMissing = 0;       ///< effects off for want of a key, as last counted
+        [[nodiscard]] std::string pluginNamed (const std::string& name) const;
+        model::chains::SwitchReport finishSwitch (model::Project before, model::chains::SwitchReport);
+        juce::String keyWarning;      ///< said on the next timer tick, after the edit's own message
         [[nodiscard]] juce::String describe (const model::chains::Report&) const;
 
         void timerCallback() override;

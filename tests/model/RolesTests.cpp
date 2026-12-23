@@ -216,3 +216,196 @@ TEST_CASE ("Guide progress: checks and hand ticks", "[guides]")
     REQUIRE (setTicked (p, "mastering", "listen", false));
     CHECK (p.guideTicks.empty());   // an empty guide entry is removed
 }
+
+#include <ms/model/InstrumentIcons.h>
+#include <ms/model/Patterns.h>
+#include <ms/model/RoutingLayout.h>
+#include <ms/model/SignalChains.h>
+#include <ms/model/Stage.h>
+
+TEST_CASE ("The catalog rules find the new roles by name, the original rules never do", "[roles]")
+{
+    struct Row { const char* name; Role original, catalog; };
+    for (const auto& r : std::initializer_list<Row> {
+             { "Violin 1", Role::strings, Role::violins },        { "Fiddle", Role::none, Role::violins },
+             { "Violas", Role::none, Role::violas },              { "Cello", Role::strings, Role::cellos },
+             { "Trumpet 2", Role::brass, Role::trumpets },        { "Trombones", Role::none, Role::trombones },
+             { "Alto Sax", Role::brass, Role::saxophones },       { "Saxophone", Role::none, Role::saxophones },
+             { "Flute", Role::woodwind, Role::flutes },           { "Clarinet", Role::woodwind, Role::clarinets },
+             { "Oboe", Role::woodwind, Role::oboes },             { "Bassoon", Role::woodwind, Role::bassoons },
+             { "Nylon guitar", Role::acousticGuitar, Role::classicalNylon },
+             { "Dreadnought", Role::none, Role::dreadnoughtSteel },
+             { "Grand Auditorium", Role::piano, Role::auditoriumGuitar },
+             { "Concert guitar", Role::electricGuitar, Role::concertGuitar },
+             { "Classical guitar", Role::electricGuitar, Role::classicalNylon },
+             { "Electric guitar concert", Role::electricGuitar, Role::electricGuitar },
+             { "Acoustic concert guitar", Role::acousticGuitar, Role::concertGuitar },
+             { "Parlor acoustic", Role::acousticGuitar, Role::parlorGuitar },
+             { "Muted guitar", Role::electricGuitar, Role::mutedGuitar },
+             { "Strat", Role::electricGuitar, Role::electricGuitarS },
+             { "Telecaster rhythm", Role::electricGuitar, Role::electricGuitarT },
+             { "Strat lead", Role::electricGuitar, Role::leadGuitar },
+             { "Grand piano", Role::piano, Role::acousticPiano },  { "Concert Grand", Role::piano, Role::acousticPiano },
+             // Kept: a vaguer or different part must not be made exact.
+             { "Piano", Role::piano, Role::piano },               { "Electric Grand Piano", Role::piano, Role::piano },
+             { "Strings", Role::strings, Role::strings },         { "Violins and cellos", Role::strings, Role::strings },
+             { "Muted Trumpet", Role::brass, Role::trumpets },    { "Lead guitar", Role::leadGuitar, Role::leadGuitar },
+             { "Guitar", Role::electricGuitar, Role::electricGuitar }, { "Piccolo snare", Role::snare, Role::snare },
+             { "Concert toms", Role::toms, Role::toms },          { "Vox", Role::leadVocal, Role::leadVocal },
+             { "Ocarina", Role::none, Role::none },               { "Audio 3", Role::none, Role::none } })
+    {
+        INFO (r.name);
+        CHECK (guessFromName (r.name) == r.original);
+        CHECK (guessFromName (r.name, RoleRules::catalog) == r.catalog);
+    }
+}
+
+TEST_CASE ("Several instruments of one family on a channel give the broader role", "[roles]")
+{
+    const auto roleOf = [] (std::initializer_list<const char*> names, RoleRules rules = RoleRules::catalog)
+    {
+        Project p;
+        p.roleRules = rules;
+        p.mixer.resize (2);
+        p.mixer[1].name = "Insert 1";
+        for (const auto* name : names)
+        {
+            Instrument i;
+            i.kind = InstrumentKind::sampler;
+            i.name = name;
+            i.mixerChannel = 1;
+            p.instruments.push_back (i);
+        }
+        return channelRole (p, 1).role;
+    };
+    CHECK (roleOf ({ "Violin", "Violin 2" }) == Role::violins);
+    CHECK (roleOf ({ "Violin", "Viola" }) == Role::strings);
+    CHECK (roleOf ({ "Violin", "Viola", "Violin 2" }) == Role::strings);
+    CHECK (roleOf ({ "Violin", "Strings" }) == Role::strings);
+    CHECK (roleOf ({ "Trumpet", "Sax" }) == Role::brass);
+    CHECK (roleOf ({ "Flute", "Violin" }) == Role::none);
+    CHECK (roleOf ({ "Violin", "Viola", "Flute" }) == Role::none);
+    CHECK (roleOf ({ "Violin", "Viola" }, RoleRules::original) == Role::strings);
+}
+
+TEST_CASE ("All 48 roles are in every table that lists roles", "[roles]")
+{
+    CHECK (all().size() == 48);
+    int added = 0;
+    for (const auto& r : all())
+    {
+        INFO (r.id);
+        added += r.parent != Role::none ? 1 : 0;
+        CHECK (info (broadRole (r.role)).parent == Role::none);   // one level only
+        CHECK (patterns::familyOf (r.role) != patterns::RoleFamily::none);
+        CHECK (patterns::familyOf (r.role) == patterns::familyOf (broadRole (r.role)));
+        if (r.role != Role::fx)
+            CHECK (icons::forRole (r.role).valid());
+
+        Project p;
+        p.mixer.resize (2);
+        p.mixer[1].role = r.id;
+        CHECK (stage::suggestion (p, 1).has_value());
+        CHECK (roleFamilyFor (p, 1) != RoutingRoleFamily::other);
+        if (r.role == Role::room)
+        {
+            CHECK (roleFamilyFor (p, 1) == RoutingRoleFamily::fxReturns);
+            p.roleRules = RoleRules::catalog;
+            CHECK (roleFamilyFor (p, 1) == RoutingRoleFamily::drums);
+        }
+    }
+    CHECK (added == 19);
+    CHECK (std::string (info (*fromId ("drumBus")).name) == "Full drum stem");
+}
+
+TEST_CASE ("A new role uses its broader role's chain until it has its own", "[roles]")
+{
+    chains::ChainSet set;
+    set.chains.push_back ({});
+    set.chains.back().role = "strings";
+    REQUIRE (set.chainForRole (Role::violins) != nullptr);
+    CHECK (set.chainForRole (Role::violins)->role == "strings");
+    CHECK (set.chainForRole (Role::flutes) == nullptr);
+    CHECK (set.chainForRole (Role::none) == nullptr);
+    set.chains.push_back ({});
+    set.chains.back().role = "violins";
+    CHECK (set.chainForRole (Role::violins)->role == "violins");
+}
+
+TEST_CASE ("An orchestra and a set of guitars placed by role do not crowd themselves", "[roles]")
+{
+    for (const auto& band : { std::vector<const char*> { "violins", "violas", "cellos", "flutes", "oboes", "clarinets", "bassoons", "trumpets", "trombones", "saxophones" },
+                              std::vector<const char*> { "electricGuitar", "electricGuitarT", "mutedGuitar", "leadGuitar" },
+                              std::vector<const char*> { "electricGuitarS", "electricGuitarT", "mutedGuitar" },
+                              std::vector<const char*> { "strings", "violins", "violas", "cellos" } })
+    {
+        Project p;
+        p.mixer.resize (1);
+        for (const auto* id : band)
+        {
+            const auto t = p.addTrack (id, TrackKind::audio);
+            p.mixer.push_back ({});
+            p.mixer.back().role = id;
+            p.findTrack (t)->mixerChannel = static_cast<int> (p.mixer.size()) - 1;
+        }
+        REQUIRE (stage::placeAll (p) == static_cast<int> (band.size()));
+        CHECK (stage::crowded (p).empty());
+    }
+}
+
+TEST_CASE ("The catalog rules: chosen, exact sound, typed name, kind of instrument, track", "[roles]")
+{
+    Project p;
+    p.roleRules = RoleRules::catalog;
+    const auto id = p.addInstrument ("Voice Oohs", InstrumentKind::soundfont);
+    auto* inst = p.findInstrument (id);
+    const auto c = inst->mixerChannel;
+    const auto role = [&] { return channelRole (p, c).role; };
+    inst->program = 53;
+    CHECK (role() == Role::backingVocal);          // never a lead vocal
+    p.mixer[static_cast<size_t> (c)].name = "Lead Vox";
+    CHECK (role() == Role::backingVocal);          // the exact sound beats a typed name
+    inst->program = 56;
+    CHECK (role() == Role::trumpets);              // follows the patch while automatic
+    p.mixer[static_cast<size_t> (c)].role = "piano";
+    inst->program = 40;
+    CHECK (role() == Role::piano);                 // a chosen role never moves
+    p.mixer[static_cast<size_t> (c)].role.clear();
+
+    inst->soundFont = "mine.sf2";                  // program numbers mean nothing certain now
+    CHECK (role() == Role::leadVocal);             // so the typed name counts
+    p.mixer[static_cast<size_t> (c)].name = "Voice Oohs";
+    CHECK (role() == Role::strings);               // the app's own name does not; the family does
+
+    // A track's name is the last resort.
+    inst->kind = InstrumentKind::plugin;
+    inst->name = "Some plugin";
+    CHECK (role() == Role::none);
+    p.findTrack (p.addTrack ("Oboe"))->mixerChannel = c;
+    CHECK (role() == Role::oboes);
+}
+
+TEST_CASE ("The catalog rules on shared channels, the sampler and other presets", "[roles]")
+{
+    Project p;
+    p.roleRules = RoleRules::catalog;
+    const auto add = [&] (InstrumentKind kind, const char* name, const char* preset = "keys")
+    {
+        const auto id = p.addInstrument (name, kind);
+        p.findInstrument (id)->preset = preset;
+        return p.findInstrument (id)->mixerChannel;
+    };
+    const auto kick = add (InstrumentKind::kick, "Kick");
+    CHECK (channelRole (p, kick).role == Role::kick);
+    p.findInstrument (p.addInstrument ("Snare", InstrumentKind::snare))->mixerChannel = kick;
+    CHECK (channelRole (p, kick).role == Role::drumBus);
+
+    CHECK (channelRole (p, add (InstrumentKind::sampler, "Mr Sampler")).role == Role::none);   // the user decides
+    CHECK (channelRole (p, add (InstrumentKind::plucked, "Nylon Classical", "nylon")).role == Role::classicalNylon);
+    CHECK (channelRole (p, add (InstrumentKind::plucked, "Concert Harp", "harp")).role == Role::pluck);
+    CHECK (channelRole (p, add (InstrumentKind::plucked, "Warm Finger Bass", "bass")).role == Role::bass);
+    CHECK (channelRole (p, add (InstrumentKind::synth, "Brass", "brass")).role == Role::brass);
+    CHECK (channelRole (p, add (InstrumentKind::synth, "Bass", "bass")).role == Role::synthBass);
+    CHECK (channelRole (p, add (InstrumentKind::synth, "Reese", "reese")).role == Role::synthBass);
+    CHECK (channelRole (p, add (InstrumentKind::synth, "Wobble bass", "wobble")).role == Role::synthBass);
+}

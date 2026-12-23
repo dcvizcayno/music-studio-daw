@@ -213,6 +213,11 @@ namespace ms::model
     /** Mixer stereo pan law (ADR-0128, audit M1). Default `linear0dB` preserves 0 dB center balance
         for backward compatibility; `-3 dB`, `-4.5 dB` and `-6 dB` attenuate centre to keep perceived
         loudness steady across pan moves. */
+    /** Which rules turn names and instruments into track roles (ADR-0215). A song without a saved
+        role has it worked out again every time it opens, so each song keeps the rules it was made
+        with. `original` is frozen: songs made before the choice existed must never change. */
+    enum class RoleRules : int { original = 1, catalog = 2 };
+
     enum class PanLaw : int { linear0dB = 0, constantPower3dB = 1, compensated4_5dB = 2, equalGain6dB = 3 };
     [[nodiscard]] const char* panLawName (PanLaw) noexcept;
     [[nodiscard]] PanLaw panLawFromName (const std::string&) noexcept;
@@ -329,6 +334,9 @@ namespace ms::model
         std::map<std::string, float> params; ///< missing ids use the effect's defaults
         bool bypassed = false;
         int sidechain = -1;                  ///< mixer channel that keys this effect, -1 = itself
+        /** Set when a factory chain made this to be keyed by a channel of that role ("kick",
+            ADR-0215). Without its key it stays off: keyed by itself it would do something else. */
+        std::string keyRole;
         SharedBlob pluginState;              ///< the plugin's own saved state, base64 (COW)
         /** Where its editor window was last (ADR-0088), screen pixels; -1 = never opened. Saved with
             the song so editors reopen where they were. */
@@ -651,6 +659,17 @@ namespace ms::model
         bool inverted = false;               ///< polarity flipped
     };
 
+    /** The factory chain a channel was given (ADR-0215), so the app can tell the user's own edits
+        from the chain and offer to change it. All empty = no factory chain. */
+    struct FactoryChainRef
+    {
+        [[nodiscard]] bool operator== (const FactoryChainRef&) const = default;
+        std::string chainId;
+        std::string variantId;      ///< empty = the default chain
+        int revision = 0;           ///< the factory data the chain came from
+        [[nodiscard]] bool empty() const noexcept { return chainId.empty(); }
+    };
+
     struct MixerChannel
     {
         [[nodiscard]] bool operator== (const MixerChannel&) const = default;
@@ -685,6 +704,13 @@ namespace ms::model
             guessed from its name and what plays through it (Roles.h). */
         std::string role;
         float stageDepth = -1.0f;   ///< Stage (ADR-0079): 0 front .. 1 back; -1 = never placed
+        /** Set on a group or return the app made from factory data (ADR-0215): how it is found
+            again. Never matched by name, so a user's own channel is never taken over. */
+        std::string factoryId;
+        FactoryChainRef factoryChain;
+        /** The name the app gave this channel, from an instrument or track (ADR-0215). While `name`
+            still equals it, nobody typed the name, so it says nothing about the channel's role. */
+        std::string autoName;
 
         static constexpr int maxEffects = 10;   ///< insert slots per channel (ADR-0063)
         static constexpr int maxSends = mixerChannelLimit - 2;   ///< any channel to any other (ADR-0069)
@@ -1125,6 +1151,7 @@ namespace ms::model
         bool loopEnabled = true;
         double loopStartBeat = 0.0;
         double loopEndBeat = 16.0;
+        RoleRules roleRules = RoleRules::original;   ///< how roles are worked out in this song (ADR-0215)
         SongInfo info;   ///< title, credits, key and recording date (ADR-0058)
 
         std::vector<Instrument> instruments;
@@ -1344,6 +1371,13 @@ namespace ms::model
         int addListener (std::function<void()> callback);
         void removeListener (int handle);
         void clearListeners() noexcept { listeners.clear(); }
+        /** Takes over an edited copy of this song, keeping this song's own listeners. Tells nobody. */
+        void adopt (Project&& edited)
+        {
+            edited.listeners = std::move (listeners);
+            edited.nextListener = nextListener;
+            *this = std::move (edited);
+        }
         [[nodiscard]] std::uint64_t revision() const noexcept { return currentRevision; }
 
         /** A ready-to-play starter song so a new user hears something immediately. */

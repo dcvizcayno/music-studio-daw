@@ -1,0 +1,157 @@
+{
+  "format": "music-studio-song",
+  "version": 3,
+  "nextId": "7",
+  "bpm": 120.0,
+  "timeSignature": "4/4",
+  "loopEnabled": true,
+  "loopStart": 0.0,
+  "loopEnd": 16.0,
+  "instruments": [],
+  "patterns": [],
+  "tracks": [
+    {
+      "id": "1",
+      "name": "Kick",
+      "kind": "audio",
+      "colour": "fff5a524",
+      "muted": false,
+      "armed": false,
+      "mixerChannel": 1,
+      "clips": []
+    },
+    {
+      "id": "2",
+      "name": "Bass DI",
+      "kind": "audio",
+      "colour": "ffff5a5f",
+      "muted": false,
+      "armed": false,
+      "mixerChannel": 2,
+      "clips": []
+    },
+    {
+      "id": "3",
+      "name": "Violin",
+      "kind": "audio",
+      "colour": "ffe879f9",
+      "muted": false,
+      "armed": false,
+      "mixerChannel": 3,
+      "clips": []
+    },
+    {
+      "id": "4",
+      "name": "Shaker",
+      "kind": "audio",
+      "colour": "ff60a5fa",
+      "muted": false,
+      "armed": false,
+      "mixerChannel": 4,
+      "clips": []
+    }
+  ],
+  "mixer": [
+    {
+      "name": "Master",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Kick",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Bass DI",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 5,
+      "effects": [
+        {
+          "type": "compressor",
+          "sidechain": 1,
+          "params": {
+          }
+        }
+      ],
+      "sends": []
+    },
+    {
+      "name": "Violin",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 6,
+      "effects": [
+        {
+          "type": "mrAutoPitch",
+          "bypassed": true,
+          "params": {
+            "followSongKey": 1.0
+          }
+        }
+      ],
+      "sends": [
+        {
+          "target": 7,
+          "level": 0.25,
+          "preFader": true
+        }
+      ]
+    },
+    {
+      "name": "Shaker",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 7,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Bass",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Strings",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 0,
+      "effects": [],
+      "sends": []
+    },
+    {
+      "name": "Percussion",
+      "volume": 1.0,
+      "pan": 0.0,
+      "muted": false,
+      "solo": false,
+      "output": 6,
+      "effects": [],
+      "sends": []
+    }
+  ]
+}
