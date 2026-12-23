@@ -442,6 +442,57 @@ TEST_CASE ("Mr OSS 4-control detector: HPF, MID bell and HF dynamic high-shelf a
     }
 }
 
+TEST_CASE ("Mr OSS holds a steady gain on low bass notes with the detector filters on (ADR-0213)", "[dsp][oss][mrOss]")
+{
+    constexpr double sr = 48000.0;
+    constexpr int block = 32;
+
+    // Before ADR-0213 the detector HPF sat inside the gain loop, and the gain on a held
+    // low note swung by up to 39 dB from cycle to cycle.
+    const auto settledSwingDb = [] (float attackMs, float hpfHz, float inputDb, float oversample,
+                                    float midGainDb, float hfDb, double freqHz, float amp)
+    {
+        auto fx = createEffect (EffectType::mrOss);
+        fx->setParam (mrOss::inputDbIndex, inputDb);
+        fx->setParam (mrOss::attackMsIndex, attackMs);
+        fx->setParam (mrOss::releaseMsIndex, 145.0f);
+        fx->setParam (mrOss::scHpfHzIndex, hpfHz);
+        fx->setParam (mrOss::scMidFreqHzIndex, 500.0f);
+        fx->setParam (mrOss::scMidGainDbIndex, midGainDb);
+        fx->setParam (mrOss::scHfDbIndex, hfDb);
+        fx->setParam (mrOss::oversample4xIndex, oversample);
+        fx->prepare (sr, block);
+
+        auto l = makeSine (sr, 48000, freqHz, amp);
+        auto r = l;
+        float lowest = 0.0f, highest = -100.0f;
+        for (int pos = 0; pos + block <= static_cast<int> (l.size()); pos += block)
+        {
+            fx->process (l.data() + pos, r.data() + pos, block, nullptr, nullptr, 120.0);
+            if (pos >= 28800)
+            {
+                const float gr = mrOss::readTelemetry (*fx).gainReductionDb;
+                lowest  = std::min (lowest, gr);
+                highest = std::max (highest, gr);
+            }
+        }
+        return highest - lowest;
+    };
+
+    for (const float attackMs : { 0.1f, 0.9f })
+        for (const float hpfHz : { 65.0f, 120.0f, 300.0f })
+            for (const float oversample : { 0.0f, 1.0f })
+                for (const double freqHz : { 36.7, 41.2, 55.0 })
+                    for (const float amp : { 0.25f, 1.0f })
+                    {
+                        CAPTURE (attackMs, hpfHz, oversample, freqHz, amp);
+                        CHECK (settledSwingDb (attackMs, hpfHz, 32.0f, oversample, 0.0f, 0.0f, freqHz, amp) < 1.0f);
+                    }
+
+    // All three detector filters at once, at the hardest drive.
+    CHECK (settledSwingDb (0.1f, 120.0f, 44.0f, 0.0f, 6.0f, -16.0f, 41.2, 1.0f) < 1.0f);
+}
+
 TEST_CASE ("Mr OSS EXT-SC external sidechain active mode (1x/4x) and safe 0 dB GR disconnected fallback", "[dsp][oss][mrOss]")
 {
     constexpr double sr = 48000.0;
