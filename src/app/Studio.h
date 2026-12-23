@@ -943,9 +943,13 @@ namespace ms::app
         model::chains::Report applySignalChains (const std::vector<int>& channels, model::chains::Options = {});
         /** When chains load automatically: applySignalChains() on channels from `mixerSizeBefore` up. */
         void autoChainNewChannels (size_t mixerSizeBefore);
-        /** Puts another factory chain or variant on a channel, as one undo step (ADR-0215). When it
-            would replace something of the user's, nothing changes and the report lists it: show
-            that, then call again with `yes`. */
+        /** Channels whose role would differ under the approved instrument roles (ADR-0215), as
+            "Channel: Piano becomes Keys". Empty when the song uses them already or nothing differs. */
+        [[nodiscard]] juce::StringArray newRoleChanges() const;
+        /** Saves a copy of the song that uses the approved instrument roles. The open song and its
+            file stay as they are, and a file that exists is never replaced. */
+        core::Result saveCopyWithNewRoles (const juce::File& target);
+
         /** What switchChain() would do, worked out on a copy: nothing in the song changes. */
         struct SwitchPreview
         {
@@ -965,6 +969,9 @@ namespace ms::app
         {
             return songHasKey ? "Ready. Turn on after checking a single voice." : "Set the song key first.";
         }
+        /** Puts another factory chain or variant on a channel, as one undo step (ADR-0215). When it
+            would replace something of the user's, nothing changes and the report lists it: show
+            that, then call again with `yes`. */
         model::chains::SwitchReport switchChain (int channel, const model::chains::ChainPick&, bool yes = false, model::chains::Options = {});
         /** The same for a shared return; an empty variant goes back to the return itself. */
         model::chains::SwitchReport switchReturn (const std::string& returnId, const std::string& variantId, bool yes = false);

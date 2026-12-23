@@ -1751,6 +1751,8 @@ namespace ms::app
         m.addItem (12, "Load chains on new channels", true, studio.autoChainsOn());
         m.addItem (13, "Edit the signal chains file...");
         m.addItem (14, "Reload the signal chains file");
+        if (studio.factoryRoutingOn() && studio.project().roleRules != model::RoleRules::catalog)
+            m.addItem (15, "Try the new instrument roles on a copy...");
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addChannelButton), [this] (int r)
         {
             auto& p = studio.project();
@@ -1775,6 +1777,36 @@ namespace ms::app
                 const auto file = signalChains::ensureUserFile (studio.signalChainsFolder());
                 file.revealToUser();
                 studio.setMessage ("Your copy: " + file.getFullPathName() + ". Edit it, then choose Reload the signal chains file.");
+                return;
+            }
+            if (r == 15)
+            {
+                // A song keeps the roles it was made with (ADR-0215), so this only ever makes a copy.
+                const auto file = studio.file();
+                if (! file.existsAsFile())
+                {
+                    studio.setMessage ("Save the song first, then try the new roles on a copy.");
+                    return;
+                }
+                auto changes = studio.newRoleChanges();
+                const auto count = changes.size();
+                if (count > 12)
+                {
+                    changes.removeRange (12, count - 12);
+                    changes.add ("and " + juce::String (count - 12) + " more");
+                }
+                const auto target = file.getSiblingFile (file.getFileNameWithoutExtension() + " (new roles)" + file.getFileExtension()).getNonexistentSibling();
+                juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Try the new roles on a copy",
+                    (count == 0 ? juce::String ("No channel changes role.") : changes.joinIntoString ("\n"))
+                        + "\n\nThe copy is saved as " + target.getFileName() + ". Effects and routing stay the same, and this song is not changed.",
+                    "Save the copy", "Cancel", nullptr,
+                    juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<MixerView> (this), target] (int ok)
+                    {
+                        if (ok != 1 || safe == nullptr)
+                            return;
+                        if (const auto saved = safe->studio.saveCopyWithNewRoles (target); ! saved.ok())
+                            safe->studio.setMessage (juce::String::fromUTF8 (saved.message().c_str()));
+                    }));
                 return;
             }
             if (r == 14)

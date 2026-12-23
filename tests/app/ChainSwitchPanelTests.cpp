@@ -177,3 +177,25 @@ TEST_CASE ("A switch that removes an unused return keeps hold of its own channel
     CHECK (selected == moved);
     CHECK (studio.project().mixer.at (static_cast<size_t> (selected)).name == "Nylon two");
 }
+
+TEST_CASE ("The new roles are tried on a copy, and the open song and its file stay", "[chains][factory][view]")
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    app::Studio studio;
+    model::Project song;
+    const auto id = song.addInstrument ("Trumpet", model::InstrumentKind::soundfont);
+    song.findInstrument (id)->program = 56;
+    studio.newSongFrom (song, {});
+    const auto changes = studio.newRoleChanges();
+    REQUIRE (changes.size() == 1);
+    CHECK (changes[0].contains ("Brass becomes Trumpets"));
+
+    const juce::TemporaryFile temp (".mssong");
+    REQUIRE (studio.saveCopyWithNewRoles (temp.getFile()).ok());
+    CHECK (studio.project().roleRules == model::RoleRules::original);
+    CHECK (studio.file() == juce::File());
+    const auto text = temp.getFile().loadFileAsString();
+    CHECK (text.contains ("\"roleRules\": 2"));
+    CHECK_FALSE (studio.saveCopyWithNewRoles (temp.getFile()).ok());   // never over a file that exists
+    CHECK (temp.getFile().loadFileAsString() == text);
+}

@@ -1,6 +1,7 @@
 #include "Studio.h"
 
 #include "AppLog.h"
+#include "ProjectFile.h"
 
 #include <ms/model/Roles.h>
 
@@ -94,6 +95,38 @@ namespace ms::app
         if (! report.notices.empty())
             setMessage (juce::String::fromUTF8 (report.notices.front().c_str()));
         return report;
+    }
+
+    juce::StringArray Studio::newRoleChanges() const
+    {
+        juce::StringArray out;
+        if (song.roleRules == model::RoleRules::catalog)
+            return out;
+        auto copy = song;
+        copy.clearListeners();
+        copy.roleRules = model::RoleRules::catalog;
+        const auto name = [] (model::roles::Role r) { return r == model::roles::Role::none ? juce::String ("no role") : juce::String (model::roles::info (r).name); };
+        for (int c = 1; c < static_cast<int> (song.mixer.size()); ++c)
+        {
+            const auto now = model::roles::channelRole (song, c).role, then = model::roles::channelRole (copy, c).role;
+            if (now != then)
+                out.add (juce::String::fromUTF8 (song.mixer[static_cast<size_t> (c)].name.c_str()) + ": " + name (now) + " becomes " + name (then));
+        }
+        return out;
+    }
+
+    core::Result Studio::saveCopyWithNewRoles (const juce::File& target)
+    {
+        if (target.exists())
+            return core::Result::failure ("There is already a file with that name.");
+        syncPluginStates();
+        auto copy = song;
+        copy.clearListeners();
+        copy.roleRules = model::RoleRules::catalog;
+        auto result = saveProject (copy, target, songExtras());
+        if (result.ok())
+            setMessage ("Saved " + target.getFileName() + ". This song is unchanged.");
+        return result;
     }
 
     Studio::SwitchPreview Studio::previewSwitch (int channel, const model::chains::ChainPick& pick, model::chains::Options options) const
