@@ -96,6 +96,31 @@ TEST_CASE ("Buffer readouts and the wireless warning", "[setup]")
     CHECK_FALSE (looksWireless ("Speakers (Realtek(R) Audio)"));
 }
 
+TEST_CASE ("The performance check blames the right side", "[setup][performance]")
+{
+    ms::core::CallbackStats::Reading r;
+    CHECK (describeLoad (r) == "-");
+
+    r.callbacks = 1000;
+    r.averageLoad = 0.27;
+    r.p99Load = 0.32;
+    r.maxLoad = 0.38;
+    CHECK (describeLoad (r) == "average 27%   |   99% under 32%   |   longest 38%");
+    CHECK (describeMisses (r) == "0 missed by Music Studio   |   0 started late by the system");
+    CHECK (performanceVerdict (r, 0).startsWith ("Nothing wrong so far"));
+    CHECK (performanceVerdict (r, 5).startsWith ("The mix went over 0 dBFS"));
+
+    r.late = 2;
+    r.worstDelayMs = 21.44;
+    CHECK (describeMisses (r).endsWith ("2 started late by the system (worst 21.4 ms)"));
+    CHECK (performanceVerdict (r, 0).startsWith ("The audio driver or the system"));
+
+    r.missed = 1;
+    const auto all = juce::StringArray::fromLines (performanceVerdict (r, 1));
+    CHECK (all.size() == 3);
+    CHECK (all[0].startsWith ("Music Studio was too slow"));
+}
+
 TEST_CASE ("Audio logger lengths snap to 1, 2, 5 or 10 minutes", "[setup][audiolog]")
 {
     using ms::app::setup::validLogMinutes;

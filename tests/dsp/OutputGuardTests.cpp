@@ -164,3 +164,20 @@ TEST_CASE ("Output guard handles odd channel layouts and empty calls", "[outputg
     guard.process (none, 2, block);   // keeps counting the hold down without crashing
     CHECK (guard.trips() == 1);
 }
+
+TEST_CASE ("The guard counts blocks that clipped, not blocks at full scale (ADR-0213)", "[dsp][outputguard]")
+{
+    Prepared guard;
+    std::vector<float> l (block, 1.0f), r (block, -1.0f);
+    float* ch[2] { l.data(), r.data() };
+    guard.process (ch, 2, block);
+    CHECK (guard.clippedBlocks() == 0);
+
+    l[3] = 1.5f;
+    r[9] = -1.5f;
+    guard.process (ch, 2, block);
+    CHECK (guard.clippedBlocks() == 1);
+    CHECK (guard.trips() == 0);
+    CHECK (l[3] == 1.0f);
+    CHECK (r[9] == -1.0f);
+}

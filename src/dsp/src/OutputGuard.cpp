@@ -32,7 +32,7 @@ namespace ms::dsp
             return;
 
         // 1. Find bad samples, silence non-finite ones and hold everything at the ceiling.
-        bool bad = false;
+        bool bad = false, clipped = false;
         for (int ch = 0; ch < numChannels; ++ch)
         {
             auto* x = channels[ch];
@@ -48,11 +48,15 @@ namespace ms::dsp
                 }
                 else if (v > ceiling || v < -ceiling)
                 {
+                    clipped = true;
                     bad = bad || std::abs (v) > runawayLevel;
                     x[i] = v > 0.0f ? ceiling : -ceiling;
                 }
             }
         }
+
+        if (clipped)
+            clipCount.fetch_add (1, std::memory_order_relaxed);
 
         // 2. Trip, or count down the hold once the signal is sane again.
         if (bad)

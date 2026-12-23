@@ -1,5 +1,7 @@
 #pragma once
 
+#include <ms/core/CallbackStats.h>
+
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_data_structures/juce_data_structures.h>
 
@@ -105,6 +107,14 @@ namespace ms::app::setup
     [[nodiscard]] juce::String describeBuffer (int samples, double sampleRate);
     /** Whole milliseconds with one decimal for a sample count. */
     [[nodiscard]] double samplesToMs (int samples, double sampleRate);
+
+    // The performance check in Setup > Audio (ADR-0213)
+    /** "average 27%   99% under 32%   longest 38%", as shares of the time a buffer lasts. */
+    [[nodiscard]] juce::String describeLoad (const core::CallbackStats::Reading&);
+    /** "0 missed by Music Studio   |   2 started late by the system (worst 21.4 ms)". */
+    [[nodiscard]] juce::String describeMisses (const core::CallbackStats::Reading&);
+    /** What the numbers mean and what to try next, without counts so it only changes with the finding. */
+    [[nodiscard]] juce::String performanceVerdict (const core::CallbackStats::Reading&, std::uint32_t clippedBuffers);
 
     /** True for device names that are wireless (Bluetooth headsets and earbuds), which add
         a large, varying delay. */

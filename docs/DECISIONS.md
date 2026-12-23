@@ -2838,3 +2838,18 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Functional parity:** The limiter, the fader, parameter ids, exports, saved songs and Measure work as before. Export's own loudness normalising is separate and unchanged.
 - **Rollback:** Revert the commit; songs hold only ordinary limiter and fader values.
 - **Consequences:** `tests/model/MasteringTests.cpp` covers the gain and its refusals, `tests/app/MasterAnalysisTests.cpp` matches quiet and loud songs to all three targets, `tests/app/LiveLoudnessTests.cpp` checks live gain, undo and layout.
+
+## ADR-0213: A Performance Check That Says Whose Fault a Break Is
+
+- **Status:** Proposed (23 Dec 2026, requested by the owner).
+- **Context:** Sound broke up on a Windows PC at 2048 samples while Setup > Audio showed "25% busy". That figure is a smoothed average, and many ASIO drivers do not report underruns, so nothing on screen separated a slow engine from a late driver or a clipped mix.
+- **Decision:**
+  - `core::CallbackStats` times every device callback. Load is processing time as a share of the time the buffer lasts, kept as a histogram in 1 % steps with the average, the 99th percentile and the maximum.
+  - **Missed** counts callbacks that took longer than their buffer: the engine was too slow. **Started late** counts callbacks that began more than half a buffer after they were due although the one before finished in time: the driver or the system was late. The callback after a missed one is not counted as late.
+  - `OutputGuard` also counts the blocks it held at 0 dBFS, because heavy clipping sounds like broken playback and no buffer length changes it.
+  - Setup > Audio gets a **Performance check** section with the histogram, the three counts, one plain sentence on what they mean, and **Start again**. It starts again by itself when a device opens or its settings change, so buffer lengths can be compared.
+- **Limits:** A driver or interface can lose audio after the callback returns, without starting the next one late. A clean check with an audible break points there, and the text says so. Some drivers hand over buffers unevenly by design; half a buffer of tolerance keeps that out of the count.
+- **Real-time safety:** The audio thread only reads the clock and writes atomics. Nothing is sent or saved.
+- **Functional parity:** Sound, songs, exports, the Health line and the CPU meter are unchanged.
+- **Rollback:** Revert the commit; nothing is stored.
+- **Consequences:** `tests/core/CallbackStatsTests.cpp` covers the counts, `tests/dsp/OutputGuardTests.cpp` the clipped blocks and `tests/app/SetupSettingsTests.cpp` the wording.

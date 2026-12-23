@@ -125,6 +125,45 @@ namespace ms::app::setup
         return juce::String (samples) + " samples (" + juce::String (samplesToMs (samples, sampleRate), 1) + " ms)";
     }
 
+    namespace
+    {
+        juce::String percent (double share) { return juce::String (juce::roundToInt (100.0 * share)) + "%"; }
+        juce::String count (std::uint64_t n) { return juce::String (static_cast<juce::int64> (n)); }
+    }
+
+    juce::String describeLoad (const core::CallbackStats::Reading& r)
+    {
+        if (r.callbacks == 0)
+            return "-";
+        return "average " + percent (r.averageLoad) + "   |   99% under " + percent (r.p99Load)
+             + "   |   longest " + percent (r.maxLoad);
+    }
+
+    juce::String describeMisses (const core::CallbackStats::Reading& r)
+    {
+        auto text = count (r.missed) + " missed by Music Studio   |   " + count (r.late) + " started late by the system";
+        if (r.late > 0)
+            text << " (worst " << juce::String (r.worstDelayMs, 1) << " ms)";
+        return text;
+    }
+
+    juce::String performanceVerdict (const core::CallbackStats::Reading& r, std::uint32_t clippedBuffers)
+    {
+        juce::StringArray found;
+        if (r.missed > 0)
+            found.add ("Music Studio was too slow for some buffers. Use a longer buffer, freeze heavy tracks or switch off effects.");
+        if (r.late > 0)
+            found.add ("The audio driver or the system started some buffers late while Music Studio was on time. "
+                       "Look at drivers, USB and other programs.");
+        if (clippedBuffers > 0)
+            found.add ("The mix went over 0 dBFS and was clipped, which sounds like crackle. Turn the master down or end it "
+                       "with a limiter; the buffer length does not change this.");
+        if (! found.isEmpty())
+            return found.joinIntoString ("\n");
+        return "Nothing wrong so far. Press Start again, play the part that breaks up, then look here. If you hear a break and "
+               "this stays clean, it happened after the sound left Music Studio: the driver, the USB connection or the interface.";
+    }
+
     bool looksWireless (const juce::String& deviceName)
     {
         for (const auto* word : { "bluetooth", "airpods", "hands-free", "handsfree", "wireless", "buds" })
