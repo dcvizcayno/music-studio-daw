@@ -805,6 +805,23 @@ namespace ms::app::signalChains
         return set;
     }
 
+    model::chains::EffectFacts effectFacts()
+    {
+        model::chains::EffectFacts facts;
+        facts.name = [] (const std::string& effect)
+        {
+            const auto type = dsp::effectTypeFromString (effect);
+            return type ? std::string (dsp::displayName (*type)) : std::string();
+        };
+        facts.defaultValue = [] (const std::string& effect, const std::string& param) -> std::optional<float>
+        {
+            const auto type = dsp::effectTypeFromString (effect);
+            const auto index = type ? dsp::paramIndex (*type, param) : -1;
+            return index < 0 ? std::nullopt : std::optional<float> (dsp::paramSpecs (*type)[static_cast<size_t> (index)].defaultValue);
+        };
+        return facts;
+    }
+
     juce::File userFile (const juce::File& folder) { return folder.getChildFile (fileName); }
 
     juce::File ensureUserFile (const juce::File& folder)

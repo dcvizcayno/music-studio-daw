@@ -416,3 +416,78 @@ role	48	clarinets	Clarinet warmth	Woodwinds	Center	No	-18
 role	49	oboes	Oboe detail	Woodwinds	Center	No	-18
 role	50	bassoons	Bassoon depth	Woodwinds	Center	No	-18
 role	51	fx	Filtered sweep	FX	Center	No	-18
+variant	Variants row 4	leadVocal	earlyPitchCorrection	Early pitch correction	Move slot 10 to slot 1, still bypassed (O1). Slots 1–9 become 2–10.
+variant	Variants row 5	hiHat	dryProgrammedHats	Dry programmed hats	Slot 2 off.
+variant	Variants row 6	cymbals	cymbalSpots	Cymbal spots	Slot 1: HP 250 Hz, Bell B 4000 Hz -1.5 dB Q 1.5.
+variant	Variants row 7	percussion	shakerAndTambourine	Shaker and tambourine	Slot 1: HP 230 Hz. Slot 2: attack -12%, sustain -6%. R12 -24 dB.
+variant	Variants row 8	bass	gentleKickDuck	Gentle kick duck	Add slot 7 Compressor: -18 dB, 2:1, 4 ms, 85 ms, makeup 0, knee 6 dB*, mix 100%*. Key: chosen kick.
+variant	Variants row 9	synthBass	stereoUpperLayer	Stereo upper layer	None on this track. On a second track: mono off, slot 1 HP 120 Hz.
+variant	Variants row 10	sub	electronicDuck	Electronic duck	Insert Compressor at slot 4: -22 dB, 4:1, 2 ms, 70 ms, makeup 0*, knee 6 dB*, mix 100%*. Clipper moves to slot 5. Key: chosen kick.
+variant	Variants row 11	piano	soloPiano	Solo piano	Slot 1: HP 45 Hz. Slot 3 off. R07 -18 dB.
+variant	Variants row 12	acousticPiano	acousticPianoInABand	Acoustic piano in a band	Slot 2: HP 90 Hz. Slot 3 on. R11 -21 dB.
+variant	Variants row 13	acousticPiano	liveHallPiano	Live hall piano	R11 silent.
+variant	Variants row 14	acousticGuitar	singerSongwriter	Singer-songwriter	Pan center. Slot 1: HP 80 Hz. Slots 3 and 6 off. R05 -19 dB.
+variant	Variants row 15	classicalNylon	nylonRhythm	Nylon rhythm	Slot 1: HP 95 Hz. R10 silent. Add R09 -21 dB.
+variant	Variants row 16	dreadnoughtSteel	doubleTrackedRhythm	Double-tracked rhythm	Slot 1: HP 115 Hz. R09 -23 dB. Pan 80% L, or 80% R on the second take.
+variant	Variants row 17	auditoriumGuitar	fullBandStrum	Full-band strum	Slot 1: HP 105 Hz. R10 silent. Add D06 -22 dB.
+variant	Variants row 18	concertGuitar	soloFingerstyle	Solo fingerstyle	Slot 1: HP 70 Hz. R10 -18 dB.
+variant	Variants row 19	parlorGuitar	parlorSlap	Parlor slap	Slot 1: HP 90 Hz. D06 -20 dB. R09 silent.
+variant	Variants row 20	electricGuitar	cleanDi	Clean DI	Slot 1 on. R06 -19 dB.
+variant	Variants row 21	electricGuitar	amplifiedClean	Amplified clean	Slot 3 on.
+variant	Variants row 22	electricGuitar	overdrivenRhythm	Overdriven rhythm	Slot 4: LP 8 kHz. R06 silent.
+variant	Variants row 23	electricGuitar	distortedDoubles	Distorted doubles	Slot 2: HP 100 Hz. Slot 4: LP 7.5 kHz. All sends silent. Pan 90% L, or 90% R on the second take.
+variant	Variants row 24	leadGuitar	leadSolo	Lead solo	D03 -15 dB. R13 -20 dB.
+variant	Variants row 25	mutedGuitar	heavyPalmMute	Heavy palm mute	Slot 2 off. Slot 1: HP 85 Hz, LP 7.5 kHz, dynamic band 170 Hz, range -3 dB, threshold -24 dB*, Q 2*, attack 5 ms*, release 120 ms*.
+variant	Variants row 26	electricGuitarS	glassAndTape	Glass and tape	Slot 5 on, mix 12%. D07 -21 dB. R06 -23 dB.
+variant	Variants row 27	electricGuitarT	countryTwang	Country twang	D06 -17 dB. R06 -24 dB.
+variant	Variants row 28	strings	naturalOrchestra	Natural orchestra	On each of the 13 orchestra roles: R14 -20 dB, all other sends silent.
+variant	Variants row 28	violins	naturalOrchestra	Natural orchestra	On each of the 13 orchestra roles: R14 -20 dB, all other sends silent.
+variant	Variants row 28	cellos	naturalOrchestra	Natural orchestra	On each of the 13 orchestra roles: R14 -20 dB, all other sends silent.
+variant	Variants row 28	violas	naturalOrchestra	Natural orchestra	On each of the 13 orchestra roles: R14 -20 dB, all other sends silent.
+variant	Variants row 28	brass	naturalOrchestra	Natural orchestra	On each of the 13 orchestra roles: R14 -20 dB, all other sends silent.
+variant	Variants row 28	trumpets	naturalOrchestra	Natural orchestra	On each of the 13 orchestra roles: R14 -20 dB, all other sends silent.
+variant	Variants row 28	trombones	naturalOrchestra	Natural orchestra	On each of the 13 orchestra roles: R14 -20 dB, all other sends silent.
+variant	Variants row 28	saxophones	naturalOrchestra	Natural orchestra	On each of the 13 orchestra roles: R14 -20 dB, all other sends silent.
+variant	Variants row 28	woodwind	naturalOrchestra	Natural orchestra	On each of the 13 orchestra roles: R14 -20 dB, all other sends silent.
+variant	Variants row 28	flutes	naturalOrchestra	Natural orchestra	On each of the 13 orchestra roles: R14 -20 dB, all other sends silent.
+variant	Variants row 28	clarinets	naturalOrchestra	Natural orchestra	On each of the 13 orchestra roles: R14 -20 dB, all other sends silent.
+variant	Variants row 28	oboes	naturalOrchestra	Natural orchestra	On each of the 13 orchestra roles: R14 -20 dB, all other sends silent.
+variant	Variants row 28	bassoons	naturalOrchestra	Natural orchestra	On each of the 13 orchestra roles: R14 -20 dB, all other sends silent.
+variant	Variants row 29	strings	popOrchestra	Pop orchestra	Brass, Trumpets, Trombones: R16 -19 dB. Strings, woodwinds and Saxophones*: R15 -22 dB. Other sends silent.
+variant	Variants row 29	violins	popOrchestra	Pop orchestra	Brass, Trumpets, Trombones: R16 -19 dB. Strings, woodwinds and Saxophones*: R15 -22 dB. Other sends silent.
+variant	Variants row 29	cellos	popOrchestra	Pop orchestra	Brass, Trumpets, Trombones: R16 -19 dB. Strings, woodwinds and Saxophones*: R15 -22 dB. Other sends silent.
+variant	Variants row 29	violas	popOrchestra	Pop orchestra	Brass, Trumpets, Trombones: R16 -19 dB. Strings, woodwinds and Saxophones*: R15 -22 dB. Other sends silent.
+variant	Variants row 29	saxophones	popOrchestra	Pop orchestra	Brass, Trumpets, Trombones: R16 -19 dB. Strings, woodwinds and Saxophones*: R15 -22 dB. Other sends silent.
+variant	Variants row 29	woodwind	popOrchestra	Pop orchestra	Brass, Trumpets, Trombones: R16 -19 dB. Strings, woodwinds and Saxophones*: R15 -22 dB. Other sends silent.
+variant	Variants row 29	flutes	popOrchestra	Pop orchestra	Brass, Trumpets, Trombones: R16 -19 dB. Strings, woodwinds and Saxophones*: R15 -22 dB. Other sends silent.
+variant	Variants row 29	clarinets	popOrchestra	Pop orchestra	Brass, Trumpets, Trombones: R16 -19 dB. Strings, woodwinds and Saxophones*: R15 -22 dB. Other sends silent.
+variant	Variants row 29	oboes	popOrchestra	Pop orchestra	Brass, Trumpets, Trombones: R16 -19 dB. Strings, woodwinds and Saxophones*: R15 -22 dB. Other sends silent.
+variant	Variants row 29	bassoons	popOrchestra	Pop orchestra	Brass, Trumpets, Trombones: R16 -19 dB. Strings, woodwinds and Saxophones*: R15 -22 dB. Other sends silent.
+variant	Variants row 29	brass	popOrchestra	Pop orchestra	Brass, Trumpets, Trombones: R16 -19 dB. Strings, woodwinds and Saxophones*: R15 -22 dB. Other sends silent.
+variant	Variants row 29	trumpets	popOrchestra	Pop orchestra	Brass, Trumpets, Trombones: R16 -19 dB. Strings, woodwinds and Saxophones*: R15 -22 dB. Other sends silent.
+variant	Variants row 29	trombones	popOrchestra	Pop orchestra	Brass, Trumpets, Trombones: R16 -19 dB. Strings, woodwinds and Saxophones*: R15 -22 dB. Other sends silent.
+variant	Variants row 30	strings	soloInstrument	Solo instrument	Pan center. R15 -18 dB. Other sends silent.
+variant	Variants row 30	violins	soloInstrument	Solo instrument	Pan center. R15 -18 dB. Other sends silent.
+variant	Variants row 30	cellos	soloInstrument	Solo instrument	Pan center. R15 -18 dB. Other sends silent.
+variant	Variants row 30	violas	soloInstrument	Solo instrument	Pan center. R15 -18 dB. Other sends silent.
+variant	Variants row 30	brass	soloInstrument	Solo instrument	Pan center. R15 -18 dB. Other sends silent.
+variant	Variants row 30	trumpets	soloInstrument	Solo instrument	Pan center. R15 -18 dB. Other sends silent.
+variant	Variants row 30	trombones	soloInstrument	Solo instrument	Pan center. R15 -18 dB. Other sends silent.
+variant	Variants row 30	saxophones	soloInstrument	Solo instrument	Pan center. R15 -18 dB. Other sends silent.
+variant	Variants row 30	woodwind	soloInstrument	Solo instrument	Pan center. R15 -18 dB. Other sends silent.
+variant	Variants row 30	flutes	soloInstrument	Solo instrument	Pan center. R15 -18 dB. Other sends silent.
+variant	Variants row 30	clarinets	soloInstrument	Solo instrument	Pan center. R15 -18 dB. Other sends silent.
+variant	Variants row 30	oboes	soloInstrument	Solo instrument	Pan center. R15 -18 dB. Other sends silent.
+variant	Variants row 30	bassoons	soloInstrument	Solo instrument	Pan center. R15 -18 dB. Other sends silent.
+variant	Variants row 31	saxophones	saxRegister	Sax register	Slot 1 HP, pick one: baritone 60 Hz, tenor 90 Hz, alto 130 Hz.
+variant	Variants row 32	clarinets	bassClarinet	Bass clarinet	Slot 1: HP 65 Hz.
+variant	Variants row 33	fx	whiteNoiseRiser	White noise riser	Replace chain: Studio EQ HP 280 Hz LP 13 kHz → De-esser 6 kHz, -3 dB range, threshold -28 dB* → Tremolo off.
+variant	Variants row 34	fx	synthRiser	Synth riser	Replace chain: Studio EQ HP 180 Hz → Low-pass Filter 12 dB/oct, starting at 1 kHz → Saturator off.
+variant	Variants row 35	fx	reverseCymbal	Reverse cymbal	Replace chain: Studio EQ HP 250 Hz → Transient Shaper off. Sends silent.
+variant	Variants row 36	fx	cinematicImpact	Cinematic impact	Replace chain: Studio EQ HP 40 Hz → Soft Clipper drive 1.5 dB, ceiling -1 dB, softness 60%*. Sends silent.
+variant	Variants row 37	fx	subDrop	Sub drop	Replace chain: Studio EQ HP 35 Hz → Lovendor off → Soft Clipper drive 1 dB, ceiling -1 dB, softness 60%*. Mono on. Sends silent.
+variant	Variants row 38	fx	transitionSweep	Transition sweep	Replace chain: Studio EQ HP 220 Hz → Phaser off → Tremolo off. R17 silent.
+variant	Variants row 39	parallelDrumCrush	hardParallelDrumBlend	Hard parallel drum blend	In return P01, replace slot 1 with Glue: 10:1, 1 ms, 100 ms, -26 dB, HP 80 Hz, makeup 0*, mix 100%.
+variant	Preset choices row 5	room	naturalRoom	Natural room	Slots 2 and 3 off. No sends.
+variant	Preset choices row 17	leadGuitar	drivenLead	Driven lead	Slot 4 on, mix 20%. D03 -17 dB. R13 -22 dB.
+variant	Preset choices row 18	leadGuitar	distortedLead	Distorted lead	Slot 2: LP 8 kHz. D03 -19 dB. R13 silent.

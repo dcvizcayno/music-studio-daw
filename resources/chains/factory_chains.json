@@ -1,5 +1,5 @@
 {
-  "about": "The factory chains (ADR-0215): one chain per role, the groups they feed on the way to the master, and the returns they send to. \"source\" names the design workbook row each record came from. Groups without a parent feed the master.",
+  "about": "The factory chains (ADR-0215): one chain per role, the groups they feed on the way to the master, and the returns they send to. \"source\" names the design workbook row each record came from. Groups without a parent feed the master. Variants are changes to a chain, made on a fresh copy of it; their notes are shown and never applied.",
   "version": 2,
   "revision": 1,
   "buses": [
@@ -471,6 +471,17 @@
       "inserts": [
         {"effect": "mrDiodeCrush", "label": "Room compression", "params": {"threshold": -30, "ratio": 4, "attack": 1, "release": 0, "sc_filter": 80, "makeup_gain": 0, "mix": 1}, "source": "Inserts row 239"},
         {"effect": "saturator", "label": "Harmonics", "params": {"drive": 6, "tone": 12000, "output": -3, "mix": 1}, "source": "Inserts row 240"}
+      ],
+      "variants": [
+        {
+          "id": "hardParallelDrumBlend",
+          "name": "Hard parallel drum blend",
+          "notes": "P01 is shared, so this changes every track that sends to it. Say so before applying.",
+          "source": "Variants row 39",
+          "changes": [
+            {"slot": 1, "effect": {"effect": "mrGlue", "label": "Hard blend", "params": {"threshold": -26, "ratio": 2, "attack": 2, "release": 0, "scHpf": 80, "makeup": 0, "mix": 1}}}
+          ]
+        }
       ]
     },
     {
@@ -534,6 +545,17 @@
         {"return": "vocalEighthGroove", "levelDb": -16, "source": "Sends row 5"},
         {"return": "vocalQuarterThrow", "throw": true, "source": "Sends row 6"},
         {"return": "parallelVocalCompression", "throw": true, "source": "Sends row 7"}
+      ],
+      "variants": [
+        {
+          "id": "earlyPitchCorrection",
+          "name": "Early pitch correction",
+          "notes": "Confirm the key, then turn it on.",
+          "source": "Variants row 4",
+          "changes": [
+            {"move": 10, "to": 1}
+          ]
+        }
       ]
     },
     {
@@ -644,6 +666,17 @@
         {"effect": "deEsser", "label": "Split-band control", "params": {"freq": 7500, "threshold": -28, "range": -3, "wide": 0}, "source": "Inserts row 40"},
         {"effect": "transientShaper", "label": "Attack and tail", "params": {"attack": -0.1, "sustain": -0.08, "output": 0}, "bypassed": true, "source": "Inserts row 41"},
         {"effect": "mrTape", "label": "Tape color", "params": {"speed": 1, "driveDb": 1, "bumpDb": 0, "hfRollHz": 15000, "wowFlutter": 0, "noiseOn": 0, "mix": 0.25, "outputDb": 0}, "bypassed": true, "source": "Inserts row 42"}
+      ],
+      "variants": [
+        {
+          "id": "dryProgrammedHats",
+          "name": "Dry programmed hats",
+          "notes": "The base has no room send to remove.",
+          "source": "Variants row 5",
+          "changes": [
+            {"slot": 2, "on": false}
+          ]
+        }
       ]
     },
     {
@@ -687,6 +720,17 @@
         {"effect": "deEsser", "label": "Split-band control", "params": {"freq": 7200, "threshold": -28, "range": -3, "wide": 0}, "source": "Inserts row 51"},
         {"effect": "mrGlue", "label": "Stereo cohesion", "params": {"threshold": -14, "ratio": 0, "attack": 5, "release": 4, "scHpf": 100, "makeup": 0, "mix": 1}, "bypassed": true, "source": "Inserts row 52"},
         {"effect": "mrTape", "label": "Tape color", "params": {"speed": 1, "driveDb": 1, "bumpDb": 0, "hfRollHz": 15000, "wowFlutter": 0, "noiseOn": 0, "mix": 0.25, "outputDb": 0}, "bypassed": true, "source": "Inserts row 53"}
+      ],
+      "variants": [
+        {
+          "id": "cymbalSpots",
+          "name": "Cymbal spots",
+          "notes": "Bell B replaces the base 3700 Hz band. Glue is already off.",
+          "source": "Variants row 6",
+          "changes": [
+            {"slot": 1, "params": {"lowCut": 250, "f5": 4000, "g5": -1.5, "q5": 1.5}}
+          ]
+        }
       ]
     },
     {
@@ -705,6 +749,18 @@
       ],
       "sends": [
         {"return": "shortPercussionRoom", "levelDb": -22, "source": "Sends row 16"}
+      ],
+      "variants": [
+        {
+          "id": "shakerAndTambourine",
+          "name": "Shaker and tambourine",
+          "source": "Variants row 7",
+          "changes": [
+            {"slot": 1, "params": {"lowCut": 230}},
+            {"slot": 2, "params": {"attack": -0.12, "sustain": -0.06}},
+            {"return": "shortPercussionRoom", "levelDb": -24}
+          ]
+        }
       ]
     },
     {
@@ -719,6 +775,18 @@
         {"effect": "mrDiodeCrush", "label": "Room compression", "params": {"threshold": -22, "ratio": 4, "attack": 2, "release": 0, "sc_filter": 80, "makeup_gain": 0, "mix": 1}, "source": "Inserts row 59"},
         {"effect": "saturator", "label": "Harmonics", "params": {"drive": 3, "tone": 12000, "output": -1.5, "mix": 0.35}, "source": "Inserts row 60"},
         {"effect": "studioEq", "label": "Finish", "params": {"f7": 7000, "g7": -1.5}, "source": "Inserts row 61"}
+      ],
+      "variants": [
+        {
+          "id": "naturalRoom",
+          "name": "Natural room",
+          "notes": "Start the fader at −18 dB and blend under the kit.",
+          "source": "Preset choices row 5",
+          "changes": [
+            {"slot": 2, "on": false},
+            {"slot": 3, "on": false}
+          ]
+        }
       ]
     },
     {
@@ -752,6 +820,17 @@
       ],
       "sends": [
         {"return": "parallelBassGrit", "throw": true, "source": "Sends row 17"}
+      ],
+      "variants": [
+        {
+          "id": "gentleKickDuck",
+          "name": "Gentle kick duck",
+          "notes": "Aim for 1–2 dB. Bypassed with a message if no kick is chosen.",
+          "source": "Variants row 8",
+          "changes": [
+            {"insertAt": 7, "effect": {"effect": "compressor", "label": "Kick duck", "params": {"threshold": -18, "ratio": 2, "attack": 4, "release": 85, "makeup": 0, "knee": 6, "mix": 1}, "key": "kick"}}
+          ]
+        }
       ]
     },
     {
@@ -767,6 +846,15 @@
         {"effect": "saturator", "label": "Harmonics", "params": {"drive": 3, "tone": 6500, "output": -1.5, "mix": 0.35}, "source": "Inserts row 72"},
         {"effect": "compressor", "label": "Level control", "params": {"threshold": -16, "ratio": 2, "attack": 18, "release": 90, "knee": 6, "makeup": 0, "mix": 1}, "bypassed": true, "source": "Inserts row 73"},
         {"effect": "mrMultiComp", "label": "Tight Sub & Bass Lock", "preset": "mrMultiCompTightBass", "bypassed": true, "source": "Inserts row 74"}
+      ],
+      "variants": [
+        {
+          "id": "stereoUpperLayer",
+          "name": "Stereo upper layer",
+          "notes": "Needs a separate upper-layer track. On that track: mono off, slot 1 low cut 120 Hz.",
+          "source": "Variants row 9",
+          "changes": []
+        }
       ]
     },
     {
@@ -782,6 +870,17 @@
         {"effect": "mrLovendor", "label": "Low harmonics", "params": {"diPower": 0, "ndPower": 1, "ndFrequency": 75, "ndBoost": 1.5, "ndOutput": -1, "masterVolume": 0}, "bypassed": true, "source": "Inserts row 76"},
         {"effect": "saturator", "label": "Harmonics", "params": {"drive": 2, "tone": 6500, "output": -1, "mix": 0.2}, "bypassed": true, "source": "Inserts row 77"},
         {"effect": "softClipper", "label": "Peak rounding", "params": {"drive": 1, "ceiling": -1, "softness": 0.6}, "source": "Inserts row 78"}
+      ],
+      "variants": [
+        {
+          "id": "electronicDuck",
+          "name": "Electronic duck",
+          "notes": "Aim for 3–6 dB. Bypassed with a message if no kick is chosen.",
+          "source": "Variants row 10",
+          "changes": [
+            {"insertAt": 4, "effect": {"effect": "compressor", "label": "Kick duck", "params": {"threshold": -22, "ratio": 4, "attack": 2, "release": 70, "makeup": 0, "knee": 6, "mix": 1}, "key": "kick"}}
+          ]
+        }
       ]
     },
     {
@@ -799,6 +898,19 @@
       ],
       "sends": [
         {"return": "pianoConcertHall", "levelDb": -16, "source": "Sends row 18"}
+      ],
+      "variants": [
+        {
+          "id": "soloPiano",
+          "name": "Solo piano",
+          "notes": "FET is already off.",
+          "source": "Variants row 11",
+          "changes": [
+            {"slot": 1, "params": {"lowCut": 45}},
+            {"slot": 3, "on": false},
+            {"return": "pianoConcertHall", "levelDb": -18}
+          ]
+        }
       ]
     },
     {
@@ -817,6 +929,28 @@
       ],
       "sends": [
         {"return": "naturalPianoChamber", "levelDb": -20, "source": "Sends row 19"}
+      ],
+      "variants": [
+        {
+          "id": "acousticPianoInABand",
+          "name": "Acoustic piano in a band",
+          "notes": "Slot 1 width 80% only if the piano crowds the band.",
+          "source": "Variants row 12",
+          "changes": [
+            {"slot": 2, "params": {"lowCut": 90}},
+            {"slot": 3, "on": true},
+            {"return": "naturalPianoChamber", "levelDb": -21}
+          ]
+        },
+        {
+          "id": "liveHallPiano",
+          "name": "Live hall piano",
+          "notes": "Utility is already neutral.",
+          "source": "Variants row 13",
+          "changes": [
+            {"return": "naturalPianoChamber", "silent": true}
+          ]
+        }
       ]
     },
     {
@@ -871,6 +1005,20 @@
       "sends": [
         {"return": "acousticRoom", "levelDb": -16, "source": "Sends row 22"},
         {"return": "parallelGuitarWidth", "throw": true, "source": "Sends row 23"}
+      ],
+      "variants": [
+        {
+          "id": "singerSongwriter",
+          "name": "Singer-songwriter",
+          "source": "Variants row 14",
+          "changes": [
+            {"pan": 0},
+            {"slot": 1, "params": {"lowCut": 80}},
+            {"slot": 3, "on": false},
+            {"slot": 6, "on": false},
+            {"return": "acousticRoom", "levelDb": -19}
+          ]
+        }
       ]
     },
     {
@@ -887,6 +1035,19 @@
       ],
       "sends": [
         {"return": "warmAcousticChamber", "levelDb": -19, "source": "Sends row 24"}
+      ],
+      "variants": [
+        {
+          "id": "nylonRhythm",
+          "name": "Nylon rhythm",
+          "notes": "Opto is already off.",
+          "source": "Variants row 15",
+          "changes": [
+            {"slot": 1, "params": {"lowCut": 95}},
+            {"return": "warmAcousticChamber", "silent": true},
+            {"return": "shortWoodenRoom", "levelDb": -21}
+          ]
+        }
       ]
     },
     {
@@ -906,6 +1067,34 @@
       ],
       "sends": [
         {"return": "shortWoodenRoom", "levelDb": -19, "source": "Sends row 25"}
+      ],
+      "variants": [
+        {
+          "id": "doubleTrackedRhythm",
+          "name": "Double-tracked rhythm",
+          "notes": "Needs two recorded takes. Never copy one take to fake a double.",
+          "source": "Variants row 16",
+          "changes": [
+            {"slot": 1, "params": {"lowCut": 115}},
+            {"return": "shortWoodenRoom", "levelDb": -23}
+          ],
+          "choices": [
+            {
+              "id": "left",
+              "name": "Left take",
+              "changes": [
+                {"pan": -0.8}
+              ]
+            },
+            {
+              "id": "right",
+              "name": "Right take",
+              "changes": [
+                {"pan": 0.8}
+              ]
+            }
+          ]
+        }
       ]
     },
     {
@@ -924,6 +1113,18 @@
       ],
       "sends": [
         {"return": "warmAcousticChamber", "levelDb": -21, "source": "Sends row 26"}
+      ],
+      "variants": [
+        {
+          "id": "fullBandStrum",
+          "name": "Full-band strum",
+          "source": "Variants row 17",
+          "changes": [
+            {"slot": 1, "params": {"lowCut": 105}},
+            {"return": "warmAcousticChamber", "silent": true},
+            {"return": "guitarSlapback", "levelDb": -22}
+          ]
+        }
       ]
     },
     {
@@ -941,6 +1142,18 @@
       ],
       "sends": [
         {"return": "warmAcousticChamber", "levelDb": -19, "source": "Sends row 27"}
+      ],
+      "variants": [
+        {
+          "id": "soloFingerstyle",
+          "name": "Solo fingerstyle",
+          "notes": "Already centered with Tape off.",
+          "source": "Variants row 18",
+          "changes": [
+            {"slot": 1, "params": {"lowCut": 70}},
+            {"return": "warmAcousticChamber", "levelDb": -18}
+          ]
+        }
       ]
     },
     {
@@ -960,6 +1173,18 @@
       "sends": [
         {"return": "shortWoodenRoom", "levelDb": -21, "source": "Sends row 28"},
         {"return": "guitarSlapback", "throw": true, "source": "Sends row 29"}
+      ],
+      "variants": [
+        {
+          "id": "parlorSlap",
+          "name": "Parlor slap",
+          "source": "Variants row 19",
+          "changes": [
+            {"slot": 1, "params": {"lowCut": 90}},
+            {"return": "guitarSlapback", "levelDb": -20},
+            {"return": "shortWoodenRoom", "silent": true}
+          ]
+        }
       ]
     },
     {
@@ -979,6 +1204,64 @@
       "sends": [
         {"return": "electricSpring", "levelDb": -20, "source": "Sends row 30"},
         {"return": "parallelGuitarWidth", "throw": true, "source": "Sends row 31"}
+      ],
+      "variants": [
+        {
+          "id": "cleanDi",
+          "name": "Clean DI",
+          "notes": "For a DI recording only.",
+          "source": "Variants row 20",
+          "changes": [
+            {"slot": 1, "on": true},
+            {"return": "electricSpring", "levelDb": -19}
+          ]
+        },
+        {
+          "id": "amplifiedClean",
+          "name": "Amplified clean",
+          "notes": "Amp is already off and R06 already −20 dB.",
+          "source": "Variants row 21",
+          "changes": [
+            {"slot": 3, "on": true}
+          ]
+        },
+        {
+          "id": "overdrivenRhythm",
+          "name": "Overdriven rhythm",
+          "notes": "Amp and FET are already off.",
+          "source": "Variants row 22",
+          "changes": [
+            {"slot": 4, "params": {"highCut": 8000}},
+            {"return": "electricSpring", "silent": true}
+          ]
+        },
+        {
+          "id": "distortedDoubles",
+          "name": "Distorted doubles",
+          "notes": "Needs two recorded takes.",
+          "source": "Variants row 23",
+          "changes": [
+            {"slot": 2, "params": {"lowCut": 100}},
+            {"slot": 4, "params": {"highCut": 7500}},
+            {"silenceSends": true}
+          ],
+          "choices": [
+            {
+              "id": "left",
+              "name": "Left take",
+              "changes": [
+                {"pan": -0.9}
+              ]
+            },
+            {
+              "id": "right",
+              "name": "Right take",
+              "changes": [
+                {"pan": 0.9}
+              ]
+            }
+          ]
+        }
       ]
     },
     {
@@ -997,6 +1280,40 @@
       "sends": [
         {"return": "guitarDottedEighth", "levelDb": -12, "source": "Sends row 32"},
         {"return": "brightGuitarPlate", "throw": true, "source": "Sends row 33"}
+      ],
+      "variants": [
+        {
+          "id": "leadSolo",
+          "name": "Lead solo",
+          "notes": "Already centered.",
+          "source": "Variants row 24",
+          "changes": [
+            {"return": "guitarDottedEighth", "levelDb": -15},
+            {"return": "brightGuitarPlate", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "drivenLead",
+          "name": "Driven lead",
+          "notes": "Amp is already off and Compressor already on.",
+          "source": "Preset choices row 17",
+          "changes": [
+            {"slot": 4, "on": true, "params": {"mix": 0.2}},
+            {"return": "guitarDottedEighth", "levelDb": -17},
+            {"return": "brightGuitarPlate", "levelDb": -22}
+          ]
+        },
+        {
+          "id": "distortedLead",
+          "name": "Distorted lead",
+          "notes": "Turn slot 3 off if the source is already limited.",
+          "source": "Preset choices row 18",
+          "changes": [
+            {"slot": 2, "params": {"highCut": 8000}},
+            {"return": "guitarDottedEighth", "levelDb": -19},
+            {"return": "brightGuitarPlate", "silent": true}
+          ]
+        }
       ]
     },
     {
@@ -1015,6 +1332,18 @@
       ],
       "sends": [
         {"return": "guitarSlapback", "throw": true, "source": "Sends row 34"}
+      ],
+      "variants": [
+        {
+          "id": "heavyPalmMute",
+          "name": "Heavy palm mute",
+          "notes": "Sends are already silent. Set the threshold by ear.",
+          "source": "Variants row 25",
+          "changes": [
+            {"slot": 2, "on": false},
+            {"slot": 1, "params": {"lowCut": 85, "highCut": 7500, "dynFreq": 170, "dynRange": -3, "dynThreshold": -24, "dynQ": 2, "dynAttack": 5, "dynRelease": 120}}
+          ]
+        }
       ]
     },
     {
@@ -1035,6 +1364,18 @@
       "sends": [
         {"return": "electricSpring", "levelDb": -19, "source": "Sends row 35"},
         {"return": "guitarTapeEcho", "throw": true, "source": "Sends row 36"}
+      ],
+      "variants": [
+        {
+          "id": "glassAndTape",
+          "name": "Glass and tape",
+          "source": "Variants row 26",
+          "changes": [
+            {"slot": 5, "on": true, "params": {"mix": 0.12}},
+            {"return": "guitarTapeEcho", "levelDb": -21},
+            {"return": "electricSpring", "levelDb": -23}
+          ]
+        }
       ]
     },
     {
@@ -1055,6 +1396,18 @@
       "sends": [
         {"return": "guitarSlapback", "levelDb": -20, "source": "Sends row 37"},
         {"return": "electricSpring", "throw": true, "source": "Sends row 38"}
+      ],
+      "variants": [
+        {
+          "id": "countryTwang",
+          "name": "Country twang",
+          "notes": "Turn slot 4 on only if pick attacks are sharp.",
+          "source": "Variants row 27",
+          "changes": [
+            {"return": "guitarSlapback", "levelDb": -17},
+            {"return": "electricSpring", "levelDb": -24}
+          ]
+        }
       ]
     },
     {
@@ -1121,6 +1474,39 @@
       ],
       "sends": [
         {"return": "orchestraConcertHall", "levelDb": -18, "source": "Sends row 42"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -22}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        }
       ]
     },
     {
@@ -1136,6 +1522,39 @@
       ],
       "sends": [
         {"return": "orchestraConcertHall", "levelDb": -19, "source": "Sends row 43"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -22}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        }
       ]
     },
     {
@@ -1151,6 +1570,39 @@
       ],
       "sends": [
         {"return": "orchestraConcertHall", "levelDb": -20, "source": "Sends row 44"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -22}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        }
       ]
     },
     {
@@ -1166,6 +1618,39 @@
       ],
       "sends": [
         {"return": "orchestraConcertHall", "levelDb": -19, "source": "Sends row 45"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -22}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        }
       ]
     },
     {
@@ -1183,6 +1668,39 @@
       "sends": [
         {"return": "shortHornRoom", "levelDb": -18, "source": "Sends row 46"},
         {"return": "orchestralSlapback", "throw": true, "source": "Sends row 47"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "shortHornRoom", "levelDb": -19}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        }
       ]
     },
     {
@@ -1199,6 +1717,39 @@
       ],
       "sends": [
         {"return": "shortHornRoom", "levelDb": -20, "source": "Sends row 48"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "shortHornRoom", "levelDb": -19}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        }
       ]
     },
     {
@@ -1215,6 +1766,39 @@
       ],
       "sends": [
         {"return": "shortHornRoom", "levelDb": -20, "source": "Sends row 49"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "shortHornRoom", "levelDb": -19}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        }
       ]
     },
     {
@@ -1231,6 +1815,69 @@
       ],
       "sends": [
         {"return": "orchestraChamber", "levelDb": -19, "source": "Sends row 50"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -22}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        },
+        {
+          "id": "saxRegister",
+          "name": "Sax register",
+          "notes": "Three choices in one variant. Tenor equals the base.",
+          "source": "Variants row 31",
+          "changes": [],
+          "choices": [
+            {
+              "id": "baritone",
+              "name": "Baritone",
+              "changes": [
+                {"slot": 1, "params": {"lowCut": 60}}
+              ]
+            },
+            {
+              "id": "tenor",
+              "name": "Tenor",
+              "changes": [
+                {"slot": 1, "params": {"lowCut": 90}}
+              ]
+            },
+            {
+              "id": "alto",
+              "name": "Alto",
+              "changes": [
+                {"slot": 1, "params": {"lowCut": 130}}
+              ]
+            }
+          ]
+        }
       ]
     },
     {
@@ -1246,6 +1893,39 @@
       ],
       "sends": [
         {"return": "orchestraChamber", "levelDb": -19, "source": "Sends row 51"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -22}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        }
       ]
     },
     {
@@ -1261,6 +1941,39 @@
       ],
       "sends": [
         {"return": "orchestraChamber", "levelDb": -21, "source": "Sends row 52"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -22}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        }
       ]
     },
     {
@@ -1276,6 +1989,48 @@
       ],
       "sends": [
         {"return": "orchestraChamber", "levelDb": -20, "source": "Sends row 53"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -22}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        },
+        {
+          "id": "bassClarinet",
+          "name": "Bass clarinet",
+          "notes": "Opto is already off.",
+          "source": "Variants row 32",
+          "changes": [
+            {"slot": 1, "params": {"lowCut": 65}}
+          ]
+        }
       ]
     },
     {
@@ -1291,6 +2046,39 @@
       ],
       "sends": [
         {"return": "orchestraChamber", "levelDb": -20, "source": "Sends row 54"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -22}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        }
       ]
     },
     {
@@ -1306,6 +2094,39 @@
       ],
       "sends": [
         {"return": "orchestraChamber", "levelDb": -21, "source": "Sends row 55"}
+      ],
+      "variants": [
+        {
+          "id": "naturalOrchestra",
+          "name": "Natural orchestra",
+          "notes": "Keep source seating. Group compressors are already off.",
+          "source": "Variants row 28",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraConcertHall", "levelDb": -20}
+          ]
+        },
+        {
+          "id": "popOrchestra",
+          "name": "Pop orchestra",
+          "notes": "R16 suits short horns. Cut 1.8 kHz by 1 dB, Q 1 only where it masks the vocal.",
+          "source": "Variants row 29",
+          "changes": [
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -22}
+          ]
+        },
+        {
+          "id": "soloInstrument",
+          "name": "Solo instrument",
+          "notes": "Group compressors are already off. Never change a shared group for one solo.",
+          "source": "Variants row 30",
+          "changes": [
+            {"pan": 0},
+            {"silenceSends": true},
+            {"return": "orchestraChamber", "levelDb": -18}
+          ]
+        }
       ]
     },
     {
@@ -1321,6 +2142,98 @@
       ],
       "sends": [
         {"return": "longTransitionHall", "throw": true, "source": "Sends row 56"}
+      ],
+      "variants": [
+        {
+          "id": "whiteNoiseRiser",
+          "name": "White noise riser",
+          "notes": "R17 starts silent. Draw the rise to −15 dB.",
+          "source": "Variants row 33",
+          "changes": [
+            {
+              "chain": [
+                {"effect": "studioEq", "label": "Clean-up EQ", "params": {"lowCut": 280, "highCut": 13000, "steep": 0}},
+                {"effect": "deEsser", "label": "Harshness", "params": {"freq": 6000, "threshold": -28, "range": -3, "wide": 0}},
+                {"effect": "mrTremolo", "label": "Movement", "bypassed": true}
+              ]
+            }
+          ]
+        },
+        {
+          "id": "synthRiser",
+          "name": "Synth riser",
+          "notes": "Draw the 1–12 kHz sweep.",
+          "source": "Variants row 34",
+          "changes": [
+            {
+              "chain": [
+                {"effect": "studioEq", "label": "Clean-up EQ", "params": {"lowCut": 180, "steep": 0}},
+                {"effect": "filter", "label": "Sweep", "params": {"cutoff": 1000, "steep": 0}},
+                {"effect": "saturator", "label": "Warmth", "bypassed": true}
+              ]
+            }
+          ]
+        },
+        {
+          "id": "reverseCymbal",
+          "name": "Reverse cymbal",
+          "source": "Variants row 35",
+          "changes": [
+            {
+              "chain": [
+                {"effect": "studioEq", "label": "Clean-up EQ", "params": {"lowCut": 250, "steep": 0}},
+                {"effect": "transientShaper", "label": "Attack and tail", "bypassed": true}
+              ]
+            },
+            {"silenceSends": true}
+          ]
+        },
+        {
+          "id": "cinematicImpact",
+          "name": "Cinematic impact",
+          "source": "Variants row 36",
+          "changes": [
+            {
+              "chain": [
+                {"effect": "studioEq", "label": "Clean-up EQ", "params": {"lowCut": 40, "steep": 0}},
+                {"effect": "softClipper", "label": "Peak rounding", "params": {"drive": 1.5, "ceiling": -1, "softness": 0.6}}
+              ]
+            },
+            {"silenceSends": true}
+          ]
+        },
+        {
+          "id": "subDrop",
+          "name": "Sub drop",
+          "source": "Variants row 37",
+          "changes": [
+            {
+              "chain": [
+                {"effect": "studioEq", "label": "Clean-up EQ", "params": {"lowCut": 35, "steep": 0}},
+                {"effect": "mrLovendor", "label": "Low weight", "bypassed": true},
+                {"effect": "softClipper", "label": "Peak rounding", "params": {"drive": 1, "ceiling": -1, "softness": 0.6}}
+              ]
+            },
+            {"mono": true},
+            {"silenceSends": true}
+          ]
+        },
+        {
+          "id": "transitionSweep",
+          "name": "Transition sweep",
+          "notes": "R17 at −20 dB is optional.",
+          "source": "Variants row 38",
+          "changes": [
+            {
+              "chain": [
+                {"effect": "studioEq", "label": "Clean-up EQ", "params": {"lowCut": 220, "steep": 0}},
+                {"effect": "phaser", "label": "Movement", "bypassed": true},
+                {"effect": "mrTremolo", "label": "Pulse", "bypassed": true}
+              ]
+            },
+            {"return": "longTransitionHall", "silent": true}
+          ]
+        }
       ]
     }
   ]

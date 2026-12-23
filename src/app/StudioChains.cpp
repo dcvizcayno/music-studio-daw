@@ -66,16 +66,48 @@ namespace ms::app
         return text;
     }
 
+    std::string Studio::pluginNamed (const std::string& name) const
+    {
+        const auto wanted = juce::String::fromUTF8 (name.c_str());
+        for (const auto& entry : plugins.entries())
+            if (entry.usable() && ! entry.isInstrument && entry.name.equalsIgnoreCase (wanted))
+                return entry.path.toStdString();
+        return {};
+    }
+
+    model::chains::SwitchReport Studio::finishSwitch (model::Project before, model::chains::SwitchReport report)
+    {
+        for (const auto& n : report.notices)
+            applog::write ("Signal chains: " + juce::String::fromUTF8 (n.c_str()));
+        if (report.changedSomething())
+        {
+            checkpointFrom (std::move (before));
+            changed();
+        }
+        if (! report.notices.empty())
+            setMessage (juce::String::fromUTF8 (report.notices.front().c_str()));
+        return report;
+    }
+
+    model::chains::SwitchReport Studio::switchChain (int channel, const model::chains::ChainPick& pick, bool yes, model::chains::Options options)
+    {
+        auto before = song;
+        return finishSwitch (std::move (before), model::chains::switchChain (song, signalChains::factory(), channel, pick, yes, std::move (options),
+                                                                             [this] (const std::string& name) { return pluginNamed (name); },
+                                                                             signalChains::effectFacts()));
+    }
+
+    model::chains::SwitchReport Studio::switchReturn (const std::string& returnId, const std::string& variantId, bool yes)
+    {
+        auto before = song;
+        return finishSwitch (std::move (before), model::chains::switchReturn (song, signalChains::factory(), returnId, variantId, yes,
+                                                                              [this] (const std::string& name) { return pluginNamed (name); },
+                                                                              signalChains::effectFacts()));
+    }
+
     model::chains::Report Studio::applySignalChains (const std::vector<int>& channels, model::chains::Options options)
     {
-        const auto findPlugin = [this] (const std::string& name) -> std::string
-        {
-            const auto wanted = juce::String::fromUTF8 (name.c_str());
-            for (const auto& entry : plugins.entries())
-                if (entry.usable() && ! entry.isInstrument && entry.name.equalsIgnoreCase (wanted))
-                    return entry.path.toStdString();
-            return {};
-        };
+        const auto findPlugin = [this] (const std::string& name) { return pluginNamed (name); };
         auto report = factoryRouting ? model::chains::applyFactory (song, chainSet, channels, options, findPlugin)
                                      : model::chains::apply (song, chainSet, channels, options, findPlugin);
         for (const auto& n : report.notices)

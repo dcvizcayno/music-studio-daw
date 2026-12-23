@@ -943,6 +943,12 @@ namespace ms::app
         model::chains::Report applySignalChains (const std::vector<int>& channels, model::chains::Options = {});
         /** When chains load automatically: applySignalChains() on channels from `mixerSizeBefore` up. */
         void autoChainNewChannels (size_t mixerSizeBefore);
+        /** Puts another factory chain or variant on a channel, as one undo step (ADR-0215). When it
+            would replace something of the user's, nothing changes and the report lists it: show
+            that, then call again with `yes`. */
+        model::chains::SwitchReport switchChain (int channel, const model::chains::ChainPick&, bool yes = false, model::chains::Options = {});
+        /** The same for a shared return; an empty variant goes back to the return itself. */
+        model::chains::SwitchReport switchReturn (const std::string& returnId, const std::string& variantId, bool yes = false);
         /** Says so when an edit took away the channel that keyed a factory effect. */
         void noteMissingKeys();
         /** The whole song as one undo step (the mixer's Signal chains menu). */
@@ -971,6 +977,8 @@ namespace ms::app
         bool autoChains = true;
         bool factoryRouting = false;
         size_t keysMissing = 0;       ///< effects off for want of a key, as last counted
+        [[nodiscard]] std::string pluginNamed (const std::string& name) const;
+        model::chains::SwitchReport finishSwitch (model::Project before, model::chains::SwitchReport);
         juce::String keyWarning;      ///< said on the next timer tick, after the edit's own message
         [[nodiscard]] juce::String describe (const model::chains::Report&) const;
 

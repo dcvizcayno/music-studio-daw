@@ -228,3 +228,29 @@ TEST_CASE ("Factory routing is off by default, and one undo takes all of it back
     REQUIRE (studio.undo());
     CHECK (studio.project().mixer == before);
 }
+
+TEST_CASE ("Switching a variant is one undo step, and asking changes nothing", "[routing][chains][factory]")
+{
+    ScopedJuceGui gui;
+    app::Studio studio;
+    model::Project song;
+    const auto kick = model::routing::giveTrackChannel (song, song.addTrack ("Classical guitar"));
+    song.mixer[static_cast<size_t> (kick)].role = "classicalNylon";
+    studio.newSongFrom (song, {});
+    studio.setFactoryRouting (true);
+    studio.setUpSignalChains();
+    const auto base = studio.project().mixer;
+    REQUIRE (studio.switchChain (kick, { "factory.classicalNylon", "nylonRhythm", {} }).changedSomething());
+    const auto rhythm = studio.project().mixer;
+    CHECK (rhythm.size() == base.size() + 1);
+    REQUIRE (studio.undo());
+    CHECK (studio.project().mixer == base);
+
+    studio.project().mixer[static_cast<size_t> (kick)].effects[0].params["lowCut"] = 200.0f;
+    const auto edited = studio.project().mixer;
+    CHECK (studio.switchChain (kick, { "factory.classicalNylon", "nylonRhythm", {} }).needsYes);
+    CHECK (studio.project().mixer == edited);
+    REQUIRE (studio.switchChain (kick, { "factory.classicalNylon", "nylonRhythm", {} }, true).changedSomething());
+    REQUIRE (studio.undo());
+    CHECK (studio.project().mixer == edited);
+}

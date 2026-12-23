@@ -437,3 +437,342 @@ TEST_CASE ("A song with factory routing and a missing key saves and opens the sa
     }
     CHECK (back.mixer[static_cast<size_t> (channel)].effects.front().keyRole == "kick");
 }
+
+namespace
+{
+    using model::chains::ChainPick;
+
+    model::chains::SwitchReport pick (model::Project& p, int channel, const ChainPick& what, bool yes = false, model::chains::Options options = {})
+    {
+        return model::chains::switchChain (p, app::signalChains::factory(), channel, what, yes, std::move (options), {}, app::signalChains::effectFacts());
+    }
+
+    /** A song with one track of that role and its factory chain. */
+    model::Project songWith (const std::string& role, int& channel)
+    {
+        model::Project p;
+        channel = model::routing::giveTrackChannel (p, p.addTrack ("Part"));
+        p.mixer[static_cast<size_t> (channel)].role = role;
+        REQUIRE_FALSE (model::chains::applyFactory (p, app::signalChains::factory(), { channel }).refused);
+        return p;
+    }
+
+    /** The mixer with nothing that tells one new effect from another. */
+    std::vector<model::MixerChannel> plain (std::vector<model::MixerChannel> mixer)
+    {
+        for (auto& m : mixer)
+            for (auto& e : m.effects)
+                e.id = model::invalidId;
+        return mixer;
+    }
+
+    model::MixerChannel& at (model::Project& p, int channel) { return p.mixer[static_cast<size_t> (channel)]; }
+
+    float sendTo (const model::Project& p, int channel, const std::string& returnId)
+    {
+        for (const auto& s : p.mixer[static_cast<size_t> (channel)].sends)
+            if (s.target == model::chains::factoryChannel (p, "return." + returnId))
+                return s.level;
+        return -1.0f;   // no such send
+    }
+
+    float gain (float db) { return std::pow (10.0f, db / 20.0f); }
+}
+
+TEST_CASE ("All 39 approved alternatives are packaged, by name", "[chains][factory][variants]")
+{
+    const auto& set = app::signalChains::factory();
+    const auto rows = approvedRows ("variant");
+    CHECK (rows.size() == 75);
+    std::set<juce::String> sources;
+    size_t packaged = 0;
+    for (const auto& c : set.chains)  packaged += c.variants.size();
+    for (const auto& r : set.returns) packaged += r.variants.size();
+    CHECK (packaged == 75);
+    for (const auto& row : rows)
+    {
+        const auto c = cells (row);
+        INFO (row);
+        (void) sources.insert (c[1]);
+        const auto* chain = set.chainFor (c[2].toStdString());
+        const auto& list = chain != nullptr ? chain->variants : set.returnSpec (c[2].toStdString())->variants;
+        const auto it = std::find_if (list.begin(), list.end(), [&c] (const auto& v) { return v.id == c[3].toStdString(); });
+        REQUIRE (it != list.end());
+        CHECK (juce::String::fromUTF8 (it->name.c_str()) == c[4]);
+    }
+    CHECK (sources.size() == 39);
+}
+
+TEST_CASE ("Every variant goes on and comes off without a trace", "[chains][factory][variants]")
+{
+    int tried = 0;
+    for (const auto& chain : app::signalChains::factory().chains)
+    {
+        int channel = 0;
+        const auto base = songWith (chain.role, channel);
+        std::vector<ChainPick> picks;
+        for (const auto& v : chain.variants)
+            if (v.choices.empty()) picks.push_back ({ chain.id, v.id, {} });
+            else for (const auto& c : v.choices) picks.push_back ({ chain.id, v.id, c.id });
+        for (const auto& one : picks)
+        {
+            INFO (chain.role << " " << one.variantId << " " << one.choiceId);
+            ++tried;
+            auto direct = base;
+            auto report = pick (direct, channel, one);
+            CHECK_FALSE (report.needsYes);   // nothing of the user's is there
+            REQUIRE_FALSE (report.refused);
+            const auto want = model::chains::withVariant (chain, one.variantId, one.choiceId);
+            REQUIRE (want.has_value());
+            const auto& m = at (direct, channel);
+            REQUIRE (m.effects.size() == want->inserts.size());
+            for (size_t i = 0; i < m.effects.size(); ++i)
+            {
+                CHECK (m.effects[i].type == want->inserts[i].effect);
+                CHECK (m.effects[i].params == want->inserts[i].params);
+                CHECK (m.effects[i].bypassed == (want->inserts[i].bypassed || ! want->inserts[i].keyRole.empty()));
+            }
+            CHECK (m.pan == want->pan);
+            CHECK (m.mono == want->mono);
+            CHECK (m.sends.size() == want->sends.size());
+
+            // Through any other version it ends up the same, and back at the chain it is the first song.
+            for (const auto& other : picks)
+            {
+                auto round = base;
+                CHECK_FALSE (pick (round, channel, other).needsYes);
+                CHECK_FALSE (pick (round, channel, one).needsYes);
+                CHECK (plain (round.mixer)[static_cast<size_t> (channel)].effects == plain (direct.mixer)[static_cast<size_t> (channel)].effects);
+                CHECK (round.mixer.size() == direct.mixer.size());
+                CHECK_FALSE (pick (round, channel, { chain.id, {}, {} }).needsYes);
+                CHECK (plain (round.mixer) == plain (base.mixer));
+            }
+
+            // Saved, opened and switched back: still nothing taken for an edit.
+            model::Project opened;
+            REQUIRE (app::projectFromJson (app::projectToJson (direct, {}), opened).ok());
+            CHECK_FALSE (pick (opened, channel, { chain.id, {}, {} }).needsYes);
+        }
+    }
+    CHECK (tried == 74 + 2 + 1 + 1);   // three of them have choices
+}
+
+TEST_CASE ("Approved variants set what the approved rows say", "[chains][factory][variants]")
+{
+    int c = 0;
+    auto vocal = songWith ("leadVocal", c);
+    const auto tune = at (vocal, c).effects.at (9).id;
+    CHECK_FALSE (pick (vocal, c, { "factory.leadVocal", "earlyPitchCorrection", {} }).needsYes);
+    REQUIRE (at (vocal, c).effects.size() == 10);
+    CHECK (at (vocal, c).effects[0].type == "mrAutoPitch");
+    CHECK (at (vocal, c).effects[0].id == tune);
+    CHECK (at (vocal, c).effects[0].bypassed);
+    CHECK (at (vocal, c).effects[0].params.at ("followSongKey") == 1.0f);
+
+    auto nylon = songWith ("classicalNylon", c);
+    CHECK (sendTo (nylon, c, "shortWoodenRoom") == -1.0f);
+    CHECK (pick (nylon, c, { "factory.classicalNylon", "nylonRhythm", {} }).busesMade.size() == 1);
+    CHECK (near (sendTo (nylon, c, "shortWoodenRoom"), gain (-21.0f)));
+    CHECK (sendTo (nylon, c, "warmAcousticChamber") == 0.0f);
+    CHECK (at (nylon, c).effects[0].params.at ("lowCut") == 95.0f);
+
+    auto trumpets = songWith ("trumpets", c);
+    (void) pick (trumpets, c, { "factory.trumpets", "popOrchestra", {} });
+    CHECK (near (sendTo (trumpets, c, "shortHornRoom"), gain (-19.0f)));
+    auto sax = songWith ("saxophones", c);
+    CHECK (pick (sax, c, { "factory.saxophones", "saxRegister", {} }).refused);   // which one?
+    (void) pick (sax, c, { "factory.saxophones", "saxRegister", "baritone" });
+    CHECK (at (sax, c).effects[0].params.at ("lowCut") == 60.0f);
+    CHECK (at (sax, c).factoryChain.variantId == "saxRegister:baritone");
+
+    auto steel = songWith ("dreadnoughtSteel", c);
+    const auto tracks = steel.tracks.size();
+    const auto report = pick (steel, c, { "factory.dreadnoughtSteel", "doubleTrackedRhythm", "right" });
+    CHECK (at (steel, c).pan == 0.8f);
+    CHECK (report.notes.find ("two recorded takes") != std::string::npos);
+    CHECK (steel.tracks.size() == tracks);   // advice, never carried out
+
+    auto drop = songWith ("fx", c);
+    (void) pick (drop, c, { "factory.fx", "subDrop", {} });
+    CHECK (at (drop, c).mono);
+    REQUIRE (at (drop, c).effects.size() == 3);
+    CHECK (at (drop, c).effects[1].bypassed);
+    CHECK (at (drop, c).effects[2].params.at ("ceiling") == -1.0f);
+}
+
+TEST_CASE ("The user's own changes are listed, and stay until they agree", "[chains][factory][variants]")
+{
+    int c = 0;
+    auto song = songWith ("electricGuitar", c);
+    at (song, c).effects[1].params["lowCut"] = 140.0f;
+    at (song, c).effects[2].bypassed = false;
+    at (song, c).sends[0].level = 0.9f;
+    at (song, c).pan = -0.2f;
+    at (song, c).volume = 0.5f;
+    (void) song.addEffect (c, "limiter");
+    const auto before = song;
+    int heard = 0;
+    (void) song.addListener ([&heard] { ++heard; });
+
+    const auto asked = pick (song, c, { "factory.electricGuitar", "overdrivenRhythm", {} });
+    CHECK (asked.needsYes);
+    CHECK_FALSE (asked.changedSomething());
+    CHECK (heard == 0);
+    CHECK (song.mixer == before.mixer);
+    CHECK (song.peekNextId() == before.peekNextId());
+    juce::String all;
+    for (const auto& e : asked.edits)
+        all << juce::String::fromUTF8 (e.c_str()) << "\n";
+    INFO (all);
+    CHECK (asked.edits.size() == 4);   // not the pan: both versions have the same one, so it stays
+    CHECK (all.contains ("Mr Studio EQ in slot 2 has settings you changed"));
+    CHECK (all.contains ("Mr FET in slot 3 is one you turned on"));
+    CHECK (all.contains ("slot 5 is one you added"));
+    CHECK (all.contains ("send to"));
+
+    const auto done = pick (song, c, { "factory.electricGuitar", "overdrivenRhythm", {} }, true);
+    CHECK (done.changedSomething());
+    CHECK (at (song, c).effects.size() == 4);
+    CHECK (at (song, c).pan == -0.2f);
+    CHECK (at (song, c).volume == 0.5f);
+    CHECK (sendTo (song, c, "electricSpring") == 0.0f);
+
+    // A setting put back where it was is no edit, even when it is now written down.
+    int d = 0;
+    auto same = songWith ("electricGuitar", d);
+    at (same, d).effects[1].params["output"] = 0.0f;
+    CHECK_FALSE (pick (same, d, { "factory.electricGuitar", "cleanDi", {} }).needsYes);
+
+    // A channel with effects of its own and no factory chain: they are all the user's.
+    model::Project own;
+    const auto o = model::routing::giveTrackChannel (own, own.addTrack ("Part"));
+    (void) own.addEffect (o, "limiter");
+    CHECK (pick (own, o, { "factory.electricGuitar", {}, {} }).edits.size() == 1);
+    CHECK (at (own, o).effects.size() == 1);
+    CHECK_FALSE (pick (own, o, { "factory.electricGuitar", {}, {} }, true).refused);
+    CHECK (at (own, o).output == model::chains::factoryChannel (own, "bus.electricGuitars"));
+
+    // Made from other factory data: it says so instead of guessing.
+    int e = 0;
+    auto old = songWith ("electricGuitar", e);
+    at (old, e).factoryChain.revision = 99;
+    const auto unsure = pick (old, e, { "factory.electricGuitar", {}, {} });
+    CHECK (unsure.needsYes);
+    CHECK (unsure.edits.front().find ("earlier version") != std::string::npos);
+}
+
+TEST_CASE ("Automation follows an effect that stays, and is listed when it would go", "[chains][factory][variants]")
+{
+    int c = 0;
+    auto song = songWith ("leadVocal", c);
+    const auto lane = [&song, c] (size_t slot, const char* param)
+    {
+        model::AutomationLane l;
+        l.id = song.newId();
+        l.target = model::AutomationTarget::effectParam;
+        l.channel = c;
+        l.effectId = song.mixer[static_cast<size_t> (c)].effects[slot].id;
+        l.param = param;
+        song.automation.push_back (l);
+    };
+    lane (0, "lowCut");
+    model::MixSnapshot snap;
+    model::MixSnapshotChannel sc;
+    sc.channel = c;
+    for (const auto& e : at (song, c).effects)
+        sc.effectBypassed.push_back (e.bypassed);
+    snap.channels.push_back (sc);
+    song.mixSnapshots.push_back (snap);
+    CHECK_FALSE (pick (song, c, { "factory.leadVocal", "earlyPitchCorrection", {} }).needsYes);
+    CHECK (song.automation.size() == 1);
+    CHECK (at (song, c).effects[1].id == song.automation[0].effectId);
+    // Recalling the snapshot must not turn pitch correction on.
+    CHECK (song.mixSnapshots[0].channels[0].effectBypassed.at (0));
+    CHECK_FALSE (song.mixSnapshots[0].channels[0].effectBypassed.at (9));
+
+    auto riser = songWith ("fx", c);
+    model::AutomationLane l;
+    l.id = riser.newId();
+    l.target = model::AutomationTarget::effectParam;
+    l.channel = c;
+    l.effectId = at (riser, c).effects[0].id;
+    l.param = "highCut";
+    riser.automation.push_back (l);
+    const auto asked = pick (riser, c, { "factory.fx", "synthRiser", {} });
+    CHECK (asked.needsYes);
+    CHECK (asked.edits.empty());
+    REQUIRE (asked.automation.size() == 1);
+    CHECK (asked.automation[0] == "Mr Studio EQ: highCut");
+    CHECK (riser.automation.size() == 1);
+    (void) pick (riser, c, { "factory.fx", "synthRiser", {} }, true);
+    CHECK (riser.automation.empty());
+}
+
+TEST_CASE ("A kick duck asks for the kick, and keeps it while the variant stays", "[chains][factory][variants]")
+{
+    int c = 0;
+    auto song = songWith ("bass", c);
+    const auto kick = model::routing::giveTrackChannel (song, song.addTrack ("Kick"));
+    auto unasked = song;
+    const auto report = pick (unasked, c, { "factory.bass", "gentleKickDuck", {} });
+    CHECK (report.keys == std::vector<std::string> { "kick" });
+    REQUIRE (at (unasked, c).effects.size() == 7);
+    CHECK (at (unasked, c).effects[6].bypassed);
+
+    model::chains::Options options;
+    options.keys["kick"] = kick;
+    CHECK (pick (song, c, { "factory.bass", "gentleKickDuck", {} }, false, options).keys.empty());
+    CHECK (at (song, c).effects.at (6).sidechain == kick);
+    CHECK_FALSE (at (song, c).effects.at (6).bypassed);
+    CHECK_FALSE (pick (song, c, { "factory.bass", "gentleKickDuck", {} }).needsYes);   // choosing a key is no edit
+    CHECK (at (song, c).effects.at (6).sidechain == kick);
+}
+
+TEST_CASE ("The shared drum crush names every track it changes", "[chains][factory][variants]")
+{
+    const auto& set = app::signalChains::factory();
+    model::Project song;
+    std::vector<int> channels;
+    std::vector<std::string> senders;
+    for (const auto& chain : set.chains)
+        if (std::any_of (chain.sends.begin(), chain.sends.end(), [] (const auto& s) { return s.returnId == "parallelDrumCrush"; }))
+        {
+            channels.push_back (model::routing::giveTrackChannel (song, song.addTrack ("Part " + chain.role)));
+            at (song, channels.back()).role = chain.role;
+            senders.push_back ("Part " + chain.role);
+        }
+    REQUIRE (senders.size() > 1);
+    REQUIRE_FALSE (model::chains::applyFactory (song, set, channels).refused);
+    const auto before = song.mixer;
+    const auto crush = [&] (const std::string& variant, bool yes)
+    {
+        return model::chains::switchReturn (song, set, "parallelDrumCrush", variant, yes, {}, app::signalChains::effectFacts());
+    };
+    const auto asked = crush ("hardParallelDrumBlend", false);
+    CHECK (asked.needsYes);
+    CHECK (asked.edits.empty());
+    CHECK (asked.alsoChanges == senders);
+    CHECK (song.mixer == before);
+    CHECK (crush ("hardParallelDrumBlend", true).changedSomething());
+    const auto channel = model::chains::factoryChannel (song, "return.parallelDrumCrush");
+    CHECK (at (song, channel).effects[0].type == "mrGlue");
+    CHECK (at (song, channel).effects[1].id == before[static_cast<size_t> (channel)].effects[1].id);
+    model::Project opened;
+    REQUIRE (app::projectFromJson (app::projectToJson (song, {}), opened).ok());
+    CHECK (at (opened, channel).factoryChain.variantId == "hardParallelDrumBlend");
+    CHECK (crush ({}, true).edits.empty());
+    CHECK (plain (song.mixer) == plain (before));
+}
+
+TEST_CASE ("A return the user changed stays when no version needs it", "[chains][factory][variants]")
+{
+    int c = 0;
+    auto song = songWith ("classicalNylon", c);
+    const auto size = song.mixer.size();
+    (void) pick (song, c, { "factory.classicalNylon", "nylonRhythm", {} });
+    CHECK (song.mixer.size() == size + 1);
+    at (song, model::chains::factoryChannel (song, "return.shortWoodenRoom")).volume = 0.7f;
+    (void) pick (song, c, { "factory.classicalNylon", {}, {} });
+    CHECK (song.mixer.size() == size + 1);
+    CHECK (sendTo (song, c, "shortWoodenRoom") == -1.0f);
+}

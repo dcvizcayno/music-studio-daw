@@ -26,6 +26,8 @@ namespace ms::app::signalChains
         them until "New factory routing" is switched on. */
     [[nodiscard]] juce::String factoryText();
     [[nodiscard]] const model::chains::ChainSet& factory();
+    /** Names and defaults of the built-in effects, for switchChain(). */
+    [[nodiscard]] model::chains::EffectFacts effectFacts();
 
     /** The user's copy in `folder` (Music Studio/Signal chains), when it exists. */
     [[nodiscard]] juce::File userFile (const juce::File& folder);

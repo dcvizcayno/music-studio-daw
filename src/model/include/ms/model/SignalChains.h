@@ -201,6 +201,42 @@ namespace ms::model::chains
         exactly as it was and the report says why. Does not call Project::changed(). */
     Report applyFactory (Project&, const ChainSet&, const std::vector<int>& channels, Options = {}, const PluginFinder& = {});
 
+    /** Which chain, and which version of it. No variant = the chain itself. */
+    struct ChainPick
+    {
+        std::string chainId, variantId;
+        std::string choiceId;                  ///< for a variant that has choices
+    };
+
+    /** What the model cannot know about an effect by itself. Any of them may be empty. */
+    struct EffectFacts
+    {
+        std::function<std::string (const std::string& effect)> name;
+        std::function<std::optional<float> (const std::string& effect, const std::string& param)> defaultValue;
+    };
+
+    struct SwitchReport : Report
+    {
+        bool needsYes = false;                 ///< nothing changed yet: the user has to agree to the lists below
+        std::vector<std::string> edits;        ///< the user's own changes that would be replaced
+        std::vector<std::string> automation;   ///< automation that would be lost
+        std::vector<std::string> alsoChanges;  ///< a shared return: the channels that send to it
+        std::vector<std::string> keys;         ///< roles still to be chosen as a key
+        std::string notes;                     ///< the variant's advice; never carried out
+    };
+
+    /** Puts another chain, or another version of the same one, on a channel that may have effects
+        already. The new version is built from a fresh copy of the chain, so changes never pile up.
+        Effects that are in both keep their id, and so their automation. Pan, mono and a send are
+        touched only where the two versions differ. When something of the user's would go, nothing
+        changes until this is called again with `yes`. All or nothing, like applyFactory(). */
+    SwitchReport switchChain (Project&, const ChainSet&, int channel, const ChainPick&, bool yes = false,
+                              Options = {}, const PluginFinder& = {}, const EffectFacts& = {});
+    /** The same for a return the app made. It is shared, so it always asks first and names the
+        channels it changes. An empty variant goes back to the return itself. */
+    SwitchReport switchReturn (Project&, const ChainSet&, const std::string& returnId, const std::string& variantId,
+                               bool yes = false, const PluginFinder& = {}, const EffectFacts& = {});
+
     /** The roles that key an effect in these channels' chains, so the user can be asked first. */
     [[nodiscard]] std::vector<std::string> keysNeeded (const Project&, const ChainSet&, const std::vector<int>& channels);
     /** The channels with that role. The app never picks one by itself. */
