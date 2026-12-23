@@ -49,11 +49,12 @@ namespace ms::app
         juce::String toggleStep (int index);
         juce::String removeStep (int index);
         juce::String takeFromChannel (int channel);
+        /** Brings the buttons and the panel up to date with the song and the selected channel. */
+        void refresh();
 
     private:
         void projectChanged() override;
         void selectionChanged() override;
-        void refresh();
         [[nodiscard]] juce::Rectangle<int> listArea() const;
         [[nodiscard]] const model::chains::Chain* picked() const;
         void paintList (juce::Graphics&, juce::Rectangle<int>);

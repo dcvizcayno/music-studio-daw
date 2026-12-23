@@ -1990,7 +1990,7 @@ namespace ms::app
             frequency->repaint();
         }
         if (chains != nullptr)
-            chains->repaint();
+            chains->refresh();   // its buttons are about the selected channel
     }
 
     void MixerView::moveCurrent (int direction)
@@ -2079,6 +2079,8 @@ namespace ms::app
         row->setSize (std::max (viewport.getMaximumVisibleWidth(), row->naturalWidth()), std::max (360, viewport.getMaximumVisibleHeight()));
         leftRow->layout();
         rightRow->layout();
+        if (chains != nullptr && chains->isShowing())
+            chains->refresh();   // the selection may have moved above, after the view last looked
     }
 
     void MixerView::paint (juce::Graphics& g)
