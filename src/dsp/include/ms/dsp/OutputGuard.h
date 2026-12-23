@@ -35,6 +35,9 @@ namespace ms::dsp
 
         /** Times the guard has tripped since it was made. Any thread. */
         [[nodiscard]] std::uint32_t trips() const noexcept { return tripCount.load (std::memory_order_relaxed); }
+        /** Blocks in which at least one sample was over 0 dBFS and was held there (audible as crackle
+            when it happens often). Any thread. */
+        [[nodiscard]] std::uint32_t clippedBlocks() const noexcept { return clipCount.load (std::memory_order_relaxed); }
         /** True while the output is faded down or still held silent. Any thread. */
         [[nodiscard]] bool isMuted() const noexcept { return muted.load (std::memory_order_relaxed); }
 
@@ -48,6 +51,7 @@ namespace ms::dsp
         bool tripped = false;           // fading out or holding
 
         std::atomic<std::uint32_t> tripCount { 0 };
+        std::atomic<std::uint32_t> clipCount { 0 };
         std::atomic<bool> muted { false };
     };
 }

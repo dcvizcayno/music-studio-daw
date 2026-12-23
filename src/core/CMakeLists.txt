@@ -1,5 +1,6 @@
 # ms_core: pure C++20, no JUCE and no platform APIs. Must stay real-time friendly.
 add_library(ms_core STATIC
+    src/CallbackStats.cpp
     src/RoundTripDetector.cpp)
 
 target_include_directories(ms_core PUBLIC include)

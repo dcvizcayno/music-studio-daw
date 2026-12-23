@@ -2,6 +2,7 @@ include(Catch)
 
 # Pure core tests: no JUCE, fast.
 add_executable(ms_core_tests
+    core/CallbackStatsTests.cpp
     core/TimeTests.cpp
     core/PathsTests.cpp
     core/RoundTripDetectorTests.cpp)

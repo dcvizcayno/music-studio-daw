@@ -1,5 +1,6 @@
 #include <SetupSettings.h>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 using namespace ms::app::setup;
@@ -94,6 +95,57 @@ TEST_CASE ("Buffer readouts and the wireless warning", "[setup]")
     CHECK (looksWireless ("Headset (Bluetooth Hands-Free Audio)"));
     CHECK_FALSE (looksWireless ("Focusrite USB ASIO"));
     CHECK_FALSE (looksWireless ("Speakers (Realtek(R) Audio)"));
+}
+
+TEST_CASE ("The performance check blames the right side", "[setup][performance]")
+{
+    ms::core::CallbackStats::Reading r;
+    CHECK (describeLoad (r) == "-");
+
+    r.callbacks = 1000;
+    r.averageLoad = 0.27;
+    r.p99Load = 0.32;
+    r.maxLoad = 0.38;
+    CHECK (describeLoad (r) == "average 27%   |   99% under 32%   |   longest 38%");
+    CHECK (describeMisses (r) == "0 missed by Music Studio   |   0 started late by the system");
+    CHECK (performanceVerdict (r, 0).startsWith ("Nothing wrong so far"));
+    CHECK (performanceVerdict (r, 5).startsWith ("The mix went over 0 dBFS"));
+
+    r.late = 2;
+    r.worstDelayMs = 21.44;
+    CHECK (describeMisses (r).endsWith ("2 started late by the system (worst 21.4 ms)"));
+    CHECK (performanceVerdict (r, 0).startsWith ("The audio driver or the system"));
+
+    r.missed = 1;
+    const auto all = juce::StringArray::fromLines (performanceVerdict (r, 1));
+    CHECK (all.size() == 3);
+    CHECK (all[0].startsWith ("Music Studio was too slow"));
+}
+
+TEST_CASE ("A driver that allows less time than the buffer lasts gets its own advice", "[setup]")
+{
+    using namespace ms::app::setup;
+    // The owner's interface: 2048 and 1024 samples at 48 kHz.
+    CHECK (shortDriverDeadlineMs ("ASIO", 840, 2048, 48000.0) == Catch::Approx (17.5));
+    CHECK (shortDriverDeadlineMs ("ASIO", 792, 1024, 48000.0) == Catch::Approx (16.5));
+    CHECK (shortDriverDeadlineMs ("ASIO", 1024, 1024, 48000.0) == 0.0);
+    CHECK (shortDriverDeadlineMs ("ASIO", 0, 1024, 48000.0) == 0.0);
+    CHECK (shortDriverDeadlineMs ("CoreAudio", 100, 512, 48000.0) == 0.0);
+
+    ms::core::CallbackStats::Reading r;
+    r.callbacks = 1000;
+    r.averageLoad = 0.31;
+    r.p99Load = 0.47;
+    r.maxLoad = 0.52;
+    CHECK (performanceVerdict (r, 0, 16.5 / 21.3).startsWith ("Nothing wrong so far"));
+    CHECK (performanceVerdict (r, 0, 17.5 / 42.7).contains ("try a shorter buffer"));
+    CHECK (performanceVerdict (r, 0).startsWith ("Nothing wrong so far"));
+
+    // Never both "longer" and "shorter".
+    r.missed = 3;
+    r.maxLoad = 1.2;
+    CHECK_FALSE (performanceVerdict (r, 0, 0.4).contains ("longer buffer"));
+    CHECK (performanceVerdict (r, 0).contains ("longer buffer"));
 }
 
 TEST_CASE ("Audio logger lengths snap to 1, 2, 5 or 10 minutes", "[setup][audiolog]")
