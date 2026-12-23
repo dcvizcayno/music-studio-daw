@@ -685,6 +685,46 @@ namespace ms::app
         return ".wav";
     }
 
+    juce::String exportStamp (juce::Time when)
+    {
+        return when.formatted (" - %m%d%Y%H%M");
+    }
+
+    juce::String exportStampOf (const juce::String& name)
+    {
+        constexpr int digits = 12, length = digits + 3;
+        const auto end = name.substring (name.length() - length);
+        const auto number = end.substring (3);
+        if (name.length() < length || ! end.startsWith (" - ") || number.length() != digits || ! number.containsOnly ("0123456789"))
+            return {};
+        const auto month = number.substring (0, 2).getIntValue(), day = number.substring (2, 4).getIntValue();
+        const auto hour = number.substring (8, 10).getIntValue(), minute = number.substring (10, 12).getIntValue();
+        return month >= 1 && month <= 12 && day >= 1 && day <= 31 && hour <= 23 && minute <= 59 ? end : juce::String();
+    }
+
+    juce::String withoutExportStamp (const juce::String& name)
+    {
+        return name.dropLastCharacters (exportStampOf (name).length());
+    }
+
+    juce::File stampedExportFile (const juce::File& folder, const juce::String& name, const juce::String& extension, juce::Time when)
+    {
+        const auto stamp = exportStamp (when);
+        auto file = folder.getChildFile (name + stamp + extension);
+        for (int n = 2; file.exists(); ++n)
+            file = folder.getChildFile (name + " (" + juce::String (n) + ")" + stamp + extension);
+        return file;
+    }
+
+    juce::File stampedExportChoice (const juce::File& chosen, const juce::String& extension, juce::Time when)
+    {
+        // Only a real audio extension is dropped, so "Song v1.5" keeps its ".5".
+        const bool hasExtension = chosen.hasFileExtension ("wav;flac;ogg;mp3;aif;aiff") || chosen.hasFileExtension (extension);
+        const auto name = hasExtension ? chosen.getFileNameWithoutExtension() : chosen.getFileName();
+        return exportStampOf (name).isNotEmpty() ? chosen.getSiblingFile (name + extension)
+                                                 : stampedExportFile (chosen.getParentDirectory(), name, extension, when);
+    }
+
     juce::String stemFileName (const std::string& pattern, const juce::String& project, int number,
                                const std::string& name, const char* kind, double bpm)
     {
@@ -920,14 +960,16 @@ namespace ms::app
         out.report = report;
 
         // Stems, with the mix's gain so they add up to it.
-        const auto project = target.getFileNameWithoutExtension();
+        // The mix's date and time go to the end of every stem's name too.
+        const auto mixName = target.getFileNameWithoutExtension();
+        const auto project = withoutExportStamp (mixName), stamp = exportStampOf (mixName);
         std::vector<juce::String> used;
         int number = 0;
         for (auto& stem : stems)
         {
-            auto name = stemFileName (o.stemNames, project, ++number, stem.name, stem.kind, original.bpm);
-            for (int k = 2; std::find (used.begin(), used.end(), name.toLowerCase()) != used.end() || name == project; ++k)
-                name = stemFileName (o.stemNames, project, number, stem.name, stem.kind, original.bpm) + " (" + juce::String (k) + ")";
+            auto name = stemFileName (o.stemNames, project, ++number, stem.name, stem.kind, original.bpm) + stamp;
+            for (int k = 2; std::find (used.begin(), used.end(), name.toLowerCase()) != used.end() || name == mixName; ++k)
+                name = stemFileName (o.stemNames, project, number, stem.name, stem.kind, original.bpm) + " (" + juce::String (k) + ")" + stamp;
             used.push_back (name.toLowerCase());
             const auto file = target.getSiblingFile (name + extensionFor (o.format));
             auto& stemTitle = stem.song.info[model::SongField::title];

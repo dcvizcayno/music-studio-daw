@@ -2809,3 +2809,17 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Not done:** `assets/Mr-Music-UI-v5.1/` is not in the repository, so the window follows `docs/DESIGN.md` and the finished v5.1 editors.
 - **Rollback:** Revert the commit; nothing is stored in songs.
 - **Consequences:** `tests/app/SoftClipperViewTests.cpp` covers the curve, layout at three sizes in five looks, editing and undo, Help, and both live views.
+
+## ADR-0211: Live Loudness on the Master Tab and Dated Export Names
+
+- **Status:** Accepted (23 Dec 2026, requested by the owner).
+- **Context:** The Master tab showed loudness only after Measure, which renders the whole song. Live readings existed only in a call-out on the mixer's master strip. Exports of one song all suggested the same file name.
+- **Decision:**
+  - `LiveLoudnessCard` sits above Checks and shows Integrated, Short-term, Momentary and Range from the player's existing EBU R 128 meter, ten times a second while on screen. Notes show the distance to the target chosen on the tab and the highest short-term and momentary values.
+  - `LoudnessReading` gains `maxMomentary` and `maxShortTerm`. Only full 400 ms and 3 s windows count. They reset with the rest of the reading, when playback starts from a stop.
+  - The offline Measure result stays in the Loudness card: it covers the whole song, the live card covers what has played.
+  - Exported songs are named `Title - MMDDYYYYHHMM` in local time on a 24-hour clock. This covers the export dialog, Master > Versions, unverified copies, stems and DAWproject. A name typed without a date gets one. A second export in the same minute is numbered before the date and never replaces the first.
+  - The slash and colon of a written date are not allowed in file names, so the name carries digits only.
+- **Functional parity:** Sound, song files, tags and measuring are unchanged. Stem name patterns work as before, with the date moved to the end. Scores, MIDI files, zipped songs and command line renders keep their names.
+- **Rollback:** Revert the commit; nothing is stored in songs.
+- **Consequences:** `tests/app/LiveLoudnessTests.cpp` plays a song through the engine and checks the card; `tests/app/ExportTests.cpp` covers the names.

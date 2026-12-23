@@ -175,6 +175,19 @@ namespace ms::app
 
     [[nodiscard]] const char* extensionFor (ExportFormat) noexcept;
 
+    /** Every exported song's file name ends with when it was exported (ADR-0211): " - MMDDYYYYHHMM",
+        local time on a 24-hour clock, so " - 122320260903" is 12/23/2026 09:03. */
+    [[nodiscard]] juce::String exportStamp (juce::Time);
+    /** The stamp a name (without extension) ends with, or an empty string. */
+    [[nodiscard]] juce::String exportStampOf (const juce::String& name);
+    /** The name without the stamp it ends with, if any. */
+    [[nodiscard]] juce::String withoutExportStamp (const juce::String& name);
+    /** `name` + stamp + `extension` in `folder`, numbered before the stamp if that file exists. */
+    [[nodiscard]] juce::File stampedExportFile (const juce::File& folder, const juce::String& name, const juce::String& extension, juce::Time);
+    /** The file to write after the save dialog: a name that still ends with a stamp is used as
+        chosen, anything else gets one. */
+    [[nodiscard]] juce::File stampedExportChoice (const juce::File& chosen, const juce::String& extension, juce::Time);
+
     /** A stem's file name (without extension) from a template; never empty, never a path. */
     [[nodiscard]] juce::String stemFileName (const std::string& pattern, const juce::String& project, int number,
                                              const std::string& name, const char* kind, double bpm);

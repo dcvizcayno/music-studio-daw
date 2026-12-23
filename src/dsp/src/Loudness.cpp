@@ -91,6 +91,8 @@ namespace ms::dsp
         momentaryOut.store (LoudnessReading::silence);
         shortTermOut.store (LoudnessReading::silence);
         integratedOut.store (LoudnessReading::silence);
+        maxMomentaryOut.store (LoudnessReading::silence);
+        maxShortTermOut.store (LoudnessReading::silence);
         truePeakOut.store (-120.0f);
     }
 
@@ -157,8 +159,19 @@ namespace ms::dsp
         momentaryOut.store (energyToLufs (block), std::memory_order_relaxed);
         shortTermOut.store (energyToLufs (shortTermEnergy), std::memory_order_relaxed);
 
+        // Only full windows count: a part-filled one at the start could hold a level the song never keeps.
+        const auto keepHighest = [] (std::atomic<float>& highest, float lufs)
+        {
+            if (lufs > highest.load (std::memory_order_relaxed))
+                highest.store (lufs, std::memory_order_relaxed);
+        };
+        if (stepsSeen >= stepsPerMomentary)
+            keepHighest (maxMomentaryOut, energyToLufs (block));
         if (stepsSeen >= stepsPerShortTerm)
+        {
+            keepHighest (maxShortTermOut, energyToLufs (shortTermEnergy));
             updateRange (shortTermEnergy);
+        }
 
         if (stepsSeen < stepsPerMomentary)
             return;
@@ -246,6 +259,8 @@ namespace ms::dsp
         LoudnessReading r { momentaryOut.load (std::memory_order_relaxed), shortTermOut.load (std::memory_order_relaxed),
                             integratedOut.load (std::memory_order_relaxed), truePeakOut.load (std::memory_order_relaxed) };
         r.range = rangeOut.load (std::memory_order_relaxed);
+        r.maxMomentary = maxMomentaryOut.load (std::memory_order_relaxed);
+        r.maxShortTerm = maxShortTermOut.load (std::memory_order_relaxed);
         return r;
     }
 }

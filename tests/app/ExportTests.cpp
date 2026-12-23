@@ -306,6 +306,56 @@ TEST_CASE ("Stem names fill their tokens and never make a path", "[export][stems
     CHECK (app::stemFileName ("///", "Song", 7, "x", "track", 120.0).isNotEmpty());
 }
 
+TEST_CASE ("Exported songs end with the date and time", "[export][stamp]")
+{
+    const juce::Time when (2026, 11, 23, 9, 3);   // months count from 0: 12/23/2026 09:03
+    const juce::Time evening (2026, 0, 5, 21, 40);
+    CHECK (app::exportStamp (when) == " - 122320260903");
+    CHECK (app::exportStamp (evening) == " - 010520262140");   // 24-hour clock
+
+    CHECK (app::withoutExportStamp ("Slipping Like Sand v1 - 122320260903") == "Slipping Like Sand v1");
+    CHECK (app::withoutExportStamp ("Slipping Like Sand v1") == "Slipping Like Sand v1");
+    CHECK (app::exportStampOf ("Song - 992320260903").isEmpty());   // no 99th month
+    CHECK (app::exportStampOf ("Song - 122320262503").isEmpty());   // no 25th hour
+    CHECK (app::exportStampOf ("122320260903").isEmpty());
+
+    const auto dir = juce::File::createTempFile ("stamp");
+    REQUIRE (dir.createDirectory());
+    const auto first = app::stampedExportFile (dir, "Slipping Like Sand v1", ".wav", when);
+    CHECK (first.getFileName() == "Slipping Like Sand v1 - 122320260903.wav");
+    REQUIRE (first.create());
+    // A second export in the same minute never replaces the first, and still ends with the time.
+    CHECK (app::stampedExportFile (dir, "Slipping Like Sand v1", ".wav", when).getFileName() == "Slipping Like Sand v1 (2) - 122320260903.wav");
+
+    // The save dialog: the suggested name is used as it is; a name typed without a date gets one.
+    CHECK (app::stampedExportChoice (first, ".wav", evening) == first);
+    CHECK (app::stampedExportChoice (dir.getChildFile ("My mix.wav"), ".wav", when).getFileName() == "My mix - 122320260903.wav");
+    CHECK (app::stampedExportChoice (dir.getChildFile ("My mix v1.5"), ".flac", when).getFileName() == "My mix v1.5 - 122320260903.flac");
+    dir.deleteRecursively();
+}
+
+TEST_CASE ("Stems carry the mix's date and time at the end of their names", "[export][stamp][stems]")
+{
+    const auto dir = juce::File::createTempFile ("stamped-stems");
+    REQUIRE (dir.createDirectory());
+    app::ExportOptions o;
+    o.toBeat = 1.0;
+    o.tail = app::TailMode::cut;
+    o.stems = app::StemMode::tracks;
+    const auto out = app::exportSong (shortDemo(), dir.getChildFile ("Song - 122320260903.wav"), o);
+    REQUIRE (out.result.ok());
+    REQUIRE (out.files.size() > 1);
+    for (size_t i = 1; i < out.files.size(); ++i)
+    {
+        const auto name = out.files[i].getFileNameWithoutExtension();
+        INFO (name);
+        CHECK (name.startsWith ("Song - "));
+        CHECK (name.endsWith (" - 122320260903"));
+        CHECK (app::exportStampOf (app::withoutExportStamp (name)).isEmpty());   // once, not twice
+    }
+    dir.deleteRecursively();
+}
+
 TEST_CASE ("Bus stems add up to the mix", "[export][stems]")
 {
     TempDir tmp;

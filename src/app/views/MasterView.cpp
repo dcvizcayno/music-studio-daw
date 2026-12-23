@@ -185,11 +185,18 @@ namespace ms::app
               }
               return items;
           }()),
+          liveCard (s),
           translatePanel (s),
           lastSongGeneration (s.songGeneration())
     {
-        targetChoice.onChange = [this] (int) { repaint(); };
+        targetChoice.onChange = [this] (int)
+        {
+            liveCard.setTarget (targetLufs());
+            repaint();
+        };
         addAndMakeVisible (targetChoice);
+        liveCard.setTarget (targetLufs());
+        addAndMakeVisible (liveCard);
 
         referenceButton.setTooltip ("Pick a finished song you like the sound of, to compare with (it is never added to your song)");
         referenceButton.onClick = [this]
@@ -275,7 +282,7 @@ namespace ms::app
         hoverStep = -1;
 
         for (auto* c : std::initializer_list<juce::Component*> {
-                 &targetChoice, &referenceButton, &refToggle, &measureButton, &versionsButton, &openTranslateButton })
+                 &targetChoice, &referenceButton, &refToggle, &measureButton, &versionsButton, &openTranslateButton, &liveCard })
             c->setVisible (false);
 
         translatePanel.setVisible (true);
@@ -297,7 +304,7 @@ namespace ms::app
         translatePanel.setVisible (false);
 
         for (auto* c : std::initializer_list<juce::Component*> {
-                 &targetChoice, &referenceButton, &refToggle, &measureButton, &versionsButton, &openTranslateButton })
+                 &targetChoice, &referenceButton, &refToggle, &measureButton, &versionsButton, &openTranslateButton, &liveCard })
             c->setVisible (true);
 
         if (onTranslateExpandedChanged)
@@ -541,10 +548,11 @@ namespace ms::app
         job->exporting = true;
         job->song = studio.project();
         const auto title = juce::File::createLegalFileName (studio.songTitle());
+        const auto when = juce::Time::getCurrentTime();   // one time for the whole set
         const auto target = releaseTargets()[static_cast<size_t> (juce::jlimit (0, static_cast<int> (releaseTargets().size()) - 1,
                                                                                 targetChoice.getSelected()))];
         auto work = job;
-        juce::Thread::launch ([work, chosen, folder, title, target]
+        juce::Thread::launch ([work, chosen, folder, title, target, when]
         {
             int index = 0;
             for (const auto v : chosen)
@@ -565,7 +573,7 @@ namespace ms::app
                 options.bitDepth = 24;
                 options.sampleRate = 48000.0;
                 options.masterEffects = v != mm::Version::forMastering;
-                const auto file = folder.getChildFile (title + info.suffix + ".wav");
+                const auto file = stampedExportFile (folder, withoutExportStamp (title) + info.suffix, extensionFor (options.format), when);
                 const auto base = static_cast<float> (index) / static_cast<float> (chosen.size());
                 const auto result = exportSong (song, file, options, [work, base, n = chosen.size()] (float p)
                 {
@@ -623,11 +631,20 @@ namespace ms::app
             return;
         }
 
+        liveCard.setBounds (liveCardBounds());
         const auto checks = checksCardBounds();
         if (checks.getHeight() >= 80 && checks.getWidth() >= 140)
         {
-            auto actionRow = checks.reduced (space::md).removeFromBottom (30);
-            openTranslateButton.setBounds (actionRow.removeFromLeft (std::min (192, actionRow.getWidth())));
+            if (shortColumn())   // beside the heading, so every check keeps a line
+            {
+                auto headRow = checks.reduced (space::md, space::sm).removeFromTop (24);
+                openTranslateButton.setBounds (headRow.removeFromRight (std::min (160, headRow.getWidth() * 60 / 100)));
+            }
+            else
+            {
+                auto actionRow = checks.reduced (space::md).removeFromBottom (30);
+                openTranslateButton.setBounds (actionRow.removeFromLeft (std::min (192, actionRow.getWidth())));
+            }
             openTranslateButton.setVisible (true);
         }
         else
@@ -636,7 +653,7 @@ namespace ms::app
         }
     }
 
-    juce::Rectangle<int> MasterView::checksCardBounds() const
+    juce::Rectangle<int> MasterView::rightColumnBounds() const
     {
         const auto rail = railArea();
         auto cards = getLocalBounds();
@@ -647,6 +664,25 @@ namespace ms::app
         const auto w = cards.getWidth();
         const auto checksW = std::min (420, w * 36 / 100);
         return cards.removeFromRight (checksW);
+    }
+
+    bool MasterView::shortColumn() const
+    {
+        constexpr int checksNeeded = 208;   // eight one-line checks with their heading and button
+        return rightColumnBounds().getHeight() < LiveLoudnessCard::fullHeight + space::sm + checksNeeded;
+    }
+
+    juce::Rectangle<int> MasterView::liveCardBounds() const
+    {
+        // The notes under the figures give way first when the dock is short, so every check stays visible.
+        const auto column = rightColumnBounds();
+        return column.withHeight (std::min (column.getHeight(), shortColumn() ? LiveLoudnessCard::compactHeight : LiveLoudnessCard::fullHeight));
+    }
+
+    juce::Rectangle<int> MasterView::checksCardBounds() const
+    {
+        const auto column = rightColumnBounds();
+        return column.withTrimmedTop (std::min (column.getHeight(), liveCardBounds().getHeight() + space::sm));
     }
 
     juce::Rectangle<int> MasterView::railArea() const
@@ -751,14 +787,17 @@ namespace ms::app
         if (cards.getHeight() < 80)
             return;
         const auto w = cards.getWidth();
-        const auto loudW = std::min (360, w * 30 / 100), checksW = std::min (420, w * 36 / 100);
+        const auto loudW = std::min (360, w * 30 / 100);
         auto loud = cards.removeFromLeft (loudW);
         cards.removeFromLeft (space::md);
-        auto checksArea = cards.removeFromRight (checksW);
+        cards.removeFromRight (rightColumnBounds().getWidth());
         cards.removeFromRight (space::md);
         paintLoudness (g, loud);
         paintBalance (g, cards);
-        paintChecks (g, checksArea);
+        if (const auto checksArea = checksCardBounds(); checksArea.getHeight() >= 80)
+            paintChecks (g, checksArea);
+        else
+            checkRows.clear();
     }
 
     void MasterView::paintRail (juce::Graphics& g, juce::Rectangle<int> area)
@@ -999,10 +1038,12 @@ namespace ms::app
     void MasterView::paintChecks (juce::Graphics& g, juce::Rectangle<int> area)
     {
         drawCard (g, area.toFloat(), colour::line, size::radius);
-        auto r = area.reduced (space::md);
-        // Reserve footer row below the last systems check for the real focusable Open Mr Translate button.
-        auto translateFooter = r.removeFromBottom (34);
-        if (translateFooter.getWidth() > 212)
+        const bool tight = shortColumn();
+        auto r = area.reduced (space::md, tight ? space::sm : space::md);
+        // Reserve footer row below the last systems check for the real focusable Open Mr Translate button
+        // (a short column has it beside the heading instead).
+        auto translateFooter = r.removeFromBottom (tight ? 0 : 34);
+        if (! tight && translateFooter.getWidth() > 212)
         {
             auto hintBox = translateFooter.withTrimmedLeft (200).withTrimmedTop (4);
             g.setColour (colour::textDim);
@@ -1012,7 +1053,7 @@ namespace ms::app
 
         g.setColour (colour::text);
         g.setFont (font (type::body, Weight::semibold));
-        g.drawText ("Checks", r.removeFromTop (18), juce::Justification::centredLeft);
+        g.drawText ("Checks", r.removeFromTop (tight ? 24 : 18), juce::Justification::centredLeft);
         r.removeFromTop (space::xs);
 
         auto list = mm::checks (studio.project(), master, targetLufs(), ceilingDbtp());
@@ -1033,7 +1074,7 @@ namespace ms::app
                 ++groups;
             }
         const bool compact = r.getHeight() < groups * 16 + static_cast<int> (list.size()) * 44;
-        const auto rowH = compact ? 22 : 44;
+        const auto rowH = compact ? juce::jlimit (16, 22, r.getHeight() / std::max (1, static_cast<int> (list.size()))) : 44;
         checkRows.clear();
         g.saveState();
         g.reduceClipRegion (r);
@@ -1059,7 +1100,7 @@ namespace ms::app
             lastStep = c.step;
             const auto detail = juce::String::fromUTF8 (c.detail.c_str());
             checkRows.emplace_back (row, detail);
-            drawIcon (g, statusIcon (c.status), row.removeFromLeft (18).toFloat().withHeight (18.0f).withSizeKeepingCentre (14.0f, 14.0f).translated (0.0f, 2.0f),
+            drawIcon (g, statusIcon (c.status), row.removeFromLeft (18).toFloat().withHeight (static_cast<float> (std::min (22, rowH))).withSizeKeepingCentre (14.0f, 14.0f),
                       statusColour (c.status), false);
             row.removeFromLeft (space::sm);
             g.setColour (colour::text);
