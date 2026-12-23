@@ -28,6 +28,8 @@ namespace ms::app
 
         /** The selected mixer channel (the mixer's current one). */
         std::function<int()> currentChannel;
+        /** Selects a mixer channel: a changed channel keeps the selection when its number changes. */
+        std::function<void (int)> onSelectChannel;
         /** The switch changed, to save it. */
         std::function<void (bool)> onAutoChainsChanged;
 

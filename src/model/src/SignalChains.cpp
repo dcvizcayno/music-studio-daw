@@ -834,6 +834,13 @@ namespace ms::model::chains
                     return false;
                 if (c < channel)
                     --channel;
+                // The report names channels by number, so it follows the ones that moved down.
+                for (auto* list : { &plan.report.chained, &plan.report.routed, &plan.report.busesMade })
+                {
+                    std::erase (*list, c);
+                    for (auto& other : *list)
+                        other -= other > c ? 1 : 0;
+                }
                 return true;
             };
             for (size_t i = 0; i < returns.size(); ++i)

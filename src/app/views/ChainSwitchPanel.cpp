@@ -390,10 +390,18 @@ namespace ms::app
             }
     }
 
-    std::vector<ChainSwitchPanel::Line> ChainSwitchPanel::describe (const model::Project& p) const
+    namespace
+    {
+        /** Where the changed channel is now. */
+        int channelAfter (const ch::Report& r, int channel) { return ! r.chained.empty() ? r.chained.back() : ! r.routed.empty() ? r.routed.back() : channel; }
+    }
+
+    std::vector<ChainSwitchPanel::Line> ChainSwitchPanel::describe (const model::Project& p, int channel) const
     {
         std::vector<Line> out;
-        const auto& m = p.mixer[static_cast<size_t> (target)];
+        if (channel < 0 || channel >= static_cast<int> (p.mixer.size()))
+            return out;
+        const auto& m = p.mixer[static_cast<size_t> (channel)];
         for (size_t i = 0; i < m.effects.size(); ++i)
         {
             const auto& e = m.effects[i];
@@ -477,7 +485,7 @@ namespace ms::app
             box.setSelectedId (wanted == keys.end() || wanted->second <= 0 ? 1 : wanted->second + 1, juce::dontSendNotification);
         }
 
-        before = describe (song);
+        before = describe (song, target);
         const auto say = [this] (const juce::String& heading, const std::vector<std::string>& lines)
         {
             if (lines.empty())
@@ -506,7 +514,8 @@ namespace ms::app
             preview.reset();
         }
         const auto& shown = preview ? preview->after : song;
-        after = describe (shown);
+        const auto place = preview ? channelAfter (preview->report, target) : target;
+        after = describe (shown, place);
         for (auto& line : after)
             if (std::none_of (before.begin(), before.end(), [&line] (const Line& b) { return b.text == line.text; }))
                 line.style = 3;
@@ -523,7 +532,8 @@ namespace ms::app
             say ("ALSO CHANGES THESE CHANNELS", r.alsoChanges);
             std::vector<std::string> made;
             for (const auto c : r.busesMade)
-                made.push_back (shown.mixer[static_cast<size_t> (c)].name);
+                if (c >= 0 && c < static_cast<int> (shown.mixer.size()))
+                    made.push_back (shown.mixer[static_cast<size_t> (c)].name);
             if (! made.empty())
             {
                 juce::StringArray names;
@@ -536,7 +546,7 @@ namespace ms::app
         }
         if (version != nullptr && ! version->notes.empty())
             say ("ADVICE, NOT DONE FOR YOU", { version->notes });
-        const auto& effects = shown.mixer[static_cast<size_t> (target)].effects;
+        const auto& effects = shown.mixer.at (static_cast<size_t> (place)).effects;
         if (std::any_of (effects.begin(), effects.end(), [] (const model::Effect& e) { return e.type == "mrAutoPitch" && e.bypassed; }))
         {
             status += " Vocal PitchTune is off until you turn it on.";
@@ -566,8 +576,12 @@ namespace ms::app
         const auto done = isReturn() ? studio.switchReturn (studio.project().mixer[static_cast<size_t> (target)].factoryId.substr (7), variantId, true)
                         : chainId == ownChain ? studio.applyOwnChain (target, options())
                                               : studio.switchChain (target, { chainId, variantId, choiceId }, true, options());
-        if (! done.refused)
-            close();
+        if (done.refused)
+            return;
+        target = channelAfter (done, target);
+        if (onApplied)
+            onApplied (target);
+        close();
     }
 
     void ChainSwitchPanel::close()

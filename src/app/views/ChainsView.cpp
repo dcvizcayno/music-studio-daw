@@ -107,6 +107,7 @@ namespace ms::app
         switchButton.setTooltip ("Compare and change the selected channel's factory preset, version and routing");
         switchButton.onClick = [this] { openSwitchPanel(); };
         panel.onClose = [this] { closeSwitchPanel(); };
+        panel.onApplied = [this] (int c) { if (onSelectChannel) onSelectChannel (c); };
         autoToggle.setClickingTogglesState (false);
         autoToggle.setTooltip ("On: an imported audio file, a new instrument or an imported MIDI file gets its role's chain and default bus");
         autoToggle.onClick = [this]

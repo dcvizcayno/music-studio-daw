@@ -163,6 +163,8 @@ namespace ms::model::chains
         std::map<std::string, int> keys;
     };
 
+    /** Channel numbers are the song's after the change: a switch can remove a return nothing uses
+        any more, and the channels after it then move down. */
     struct Report
     {
         std::vector<int> chained;           ///< channels that got a chain

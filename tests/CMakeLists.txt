@@ -192,6 +192,11 @@ add_executable(ms_export_tests app/ExportTests.cpp app/SongInfoTagTests.cpp app/
 target_link_libraries(ms_export_tests PRIVATE ms_export ms_analysis_tools ms_songfile ms_audioedit Catch2::Catch2WithMain)
 catch_discover_tests(ms_export_tests)
 
+# What the factory chains do to sound (ADR-0215): silence, tails, silent sends, PitchTune.
+add_executable(ms_factory_audio_tests app/FactoryAudioTests.cpp)
+target_link_libraries(ms_factory_audio_tests PRIVATE ms_export ms_songfile ms_chains Catch2::Catch2WithMain)
+catch_discover_tests(ms_factory_audio_tests)
+
 # Records and compares songs for the factory routing work (ADR-0215). Run by hand, not by CTest.
 add_executable(ms_song_baseline app/SongBaselineTool.cpp)
 target_link_libraries(ms_song_baseline PRIVATE ms_export ms_songfile ms_chains)

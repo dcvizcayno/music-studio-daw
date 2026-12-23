@@ -135,3 +135,45 @@ TEST_CASE ("New songs use the new roles only while factory routing is on", "[cha
     studio.newSong (false, {});
     CHECK (studio.project().roleRules == model::RoleRules::catalog);
 }
+
+TEST_CASE ("A switch that removes an unused return keeps hold of its own channel", "[chains][factory][view]")
+{
+    // The second nylon comes after the return both of them use, so it moves down when the return goes.
+    juce::ScopedJuceInitialiser_GUI gui;
+    app::Studio studio;
+    model::Project song;
+    const auto first = part (song, "Nylon one", "classicalNylon");
+    studio.newSongFrom (song, {});
+    studio.setFactoryRouting (true);
+    REQUIRE (studio.switchChain (first, { "factory.classicalNylon", {}, {} }, true).changedSomething());
+    auto two = studio.project();
+    const auto second = part (two, "Nylon two", "classicalNylon");
+    studio.newSongFrom (two, {});
+    REQUIRE (studio.switchChain (second, { "factory.classicalNylon", {}, {} }, true).changedSomething());
+    REQUIRE (studio.switchChain (first, { "factory.kick", {}, {} }, true).changedSomething());
+    REQUIRE (second < static_cast<int> (studio.project().mixer.size()));
+    REQUIRE (studio.project().mixer[static_cast<size_t> (second)].name == "Nylon two");
+
+    const auto preview = studio.previewSwitch (second, { "factory.kick", {}, {} }, {});
+    REQUIRE_FALSE (preview.report.refused);
+    REQUIRE (preview.report.chained.size() == 1);
+    const auto moved = preview.report.chained.front();
+    CHECK (moved < second);   // the case this test is for
+    CHECK (preview.after.mixer.at (static_cast<size_t> (moved)).name == "Nylon two");
+    for (const auto c : preview.report.busesMade)
+        CHECK_FALSE (preview.after.mixer.at (static_cast<size_t> (c)).factoryId.empty());
+
+    ChainSwitchPanel panel (studio);
+    int selected = -1;
+    panel.onApplied = [&selected] (int c) { selected = c; };
+    panel.setSize (900, 420);
+    panel.open (second);
+    panel.choose ("factory.kick");
+    // The preview reads the channel where it is afterwards. It keeps its group: only a first chain sets one.
+    CHECK (panel.spokenText().contains ("6  Mr Soft clipper, on"));
+    CHECK (panel.spokenText().contains ("Sends to Parallel drum crush, silent"));
+    REQUIRE (panel.canApply());
+    panel.apply();
+    CHECK (selected == moved);
+    CHECK (studio.project().mixer.at (static_cast<size_t> (selected)).name == "Nylon two");
+}

@@ -24,6 +24,8 @@ namespace ms::app
         void open (int channel);
         [[nodiscard]] int channel() const noexcept { return target; }
         std::function<void()> onClose;
+        /** The channel that was changed, which may have a new number (a return before it went). */
+        std::function<void (int)> onApplied;
 
         /** The user's own chain for the role, from their chains file. */
         static constexpr const char* ownChain = "own";
@@ -57,7 +59,7 @@ namespace ms::app
         [[nodiscard]] const model::chains::Chain* chain() const;
         [[nodiscard]] const std::vector<model::chains::Variant>* variants() const;
         [[nodiscard]] model::chains::Options options() const;
-        [[nodiscard]] std::vector<Line> describe (const model::Project&) const;
+        [[nodiscard]] std::vector<Line> describe (const model::Project&, int channel) const;
 
         Studio& studio;
         int target = -1;
