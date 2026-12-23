@@ -221,7 +221,8 @@ namespace ms::dsp::mrOss
 
             // Variable-mu tube asymmetry DC tracker and feedback tap
             std::array<float, 2> tubeAsymDc { 0.0f, 0.0f };
-            std::array<float, 2> fbTap      { 0.0f, 0.0f };
+            std::array<float, 2> fbTap      { 0.0f, 0.0f };   ///< previous driven sample, before the GR cell
+            float                fbGain     = 1.0f;           ///< gain the GR cell gave that sample
 
             // Parameter smoothers at procRate
             detail::Glide inputDbGlide {};
@@ -282,6 +283,7 @@ namespace ms::dsp::mrOss
                 hfEmpActive       = false;
 
                 fbTap      = { 0.0f, 0.0f };
+                fbGain     = 1.0f;
                 xfmrFlux   = { 0.0f, 0.0f };
                 xfmrAsymDc = { 0.0f, 0.0f };
                 tubeAsymDc = { 0.0f, 0.0f };
@@ -349,6 +351,7 @@ namespace ms::dsp::mrOss
                 xfmrAsymDc = { 0.0f, 0.0f };
                 tubeAsymDc = { 0.0f, 0.0f };
                 fbTap      = { 0.0f, 0.0f };
+                fbGain     = 1.0f;
 
                 envDb   = 0.0f;
                 hfEnvDb = 0.0f;
@@ -465,7 +468,11 @@ namespace ms::dsp::mrOss
                 const float drvL = inOutL * driveGain;
                 const float drvR = inOutR * driveGain;
 
-                // 2. Sidechain source selection (Internal feedback vs External key vs Safe disconnected)
+                // 2. Sidechain source selection (Internal feedback vs External key vs Safe disconnected).
+                // The internal feedback gain is applied after the detector filters (step 3), never
+                // before them: a filter inside the gain loop delays the loop, and on low notes the
+                // gain then swings by many dB from cycle to cycle (ADR-0213).
+                float keyGain = 1.0f;
                 float kL = 0.0f;
                 float kR = 0.0f;
                 float hfKeyL = 0.0f;
@@ -487,9 +494,10 @@ namespace ms::dsp::mrOss
                 }
                 else
                 {
-                    // Internal 1-sample-stabilized feedback tap (post-GR cell)
+                    // Internal 1-sample-stabilized feedback tap
                     kL = fbTap[0];
                     kR = fbTap[1];
+                    keyGain = fbGain;
                     // Pre-GR driven signal for independent HF band excess detection
                     hfKeyL = drvL;
                     hfKeyR = drvR;
@@ -516,7 +524,7 @@ namespace ms::dsp::mrOss
                 float desiredGrDb = 0.0f;
                 if (! p.extScDisconnected)
                 {
-                    const float detPeak = std::max (std::fabs (kL), std::fabs (kR));
+                    const float detPeak = std::max (std::fabs (kL), std::fabs (kR)) * keyGain;
                     const float levelDb = gainToDb (detPeak);
                     const float over    = levelDb - kFixedThresholdDb;
 
@@ -575,8 +583,9 @@ namespace ms::dsp::mrOss
                 // 6. Variable-mu GR cell + feedback tap
                 const float cellL = drvL * grLin;
                 const float cellR = drvR * grLin;
-                fbTap[0] = flushDenormal (cellL);
-                fbTap[1] = flushDenormal (cellR);
+                fbTap[0] = flushDenormal (drvL);
+                fbTap[1] = flushDenormal (drvR);
+                fbGain   = grLin;
 
                 // 7. Inverse INPUT gain compensation (unified 10 ms ramp for internal <-> external/disconnected transitions)
                 const float internalCompDb = (driveDb > 0.0f) ? -(driveDb / ratio) : -driveDb;

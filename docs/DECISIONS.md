@@ -2838,3 +2838,12 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Functional parity:** The limiter, the fader, parameter ids, exports, saved songs and Measure work as before. Export's own loudness normalising is separate and unchanged.
 - **Rollback:** Revert the commit; songs hold only ordinary limiter and fader values.
 - **Consequences:** `tests/model/MasteringTests.cpp` covers the gain and its refusals, `tests/app/MasterAnalysisTests.cpp` matches quiet and loud songs to all three targets, `tests/app/LiveLoudnessTests.cpp` checks live gain, undo and layout.
+
+## ADR-0213: Mr OSS Keeps Its Detector Filters Outside the Gain Loop
+
+- **Status:** Accepted (23 Dec 2026, fault reported by the owner: the bass broke up with Mr OSS on).
+- **Context:** Mr OSS listens to its own output. SC HPF, SC Mid and the SC HF emphasis filtered that signal after the gain had been applied, so they were part of the gain loop. The loop's maths assumes no delay but one sample; a high-pass near the note adds much more. On low notes the gain then swung from cycle to cycle: 3.5 dB with the bass preset (SC HPF 65 Hz, attack 0.9 ms), 24 dB with a 0.1 ms attack, 39 dB with SC HPF at 120 Hz. With SC HPF off (20 Hz) it was steady.
+- **Decision:** The detector filters the driven signal before the gain cell, and the last sample's gain is multiplied in after the filters. For a steady gain the two orders give the same level, so ratio, threshold, knee and filter curves are as before.
+- **Functional parity:** Parameters, ids, ranges, 21 presets, latency, automation, external sidechain and saved songs are unchanged. With all three detector filters off, nothing changes in the sound. With SC HPF on, low notes sound different: that is the fix. On short plucked notes with the bass preset the change is small (peaks about 1 dB lower).
+- **Rollback:** Revert the commit; nothing is stored in songs.
+- **Consequences:** `tests/dsp/MrOssTests.cpp` holds low notes at several filter, attack and drive settings and requires the gain to stay within 1 dB.
