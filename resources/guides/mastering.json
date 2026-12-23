@@ -41,7 +41,7 @@
     {
       "id": "measure",
       "title": "Measure loudness and peaks",
-      "body": "Pick the target for where the song is going, then press Measure in the Master tab: it reads the whole song's loudness and true peak through the master chain. Louder is not better: streaming services turn loud songs down to their own level.",
+      "body": "Pick the target for where the song is going, then press Measure in the Master tab: it reads the whole song's loudness and true peak through the master chain. Auto match sets the master gain that reaches the target for you, or turn Gain yourself while the song plays. Louder is not better: streaming services turn loud songs down to their own level.",
       "showMe": "master",
       "check": "manual",
       "actions": [ { "id": "openLoudness", "label": "Open the loudness meter" } ]

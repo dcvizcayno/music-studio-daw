@@ -135,3 +135,76 @@ TEST_CASE ("Measuring a song renders it through the master chain and without it"
     CHECK (m.preMasterPeakDbfs > m.samplePeakDbfs);    // the master's effects lowered the level
     CHECK (m.shortTerm.size() == 6);
 }
+
+namespace
+{
+    /** A song of four seconds: a tone with a loud click every half second, so a limiter has work. */
+    struct ClickSong
+    {
+        ClickSong (float level, float click)
+        {
+            auto audio = tone (1000.0, level, 4.0);
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < audio.getNumSamples(); ++i)
+                    if (i % 24000 < 240)
+                        audio.setSample (c, i, audio.getSample (c, i) / level * click);
+            std::unique_ptr<juce::OutputStream> stream = temp.file.createOutputStream();
+            juce::WavAudioFormat format;
+            auto writer = format.createWriterFor (stream, juce::AudioFormatWriterOptions {}.withSampleRate (rate).withNumChannels (2).withBitsPerSample (24));
+            REQUIRE (writer != nullptr);
+            writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples());
+            writer.reset();
+            song.bpm = 120.0;
+            const auto t = song.addTrack ("Clicks", model::TrackKind::audio);
+            song.addAudioClip (t, temp.file.getFullPathName().toStdString(), 0.0, 8.0);
+        }
+        TempFile temp;
+        model::Project song;
+    };
+}
+
+TEST_CASE ("Auto match brings a song to each target and keeps peaks under the ceiling", "[mastering][match]")
+{
+    for (const auto& [level, click] : { std::pair { 0.05f, 0.5f }, { 0.6f, 0.9f } })   // too quiet, too loud
+        for (const float target : { -14.0f, -16.0f, -9.0f })
+        {
+            INFO ("level " << level << ", target " << target);
+            ClickSong c (level, click);
+            app::mastering::Match match;
+            model::mastering::Measure m;
+            float last = 0.0f;
+            bool forward = true;
+            int heard = 0;   // the worker's edits must not reach whoever listens to the open song
+            (void) c.song.addListener ([&] { ++heard; });
+            const auto error = app::mastering::matchSong (c.song, target, -1.0f, match, m, nullptr,
+                                                          [&] (float p) { forward = forward && p >= last - 1.0e-4f; last = p; });
+            INFO (error.toStdString());
+            REQUIRE (error.isEmpty());
+            REQUIRE (m.valid);
+            CHECK_THAT (m.integratedLufs, WithinAbs (target, 0.15));
+            CHECK (m.truePeakDbtp <= -0.9f);
+            CHECK (heard == 0);
+            CHECK (match.passes <= 6);
+            CHECK_THAT (model::mastering::masterGainDb (c.song), WithinAbs (match.gainDb, 0.01));
+            CHECK (forward);
+            CHECK (last <= 1.0f);
+
+            // The gain it reports is the one an ordinary measure then finds.
+            model::mastering::Measure again;
+            REQUIRE (app::mastering::measureSong (c.song, again).isEmpty());
+            CHECK_THAT (again.integratedLufs, WithinAbs (m.integratedLufs, 0.02));
+        }
+}
+
+TEST_CASE ("Auto match stops when asked and refuses an empty song", "[mastering][match]")
+{
+    app::mastering::Match match;
+    model::mastering::Measure m;
+    model::Project empty;
+    CHECK (app::mastering::matchSong (empty, -14.0f, -1.0f, match, m).isNotEmpty());
+
+    ClickSong c (0.2f, 0.5f);
+    std::atomic<bool> cancel { true };
+    CHECK (app::mastering::matchSong (c.song, -14.0f, -1.0f, match, m, &cancel).isNotEmpty());
+    CHECK_FALSE (m.valid);
+}

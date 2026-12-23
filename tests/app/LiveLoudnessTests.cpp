@@ -77,3 +77,83 @@ TEST_CASE ("Live loudness: the card sits above the checks at every dock size", "
     master.closeMrTranslate();
     CHECK (master.liveLoudness().isVisible());
 }
+
+// ADR-0212. The same gain, by hand or found automatically.
+
+TEST_CASE ("Master gain: turning it by hand is heard live and is one undo step", "[ui][live][master][gain]")
+{
+    LiveSoundRig rig (tone);
+    MasterView master (rig.studio);
+    master.setSize (1390, 510);
+    Window window (master);
+    REQUIRE (window.show());
+
+    const auto mixerBefore = rig.studio.project().mixer;
+    rig.play();
+    auto momentary = [&] { return rig.studio.player().loudnessReading().momentary; };
+    REQUIRE (rig.runUntil ([&] { return momentary() > -60.0f; }, 12.0));
+    rig.run (0.6);
+    const auto before = momentary();
+
+    auto& gain = master.gainControl();
+    REQUIRE (gain.onGestureStart != nullptr);
+    gain.onGestureStart();
+    for (const double db : { 1.0, 2.0, 4.0 })
+        gain.setValue (db, true);
+    rig.run (1.0);
+    CHECK (std::abs (momentary() - before - 4.0f) < 0.4f);
+
+    rig.studio.undo();
+    CHECK (std::abs (gain.getValue()) < 0.01);
+    CHECK (rig.studio.project().mixer.front() == mixerBefore.front());
+    rig.stop();
+}
+
+TEST_CASE ("Auto match: sets the gain to the target in one undo step", "[ui][live][master][gain]")
+{
+    LiveSoundRig rig (tone);
+    MasterView master (rig.studio);
+    master.setSize (1390, 510);
+    Window window (master);
+    REQUIRE (window.show());
+    rig.studio.player().capturePluginStates (rig.studio.project());   // any render stores these first; not part of the match
+    const auto before = rig.studio.project().mixer;
+
+    master.matchButtonComponent().onClick();
+    CHECK_FALSE (master.gainControl().isEnabled());
+    master.waitForMeasure();
+    INFO (master.statusText().toStdString());
+    CHECK (master.statusText().startsWith ("Matched"));
+    CHECK (master.gainControl().isEnabled());
+    CHECK (master.matchButtonComponent().isEnabled());
+    CHECK (std::abs (master.masterMeasure().integratedLufs + 14.0f) < 0.15f);
+    CHECK (std::abs (master.gainControl().getValue() - ms::model::mastering::masterGainDb (rig.studio.project())) < 0.06);
+
+    rig.studio.undo();
+    CHECK (rig.studio.project().mixer == before);
+    CHECK (std::abs (master.gainControl().getValue()) < 0.01);
+}
+
+TEST_CASE ("Master gain: the toolbar fits every dock width", "[ui][master][gain]")
+{
+    LiveSoundRig rig (tone);
+    MasterView master (rig.studio);
+    for (const int w : { 856, 1000, 1390, 1900 })
+    {
+        INFO (w);
+        master.setSize (w, 439);
+        const auto a = master.gainControl().getBounds(), b = master.matchButtonComponent().getBounds();
+        CHECK (a.getWidth() >= 60);
+        CHECK (b.getWidth() >= 80);
+        for (const auto* child : master.getChildren())
+            if (child->isVisible() && child != &master.gainControl() && child != &master.matchButtonComponent())
+            {
+                CHECK_FALSE (child->getBounds().intersects (a));
+                CHECK_FALSE (child->getBounds().intersects (b));
+            }
+    }
+    master.openMrTranslate();
+    CHECK_FALSE (master.gainControl().isVisible());
+    master.closeMrTranslate();
+    CHECK (master.gainControl().isVisible());
+}

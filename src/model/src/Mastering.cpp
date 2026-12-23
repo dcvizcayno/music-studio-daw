@@ -115,7 +115,7 @@ namespace ms::model::mastering
             else if (diff > 0.0f)
                 detail = fmt ("%.1f LU louder than the target. Services turn it down to about %.0f LUFS anyway, so the extra loudness only costs punch.", absDiff, targetLufs);
             else
-                detail = fmt ("%.1f LU quieter than the target. Raise the limiter's input gain, or keep it if the song needs the dynamics.", absDiff, 0.0);
+                detail = fmt ("%.1f LU quieter than the target. Press Auto match or raise Gain, or keep it if the song needs the dynamics.", absDiff, 0.0);
             add ("loudness", "measure", "Loudness near the target", absDiff <= 1.0f ? Status::ok : Status::warn, detail);
         }
 
@@ -146,6 +146,103 @@ namespace ms::model::mastering
         if (! master.valid || ! reference.valid || master.integratedLufs <= -69.0f || reference.integratedLufs <= -69.0f)
             return 0.0f;
         return std::clamp (master.integratedLufs - reference.integratedLufs, -24.0f, 12.0f);
+    }
+
+    namespace
+    {
+        /** The limiter that does the work: the last one that is on, or null. */
+        const Effect* workingLimiter (const Project& p) noexcept
+        {
+            if (p.mixer.empty())
+                return nullptr;
+            const auto& fx = p.mixer.front().effects;
+            const auto it = std::find_if (fx.rbegin(), fx.rend(), [] (const Effect& e) { return e.type == "limiter" && ! e.bypassed; });
+            return it == fx.rend() ? nullptr : &*it;
+        }
+
+        float param (const Effect& e, const char* id, float fallback)
+        {
+            const auto it = e.params.find (id);
+            return it == e.params.end() ? fallback : it->second;
+        }
+
+        /** The working limiter's id, turning a bypassed one on or adding one when there is none. */
+        Id ensureLimiter (Project& p, std::string& why)
+        {
+            if (const auto* working = workingLimiter (p))
+                return working->id;
+            auto& fx = p.mixer.front().effects;
+            if (const auto off = std::find_if (fx.rbegin(), fx.rend(), [] (const Effect& e) { return e.type == "limiter"; }); off != fx.rend())
+            {
+                off->bypassed = false;
+                off->params["gain"] = 0.0f;
+                return off->id;
+            }
+            const auto id = p.addEffect (0, "limiter");
+            if (id == invalidId)
+                why = "The master's effect slots are full, so there is no room for a limiter. Remove one and try again.";
+            return id;
+        }
+    }
+
+    float masterGainDb (const Project& p) noexcept
+    {
+        if (p.mixer.empty())
+            return 0.0f;
+        const auto fader = 20.0f * std::log10 (std::max (p.mixer.front().volume, 0.001f));
+        const auto* limiter = workingLimiter (p);
+        return std::clamp (fader + (limiter != nullptr ? param (*limiter, "gain", 0.0f) : 0.0f), minMasterGainDb, maxMasterGainDb);
+    }
+
+    std::string masterGainBlocked (const Project& p)
+    {
+        if (p.mixer.empty())
+            return "The song has no master channel.";
+        if (! p.mixer.front().effectsOn)
+            return "The master's effects are switched off. Switch them on in the mixer first.";
+        const auto* limiter = workingLimiter (p);
+        const auto drives = [&] (const auto& curve)
+        {
+            if (curve.points.empty())
+                return false;
+            return (curve.target == AutomationTarget::volume && curve.channel == 0)
+                || (curve.target == AutomationTarget::effectParam && limiter != nullptr && curve.effectId == limiter->id && curve.param == "gain");
+        };
+        if (std::any_of (p.automation.begin(), p.automation.end(), [&] (const AutomationLane& l) { return l.enabled && drives (l); })
+            || std::any_of (p.automationClips.begin(), p.automationClips.end(), drives))
+            return "The master's fader or limiter input is automated, so the gain follows that curve. Change the curve instead.";
+        return {};
+    }
+
+    bool setMasterGainDb (Project& p, float db, std::string& why)
+    {
+        why = masterGainBlocked (p);
+        if (! why.empty())
+            return false;
+        db = std::clamp (db, minMasterGainDb, maxMasterGainDb);
+        const auto* working = workingLimiter (p);
+        auto id = working != nullptr ? working->id : invalidId;
+        if (db > 0.0f && id == invalidId && (id = ensureLimiter (p, why)) == invalidId)
+            return false;
+        if (id != invalidId)
+            p.findEffect (id)->params["gain"] = std::max (0.0f, db);
+        p.mixer.front().volume = db < 0.0f ? std::pow (10.0f, db / 20.0f) : 1.0f;
+        return true;
+    }
+
+    bool prepareLimiter (Project& p, float ceilingDbtp, std::string& why)
+    {
+        why = masterGainBlocked (p);
+        if (! why.empty())
+            return false;
+        const auto id = ensureLimiter (p, why);
+        if (id == invalidId)
+            return false;
+        auto& fx = p.mixer.front().effects;
+        const auto it = std::find_if (fx.begin(), fx.end(), [id] (const Effect& e) { return e.id == id; });
+        it->params["ceiling"] = std::min (param (*it, "ceiling", -1.0f), ceilingDbtp);
+        std::rotate (it, std::next (it), fx.end());   // last, so nothing after it can lift peaks again
+        return true;
     }
 
     const std::array<VersionInfo, 4>& versions() noexcept
