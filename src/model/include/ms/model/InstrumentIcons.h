@@ -41,5 +41,5 @@ namespace ms::model::icons
     /** A track: its name, then the mixer channel it plays through. */
     [[nodiscard]] Icon forTrack (const Project&, const Track&);
     /** A rack instrument: its name, then the role its sound suggests. */
-    [[nodiscard]] Icon forInstrument (const Instrument&);
+    [[nodiscard]] Icon forInstrument (const Instrument&, RoleRules = RoleRules::original);
 }

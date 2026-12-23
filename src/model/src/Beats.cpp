@@ -36,7 +36,7 @@ namespace ms::model::beats
                 if (const auto r = roles::fromId (set); ! set.empty() && r)
                     return *r;
             }
-            return roles::guessFromInstrument (i);
+            return roles::guessFromInstrument (i, song.roleRules);
         }
 
         bool isBass (const Project& song, const Instrument& i)

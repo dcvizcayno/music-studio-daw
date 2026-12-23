@@ -213,6 +213,11 @@ namespace ms::model
     /** Mixer stereo pan law (ADR-0128, audit M1). Default `linear0dB` preserves 0 dB center balance
         for backward compatibility; `-3 dB`, `-4.5 dB` and `-6 dB` attenuate centre to keep perceived
         loudness steady across pan moves. */
+    /** Which rules turn names and instruments into track roles (ADR-0215). A song without a saved
+        role has it worked out again every time it opens, so each song keeps the rules it was made
+        with. `original` is frozen: songs made before the choice existed must never change. */
+    enum class RoleRules : int { original = 1, catalog = 2 };
+
     enum class PanLaw : int { linear0dB = 0, constantPower3dB = 1, compensated4_5dB = 2, equalGain6dB = 3 };
     [[nodiscard]] const char* panLawName (PanLaw) noexcept;
     [[nodiscard]] PanLaw panLawFromName (const std::string&) noexcept;
@@ -651,6 +656,17 @@ namespace ms::model
         bool inverted = false;               ///< polarity flipped
     };
 
+    /** The factory chain a channel was given (ADR-0215), so the app can tell the user's own edits
+        from the chain and offer to change it. All empty = no factory chain. */
+    struct FactoryChainRef
+    {
+        [[nodiscard]] bool operator== (const FactoryChainRef&) const = default;
+        std::string chainId;
+        std::string variantId;      ///< empty = the default chain
+        int revision = 0;           ///< the factory data the chain came from
+        [[nodiscard]] bool empty() const noexcept { return chainId.empty(); }
+    };
+
     struct MixerChannel
     {
         [[nodiscard]] bool operator== (const MixerChannel&) const = default;
@@ -685,6 +701,10 @@ namespace ms::model
             guessed from its name and what plays through it (Roles.h). */
         std::string role;
         float stageDepth = -1.0f;   ///< Stage (ADR-0079): 0 front .. 1 back; -1 = never placed
+        /** Set on a group or return the app made from factory data (ADR-0215): how it is found
+            again. Never matched by name, so a user's own channel is never taken over. */
+        std::string factoryId;
+        FactoryChainRef factoryChain;
 
         static constexpr int maxEffects = 10;   ///< insert slots per channel (ADR-0063)
         static constexpr int maxSends = mixerChannelLimit - 2;   ///< any channel to any other (ADR-0069)
@@ -1125,6 +1145,7 @@ namespace ms::model
         bool loopEnabled = true;
         double loopStartBeat = 0.0;
         double loopEndBeat = 16.0;
+        RoleRules roleRules = RoleRules::original;   ///< how roles are worked out in this song (ADR-0215)
         SongInfo info;   ///< title, credits, key and recording date (ADR-0058)
 
         std::vector<Instrument> instruments;

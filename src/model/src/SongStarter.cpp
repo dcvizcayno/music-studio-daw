@@ -740,7 +740,7 @@ namespace ms::model::starter
                 if (const auto r = roles::fromId (set); ! set.empty() && r)
                     return *r;
             }
-            return roles::guessFromInstrument (i);
+            return roles::guessFromInstrument (i, song.roleRules);
         }
 
         Id findByRoles (const Project& song, std::span<const roles::Role> wanted)

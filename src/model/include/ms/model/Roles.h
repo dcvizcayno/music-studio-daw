@@ -39,10 +39,11 @@ namespace ms::model::roles
     [[nodiscard]] const RoleInfo& info (Role) noexcept;
     [[nodiscard]] std::optional<Role> fromId (std::string_view) noexcept;
 
-    /** A guess from a name alone ("Lead Vox", "Kick 2", "BGV", "808" ...); none when unsure. */
-    [[nodiscard]] Role guessFromName (std::string_view name) noexcept;
+    /** A guess from a name alone ("Lead Vox", "Kick 2", "BGV", "808" ...); none when unsure.
+        Pass the song's own rules wherever there is a song (ADR-0215). */
+    [[nodiscard]] Role guessFromName (std::string_view name, RoleRules = RoleRules::original) noexcept;
     /** A guess from an instrument: built-in drum voices, synth presets, General MIDI programs. */
-    [[nodiscard]] Role guessFromInstrument (const Instrument&) noexcept;
+    [[nodiscard]] Role guessFromInstrument (const Instrument&, RoleRules = RoleRules::original) noexcept;
 
     struct ChannelRole
     {
@@ -50,6 +51,7 @@ namespace ms::model::roles
         bool guessed = true;   ///< false when set by hand
     };
     /** The role of mixer channel `channel` (1.. ; the master has none). A role set by hand wins;
-        otherwise the channel's name, then the instruments and tracks routed to it. */
+        otherwise the channel's name, then the instruments and tracks routed to it. Follows the
+        song's own roleRules. */
     [[nodiscard]] ChannelRole channelRole (const Project&, int channel);
 }

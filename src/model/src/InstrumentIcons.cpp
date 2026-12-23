@@ -276,8 +276,8 @@ namespace ms::model::icons
         return forChannel (project, track.mixerChannel);
     }
 
-    Icon forInstrument (const Instrument& instrument)
+    Icon forInstrument (const Instrument& instrument, RoleRules roleRules)
     {
-        return forPart (instrument.name, roles::guessFromInstrument (instrument));
+        return forPart (instrument.name, roles::guessFromInstrument (instrument, roleRules));
     }
 }

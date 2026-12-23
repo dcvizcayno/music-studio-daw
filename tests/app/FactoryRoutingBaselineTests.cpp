@@ -7,6 +7,7 @@
 #include "ProjectFile.h"
 #include "SignalChainFile.h"
 
+#include <ms/model/Rack.h>
 #include <ms/model/Routing.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -158,6 +159,99 @@ TEST_CASE ("Factory routing baseline: earlier songs keep their roles and routing
         model::Project again;
         REQUIRE (app::projectFromJson (json, again).ok());
         CHECK (testing::describeSong (again) == testing::describeSong (p));
+    }
+}
+
+TEST_CASE ("Song version 4 is written only when a song holds factory data", "[factory-routing]")
+{
+    const auto version = [] (const model::Project& p) { return static_cast<int> (juce::JSON::parse (app::projectToJson (p))["version"]); };
+    auto song = customRoutingSong();
+    CHECK (version (song) == 3);
+    CHECK_FALSE (app::projectToJson (song).contains ("roleRules"));   // nothing new in an earlier song
+
+    // The rules alone lose nothing in an older build, so the song still opens there.
+    song.roleRules = model::RoleRules::catalog;
+    CHECK (version (song) == 3);
+    model::Project back;
+    REQUIRE (app::projectFromJson (app::projectToJson (song), back).ok());
+    CHECK (back.roleRules == model::RoleRules::catalog);
+
+    auto grouped = song;
+    at (grouped, 5).factoryId = "bus.drums";
+    CHECK (version (grouped) == 4);
+    REQUIRE (app::projectFromJson (app::projectToJson (grouped), back).ok());
+    CHECK (at (back, 5).factoryId == "bus.drums");
+
+    auto chained = song;
+    at (chained, 1).factoryChain = { "chain.kick", "tight", 7 };
+    CHECK (version (chained) == 4);
+    REQUIRE (app::projectFromJson (app::projectToJson (chained), back).ok());
+    CHECK (at (back, 1).factoryChain == model::FactoryChainRef { "chain.kick", "tight", 7 });
+
+    // Taking the factory data away makes it an ordinary song again.
+    at (chained, 1).factoryChain = {};
+    CHECK (version (chained) == 3);
+    CHECK (app::projectFromJson (R"({"format":"music-studio-song","version":5})", back).failed());
+}
+
+TEST_CASE ("Damaged factory data in a song file is dropped, not trusted", "[factory-routing]")
+{
+    const auto load = [] (const juce::String& root, const juce::String& channel)
+    {
+        model::Project p;
+        REQUIRE (app::projectFromJson ("{\"format\":\"music-studio-song\",\"version\":4," + root
+                                       + "\"mixer\":[{\"name\":\"Master\"},{\"name\":\"Kick\"," + channel + "\"output\":0}]}", p).ok());
+        REQUIRE (p.mixer.size() == 2);
+        return p;
+    };
+    CHECK (load ("", "").roleRules == model::RoleRules::original);
+    for (const auto* bad : { "\"roleRules\":\"2\",", "\"roleRules\":-1,", "\"roleRules\":null," })
+        CHECK (load (bad, "").roleRules == model::RoleRules::original);
+
+    CHECK (load ("", "\"factoryId\":42,").mixer[1].factoryId.empty());
+    CHECK (load ("", "\"factoryId\":\"../bus\",").mixer[1].factoryId.empty());
+    CHECK (load ("", "\"factoryId\":\"" + juce::String::repeatedString ("a", 65) + "\",").mixer[1].factoryId.empty());
+    CHECK (load ("", "\"factoryChain\":{\"variant\":\"x\"},").mixer[1].factoryChain.empty());
+    CHECK (load ("", "\"factoryChain\":{\"id\":\"chain.kick\",\"revision\":-9},").mixer[1].factoryChain.revision == 0);
+}
+
+TEST_CASE ("A channel state never carries or keeps what the app made a channel from", "[factory-routing]")
+{
+    auto song = customRoutingSong();
+    at (song, 2).factoryId = "bus.bass";
+    at (song, 2).factoryChain = { "chain.bass", "", 1 };
+    const juce::TemporaryFile temp (app::channelStateExtension);
+    REQUIRE (app::saveChannelState (at (song, 2), temp.getFile()).ok());
+    CHECK_FALSE (temp.getFile().loadFileAsString().contains ("factory"));
+
+    model::MixerChannel state;
+    REQUIRE (app::loadChannelState (temp.getFile(), state).ok());
+    REQUIRE (model::routing::applyChannelState (song, 2, state));
+    CHECK (at (song, 2).factoryId == "bus.bass");      // still that group
+    CHECK (at (song, 2).factoryChain.empty());         // no longer that chain
+}
+
+TEST_CASE ("A free factory group given to an instrument stops being that group", "[factory-routing]")
+{
+    model::Project p;
+    const auto id = p.addInstrument ("Voice", model::InstrumentKind::synth);
+    const auto free = addBus (p, "Drums bus");
+    at (p, free).factoryId = "bus.drums";
+    p.findInstrument (id)->mixerChannel = 0;
+    p.mixer.erase (p.mixer.begin() + 1);   // the group is now the only free channel
+    REQUIRE (model::rack::routeToFreeChannels (p, { id }) == 1);
+    CHECK (at (p, 1).name == "Voice");
+    CHECK (at (p, 1).factoryId.empty());
+}
+
+TEST_CASE ("Both role rules agree until the new roles arrive", "[factory-routing]")
+{
+    for (const auto& song : songs)
+    {
+        auto p = song.make();
+        const auto before = testing::describeSong (p);
+        p.roleRules = model::RoleRules::catalog;
+        CHECK (testing::describeSong (p) == before);
     }
 }
 

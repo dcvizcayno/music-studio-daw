@@ -389,6 +389,7 @@ namespace ms::model::routing
         m.separation = std::clamp (state.separation, -1.0f, 1.0f);
         m.swapSides = state.swapSides;
         m.delayMs = std::clamp (state.delayMs, 0.0f, MixerChannel::maxDelayMs);
+        m.factoryChain = {};   // another sound: no longer the factory chain (ADR-0215)
         m.effects.clear();
         for (auto& e : state.effects)
         {

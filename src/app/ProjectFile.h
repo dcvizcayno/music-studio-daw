@@ -10,7 +10,11 @@ namespace ms::app
     /** Song files (.mssong): human-readable JSON with a format version, so later
         versions can migrate old files. Audio stays in separate WAV files referenced
         by absolute path (relative paths and project bundles come later, ADR-0007). */
-    inline constexpr int songFormatVersion = 3;  // 2: built-in effects, sends, channel outputs. 3: automation
+    inline constexpr int songFormatVersion = 4;  // 2: built-in effects, sends, channel outputs. 3: automation
+                                                 // 4: factory groups and chains (ADR-0215)
+    /** The version a song is written as: 4 only when it holds something an older build would
+        silently lose, else 3, so other songs still open there (ADR-0215). */
+    [[nodiscard]] int songFormatVersionFor (const model::Project&) noexcept;
     inline constexpr const char* songFileExtension = ".mssong";
 
     /** Song-level data that lives in the file but outside the model and its undo history,

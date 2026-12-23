@@ -90,7 +90,9 @@ namespace ms::model::roles
         return std::nullopt;
     }
 
-    Role guessFromName (std::string_view name) noexcept
+    // The rules are not told apart yet: `catalog` starts as a copy of `original`. New names and
+    // instruments may only be added under `catalog` (ADR-0215).
+    Role guessFromName (std::string_view name, [[maybe_unused]] RoleRules rules) noexcept
     {
         const auto t = lower (name);
         if (t.empty())
@@ -161,7 +163,7 @@ namespace ms::model::roles
         return Role::none;
     }
 
-    Role guessFromInstrument (const Instrument& inst) noexcept
+    Role guessFromInstrument (const Instrument& inst, RoleRules rules) noexcept
     {
         switch (inst.kind)
         {
@@ -213,7 +215,7 @@ namespace ms::model::roles
                         case E::soundDesign:      return Role::fx;
                     }
                 }
-                return guessFromName (inst.name);
+                return guessFromName (inst.name, rules);
             }
             case InstrumentKind::soundfont:
             {
@@ -240,7 +242,7 @@ namespace ms::model::roles
             case InstrumentKind::plugin:
             case InstrumentKind::sampler:
             default:
-                return guessFromName (inst.name);
+                return guessFromName (inst.name, rules);
         }
     }
 
@@ -253,7 +255,7 @@ namespace ms::model::roles
             if (const auto r = fromId (ch.role))
                 return { *r, false };
 
-        if (const auto r = guessFromName (ch.name); r != Role::none)
+        if (const auto r = guessFromName (ch.name, project.roleRules); r != Role::none)
             return { r, true };
 
         // What plays through the channel: one kind of instrument gives its role; several
@@ -265,7 +267,7 @@ namespace ms::model::roles
         {
             if (inst.mixerChannel != channel)
                 continue;
-            const auto r = guessFromInstrument (inst);
+            const auto r = guessFromInstrument (inst, project.roleRules);
             allDrums = allDrums && isDrum (inst.kind);
             if (r == Role::none)
                 continue;
@@ -280,7 +282,7 @@ namespace ms::model::roles
 
         for (const auto& track : project.tracks)
             if (track.mixerChannel == channel)
-                if (const auto r = guessFromName (track.name); r != Role::none)
+                if (const auto r = guessFromName (track.name, project.roleRules); r != Role::none)
                     return { r, true };
         return {};
     }

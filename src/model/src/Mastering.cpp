@@ -273,7 +273,7 @@ namespace ms::model::mastering
         // Vocal tracks that go straight to the master have no channel of their own.
         std::vector<Track*> vocalTracks;
         for (auto& t : p.tracks)
-            if (t.mixerChannel <= 0 && vocalRole (roles::guessFromName (t.name)))
+            if (t.mixerChannel <= 0 && vocalRole (roles::guessFromName (t.name, p.roleRules)))
                 vocalTracks.push_back (&t);
 
         if (vocalChannels.empty() && vocalTracks.empty())

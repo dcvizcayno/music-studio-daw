@@ -148,7 +148,7 @@ namespace ms::app
             {
                 // The owner's instrument icon (ADR-0097) when the name or sound matches one, else the kind icon.
                 const auto box = content.removeFromLeft (14.0f).withSizeKeepingCentre (14.0f, 14.0f);
-                if (! ui::drawInstrumentIcon (g, model::icons::forInstrument (*inst), box.expanded (1.0f)))
+                if (! ui::drawInstrumentIcon (g, model::icons::forInstrument (*inst, song.roleRules), box.expanded (1.0f)))
                     drawIcon (g, iconFor (inst->kind), box, c);
             }
             content.removeFromLeft (6.0f);
@@ -1434,7 +1434,7 @@ namespace ms::app
         if (checkRole && studio.project().findPattern (pattern) != nullptr && ! spec.startsWith ("rack:"))
             if (const auto probe = instrumentpicker::probe (spec))
             {
-                const auto check = model::patterns::checkDestination (studio.project(), pattern, model::patterns::soundFamily (*probe));
+                const auto check = model::patterns::checkDestination (studio.project(), pattern, model::patterns::soundFamily (*probe, studio.project().roleRules));
                 if (check.verdict == model::patterns::DestinationCheck::Verdict::mismatch)
                 {
                     pendingAdd = PendingAdd { spec, pattern, check, probe->name };
