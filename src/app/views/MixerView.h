@@ -56,6 +56,8 @@ namespace ms::app
 
         /** The "Load chains on new channels" switch changed (ADR-0093), to save it. */
         std::function<void (bool)> onAutoChainsChanged;
+        /** "New factory routing" was switched on or off (ADR-0215), to save it. */
+        std::function<void (bool)> onFactoryRoutingChanged;
 
     private:
         class Strip;

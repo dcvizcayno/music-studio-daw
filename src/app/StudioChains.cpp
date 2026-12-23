@@ -11,8 +11,15 @@ namespace ms::app
     void Studio::reloadSignalChains()
     {
         juce::StringArray problems;
-        chainSet = factoryRouting ? signalChains::loadLayered (signalChainsFolder(), problems).set
-                                  : signalChains::load (signalChainsFolder(), problems);
+        personalRoles.clear();
+        if (factoryRouting)
+        {
+            auto layered = signalChains::loadLayered (signalChainsFolder(), problems);
+            chainSet = std::move (layered.set);
+            personalRoles = std::move (layered.personalRoles);
+        }
+        else
+            chainSet = signalChains::load (signalChainsFolder(), problems);
         for (const auto& p : problems)
             applog::write ("Signal chains: " + p);
         if (! problems.isEmpty())
@@ -87,6 +94,49 @@ namespace ms::app
         if (! report.notices.empty())
             setMessage (juce::String::fromUTF8 (report.notices.front().c_str()));
         return report;
+    }
+
+    Studio::SwitchPreview Studio::previewSwitch (int channel, const model::chains::ChainPick& pick, model::chains::Options options) const
+    {
+        SwitchPreview out { {}, song };
+        out.after.clearListeners();
+        out.report = model::chains::switchChain (out.after, signalChains::factory(), channel, pick, true, std::move (options),
+                                                 [this] (const std::string& name) { return pluginNamed (name); },
+                                                 signalChains::effectFacts());
+        return out;
+    }
+
+    Studio::SwitchPreview Studio::previewReturn (const std::string& returnId, const std::string& variantId) const
+    {
+        SwitchPreview out { {}, song };
+        out.after.clearListeners();
+        out.report = model::chains::switchReturn (out.after, signalChains::factory(), returnId, variantId, true,
+                                                  [this] (const std::string& name) { return pluginNamed (name); },
+                                                  signalChains::effectFacts());
+        return out;
+    }
+
+    Studio::SwitchPreview Studio::previewOwnChain (int channel, model::chains::Options options) const
+    {
+        SwitchPreview out { {}, song };
+        out.after.clearListeners();
+        static_cast<model::chains::Report&> (out.report) = model::chains::applyFactory (out.after, chainSet, { channel }, std::move (options),
+                                                                                         [this] (const std::string& name) { return pluginNamed (name); });
+        if (! out.report.changedSomething() && ! out.report.refused)
+        {
+            out.report.refused = true;
+            out.report.notices = { "Your own chain loads only on a channel with no effects and no factory chain." };
+        }
+        return out;
+    }
+
+    model::chains::SwitchReport Studio::applyOwnChain (int channel, model::chains::Options options)
+    {
+        auto wanted = previewOwnChain (channel, std::move (options));
+        auto before = song;
+        if (! wanted.report.refused)
+            song.adopt (std::move (wanted.after));
+        return finishSwitch (std::move (before), std::move (wanted.report));
     }
 
     model::chains::SwitchReport Studio::switchChain (int channel, const model::chains::ChainPick& pick, bool yes, model::chains::Options options)

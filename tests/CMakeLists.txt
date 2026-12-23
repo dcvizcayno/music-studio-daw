@@ -419,6 +419,26 @@ target_link_libraries(ms_routing_workspace_tests PRIVATE
 target_compile_definitions(ms_routing_workspace_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 catch_discover_tests(ms_routing_workspace_tests PROPERTIES RESOURCE_LOCK app_settings)
 
+# The panel that changes a channel's factory chain (ADR-0215).
+add_executable(ms_chain_switch_view_tests
+    app/ChainSwitchPanelTests.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/Studio.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioWorkflows.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioLaunch.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioProject.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioChains.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/AppLog.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/ui/LookAndFeel.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/ViewUtils.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/AutomationUi.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/ChainSwitchPanel.cpp)
+target_link_libraries(ms_chain_switch_view_tests PRIVATE
+    ms_build_info ms_looks_ui ms_theme_manager ms_effect_picker ms_assistant_store ms_assistant
+    ms_analysis_tools ms_engine_juce ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys
+    ms_browser ms_guides ms_chains ms_model ms_dsp ms_juce ms_app_fonts ms_icon_data Catch2::Catch2WithMain)
+target_compile_definitions(ms_chain_switch_view_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+catch_discover_tests(ms_chain_switch_view_tests PROPERTIES RESOURCE_LOCK app_settings)
+
 # Routing workspace CPU/rendering benchmark harness (standalone executable, not a CTest case).
 add_executable(ms_routing_bench
     app/RoutingBenchmarks.cpp

@@ -391,6 +391,8 @@ namespace ms::app
         appSettings = std::make_unique<juce::PropertiesFile> (setup::appSettingsOptions());
         TempoImportDialog::setSettings (appSettings.get());
         studio.reloadSignalChains();
+        studio.setFactoryRouting (appSettings->getBoolValue ("factoryRouting", false));   // ADR-0215: off until the owner approves the sound
+        mixer.onFactoryRoutingChanged = [this] (bool on) { appSettings->setValue ("factoryRouting", on); };
         studio.setAutoChains (appSettings->getBoolValue ("autoChains", true));
         mixer.onAutoChainsChanged = [this] (bool on) { appSettings->setValue ("autoChains", on); };
         // The sample library (ADR-0095) opens from its saved file at once; new and changed samples
@@ -2735,6 +2737,7 @@ namespace ms::app
     void MainComponent::saveScreenshots (const juce::File& folder)
     {
         folder.createDirectory();
+        studio.setFactoryRouting (false);
         studio.setAutoChains (false);   // scenes stay as built; the chains scene turns it on
         const auto samplesBefore = studio.sampleLibrary();
         studio.setSampleLibraryInMemory (samplesBefore);   // no background sort, nothing saved
@@ -4906,6 +4909,70 @@ namespace ms::app
                 shoot ("86-chains-in-mixer-" + look.id);
             }
             setLook (chainsLook, false);
+
+            // Factory routing (ADR-0215): every state of the panel that changes a channel's chain.
+            {
+                studio.setFactoryRouting (true);   // here only; the setting is not saved
+                auto fresh = model::Project();
+                fresh.roleRules = model::RoleRules::catalog;
+                const auto part = [&fresh] (const char* name, const char* role)
+                {
+                    const auto c = model::routing::giveTrackChannel (fresh, fresh.addTrack (name));
+                    fresh.mixer[static_cast<size_t> (c)].role = role;
+                    return c;
+                };
+                const auto kick = part ("Kick", "kick");
+                const auto bass = part ("Bass guitar", "bass");
+                const auto lead = part ("Lead vocal", "leadVocal");
+                const auto nylon = part ("Nylon guitar", "classicalNylon");
+                const auto drums = part ("Snare", "snare");
+                const auto plain = part ("Trumpets", "trumpets");
+                studio.project() = fresh;
+                studio.changed();
+                const auto at = [this] (int c, const char* chain) { return studio.switchChain (c, { chain, {}, {} }, true); };
+                (void) at (kick, "factory.kick");
+                (void) at (bass, "factory.bass");
+                (void) at (lead, "factory.leadVocal");
+                (void) at (nylon, "factory.classicalNylon");
+                (void) at (drums, "factory.snare");
+                mixer.setMode (MixerView::Mode::chains);
+                auto& panel = mixer.chainsView().switchPanel();
+                const auto state = [&] (int channel, const juce::String& name, const std::function<void()>& set, bool everyLook = false)
+                {
+                    mixer.chainsView().closeSwitchPanel();
+                    mixer.selectChannel (channel);
+                    mixer.chainsView().openSwitchPanel();
+                    set();
+                    if (! everyLook)
+                    {
+                        shoot ("158-factory-" + name);
+                        return;
+                    }
+                    for (const auto& look : ui::looks())
+                    {
+                        setLook (look.id, false);
+                        shoot ("158-factory-" + name + "-" + look.id);
+                    }
+                    setLook (chainsLook, false);
+                };
+                state (plain, "01-new-channel", [] {});
+                state (nylon, "02-same-as-now", [] {});
+                state (nylon, "03-version", [&] { panel.choose ("factory.classicalNylon", "nylonRhythm"); }, true);
+                state (plain, "04-routing-only", [&] { panel.setPart (ChainSwitchPanel::routingOnly); });
+                state (bass, "05-needs-key", [&] { panel.choose ("factory.bass", "gentleKickDuck"); });
+                state (bass, "06-key-chosen", [&] { panel.choose ("factory.bass", "gentleKickDuck"); panel.chooseKey ("kick", kick); });
+                state (lead, "07-pitchtune-no-key", [&] { panel.choose ("factory.leadVocal", "earlyPitchCorrection"); });
+                studio.setSongKey (model::scale::SongKey {});
+                state (lead, "08-pitchtune-ready", [&] { panel.choose ("factory.leadVocal", "earlyPitchCorrection"); });
+                studio.project().mixer[static_cast<size_t> (nylon)].effects[0].params["lowCut"] = 200.0f;
+                state (nylon, "09-replaces-edits", [&] { panel.choose ("factory.classicalNylon", "nylonRhythm"); }, true);
+                state (model::chains::factoryChannel (studio.project(), "return.parallelDrumCrush"), "10-shared-return",
+                       [&] { panel.choose ({}, "hardParallelDrumBlend"); });
+                mixer.chainsView().closeSwitchPanel();
+                mixer.selectChannel (nylon);
+                shoot ("158-factory-11-chains-view");
+                studio.setFactoryRouting (false);
+            }
             studio.project() = before;
             studio.changed();
         }

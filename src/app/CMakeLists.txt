@@ -288,6 +288,7 @@ target_sources(MusicStudio PRIVATE
     views/MrTranslatePanel.cpp
     views/StageView.cpp
     views/FrequencyView.cpp
+    views/ChainSwitchPanel.cpp
     views/ChainsView.cpp
     views/GrooveView.cpp
     views/EffectPresetView.cpp

@@ -40,6 +40,12 @@ namespace ms::app::signalChains
     /** Writes the set as the user's copy in `folder`, replacing it. The result says why it failed. */
     [[nodiscard]] juce::Result saveUserFile (const juce::File& folder, const model::chains::ChainSet&);
 
+    /** Saves one edited chain in the user's copy in `folder` and leaves the rest of the file as it
+        was. `from` is the set the chain was edited in: the groups and returns the chain needs, and
+        the file does not have yet, come from there. With no copy yet, one is made from the built-in
+        file first. The saved chain is the user's own, so it carries no factory id or variants. */
+    [[nodiscard]] juce::Result saveUserChain (const juce::File& folder, const model::chains::Chain&, const model::chains::ChainSet& from);
+
     /** The set to use: the user's copy when it exists and parses, otherwise the built-in one.
         `problems` gets what was left out of the user's copy. */
     [[nodiscard]] model::chains::ChainSet load (const juce::File& folder, juce::StringArray& problems);

@@ -3087,6 +3087,15 @@ namespace ms::app
         drawDropdown (351.0f, 143.0f, effScaleStr);
         drawPill (511.0f, 161.0f, 90.0f, 34.0f, formantPreserveOn ? "On" : "Off", formantPreserveOn, colour::success, 13.0f);
 
+        // Why it is off, and what to do first (ADR-0215). Words only: this never turns it on.
+        if (bypassed)
+        {
+            g.setColour (colour::textDim);
+            g.setFont (font (std::clamp (11.5f * s, 7.5f, 17.0f), Weight::medium));
+            g.drawFittedText (Studio::pitchTuneHint (linkedSongKey.has_value()), logicalToLocal (27.0f, 196.0f, 300.0f, 15.0f).toNearestInt(),
+                              juce::Justification::centredLeft, 1, 0.8f);
+        }
+
         // Vocal Range row (7 profiles + live Hz readout)
         drawTag (27.0f, 221.0f, "VOCAL RANGE");
         double loHz = 62.0, hiHz = 1600.0;

@@ -824,6 +824,55 @@ namespace ms::app::signalChains
 
     juce::File userFile (const juce::File& folder) { return folder.getChildFile (fileName); }
 
+    juce::Result saveUserChain (const juce::File& folder, const model::chains::Chain& edited, const model::chains::ChainSet& from)
+    {
+        model::chains::ChainSet own;
+        if (const auto file = userFile (folder); file.existsAsFile())
+        {
+            // Anything the reader leaves out would be lost by writing the file back.
+            if (const auto problems = parse (file.loadFileAsString(), own); ! problems.isEmpty())
+                return juce::Result::fail ("Your signal chains file has a problem, so it was not changed. First: " + problems[0]);
+        }
+        else
+            own = builtIn();
+
+        auto chain = edited;
+        chain.id.clear();
+        chain.variants.clear();
+        // Lists grow while they are walked, so by index. The reader has refused circles.
+        std::vector<std::string> groups, returns;
+        if (chain.bus == model::chains::instrumentsBus)
+        {
+            for (const auto& b : from.buses)
+                if (b.id.rfind (model::chains::instrumentsBus, 0) == 0)
+                    groups.push_back (b.id);
+        }
+        else if (! chain.bus.empty())
+            groups.push_back (chain.bus);
+        for (const auto& s : chain.sends)
+            if (! s.returnId.empty())
+                returns.push_back (s.returnId);
+        for (size_t i = 0; i < returns.size(); ++i)
+            if (own.returnSpec (returns[i]) == nullptr)
+                if (const auto* r = from.returnSpec (returns[i]))
+                {
+                    own.returns.push_back (*r);
+                    if (! r->feedsInto.empty()) returns.push_back (r->feedsInto);
+                    if (! r->parent.empty())    groups.push_back (r->parent);
+                }
+        for (size_t i = 0; i < groups.size(); ++i)
+            if (own.bus (groups[i]) == nullptr)
+                if (const auto* b = from.bus (groups[i]))
+                {
+                    own.buses.push_back (*b);
+                    if (! b->parent.empty()) groups.push_back (b->parent);
+                }
+        const auto same = std::find_if (own.chains.begin(), own.chains.end(), [&chain] (const auto& c) { return c.role == chain.role; });
+        if (same != own.chains.end()) *same = std::move (chain);
+        else                          own.chains.push_back (std::move (chain));
+        return saveUserFile (folder, own);
+    }
+
     juce::File ensureUserFile (const juce::File& folder)
     {
         const auto file = userFile (folder);

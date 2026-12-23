@@ -896,6 +896,28 @@ namespace ms::model::chains
         if (! target)
             return refusedSwitch ("There is no such version of the chain.");
 
+        if (! options.loadChains)
+        {
+            if (! options.routeToBuses)
+                return refusedSwitch ("Choose the chain, the routing or both.");
+            FactoryPlan plan { p, set, options, findPlugin, {}, {} };
+            plan.song.clearListeners();
+            SwitchReport report;
+            const auto groupId = busIdFor (plan.song, channel, target->chain);
+            const auto was = plan.at (channel).output;
+            const auto there = groupId.empty() ? 0 : factoryChannel (plan.song, "bus." + groupId);
+            if (plan.at (channel).directOut != 0)
+                return refusedSwitch ("This channel has a direct output of its own, so its routing was left alone.");
+            if (was == there)
+                return refusedSwitch ("This channel already feeds " + plan.at (was).name + ".");
+            if (was != 0)
+                report.edits.push_back ("The output to " + plan.at (was).name + " is one that is set already");
+            if (groupId.empty() ? ! routing::setOutput (plan.song, channel, 0) : ! plan.feed (channel, groupId))
+                return refusedSwitch (plan.failure);
+            plan.report.routed.push_back (channel);
+            return finish (p, plan, std::move (report), yes);
+        }
+
         // What the app put on the channel before. Without that, everything there is the user's.
         const auto ref = p.mixer[static_cast<size_t> (channel)].factoryChain;
         std::optional<Version> now;

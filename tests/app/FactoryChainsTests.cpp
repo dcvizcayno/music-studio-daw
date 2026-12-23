@@ -776,3 +776,81 @@ TEST_CASE ("A return the user changed stays when no version needs it", "[chains]
     CHECK (song.mixer.size() == size + 1);
     CHECK (sendTo (song, c, "shortWoodenRoom") == -1.0f);
 }
+
+TEST_CASE ("Routing only sets the group, and asks before moving an output", "[chains][factory][variants]")
+{
+    int c = 0;
+    auto song = songWith ("electricGuitar", c);
+    const auto group = model::chains::factoryChannel (song, "bus.electricGuitars");
+    const auto effects = at (song, c).effects;
+    const auto sends = at (song, c).sends;
+    model::chains::Options routing;
+    routing.loadChains = false;
+    const model::chains::ChainPick guitar { "factory.electricGuitar", {}, {} };
+    const auto route = [&] (bool yes) { return model::chains::switchChain (song, app::signalChains::factory(), c, guitar, yes, routing); };
+
+    CHECK (route (false).refused);   // it is there already
+
+    at (song, c).output = 0;
+    const auto put = route (false);
+    CHECK_FALSE (put.needsYes);
+    CHECK (put.routed == std::vector<int> { c });
+    CHECK (at (song, c).output == group);
+
+    const auto mine = model::routing::addBus (song, "Mine");
+    REQUIRE (model::routing::setOutput (song, c, mine));
+    const auto asked = route (false);
+    CHECK (asked.needsYes);
+    CHECK (asked.edits.size() == 1);
+    CHECK (at (song, c).output == mine);
+    CHECK_FALSE (route (true).refused);
+    CHECK (at (song, c).output == group);
+    CHECK (at (song, c).effects == effects);
+    CHECK (at (song, c).sends == sends);
+
+    routing.routeToBuses = false;
+    CHECK (route (true).refused);    // nothing chosen
+}
+
+TEST_CASE ("Saving one edited chain leaves the rest of the user's file alone", "[chains][factory]")
+{
+    namespace sc = app::signalChains;
+    const juce::TemporaryFile temp ("chains");
+    const auto folder = temp.getFile();
+    REQUIRE (folder.createDirectory());
+    juce::StringArray problems;
+
+    // The user's file has a lead vocal of their own.
+    auto personal = sc::builtIn();
+    for (auto& c : personal.chains)
+        if (c.role == "leadVocal")
+            c.inserts.resize (2);
+    REQUIRE (sc::saveUserFile (folder, personal).wasOk());
+
+    // They edit the factory's trumpets.
+    auto shown = sc::loadLayered (folder, problems).set;
+    auto edited = *shown.chainFor ("trumpets");
+    REQUIRE_FALSE (edited.inserts.empty());
+    edited.inserts[0].bypassed = ! edited.inserts[0].bypassed;
+    REQUIRE (sc::saveUserChain (folder, edited, shown).wasOk());
+
+    const auto now = sc::loadLayered (folder, problems);
+    CHECK (problems.isEmpty());
+    CHECK (std::set<std::string> (now.personalRoles.begin(), now.personalRoles.end()) == std::set<std::string> { "leadVocal", "trumpets" });
+    CHECK (now.set.chainFor ("trumpets")->inserts[0].bypassed == edited.inserts[0].bypassed);
+    CHECK (now.set.chainFor ("trumpets")->id.empty());
+    CHECK (now.set.chainFor ("trumpets")->sends.size() == edited.sends.size());
+    CHECK (now.set.chainFor ("leadVocal")->inserts.size() == 2);
+
+    // With the switch off, every chain that was in the file is still there.
+    const auto off = sc::load (folder, problems);
+    CHECK (problems.isEmpty());
+    CHECK (off.chains.size() == personal.chains.size() + 1);
+
+    // A file with a problem is never written over.
+    const auto file = sc::userFile (folder);
+    REQUIRE (file.replaceWithText ("{ not json"));
+    CHECK (sc::saveUserChain (folder, edited, shown).failed());
+    CHECK (file.loadFileAsString() == "{ not json");
+    folder.deleteRecursively();
+}

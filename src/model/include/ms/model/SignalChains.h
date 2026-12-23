@@ -229,7 +229,9 @@ namespace ms::model::chains
         already. The new version is built from a fresh copy of the chain, so changes never pile up.
         Effects that are in both keep their id, and so their automation. Pan, mono and a send are
         touched only where the two versions differ. When something of the user's would go, nothing
-        changes until this is called again with `yes`. All or nothing, like applyFactory(). */
+        changes until this is called again with `yes`. All or nothing, like applyFactory().
+        With `loadChains` off, only the group the channel feeds is set, and the channel's effects,
+        pan and sends stay as they are. With `routeToBuses` off, its output stays. */
     SwitchReport switchChain (Project&, const ChainSet&, int channel, const ChainPick&, bool yes = false,
                               Options = {}, const PluginFinder& = {}, const EffectFacts& = {});
     /** The same for a return the app made. It is shared, so it always asks first and names the

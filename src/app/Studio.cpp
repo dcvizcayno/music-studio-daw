@@ -3744,6 +3744,8 @@ namespace ms::app
         // "+ Track" menu adds audio or instrument tracks as the song needs them.
         model::Project p;
         p.info = model::sanitised (info);
+        if (factoryRouting)
+            p.roleRules = model::RoleRules::catalog;   // ADR-0215; a song that exists keeps its own rules
         replaceProject (std::move (p));
     }
 

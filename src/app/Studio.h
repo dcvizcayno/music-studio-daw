@@ -946,6 +946,25 @@ namespace ms::app
         /** Puts another factory chain or variant on a channel, as one undo step (ADR-0215). When it
             would replace something of the user's, nothing changes and the report lists it: show
             that, then call again with `yes`. */
+        /** What switchChain() would do, worked out on a copy: nothing in the song changes. */
+        struct SwitchPreview
+        {
+            model::chains::SwitchReport report;   ///< with the lists the user has to agree to
+            model::Project after;                 ///< the song as it would be; the same as now when refused
+        };
+        [[nodiscard]] SwitchPreview previewSwitch (int channel, const model::chains::ChainPick&, model::chains::Options = {}) const;
+        [[nodiscard]] SwitchPreview previewReturn (const std::string& returnId, const std::string& variantId) const;
+        /** The user's own chain for the channel's role, from their chains file. It loads only where
+            applyFactory() would load it: on a channel with no effects and no factory chain. */
+        [[nodiscard]] SwitchPreview previewOwnChain (int channel, model::chains::Options = {}) const;
+        model::chains::SwitchReport applyOwnChain (int channel, model::chains::Options = {});
+        /** Roles whose chain comes from the user's file. Empty while factory routing is off. */
+        [[nodiscard]] const std::vector<std::string>& personalChainRoles() const noexcept { return personalRoles; }
+        /** What to do before turning Vocal PitchTune on. The app never turns it on by itself. */
+        [[nodiscard]] static juce::String pitchTuneHint (bool songHasKey)
+        {
+            return songHasKey ? "Ready. Turn on after checking a single voice." : "Set the song key first.";
+        }
         model::chains::SwitchReport switchChain (int channel, const model::chains::ChainPick&, bool yes = false, model::chains::Options = {});
         /** The same for a shared return; an empty variant goes back to the return itself. */
         model::chains::SwitchReport switchReturn (const std::string& returnId, const std::string& variantId, bool yes = false);
@@ -975,6 +994,7 @@ namespace ms::app
 
         model::chains::ChainSet chainSet;
         bool autoChains = true;
+        std::vector<std::string> personalRoles;
         bool factoryRouting = false;
         size_t keysMissing = 0;       ///< effects off for want of a key, as last counted
         [[nodiscard]] std::string pluginNamed (const std::string& name) const;

@@ -1696,6 +1696,7 @@ namespace ms::app
         chains = std::make_unique<ChainsView> (studio);
         chains->currentChannel = [this] { return current; };
         chains->onAutoChainsChanged = [this] (bool on) { if (onAutoChainsChanged) onAutoChainsChanged (on); };
+        chains->onFactoryRoutingChanged = [this] (bool on) { if (onFactoryRoutingChanged) onFactoryRoutingChanged (on); };
         addChildComponent (*chains);
         chainsButton.setLabel ("Chains");
         chainsButton.setFlat (true);
