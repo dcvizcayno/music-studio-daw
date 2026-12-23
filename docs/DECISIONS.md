@@ -2863,3 +2863,27 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Functional parity:** Sound, songs, exports, the Health line and the CPU meter are unchanged.
 - **Rollback:** Revert the commit; nothing is stored.
 - **Consequences:** `tests/core/CallbackStatsTests.cpp` covers the counts, `tests/dsp/OutputGuardTests.cpp` the clipped blocks and `tests/app/SetupSettingsTests.cpp` the wording.
+
+## ADR-0215: Factory Routing Keeps Earlier Songs and Personal Chains as They Are
+
+- **Status:** Accepted (23 Dec 2026), approved by the owner.
+- **Context:** The approved workbook adds 19 track roles, a role for each of the 258 catalog instruments, a starting chain per role, 17 groups that feed each other, more returns and 36 variants. Four things in the app stand in the way:
+  - A song without a saved role has it guessed every time it opens, so better guesses would change old songs.
+  - A new channel is named after its instrument and the name is read first, so "Voice Oohs" becomes a lead vocal.
+  - Groups are found by name, so a user's own "Bass" channel could be taken over.
+  - One personal chain file replaces the whole factory set, and its version number is never read.
+- **Decision:**
+  - **Role rules:** a song stores `roleRules`. Missing means 1, today's rules, which stay in the code unchanged. New songs use 2. Every reader of a role follows the song's rules.
+  - **Order under rules 2:** a role chosen by hand, then the exact catalog entry, then a channel name the user typed, then the instrument family, then the track name. A name the app gave the channel is never evidence. A chosen role never changes by itself.
+  - **Song format:** version 4 is written only when a song holds a new role, a stable group or return id, or a chain reference. Any other song, `roleRules` 2 included, stays at 3. Builds before this one refuse version 4 with their existing message.
+  - **Stable ids:** a group or return the app makes carries its factory id. The app finds it by that id and never by name.
+  - **Chain file version 2:** adds stable ids, a parent per group, several effects on a return, variants as lists of changes, and a request for a sidechain key. Version 1 still loads. A newer version is refused and the file is left alone.
+  - **Personal chains:** the factory set and the personal file are both loaded. A personal chain or bus wins when it differs from every version shipped before. One that equals a shipped version is an old copy, not an edit, so the current factory one is used. The personal file is never rewritten unless the user saves it. When a personal chain hides a newer factory one, the Chains view says so and offers it for that role. The comparison uses parsed settings, because the app saves presets as plain values, so the same chain can look different as text.
+  - **Lead vocal PitchTune:** loads bypassed in slot 10, from `mrAutoPitchNatural` with `followSongKey` 1. Only the user turns it on; setting a key never does.
+  - **Mr Sampler (N05):** has no default role. Its content decides, so the user does.
+  - **Switch:** all of it sits behind "New factory routing", off until the owner has approved the sound.
+- **Alternatives:** saving every guessed role into old songs was rejected because it rewrites them. Raising every song to version 4 was rejected because it locks out older builds for no gain. Finding groups by name with a warning was rejected because it can still take over a user's channel.
+- **Limits:** a new song that uses factory groups or chains will not open in an older build. An older build that opens a version 3 song made under rules 2 guesses its roles the old way, and saving it there drops the marker.
+- **Security:** no network access, telemetry or new dependency. Chain files stay size and range checked.
+- **Rollback:** turn the switch off for new tracks. Reverting the code is safe only while no version 4 song has been saved.
+- **Consequences:** `tests/app/FactoryRoutingBaselineTests.cpp` and `tests/fixtures/factory-routing` record what the untouched app does: five songs, the role of all 258 entries, and the personal file replacing the factory set. `ms_song_baseline` records and compares real songs without starting the app.

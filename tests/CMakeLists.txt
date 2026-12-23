@@ -72,8 +72,10 @@ add_executable(ms_songfile_tests
     app/SignalChainFileTests.cpp
     app/SampleLibraryFileTests.cpp
     app/StageTemplatesTests.cpp
-    app/EffectPresetsTests.cpp)
+    app/EffectPresetsTests.cpp
+    app/FactoryRoutingBaselineTests.cpp)
 target_link_libraries(ms_songfile_tests PRIVATE ms_songfile ms_guides ms_chains ms_browser Catch2::Catch2WithMain)
+target_compile_definitions(ms_songfile_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 catch_discover_tests(ms_songfile_tests)
 
 # Test plugins (not shipped).
@@ -188,6 +190,10 @@ catch_discover_tests(ms_dsp_tests TEST_SPEC "[a09]" PROPERTIES RUN_SERIAL TRUE)
 add_executable(ms_export_tests app/ExportTests.cpp app/SongInfoTagTests.cpp app/AnalysisTests.cpp app/MasterAnalysisTests.cpp app/FrequencyAnalysisTests.cpp app/VocalPitchTuneTests.cpp app/VocalRiderEndToEndTests.cpp app/VocalHarmonyServiceTests.cpp app/DawProjectExchangeTests.cpp app/PlayableInstrumentTests.cpp app/TranslateExportIsolationTests.cpp)
 target_link_libraries(ms_export_tests PRIVATE ms_export ms_analysis_tools ms_songfile ms_audioedit Catch2::Catch2WithMain)
 catch_discover_tests(ms_export_tests)
+
+# Records and compares songs for the factory routing work (ADR-0215). Run by hand, not by CTest.
+add_executable(ms_song_baseline app/SongBaselineTool.cpp)
+target_link_libraries(ms_song_baseline PRIVATE ms_export ms_songfile ms_chains)
 
 # Video through the user's FFmpeg (skipped where FFmpeg is not installed), and the song's video key.
 add_executable(ms_video_tests app/VideoTests.cpp)

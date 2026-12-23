@@ -1,0 +1,258 @@
+N01	Keys	keys
+N02	Acoustic Steel	acousticGuitar
+N03	Kick	kick
+N04	Acoustic Grand Piano	piano
+N05	Mr Sampler	none
+P01	Mr Ivory	piano
+P02	Mr Cedar	acousticGuitar
+P03	Mr Pocket	bass
+P04	Mr Silk	strings
+P05	Mr Airwood	woodwind
+P06	Mr Crown	brass
+P07	Mr Prism	synthLead
+P08	Mr Lowline	synthBass
+P09	Mr Live Room	room
+P10	Mr Vienna	piano
+P11	Mr Tines	keys
+P12	Mr Vowels	backingVocal
+P13	Mr Nocturne	strings
+P14	Mr Fingertips	pluck
+P15	Mr Splice	percussion
+P16	Mr Pixel	synthLead
+P17	Mr Voltage	synthLead
+P18	Mr Colossus	synthBass
+P19	Mr Patina	keys
+P20	Mr Neon Mile	pad
+P21	Mr Cassette	keys
+P22	Mr Daylight	piano
+P23	Mr Velour	strings
+P24	Mr Chroma	organ
+P25	Mr Crates	percussion
+P26	Mr Backbeat	drumBus
+P27	Mr Orbit	pad
+P28	Mr Amethyst	keys
+P29	Mr Fracture	synthBass
+P30	Mr Concrete	synthBass
+P31	Mr Night Run	pluck
+P32	Mr Overtake	synthBass
+P33	Mr Current	pad
+P34	Mr Polar	fx
+P35	Mr Summit	synthLead
+P36	Mr Halo	synthLead
+P37	Mr Fragments	fx
+P38	Mr Tunnel	synthLead
+P39	Mr Strobe	synthLead
+P40	Mr Candy	synthLead
+P41	Mr Tide	pad
+P42	Mr Particle	synthLead
+P43	Mr Lab	synthLead
+P44	Mr Canopy	fx
+P45	Mr Meridian	synthLead
+P46	Mr Upright	piano
+P47	Mr Six Wire	electricGuitar
+P48	Mr Fingerstyle	bass
+P49	Mr Rosin	strings
+P50	Mr Reed	woodwind
+P51	Mr Songbook	piano
+P52	Mr Skyline	pad
+P53	Mr Hitbox	percussion
+P54	Mr Circuit	synthLead
+P55	Mr Pendulum	synthLead
+P56	Mr Droplet	pluck
+P57	Mr Subnote	synthBass
+P58	Mr Undertow	synthBass
+P59	Mr Atlas	synthLead
+P60	Mr VHS	synthLead
+P61	Mr Mutant	synthBass
+P62	Mr Twin Stars	pad
+P63	Mr Foundation	synthBass
+P64	Mr Spring	synthBass
+P65	Mr Shadow	fx
+G001	Acoustic Grand Piano	piano
+G002	Bright Acoustic Piano	piano
+G003	Electric Grand Piano	piano
+G004	Honky-tonk Piano	piano
+G005	Electric Piano 1	piano
+G006	Electric Piano 2	piano
+G007	Harpsichord	piano
+G008	Clavinet	piano
+G009	Celesta	pluck
+G010	Glockenspiel	pluck
+G011	Music Box	pluck
+G012	Vibraphone	pluck
+G013	Marimba	pluck
+G014	Xylophone	pluck
+G015	Tubular Bells	pluck
+G016	Dulcimer	pluck
+G017	Drawbar Organ	organ
+G018	Percussive Organ	organ
+G019	Rock Organ	organ
+G020	Church Organ	organ
+G021	Reed Organ	organ
+G022	Accordion	organ
+G023	Harmonica	organ
+G024	Tango Accordion	organ
+G025	Acoustic Guitar (nylon)	acousticGuitar
+G026	Acoustic Guitar (steel)	acousticGuitar
+G027	Electric Guitar (jazz)	electricGuitar
+G028	Electric Guitar (clean)	electricGuitar
+G029	Electric Guitar (muted)	electricGuitar
+G030	Overdriven Guitar	electricGuitar
+G031	Distortion Guitar	electricGuitar
+G032	Guitar Harmonics	electricGuitar
+G033	Acoustic Bass	bass
+G034	Electric Bass (finger)	bass
+G035	Electric Bass (pick)	bass
+G036	Fretless Bass	bass
+G037	Slap Bass 1	bass
+G038	Slap Bass 2	bass
+G039	Synth Bass 1	synthBass
+G040	Synth Bass 2	synthBass
+G041	Violin	strings
+G042	Viola	strings
+G043	Cello	strings
+G044	Contrabass	strings
+G045	Tremolo Strings	strings
+G046	Pizzicato Strings	strings
+G047	Orchestral Harp	pluck
+G048	Timpani	strings
+G049	String Ensemble 1	strings
+G050	String Ensemble 2	strings
+G051	Synth Strings 1	keys
+G052	Synth Strings 2	keys
+G053	Choir Aahs	backingVocal
+G054	Voice Oohs	leadVocal
+G055	Synth Voice	leadVocal
+G056	Orchestra Hit	strings
+G057	Trumpet	brass
+G058	Trombone	brass
+G059	Tuba	brass
+G060	Muted Trumpet	brass
+G061	French Horn	brass
+G062	Brass Section	brass
+G063	Synth Brass 1	keys
+G064	Synth Brass 2	keys
+G065	Soprano Sax	brass
+G066	Alto Sax	brass
+G067	Tenor Sax	brass
+G068	Baritone Sax	brass
+G069	Oboe	woodwind
+G070	English Horn	brass
+G071	Bassoon	woodwind
+G072	Clarinet	woodwind
+G073	Piccolo	woodwind
+G074	Flute	woodwind
+G075	Recorder	woodwind
+G076	Pan Flute	woodwind
+G077	Blown Bottle	woodwind
+G078	Shakuhachi	woodwind
+G079	Whistle	woodwind
+G080	Ocarina	woodwind
+G081	Lead 1 (square)	synthLead
+G082	Lead 2 (sawtooth)	synthLead
+G083	Lead 3 (calliope)	synthLead
+G084	Lead 4 (chiff)	synthLead
+G085	Lead 5 (charang)	synthLead
+G086	Lead 6 (voice)	leadVocal
+G087	Lead 7 (fifths)	synthLead
+G088	Lead 8 (bass + lead)	bass
+G089	Pad 1 (new age)	pad
+G090	Pad 2 (warm)	pad
+G091	Pad 3 (polysynth)	pad
+G092	Pad 4 (choir)	backingVocal
+G093	Pad 5 (bowed)	pad
+G094	Pad 6 (metallic)	pad
+G095	Pad 7 (halo)	pad
+G096	Pad 8 (sweep)	pad
+G097	FX 1 (rain)	fx
+G098	FX 2 (soundtrack)	fx
+G099	FX 3 (crystal)	fx
+G100	FX 4 (atmosphere)	pad
+G101	FX 5 (brightness)	fx
+G102	FX 6 (goblins)	fx
+G103	FX 7 (echoes)	fx
+G104	FX 8 (sci-fi)	fx
+G105	Sitar	pluck
+G106	Banjo	pluck
+G107	Shamisen	pluck
+G108	Koto	pluck
+G109	Kalimba	pluck
+G110	Bagpipe	pluck
+G111	Fiddle	pluck
+G112	Shanai	pluck
+G113	Tinkle Bell	pluck
+G114	Agogo	percussion
+G115	Steel Drums	drumBus
+G116	Woodblock	percussion
+G117	Taiko Drum	drumBus
+G118	Melodic Tom	toms
+G119	Synth Drum	drumBus
+G120	Reverse Cymbal	cymbals
+G121	Guitar Fret Noise	electricGuitar
+G122	Breath Noise	fx
+G123	Seashore	fx
+G124	Bird Tweet	fx
+G125	Telephone Ring	fx
+G126	Helicopter	fx
+G127	Applause	fx
+G128	Gunshot	fx
+D35	Standard kit	drumBus
+D36	Standard kit	drumBus
+D37	Standard kit	drumBus
+D38	Standard kit	drumBus
+D39	Standard kit	drumBus
+D40	Standard kit	drumBus
+D41	Standard kit	drumBus
+D42	Standard kit	drumBus
+D43	Standard kit	drumBus
+D44	Standard kit	drumBus
+D45	Standard kit	drumBus
+D46	Standard kit	drumBus
+D47	Standard kit	drumBus
+D48	Standard kit	drumBus
+D49	Standard kit	drumBus
+D50	Standard kit	drumBus
+D51	Standard kit	drumBus
+D52	Standard kit	drumBus
+D53	Standard kit	drumBus
+D54	Standard kit	drumBus
+D55	Standard kit	drumBus
+D56	Standard kit	drumBus
+D57	Standard kit	drumBus
+D58	Standard kit	drumBus
+D59	Standard kit	drumBus
+D60	Standard kit	drumBus
+D61	Standard kit	drumBus
+D62	Standard kit	drumBus
+D63	Standard kit	drumBus
+D64	Standard kit	drumBus
+D65	Standard kit	drumBus
+D66	Standard kit	drumBus
+D67	Standard kit	drumBus
+D68	Standard kit	drumBus
+D69	Standard kit	drumBus
+D70	Standard kit	drumBus
+D71	Standard kit	drumBus
+D72	Standard kit	drumBus
+D73	Standard kit	drumBus
+D74	Standard kit	drumBus
+D75	Standard kit	drumBus
+D76	Standard kit	drumBus
+D77	Standard kit	drumBus
+D78	Standard kit	drumBus
+D79	Standard kit	drumBus
+D80	Standard kit	drumBus
+D81	Standard kit	drumBus
+K000	Standard kit	drumBus
+K001	Standard 2 kit	drumBus
+K002	Standard 3 kit	drumBus
+K008	Room kit	room
+K016	Power kit	drumBus
+K024	Electronic kit	drumBus
+K025	TR-808 kit	sub
+K026	Dance kit	drumBus
+K032	Jazz kit	drumBus
+K040	Brush kit	drumBus
+K048	Orchestra kit	drumBus
+K056	SFX kit	drumBus
+K127	CM-64 kit	drumBus
