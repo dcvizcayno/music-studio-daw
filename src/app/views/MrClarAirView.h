@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../ui/LiveSpectrum.h"
 #include "AirControls.h"
 #include "ViewUtils.h"
 #include "../ui/PluginChrome.h"
@@ -72,6 +73,7 @@ namespace ms::app
         [[nodiscard]] bool isMatching() const noexcept { return matcher.active(); }
         /** The curve the graph draws at `hz`, in dB. */
         [[nodiscard]] double shownResponseDb (double hz) const;
+        [[nodiscard]] const ui::LiveSpectrum& soundShown (bool output) const noexcept { return output ? soundOut : soundIn; }
 
         void paint (juce::Graphics&) override;
         void resized() override;
@@ -141,6 +143,7 @@ namespace ms::app
         std::array<float, dsp::mrClarAir::paramCount> values {};
         int selectedLane = 0, vuReference = -18;
         bool graphShown = true, fine = true;
+        ui::LiveSpectrum soundIn { ui::LiveSpectrum::Side::input }, soundOut;   // behind the response curves
         bool bypassed = false, preview = false;
         bool inGesture = false, gestureSaved = false, padActive = false;
         std::array<std::pair<int, float>, 2> padBefore {};

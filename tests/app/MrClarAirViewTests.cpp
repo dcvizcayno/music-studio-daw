@@ -319,6 +319,18 @@ TEST_CASE ("Mr ClarAir, playing: Match evens out the loudness, meters move, and 
     CHECK (t.outputPeakDb[0] > t.inputPeakDb[0] + 1.0f);
     CHECK_FALSE (v.vuText().contains (juce::String::fromUTF8 ("\xE2\x88\x9E")));
 
+    // The graph shows the sound itself: the 11 kHz tone stands clear, and comes out louder than it went in.
+    REQUIRE (v.soundShown (false).isVisible());
+    REQUIRE (v.soundShown (true).isVisible());
+    CHECK (v.soundShown (true).levelAt (11000.0) > v.soundShown (true).levelAt (6500.0) + 15.0f);
+    CHECK (v.soundShown (true).levelAt (11000.0) > v.soundShown (false).levelAt (11000.0) + 4.0f);
+    CHECK (std::abs (v.soundShown (true).levelAt (200.0) - v.soundShown (false).levelAt (200.0)) < 1.0f);
+    if (const auto folder = juce::SystemStats::getEnvironmentVariable ("MS_LIVE_SHOTS", {}); folder.isNotEmpty())
+    {
+        juce::FileOutputStream file (juce::File (folder).getChildFile ("mr-clarair-live.png"));
+        juce::PNGImageFormat().writeImageToStream (v.createComponentSnapshot (v.getLocalBounds()), file);
+    }
+
     v.matchButton().onClick();
     REQUIRE (v.isMatching());
     REQUIRE (rig.runUntil ([&] { return ! v.isMatching(); }, 12.0));
@@ -335,6 +347,7 @@ TEST_CASE ("Mr ClarAir, playing: Match evens out the loudness, meters move, and 
     rig.studio.changed();
     rig.run (0.2);
     CHECK (v.vuText() == "Bypassed, no reading");
+    CHECK (rig.runUntil ([&] { return ! v.soundShown (true).isVisible() && ! v.soundShown (false).isVisible(); }, 4.0));
     rig.studio.project().findEffect (id)->bypassed = false;
     rig.studio.changed();
     rig.run (0.7);

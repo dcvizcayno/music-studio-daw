@@ -37,7 +37,7 @@
     {
       "id": "graph",
       "title": "Read the graph",
-      "body": "The dashed line is Contour, the dotted line is Shine and the solid line is both together. It shows the part you are editing and leaves out Input and Output.",
+      "body": "The dashed line is Contour, the dotted line is Shine and the solid line is both together. They show the part you are editing and leave out Input and Output. While the song plays, the thin line is the sound coming in and the filled shape is the sound going out.",
       "showMe": "mixer",
       "check": "manual"
     },

@@ -2922,7 +2922,7 @@ Short records of decisions that shape the project. Newest last. Status is one of
   - **Why Breath is second order:** a first-order shelf far above hearing has the same shape below 20 kHz as Glass at a lower amount, so it would have been a duplicate.
   - **Changes in use:** gains glide, updated every 16 samples on a counter that ignores the host's block size. A new shape or mode crossfades between two complete filter paths over 20 ms.
   - **Cut:** plays 7 dB at most. The Cut button also trims the stored amount, in one undo step. Playback never rewrites a stored value.
-  - **Display:** the graph comes from the filters that run (`responseAt`), including phase, and leaves out Input and Output.
+  - **Display:** the graph comes from the filters that run (`responseAt`), including phase, and leaves out Input and Output. Behind it, the shared `LiveSpectrum` shows the sound into and out of the effect.
   - **Shared editor parts:** the dial, buttons, typed values, Help window and Match of Mr Air moved to `views/AirControls` and serve both editors.
 - **Alternatives:** oversampling (delay and processor time for no audible gain in a linear filter); a very high first-order fourth shape (see above).
 - **Limits:** a build without Mr ClarAir cannot play it. Where a deep Contour and a strong Shine meet, the sum can sit up to 0.75 dB under Contour alone. Preset outputs were measured on one song, so Match is the way to level a preset on other material.

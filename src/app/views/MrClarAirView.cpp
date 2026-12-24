@@ -258,7 +258,7 @@ namespace ms::app
         button (shineSwitch, "In", "Turns Shine on or off. Its settings are kept.", [this] { setShineIn (value (mc::laneParam (lane(), mc::shineIn)) < 0.5f); });
         button (match, "Match", "Listens for 3 seconds, then sets Output so the sound is as loud as it came in", [this] { if (matcher.active()) stopMatch(); else startMatch(); });
         button (halveButton, "Halve", "Halves Contour and Shine in the part you are editing", [this] { halve(); });
-        button (graphButton, "Graph", "Shows or hides the response curve", [this] { setGraphShown (! graphShown); });
+        button (graphButton, "Graph", "Shows or hides the response curves and the live sound", [this] { setGraphShown (! graphShown); });
         button (fineButton, "Fine", "Gives the pad finer control at low amounts. The sound does not change.", [this] { setFine (! fine); });
         button (help, "Help", "Open the Mr ClarAir guide", [this] {
             if (! showAirGuide (*this, guideId, "Mr ClarAir - Help"))
@@ -693,6 +693,11 @@ namespace ms::app
         if (preview)
             return;
         const auto* fx = liveEffect();
+        const auto* heard = graphShown && ! bypassed ? fx : nullptr;
+        const auto rate = studio.player().sampleRateInUse();
+        const auto inMoved = soundIn.update (heard, rate), outMoved = soundOut.update (heard, rate);
+        if (inMoved || outMoved)
+            repaint ((compact() ? area (12, 135, 594, 134) : area (12, 121, 594, 156)).getSmallestIntegerContainer());
         const auto next = fx != nullptr && ! bypassed ? mc::readTelemetry (*fx) : mc::Telemetry {};
         const auto far = [] (float a, float b) { return std::abs (a - b) > 0.05f; };
         const auto moved = far (next.vuDb, telemetry.vuDb) || far (next.inputPeakDb[0], telemetry.inputPeakDb[0]) || far (next.inputPeakDb[1], telemetry.inputPeakDb[1])
@@ -907,6 +912,14 @@ namespace ms::app
                 g.setColour (colour::textDim);
                 g.drawText (name, area (x + 23, 125, 60, 20), juce::Justification::centredLeft, false);
             };
+            const auto in = area (176, 135, 18, 0);
+            g.setColour (colour::textDim.withMultipliedAlpha (0.85f));
+            g.fillRect (in.getX(), in.getY() - 0.5f * s, in.getWidth(), std::max (1.0f, 1.2f * s));
+            g.setColour (colour::textDim.withMultipliedAlpha (0.55f));
+            g.fillRect (area (262, 131, 18, 8));
+            g.setColour (colour::textDim);
+            g.drawText ("Sound in", area (199, 125, 60, 20), juce::Justification::centredLeft, false);
+            g.drawText ("Sound out", area (285, 125, 66, 20), juce::Justification::centredLeft, false);
             key (368, "Contour", 0);
             key (448, "Shine", 1);
             key (516, "Together", 2);
@@ -959,6 +972,9 @@ namespace ms::app
             g.drawText (name, juce::Rectangle<float> (hz > 15000.0 ? x - w : hz < 150.0 ? x : x - w * 0.5f, plot.getBottom() + 3.0f * s, w, labelH),
                         hz > 15000.0 ? juce::Justification::centredRight : hz < 150.0 ? juce::Justification::centredLeft : juce::Justification::centred, false);
         }
+
+        soundOut.paint (g, plot, xFor, colour::textDim, std::max (0.8f, 1.0f * s));
+        soundIn.paint (g, plot, xFor, colour::textDim, std::max (0.8f, 1.0f * s), false);
 
         const auto curve = [&] (const std::array<double, points>& v)
         {
