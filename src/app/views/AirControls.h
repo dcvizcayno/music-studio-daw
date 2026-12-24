@@ -43,6 +43,9 @@ namespace ms::app
         AirFace& owner;
     };
 
+    /** The rate to draw a response at. With no audio device open there is none, so use a common one. */
+    [[nodiscard]] constexpr double airGraphRate (double inUse) noexcept { return inUse >= 8000.0 ? inUse : 48000.0; }
+
     struct AirButton final : public juce::Button
     {
         AirButton (AirFace&, const juce::String& label, const juce::String& tip);

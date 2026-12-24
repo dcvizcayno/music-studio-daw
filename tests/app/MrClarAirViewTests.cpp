@@ -203,6 +203,8 @@ TEST_CASE ("Mr ClarAir view: the graph follows the lane, leaves out the trims an
     rig.set ({ { "shineDb1", 6.0f }, { "contourDb2", 6.0f }, { "contourShape2", 0.0f } });
     const auto top = v.shownResponseDb (12000.0);
     CHECK (top > 3.0);
+    CHECK (airGraphRate (0.0) == 48000.0);       // no audio device open
+    CHECK (airGraphRate (96000.0) == 96000.0);
     rig.set ({ { "inputDb", 6.0f }, { "outputDb", -9.0f } });
     CHECK (v.shownResponseDb (12000.0) == Approx (top));
     v.setMode (1);

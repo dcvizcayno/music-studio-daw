@@ -557,7 +557,7 @@ namespace ms::app
             key (259, "signal", 2);
         }
 
-        const auto rate = std::max (8000.0, studio.player().sampleRateInUse());
+        const auto rate = airGraphRate (studio.player().sampleRateInUse());
         const auto xFor = [&] (double hz)
         {
             const auto t = std::log (std::max (hz, 1.0) / lowHz) / std::log (highHz / lowHz);

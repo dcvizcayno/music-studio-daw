@@ -823,7 +823,7 @@ namespace ms::app
     {
         if (bypassed)
             return 0.0;
-        return mc::responseAt (settings().lanes[static_cast<size_t> (lane())], hz, std::max (8000.0, studio.player().sampleRateInUse())).sumDb;
+        return mc::responseAt (settings().lanes[static_cast<size_t> (lane())], hz, airGraphRate (studio.player().sampleRateInUse())).sumDb;
     }
 
     void MrClarAirView::paint (juce::Graphics& g)
@@ -925,7 +925,7 @@ namespace ms::app
             key (516, "Together", 2);
         }
 
-        const auto rate = std::max (8000.0, studio.player().sampleRateInUse());
+        const auto rate = airGraphRate (studio.player().sampleRateInUse());
         constexpr int points = 121;
         struct Curves { std::array<double, points> contour {}, shine {}, sum {}; };
         const auto measure = [&] (const mc::Lane& lane_)
