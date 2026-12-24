@@ -1,0 +1,60 @@
+{
+  "id": "mr-air",
+  "title": "Mr Air: presence and air that ease off when the sound is bright",
+  "summary": "Two dials lift the top end. The lift holds back on harsh moments, so you can brighten a dull part without sharpening every S and cymbal.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "start",
+      "title": "Start with one dial",
+      "body": "Play the busiest part of the song. Raise Presence until words or picks are clear, then stop. Add Air for breath and shimmer. Most parts sit between 10% and 55%. With both dials at 0% and Trim at 0 dB, the sound passes unchanged.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Presence works around 3 kHz. Air works from about 8 kHz up."
+    },
+    {
+      "id": "smooth",
+      "title": "Smooth: how firmly it holds back",
+      "body": "When a moment is already bright, Mr Air lowers its own lift. Smooth sets how firmly. Turn it up for sharp S sounds and splashy cymbals. Turn it down to keep the crack of a snare. It only reduces what Mr Air adds, so it cannot remove harshness that was in the recording.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "For harshness in the recording itself, use Mr. Soother or a de-esser first."
+    },
+    {
+      "id": "display",
+      "title": "Read the Added lift display",
+      "body": "The solid line is the lift right now. The dashed line is the most your dials allow. The gap between them is what is being held back, and the number beside Hear added shows it in dB. The grey shape is the sound coming in.",
+      "showMe": "mixer",
+      "check": "manual"
+    },
+    {
+      "id": "trim",
+      "title": "Trim and Match",
+      "body": "Brighter often sounds better only because it is louder. Play the song and press Match: it listens for 3 seconds of sound, then sets Trim so the output is as loud as the input. One undo takes it back.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Press Match again after you move a dial."
+    },
+    {
+      "id": "tools",
+      "title": "Link and Hear added",
+      "body": "Link moves Presence and Air together and keeps the distance between them. Hear added plays only what Mr Air adds, which makes harsh or hissy moments easy to find. It turns off when you close or bypass Mr Air, and it is never saved or exported.",
+      "showMe": "mixer",
+      "check": "manual"
+    },
+    {
+      "id": "meter",
+      "title": "Output and clip",
+      "body": "RMS and Peak show the level after Trim. Clip lights when the output reaches 0 dBFS and stays lit until you click it. If it lights, lower Trim. While Mr Air is bypassed there is no reading.",
+      "showMe": "mixer",
+      "check": "manual"
+    },
+    {
+      "id": "presets",
+      "title": "Presets and automation",
+      "body": "Pick a preset close to your part, adjust by ear, then press Match, because the best level depends on your recording. All four dials can be automated. Mr Air adds no delay.",
+      "showMe": "mixer",
+      "check": "manual"
+    }
+  ]
+}

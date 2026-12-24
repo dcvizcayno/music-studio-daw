@@ -40,7 +40,7 @@ Before modifying any shared UI code, the baseline at `1ecc4e3` was audited. Only
 
 ---
 
-## 3. Complete 48-Effect Coverage Ledger (`ms::dsp::allEffectTypes`)
+## 3. Complete 49-Effect Coverage Ledger (`ms::dsp::allEffectTypes`)
 
 Every registered built-in effect (47 from `main @ d1afd38` plus `#48 mrLovendor` in `ADR-0197`) is listed below in canonical `allEffectTypes` order.
 
@@ -93,8 +93,10 @@ Every registered built-in effect (47 from `main @ d1afd38` plus `#48 mrLovendor`
 | 45 | `mrTuner` | Mr Tuner | 2 | No | `MrTunerView` | #40 | Token-only (`0` hardcoded); legacy 960x508 flat bar | Native `960x560` v5.1 chassis (`0` hardcoded colours): tuning fork badge, searchable presets, A/B & directional copy, Active/Bypass, cached center-zero arc (`+/-50 ct`, `+/-2 ct` green zone) + 3-band directional strobe (reduced-motion safe), 20-bar confidence meter, 6-second Pitch Trail + Hold/Release, local A4 entry, per-instance target modes (`Chromatic`, `Guitar`, `Drop D`, `Bass`, reentrant `Ukulele` + Auto/string pins), Output Mute + `0 smp` effective status pill, owner-contained Controls/Help/Look/Save/Delete overlays, `mr-tuner` guide, `50%..200%` scale & `0.0f` dry audio parity |
 | 46 | `mrUtility` | Mr Utility | 22 | No | `MrUtilityView` | #41 | Token-only (`0` hardcoded); legacy 7-param header/readouts | Native `960x588` v5.1 editor (`PluginChrome` compact588 layout, `Controls - 22` drawer, `Init`/`Save`/`Delete`, in-editor non-modal `Help` overlay backed by `mr-utility.json`, `Undo`/`Redo`, live phase status, Zoom & `50%..200%` resize grip + `mrUtilityDefaultScale`), Polar Sample / Polar Level / Lissajous vectorscope + Hold, live post-output Correlation & segmented L/R sample-peak meters, 4-band complementary side-width shaping with centered 4096-pt Hann FFT & draggable/editable splits, Stereoize (`180 Hz` HPF delayed Mid -> Side only), 100% legacy 7-param & 6-preset bit-exact parity (`maxDiff = 0.0`, `0`-sample latency) |
 | 47 | `mrLovendor` | Mr Lovendor | 8 | No | `MrLovendorView` | Preview -> `ADR-0197` | Graduated from study preview (`ADR-0197`) | Native `960x508` `PluginChrome` v5 chassis (`Controls (8)` drawer, Zoom, `50%..200%` resize grip + `mrLovendorDefaultScale` + duplicate inheritance), DI/ND/Master decks, documented red/white clickable `ND` label functional exception on dark tokenized backing, post-master Output VU (`-18 dBFS = 0 VU`) + L/R peaks + resettable `CLIP`, reduced motion, live Look refresh across `14` + custom Looks, `42` factory presets |
+| 48 | `mrAir` | Mr Air | 4 | No | `MrAirView` | `ADR-0216` | New | Native `960x508` `PluginChrome` v5.1 editor: Added lift display (now, maximum, input spectrum, held-back dB), RMS and peak after Trim, resettable clip, Link, Match, Hear added, Help guide, `30` factory presets, `50%..200%` with a compact layout under 75% |
+| 49 | `mrClarAir` | Mr ClarAir | 15 | No | `MrClarAirView` | `ADR-0217` | New | Native `960x508` `PluginChrome` v5.1 editor: response graph (Contour, Shine, together), pad for both bands with Fine, one lane shown at a time in Dual mono and Mid-Side, input and output peaks, VU with a chosen reference, resettable clip, Match, Halve, Help guide, `30` factory presets, `50%..200%` with menus instead of button rows under 75% |
 
-**Totals reconciled:** `47` active registered built-in effects, `807` factory presets (`784` shared + `23` Studio EQ), `35` in-app Help guides, `0` unauthorized hardcoded colour literals across all effect views (only the documented functional red/white `ND` label on dark tokenized backing in `MrLovendorView`). (`mrVocalStudio` retired from DAW built-ins; standalone/external plug-in unaffected.)
+**Totals reconciled:** `49` active registered built-in effects, `867` factory presets (`844` shared + `23` Studio EQ), `38` in-app Help guides, `0` unauthorized hardcoded colour literals across all effect views (only the documented functional red/white `ND` label on dark tokenized backing in `MrLovendorView`). (`mrVocalStudio` retired from DAW built-ins; standalone/external plug-in unaffected.)
 
 ---
 

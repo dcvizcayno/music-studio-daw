@@ -66,6 +66,8 @@ namespace ms::app::setup
     inline constexpr const char* mrBossDefaultScale = "mrBossDefaultScale";             ///< default GUI scale 0.5..2.0 for new Mr Boss instances (ADR-0191)
     inline constexpr const char* mrBritieDefaultScale = "mrBritieDefaultScale";         ///< default GUI scale 0.5..2.0 for new Mr Britie instances (ADR-0189)
         inline constexpr const char* mrLovendorDefaultScale = "mrLovendorDefaultScale"; ///< default GUI scale 0.5..2.0 for new Mr Lovendor instances (ADR-0197)
+        inline constexpr const char* mrAirDefaultScale = "mrAirDefaultScale";           ///< default GUI scale 0.5..2.0 for new Mr Air instances (ADR-0216)
+        inline constexpr const char* mrClarAirDefaultScale = "mrClarAirDefaultScale";   ///< default GUI scale 0.5..2.0 for new Mr ClarAir instances (ADR-0217)
         inline constexpr const char* mrEqDefaultScale = "mrEqDefaultScale";             ///< default GUI scale 0.5..2.0 for new Mr EQ instances
         inline constexpr const char* mrCompressorDefaultScale = "mrCompressorDefaultScale"; ///< default GUI scale 0.5..2.0 for new Mr Compressor v5.1 instances
         inline constexpr const char* mrReverbDefaultScale = "mrReverbDefaultScale";     ///< default GUI scale 0.5..2.0 for new Mr Reverb instances (v5.1)

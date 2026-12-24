@@ -2894,3 +2894,38 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Security:** no network access, telemetry or new dependency. Chain files stay size and range checked.
 - **Rollback:** turn the switch off for new tracks. Reverting the code is safe only while no version 4 song has been saved.
 - **Consequences:** `tests/app/FactoryRoutingBaselineTests.cpp` and `tests/fixtures/factory-routing` record what the untouched app does: five songs, the role of all 258 entries, and the personal file replacing the factory set. `ms_song_baseline` records and compares real songs without starting the app.
+
+## ADR-0216: Mr Air, Two Dials That Ease Off When the Sound Is Already Bright
+
+- **Status:** Accepted (24 Dec 2026), merged at the owner's request. The owner's listening test is still unanswered, so preset values and the default for `smooth` may still be tuned.
+- **Context:** The owner asked for a simple top-end effect for vocals, drums, mixes and masters. A plain boost also lifts harsh S sounds and cymbals.
+- **Decision:**
+  - **Permanent ids once merged:** effect `mrAir` (enum value 48), settings `presence`, `air`, `smooth` (0 to 100 %) and `trim` (-12 to +12 dB). Aliases `mr_air` and `native:mr_air`.
+  - **Sound:** a 3.2 kHz bell (up to 10 dB) and two half-gain shelves at 10 kHz (up to 12 dB) added to the untouched signal. Zero delay. With both dials and Trim at zero the output is the input, bit for bit. The dial curve is gentle at the bottom, so the useful range is about 10 to 55 %.
+  - **Hold-back:** each band is compared with the whole signal, linked across left and right, so the lift does not depend on level and the image does not move. `smooth` sets how firmly it eases off.
+  - **Editor tools:** Link, Match and Hear added are not settings, so a song never stores them. Hear added is off in every new instance, so an export never has it. Match measures the loudness going in and out for 3 seconds and moves Trim only, as one undo step.
+  - **Display:** the curve comes from the same filters that run (`Engine::responseDb`).
+- **Alternatives:** the engine can also add harmonics. They stay off, because no listening result shows they are better. A plain lift without hold-back was rejected as no different from an EQ.
+- **Limits:** a build without Mr Air cannot play it. Preset trims were measured on one song, so Match is the way to level a preset on other material. Match compares loudness, not peaks.
+- **Security:** no network access, telemetry or new dependency.
+- **Rollback:** remove the effect; possible without harm only until songs that use it have been saved.
+- **Consequences:** `[mrair]` tests cover the engine, registration, presets, editor and saving. `ms_mr_air_audition` renders files for listening tests.
+
+## ADR-0217: Mr ClarAir, Two Parallel Shelves with Mid-Side and Dual Mono
+
+- **Status:** Accepted (24 Dec 2026), merged at the owner's request. Not yet judged by ear.
+- **Context:** The owner asked for a smooth top-end equalizer for single parts, buses and masters, with separate control of left and right or centre and sides. Mr Air (ADR-0216) eases off by itself and has no cut or lanes.
+- **Decision:**
+  - **Permanent ids once merged:** effect `mrClarAir` (enum value 49) and 15 settings in this order: `inputDb`, `outputDb`, `mode`, then `contourShape`, `contourCut`, `contourDb`, `shineIn`, `shineShape`, `shineDb` for lane 1 and lane 2. Aliases `mr_clar_air` and `native:mr_clar_air`. Choice order is stored too.
+  - **Sound:** each band is a shelf minus one, added to the untouched signal. At 0 dB, or Out, the output is the input, bit for bit. Zero delay, no oversampling, no saturation, no dynamics.
+  - **Shapes:** Contour starts near 800 Hz (Broad) or 3 kHz (Upper), +15 to -7 dB. Shine starts near 4.5 kHz (Crisp), 8.5 kHz (Bright), 18.5 kHz with a gentle slope (Glass) or 12 kHz with a second-order slope (Breath), up to 12 dB. Corners move with gain. Filters are fitted to the analog curve at each sample rate.
+  - **Why Breath is second order:** a first-order shelf far above hearing has the same shape below 20 kHz as Glass at a lower amount, so it would have been a duplicate.
+  - **Changes in use:** gains glide, updated every 16 samples on a counter that ignores the host's block size. A new shape or mode crossfades between two complete filter paths over 20 ms.
+  - **Cut:** plays 7 dB at most. The Cut button also trims the stored amount, in one undo step. Playback never rewrites a stored value.
+  - **Display:** the graph comes from the filters that run (`responseAt`), including phase, and leaves out Input and Output. Behind it, the shared `LiveSpectrum` shows the sound into and out of the effect.
+  - **Shared editor parts:** the dial, buttons, typed values, Help window and Match of Mr Air moved to `views/AirControls` and serve both editors.
+- **Alternatives:** oversampling (delay and processor time for no audible gain in a linear filter); a very high first-order fourth shape (see above).
+- **Limits:** a build without Mr ClarAir cannot play it. Where a deep Contour and a strong Shine meet, the sum can sit up to 0.75 dB under Contour alone. Preset outputs were measured on one song, so Match is the way to level a preset on other material.
+- **Security:** no network access, telemetry or new dependency.
+- **Rollback:** remove the effect; possible without harm only until songs that use it have been saved.
+- **Consequences:** `[mrclarair]` tests cover the engine, registration, presets, editor, saving and live playback.

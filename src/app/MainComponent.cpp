@@ -51,6 +51,8 @@
 #include "views/MrMachinistView.h"
 #include "views/MrBossView.h"
 #include "views/MrLovendorView.h"
+#include "views/MrAirView.h"
+#include "views/MrClarAirView.h"
 #include "views/MrFabPiView.h"
 #include "views/MrSootherView.h"
 #include "views/MrGranularView.h"
@@ -6849,6 +6851,71 @@ namespace ms::app
                     snapSingle ("157-v5-mr-lovendor-scale-150", "studio-night", v,
                                 juce::roundToInt (static_cast<float> (MrLovendorView::baseWidth) * 1.5f),
                                 juce::roundToInt (static_cast<float> (MrLovendorView::baseHeight) * 1.5f));
+                }
+
+                // Mr Air (ADR-0216): Looks, states and sizes
+                {
+                    const auto airId = studio.project().addEffect (1, "mrAir");
+                    if (auto* fx = studio.project().findEffect (airId))
+                        fx->params = { { "presence", 42.0f }, { "air", 24.0f }, { "smooth", 55.0f }, { "trim", -0.6f } };
+                    studio.changed();
+                    MrAirView v (studio, airId);
+                    dsp::mrAir::Telemetry t;
+                    t.rmsDb = -20.5f;
+                    t.peakLeftDb = t.peakRightDb = -9.1f;
+                    t.presenceHeld = 0.24f;
+                    t.airHeld = 0.35f;
+                    t.hasSignal = true;
+                    v.setPreviewTelemetry (t);
+                    for (const char* look : { "studio-night", "porcelain", "high-contrast" })
+                        snapSingle ("mr-air-" + juce::String (look), look, v, MrAirView::baseWidth, MrAirView::baseHeight);
+                    for (const int percent : { 50, 75, 150, 200 })
+                        snapSingle ("mr-air-scale-" + juce::String (percent), "studio-night", v, MrAirView::baseWidth * percent / 100, MrAirView::baseHeight * percent / 100);
+                    t.clipped = true;
+                    v.setPreviewTelemetry (t);
+                    v.hearButton().setToggleState (true, juce::dontSendNotification);
+                    v.linkButton().setToggleState (true, juce::dontSendNotification);
+                    snapSingle ("mr-air-states", "studio-night", v, MrAirView::baseWidth, MrAirView::baseHeight);
+                    studio.project().findEffect (airId)->bypassed = true;
+                    studio.changed();
+                    MrAirView off (studio, airId);
+                    snapSingle ("mr-air-bypassed", "studio-night", off, MrAirView::baseWidth, MrAirView::baseHeight);
+                }
+                // Mr ClarAir (ADR-0217): Looks, states and sizes
+                {
+                    const auto clarId = studio.project().addEffect (1, "mrClarAir");
+                    if (auto* fx = studio.project().findEffect (clarId))
+                        fx->params = { { "contourCut1", 1.0f }, { "contourDb1", 2.2f }, { "shineDb1", 3.6f }, { "outputDb", 0.2f } };
+                    studio.changed();
+                    MrClarAirView v (studio, clarId);
+                    dsp::mrClarAir::Telemetry t;
+                    t.inputPeakDb = { -9.4f, -10.1f };
+                    t.outputPeakDb = { -8.8f, -9.6f };
+                    t.vuDb = -19.3f;
+                    v.setPreviewTelemetry (t);
+                    for (const char* look : { "studio-night", "porcelain", "high-contrast" })
+                        snapSingle ("mr-clarair-" + juce::String (look), look, v, MrClarAirView::baseWidth, MrClarAirView::baseHeight);
+                    for (const int percent : { 50, 75, 150, 200 })
+                        snapSingle ("mr-clarair-scale-" + juce::String (percent), "studio-night", v, MrClarAirView::baseWidth * percent / 100, MrClarAirView::baseHeight * percent / 100);
+                    v.setMode (2);
+                    v.selectLane (1);
+                    v.setShineShape (3);
+                    v.commitText (MrClarAirView::contourDial, "12");
+                    v.commitText (MrClarAirView::shineDial, "9");
+                    t.inputClipped = t.outputClipped = true;
+                    v.setPreviewTelemetry (t);
+                    // This demo song has no listeners, so a new window shows the edits.
+                    MrClarAirView side (studio, clarId);
+                    side.selectLane (1);
+                    side.setPreviewTelemetry (t);
+                    snapSingle ("mr-clarair-mid-side", "studio-night", side, MrClarAirView::baseWidth, MrClarAirView::baseHeight);
+                    snapSingle ("mr-clarair-mid-side-50", "studio-night", side, MrClarAirView::baseWidth / 2, MrClarAirView::baseHeight / 2);
+                    side.setGraphShown (false);
+                    snapSingle ("mr-clarair-no-graph", "studio-night", side, MrClarAirView::baseWidth, MrClarAirView::baseHeight);
+                    studio.project().findEffect (clarId)->bypassed = true;
+                    studio.changed();
+                    MrClarAirView off (studio, clarId);
+                    snapSingle ("mr-clarair-bypassed", "studio-night", off, MrClarAirView::baseWidth, MrClarAirView::baseHeight);
                 }
             }
 

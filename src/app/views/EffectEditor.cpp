@@ -13,6 +13,8 @@
 #include "MrMachinistView.h"
 #include "MrBossView.h"
 #include "MrLovendorView.h"
+#include "MrAirView.h"
+#include "MrClarAirView.h"
 #include "MrEqView.h"
 #include "MrFabPiView.h"
 #include "MrSootherView.h"
@@ -26188,6 +26190,10 @@ namespace ms::app
             makeScalable (std::make_unique<MrBossView> (studio, effectId));
         else if (*type == dsp::EffectType::mrLovendor)
             makeScalable (std::make_unique<MrLovendorView> (studio, effectId));
+        else if (*type == dsp::EffectType::mrAir)
+            makeScalable (std::make_unique<MrAirView> (studio, effectId));
+        else if (*type == dsp::EffectType::mrClarAir)
+            makeScalable (std::make_unique<MrClarAirView> (studio, effectId));
         else if (*type == dsp::EffectType::reverb)
             makeScalable (std::make_unique<MrReverbView> (studio, effectId));
         else if (*type == dsp::EffectType::mrFabPi)

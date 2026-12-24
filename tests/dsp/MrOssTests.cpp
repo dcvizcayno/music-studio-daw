@@ -104,7 +104,7 @@ namespace
 
 TEST_CASE ("Mr OSS registry, 14-param contract, aliases and latency reporting", "[dsp][oss][mrOss]")
 {
-    CHECK (allEffectTypes.size() == 47);
+    CHECK (allEffectTypes.size() == 49);
     CHECK (std::string (toString (EffectType::mrOss)) == "mrOss");
     CHECK (std::string (displayName (EffectType::mrOss)) == "Mr OSS");
     CHECK (std::string (describe (EffectType::mrOss)).find ("Variable-mu tube feedback limiting amplifier") != std::string::npos);

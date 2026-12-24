@@ -19,6 +19,8 @@
 #include <views/MrGranularView.h>
 #include <views/MrLimiterView.h>
 #include <views/MrLovendorView.h>
+#include <views/MrAirView.h>
+#include <views/MrClarAirView.h>
 #include <views/MrMachinistView.h>
 #include <views/MrMuCompView.h>
 #include <views/MrMultiCompView.h>
@@ -95,6 +97,8 @@ namespace
             case dsp::EffectType::mrMachinist:     return makeScalableView<MrMachinistView> (studio, effectId, scale);
             case dsp::EffectType::mrBoss:          return makeScalableView<MrBossView> (studio, effectId, scale);
             case dsp::EffectType::mrLovendor:      return makeScalableView<MrLovendorView> (studio, effectId, scale);
+            case dsp::EffectType::mrAir:           return makeScalableView<MrAirView> (studio, effectId, scale);
+            case dsp::EffectType::mrClarAir:       return makeScalableView<MrClarAirView> (studio, effectId, scale);
             case dsp::EffectType::reverb:          return makeScalableView<MrReverbView> (studio, effectId, scale);
             case dsp::EffectType::mrFabPi:         return makeScalableView<MrFabPiView> (studio, effectId, scale);
             case dsp::EffectType::mrSoother:       return makeScalableView<MrSootherView> (studio, effectId, scale);
@@ -386,8 +390,8 @@ namespace
     };
 }
 
-TEST_CASE ("All 47 built-in plugins: 100% control-level unfocused hover-wheel verification",
-           "[ui][v51][hover-wheel][all-47-controls]")
+TEST_CASE ("All 49 built-in plugins: 100% control-level unfocused hover-wheel verification",
+           "[ui][v51][hover-wheel][all-49-controls]")
 {
     juce::ScopedJuceInitialiser_GUI gui;
     ms::ui::StudioLookAndFeel lnf;
@@ -398,7 +402,7 @@ TEST_CASE ("All 47 built-in plugins: 100% control-level unfocused hover-wheel ve
     constexpr float kWinNotchDown = -60.0f / 256.0f;
 
     const auto& allTypes = dsp::allEffectTypes;
-    REQUIRE (allTypes.size() == 47u);
+    REQUIRE (allTypes.size() == 49u);
 
     std::vector<ControlRow> reportRows;
     int pluginsPassed = 0;
@@ -589,7 +593,7 @@ TEST_CASE ("All 47 built-in plugins: 100% control-level unfocused hover-wheel ve
             CHECK (verifiedParams.count ("refHz") == 1u);
         }
 
-        // Every single one of the 47 plugins MUST have >= 1 verified wheel-editable control!
+        // Every single one of the 49 plugins MUST have >= 1 verified wheel-editable control!
         // Note: on headless non-Windows runs (without a native ComponentPeer), TransientShaper's
         // 4 knobs use a MouseListener guard that requires ComponentPeer::handleMouseWheel (verified on Windows).
         if (verifiedParams.empty())
@@ -623,7 +627,7 @@ TEST_CASE ("All 47 built-in plugins: 100% control-level unfocused hover-wheel ve
     for (const auto& f : failures)
         UNSCOPED_INFO ("FAILURE: " << f);
 
-    CHECK (pluginsPassed == 47);
+    CHECK (pluginsPassed == 49);
     #if JUCE_WINDOWS
     CHECK (totalControlsVerified >= 350);
     #else

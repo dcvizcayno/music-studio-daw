@@ -1,0 +1,60 @@
+{
+  "id": "mr-clarair",
+  "title": "Mr ClarAir: shape the top end with two parallel bands",
+  "summary": "Contour works on a wide range, up or down. Shine adds brightness above it. Both sit beside the untouched sound, so with both at 0 dB nothing changes.",
+  "topic": "mixing",
+  "steps": [
+    {
+      "id": "contour",
+      "title": "Start with Contour",
+      "body": "Broad works from about 800 Hz, Upper from about 3 kHz. Boost brings a sound forward, up to 15 dB. Cut takes hardness away, up to 7 dB. Out silences the band and keeps its settings.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "Most parts need 1 to 3 dB."
+    },
+    {
+      "id": "shine",
+      "title": "Add Shine",
+      "body": "Crisp is for words and picks, from about 4.5 kHz. Bright is for general brightness, from about 8.5 kHz. Glass is open and light, with a gentle slope towards 18 kHz. Breath lifts only the very top, from about 12 kHz.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "For a harsh vocal, try an Upper cut of 2 dB with 3 or 4 dB of Breath."
+    },
+    {
+      "id": "pad",
+      "title": "Move both with the pad",
+      "body": "Right adds Shine. Up deepens Contour, also when it is set to Cut. Fine gives the pad more travel at low amounts. Halve cuts both amounts in half, which helps when you have gone too far. Escape cancels a move while you are still dragging.",
+      "showMe": "mixer",
+      "check": "manual"
+    },
+    {
+      "id": "modes",
+      "title": "Stereo, Dual mono and Mid-Side",
+      "body": "Stereo uses one set of controls for both sides. Dual mono gives left and right their own. Mid-Side gives the centre and the sides their own: air on the Side only leaves a centred vocal alone. Changing the mode keeps every setting, but it then applies to a different part of the sound.",
+      "showMe": "mixer",
+      "check": "manual"
+    },
+    {
+      "id": "graph",
+      "title": "Read the graph",
+      "body": "The dashed line is Contour, the dotted line is Shine and the solid line is both together. They show the part you are editing and leave out Input and Output. While the song plays, the thin line is the sound coming in and the filled shape is the sound going out.",
+      "showMe": "mixer",
+      "check": "manual"
+    },
+    {
+      "id": "level",
+      "title": "Levels and Match",
+      "body": "Brighter often sounds better only because it is louder. Play the song and press Match: it listens for 3 seconds, then sets Output so the sound is as loud as it came in. Clip lights when the input or output reaches 0 dBFS and stays lit until you click it. The VU button sets which level reads 0 VU and never changes the sound.",
+      "showMe": "mixer",
+      "check": "manual",
+      "hint": "While Mr ClarAir is bypassed there is no reading."
+    },
+    {
+      "id": "air",
+      "title": "Mr ClarAir or Mr Air?",
+      "body": "Mr ClarAir always adds what you set, so it suits mixes, masters and careful tone work. Mr Air eases off by itself when a moment is already bright, so it suits vocals with sharp S sounds and lively cymbals. Neither adds delay.",
+      "showMe": "mixer",
+      "check": "manual"
+    }
+  ]
+}
