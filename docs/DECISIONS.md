@@ -2897,7 +2897,7 @@ Short records of decisions that shape the project. Newest last. Status is one of
 
 ## ADR-0216: Mr Air, Two Dials That Ease Off When the Sound Is Already Bright
 
-- **Status:** Accepted (24 Dec 2026), merged at the owner's request. The owner's listening test is still unanswered, so preset values and the default for `smooth` may still be tuned.
+- **Status:** Accepted (24 Dec 2026), merged at the owner's request. The owner confirmed it works in the app the same day. The blind listening test is still unanswered, so preset values and the default for `smooth` may still be tuned.
 - **Context:** The owner asked for a simple top-end effect for vocals, drums, mixes and masters. A plain boost also lifts harsh S sounds and cymbals.
 - **Decision:**
   - **Permanent ids once merged:** effect `mrAir` (enum value 48), settings `presence`, `air`, `smooth` (0 to 100 %) and `trim` (-12 to +12 dB). Aliases `mr_air` and `native:mr_air`.
@@ -2913,7 +2913,7 @@ Short records of decisions that shape the project. Newest last. Status is one of
 
 ## ADR-0217: Mr ClarAir, Two Parallel Shelves with Mid-Side and Dual Mono
 
-- **Status:** Accepted (24 Dec 2026), merged at the owner's request. Not yet judged by ear.
+- **Status:** Accepted (24 Dec 2026), merged at the owner's request, who confirmed it works in the app the same day. Preset values have not been tuned by ear.
 - **Context:** The owner asked for a smooth top-end equalizer for single parts, buses and masters, with separate control of left and right or centre and sides. Mr Air (ADR-0216) eases off by itself and has no cut or lanes.
 - **Decision:**
   - **Permanent ids once merged:** effect `mrClarAir` (enum value 49) and 15 settings in this order: `inputDb`, `outputDb`, `mode`, then `contourShape`, `contourCut`, `contourDb`, `shineIn`, `shineShape`, `shineDb` for lane 1 and lane 2. Aliases `mr_clar_air` and `native:mr_clar_air`. Choice order is stored too.
