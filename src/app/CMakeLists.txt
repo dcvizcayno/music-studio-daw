@@ -73,6 +73,8 @@ juce_add_binary_data(ms_guide_data
         ${PROJECT_SOURCE_DIR}/resources/guides/mr-fab-pi.json
         ${PROJECT_SOURCE_DIR}/resources/guides/mr-soother.json
         ${PROJECT_SOURCE_DIR}/resources/guides/mr-lovendor.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-air.json
+        ${PROJECT_SOURCE_DIR}/resources/guides/mr-clarair.json
         ${PROJECT_SOURCE_DIR}/resources/guides/mr-space-reverb.json
         ${PROJECT_SOURCE_DIR}/resources/guides/mr-delay.json
         ${PROJECT_SOURCE_DIR}/resources/guides/mr-chorus.json
@@ -241,6 +243,9 @@ target_sources(MusicStudio PRIVATE
     views/MrMachinistView.cpp
     views/MrBossView.cpp
     views/MrLovendorView.cpp
+    views/AirControls.cpp
+    views/MrAirView.cpp
+    views/MrClarAirView.cpp
     views/MrFabPiView.cpp
     views/MrSootherView.cpp
     views/MrMultiCompView.cpp

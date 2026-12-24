@@ -330,8 +330,8 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
             REQUIRE (allGlobalIds.insert (p.id).second);
     }
 
-    REQUIRE (allEffectTypes.size() == 47);
-    REQUIRE (effectsWithPresets == 47);
+    REQUIRE (allEffectTypes.size() == 49);
+    REQUIRE (effectsWithPresets == 49);
 
     // 14 new banks contribute exactly 380 presets (230 + 115 + 35).
     size_t newBanksTotal = 0;
@@ -340,10 +340,10 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
     for (const auto& b : batch3Banks()) newBanksTotal += builtInPresets (b.type).size();
     REQUIRE (newBanksTotal == 380);
 
-    // 47/47 built-in effects covered: 784 shared (895 - 111 retired Mr. Vocal Studio) + 23 Studio EQ = 807 total.
-    REQUIRE (sharedTotal == 784);
-    REQUIRE (sharedTotal + studioEq::presets().size() == 807);
-    REQUIRE (allGlobalIds.size() == 807);
+    // 49/49 built-in effects covered: 844 shared (895 - 111 retired Mr. Vocal Studio + 30 Mr Air + 30 Mr ClarAir) + 23 Studio EQ = 867 total.
+    REQUIRE (sharedTotal == 844);
+    REQUIRE (sharedTotal + studioEq::presets().size() == 867);
+    REQUIRE (allGlobalIds.size() == 867);
 }
 
 TEST_CASE ("Mr Britie factory preset bank (41 presets) meets all invariants, ASCII hygiene, and DSP equivalence", "[dsp][presets][factoryBanks][britie]")
@@ -1027,7 +1027,7 @@ TEST_CASE ("Mr. Soother factory preset bank (44 presets) follows the section 7 r
 TEST_CASE ("Built-in Mr. Vocal Studio is retired from active effects and factory presets while other vocal effects stay intact",
            "[dsp][presets][factoryBanks][retired]")
 {
-    CHECK (allEffectTypes.size() == 47);
+    CHECK (allEffectTypes.size() == 49);
     CHECK_FALSE (effectTypeFromString ("mrVocalStudio").has_value());
     CHECK_FALSE (effectTypeFromString ("mr_vocal_studio").has_value());
     CHECK_FALSE (effectTypeFromString ("native:mr_vocal_studio").has_value());
@@ -1055,6 +1055,8 @@ TEST_CASE ("Built-in Mr. Vocal Studio is retired from active effects and factory
     // Stable numeric enum values of remaining effects (including mrLovendor = 47) are preserved.
     CHECK (static_cast<int> (EffectType::mrSoother) == 45);
     CHECK (static_cast<int> (EffectType::mrLovendor) == 47);
+    CHECK (static_cast<int> (EffectType::mrAir) == 48);
+    CHECK (static_cast<int> (EffectType::mrClarAir) == 49);
 
     // Other vocal effects remain active and registered.
     for (const auto type : { EffectType::mrAutoPitch, EffectType::mrVocalRider, EffectType::mrSoother, EffectType::deEsser })

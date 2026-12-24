@@ -9,6 +9,8 @@
 #include <ms/dsp/MrMachinist.h>
 #include <ms/dsp/MrBoss.h>
 #include <ms/dsp/MrLovendor.h>
+#include <ms/dsp/MrAir.h>
+#include <ms/dsp/MrClarAir.h>
 #include <ms/dsp/MrFabPi.h>
 #include <ms/dsp/MrSoother.h>
 #include <ms/dsp/MrOss.h>
@@ -1260,6 +1262,8 @@ namespace ms::dsp
             case EffectType::mrFabPi:     return "mrFabPi";
             case EffectType::mrSoother:   return "mrSoother";
             case EffectType::mrLovendor:  return "mrLovendor";
+            case EffectType::mrAir:       return "mrAir";
+            case EffectType::mrClarAir:   return "mrClarAir";
         }
         return "eq";
     }
@@ -1315,6 +1319,8 @@ namespace ms::dsp
             case EffectType::mrFabPi:     return "Mr. Fab-pi";
             case EffectType::mrSoother:   return "Mr. Soother";
             case EffectType::mrLovendor:  return "Mr Lovendor";
+            case EffectType::mrAir:       return "Mr Air";
+            case EffectType::mrClarAir:   return "Mr ClarAir";
         }
         return "Mr EQ";
     }
@@ -1370,6 +1376,8 @@ namespace ms::dsp
             case EffectType::mrFabPi:     return "24-band mastering and mixing equalizer with dynamic EQ, spectral dynamics, linear phase, and analyzer";
             case EffectType::mrSoother:   return "Adaptive resonance control: finds ringing and harsh frequencies and cuts them only while they stick out. Eight sensitivity bands, Soft and Hard behaviour, M/S, external key, Delta and zero-latency tracking.";
             case EffectType::mrLovendor:  return "Add DI color and low-end harmonics in parallel, then trim the result.";
+            case EffectType::mrAir:       return "Add presence and air with two dials that ease off when the sound is already bright.";
+            case EffectType::mrClarAir:   return "Shape the top end with two parallel shelves, in stereo, left and right, or Mid-Side.";
         }
         return "";
     }
@@ -1395,6 +1403,10 @@ namespace ms::dsp
             return EffectType::mrSoother;
         if (s == "mr_lovendor" || s == "native:mr_lovendor")
             return EffectType::mrLovendor;
+        if (s == "mr_air" || s == "native:mr_air")
+            return EffectType::mrAir;
+        if (s == "mr_clar_air" || s == "native:mr_clar_air")
+            return EffectType::mrClarAir;
         return std::nullopt;
     }
 
@@ -1465,6 +1477,8 @@ namespace ms::dsp
             case EffectType::mrFabPi:     return mrFabPi::specs();
             case EffectType::mrSoother:   return mrSoother::specs();
             case EffectType::mrLovendor:  return mrLovendor::specs();
+            case EffectType::mrAir:       return mrAir::specs();
+            case EffectType::mrClarAir:   return mrClarAir::specs();
         }
         return mrEq::specs();
     }
@@ -1572,6 +1586,8 @@ namespace ms::dsp
             case EffectType::mrFabPi:     return mrFabPi::create();
             case EffectType::mrSoother:   return mrSoother::create();
             case EffectType::mrLovendor:  return mrLovendor::create();
+            case EffectType::mrAir:       return mrAir::create();
+            case EffectType::mrClarAir:   return mrClarAir::create();
         }
         return nullptr;
     }

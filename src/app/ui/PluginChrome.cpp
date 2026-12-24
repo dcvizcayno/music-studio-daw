@@ -1708,6 +1708,7 @@ namespace ms::app
             case dsp::EffectType::mrPoorManTec:
             case dsp::EffectType::mrSolidEq:
             case dsp::EffectType::mrFabPi:
+            case dsp::EffectType::mrClarAir:
                 return tabler::Icon::sliders;
 
             case dsp::EffectType::filter:
@@ -1740,6 +1741,9 @@ namespace ms::app
             case dsp::EffectType::mrLovendor:
             case dsp::EffectType::mrAmp:
                 return tabler::Icon::tape;
+
+            case dsp::EffectType::mrAir:
+                return tabler::Icon::sparkles;
 
             case dsp::EffectType::reverb:
             case dsp::EffectType::spaceReverb:
@@ -1775,6 +1779,7 @@ namespace ms::app
             case dsp::EffectType::mrPoorManTec:
             case dsp::EffectType::mrSolidEq:
             case dsp::EffectType::mrFabPi:
+            case dsp::EffectType::mrClarAir:
                 return "Tone";
 
             case dsp::EffectType::compressor:
@@ -1816,6 +1821,7 @@ namespace ms::app
             case dsp::EffectType::mrMachinist:
             case dsp::EffectType::mrBoss:
             case dsp::EffectType::mrLovendor:
+            case dsp::EffectType::mrAir:
             case dsp::EffectType::mrAmp:
                 return "Color";
 
@@ -1871,6 +1877,8 @@ namespace ms::app
             case dsp::EffectType::mrSpectralDelay: return "3-region multiband delay";
             case dsp::EffectType::mrGranular:      return "Live granular texture cloud";
             case dsp::EffectType::mrLovendor:      return "Parallel DI color & bass harmonics";
+            case dsp::EffectType::mrAir:           return "Dynamic presence and air";
+            case dsp::EffectType::mrClarAir:       return "Parallel top-end EQ";
             default:                               return dsp::describe (t);
         }
     }

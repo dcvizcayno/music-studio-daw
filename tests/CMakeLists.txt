@@ -148,6 +148,8 @@ add_executable(ms_dsp_tests
     dsp/MrSootherTests.cpp
     dsp/MrMachinistTests.cpp
     dsp/MrLovendorTests.cpp
+    dsp/MrAirTests.cpp
+    dsp/MrClarAirTests.cpp
     dsp/MrOssTests.cpp
     dsp/MrMultiCompTests.cpp
     dsp/MrPoorManTecTests.cpp
@@ -186,6 +188,10 @@ target_link_libraries(ms_dsp_tests PRIVATE ms_dsp Catch2::Catch2WithMain)
 # Run wall-clock CPU budget test [a09] serially so parallel ctest workers do not distort its timing on CI runners.
 catch_discover_tests(ms_dsp_tests TEST_SPEC "~[a09]")
 catch_discover_tests(ms_dsp_tests TEST_SPEC "[a09]" PROPERTIES RUN_SERIAL TRUE)
+
+# Mr Air stage 1: offline render for the listening test (not part of the app, not run by ctest).
+add_executable(ms_mr_air_audition EXCLUDE_FROM_ALL dsp/MrAirAudition.cpp)
+target_link_libraries(ms_mr_air_audition PRIVATE ms_dsp)
 
 # Export: formats, normalizing, stems and the Release Check (offline renders, no device).
 add_executable(ms_export_tests app/ExportTests.cpp app/SongInfoTagTests.cpp app/AnalysisTests.cpp app/MasterAnalysisTests.cpp app/FrequencyAnalysisTests.cpp app/VocalPitchTuneTests.cpp app/VocalRiderEndToEndTests.cpp app/VocalHarmonyServiceTests.cpp app/DawProjectExchangeTests.cpp app/PlayableInstrumentTests.cpp app/TranslateExportIsolationTests.cpp)
@@ -326,6 +332,8 @@ add_executable(ms_v51_plugins_ui_tests
     app/MrSpectralDelayViewTests.cpp
     app/MrAutoPitchViewTests.cpp
     app/AllPluginsHoverWheelTests.cpp
+    app/MrAirViewTests.cpp
+    app/MrClarAirViewTests.cpp
     app/LiveDisplayTests.cpp
     app/SoftClipperViewTests.cpp
     ${PROJECT_SOURCE_DIR}/src/app/Studio.cpp
@@ -358,6 +366,9 @@ add_executable(ms_v51_plugins_ui_tests
     ${PROJECT_SOURCE_DIR}/src/app/views/MrGranularView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrLimiterView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrLovendorView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/AirControls.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrAirView.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrClarAirView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrMachinistView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrMuCompView.cpp
     ${PROJECT_SOURCE_DIR}/src/app/views/MrMultiCompView.cpp

@@ -81,6 +81,10 @@ namespace ms::app
             auto text = name + " " + juce::String (dsp::toString (t)).toLowerCase() + " " + juce::String (dsp::describe (t)).toLowerCase();
             if (t == dsp::EffectType::mrLovendor)
                 text += " di harmonic bass low end color enhancer";
+            else if (t == dsp::EffectType::mrAir)
+                text += " treble bright brighten high end exciter enhancer sparkle sheen vocal master";
+            else if (t == dsp::EffectType::mrClarAir)
+                text += " treble bright brighten high end shelf shelving parallel eq mid side air clarity vocal master";
             bool all = true;
             for (const auto& w : words)
                 all = all && (w.isEmpty() || text.contains (w));
