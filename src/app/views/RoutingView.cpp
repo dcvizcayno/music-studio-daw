@@ -1,6 +1,8 @@
 #include "RoutingView.h"
 #include "../ui/InstrumentIcons.h"
 #include "FloatingStrip.h"
+#include "RoutingFlow.h"
+#include "RoutingLanes.h"
 
 #include <ms/dsp/Effects.h>
 #include <ms/model/AutomationClips.h>
@@ -727,6 +729,18 @@ namespace ms::app
             if (res.preservedLocks > 0)
                 studio.setMessage ("Arranged " + juce::String (res.arrangedNodes) + " nodes (" + juce::String (res.preservedLocks) + " locked kept in place)");
             fitAll();
+        }
+
+        void tidyLeftToRight()
+        {
+            auto before = studio.project();
+            flow::Options o { { static_cast<float> (getWidth()), static_cast<float> (getHeight()) }, { nodeWidth, nodeHeight }, devicePairs (studio), {} };
+            for (const auto& vg : visualGroups)
+                if (vg.collapsed) o.obstacles.push_back (vg.world);
+            const auto locked = flow::tidy (studio.project(), o);
+            studio.commitRoutingLayout (std::move (before), "Tidy routing left to right");
+            fitAll();
+            studio.setMessage (locked > 0 ? "Tidied left to right (" + juce::String (locked) + " locked kept in place)" : juce::String ("Tidied left to right"));
         }
 
         // ------------------------------------------------------------------ painting
@@ -3478,8 +3492,32 @@ namespace ms::app
         matrixViewport.setViewedComponent (matrix.get(), false);
         matrixViewport.setScrollBarThickness (10);
         addChildComponent (matrixViewport);
+        lanesPanel = std::make_unique<lanes::LanesView> (studio);
+        addChildComponent (*lanesPanel);
+        {
+            lanes::Hooks h;   // Lanes edits with the same code as Graph and Matrix
+            h.apply = [this] (const std::function<bool (model::Project&)>& edit, const juce::String& refused) { return apply (studio, edit, refused); };
+            h.addNewBusItems = [this] (juce::PopupMenu& menu, std::function<bool (model::Project&, int)> then) { addNewBusItems (menu, studio, std::move (then)); };
+            h.refusals = [this] (int from, bool send)
+            {
+                const auto& song = studio.project();
+                model::RoutingReachability reach;
+                reach.build (song, song.mixGraph());
+                std::vector<juce::String> why;
+                for (int to = 0; to < static_cast<int> (song.mixer.size()); ++to)
+                    why.push_back (refusalFast (song, from, to, send, &reach));
+                return why;
+            };
+            h.devicePairs = [this] { return devicePairs (studio); };
+            h.stepDb = [] (float gain, float db) { return stepDb (gain, db); };
+            h.typeLevel = [typer = std::make_shared<LevelTyper> (*lanesPanel)] (juce::Rectangle<int> box, float gain, std::function<void (float)> done) { typer->open (box, gain, std::move (done)); };
+            h.openStrip = [this] (int channel) { FloatingStrip::show (studio, channel); };
+            h.showInMixer = [this] (int channel) { if (onShowInMixer) onShowInMixer (channel); };
+            lanesPanel->editor().setHooks (std::move (h));
+        }
 
-        modeSwitch.onChange = [this] (int index) { setMatrixMode (index == 1); };
+        modeSwitch.setSelected (1);
+        modeSwitch.onChange = [this] (int index) { if (index == 0) showLanes(); else setMatrixMode (index == 2); };
         addAndMakeVisible (modeSwitch);
 
         for (auto* b : { &roleGroupButton, &layoutButton, &labelsButton, &fitButton, &busButton, &overflowButton, &maximizeButton })
@@ -3524,28 +3562,59 @@ namespace ms::app
         studio.removeListener (this);
     }
 
+    /** Which of the three panels shows. Never touches the song. */
+    void RoutingView::setPanel (bool showLanesPanel, bool showMatrix)
+    {
+        lanesMode = showLanesPanel;
+        modeSwitch.setSelected (showLanesPanel ? 0 : showMatrix ? 2 : 1);
+        lanesPanel->setVisible (showLanesPanel);
+        graph->setVisible (! showLanesPanel && ! showMatrix);
+        matrixViewport.setVisible (! showLanesPanel && showMatrix);
+    }
+
+    void RoutingView::showLanes()
+    {
+        lastLoadedSongGen = studio.songGeneration();   // chosen for this song: its next edit must not undo it
+        if (lanesMode)
+            return;
+        if (matrixViewport.isVisible())
+            matrixScrollLeft = matrixViewport.getViewPosition();
+        setPanel (true, false);
+        syncToolbarState();
+        resized();
+        lanesPanel->refresh();
+    }
+
+    bool RoutingView::refuseInLanes (const char* what)
+    {
+        if (lanesMode)
+            studio.setMessage (juce::String (what) + " works in Graph. Lanes lays itself out.");
+        return lanesMode;
+    }
+
     void RoutingView::setMatrixMode (bool on)
     {
+        lastLoadedSongGen = studio.songGeneration();
         auto rv = studio.project().routingView;
+        const auto left = std::exchange (matrixScrollLeft, std::nullopt);
         if (rv.matrixMode != on)
         {
-            if (! on && matrixViewport.isVisible())
+            if (! on && (matrixViewport.isVisible() || left))
             {
-                rv.matrixScrollX = matrixViewport.getViewPositionX();
-                rv.matrixScrollY = matrixViewport.getViewPositionY();
+                const auto at = left.value_or (matrixViewport.getViewPosition());
+                rv.matrixScrollX = at.x;
+                rv.matrixScrollY = at.y;
             }
             rv.matrixMode = on;
             studio.updateRoutingViewState (rv);
         }
-        modeSwitch.setSelected (on ? 1 : 0);
-        graph->setVisible (! on);
-        matrixViewport.setVisible (on);
+        setPanel (false, on);
         syncToolbarState();
         resized();
         if (on)
         {
             matrix->refresh();
-            matrixViewport.setViewPosition (rv.matrixScrollX, rv.matrixScrollY);
+            matrixViewport.setViewPosition (left.value_or (juce::Point<int> (rv.matrixScrollX, rv.matrixScrollY)));
         }
         else
         {
@@ -3565,7 +3634,15 @@ namespace ms::app
 
     void RoutingView::arrangeLayout (bool respectManualPins)
     {
+        if (refuseInLanes ("Arrange"))
+            return;
         graph->arrangeUnlocked (respectManualPins);
+    }
+
+    void RoutingView::tidyLayout()
+    {
+        if (! refuseInLanes ("Arrange"))
+            graph->tidyLeftToRight();
     }
 
     void RoutingView::resetLayoutConfirmed()
@@ -3609,13 +3686,15 @@ namespace ms::app
         return studio.project().routingView.groupByRole;
     }
 
-    void RoutingView::fitAll() { graph->fitAll(); }
-    void RoutingView::fitSelection() { graph->fitSelection(); }
+    void RoutingView::fitAll() { if (! refuseInLanes ("Fit")) graph->fitAll(); }
+    void RoutingView::fitSelection() { if (! refuseInLanes ("Fit")) graph->fitSelection(); }
     void RoutingView::fitGroup (const std::string& groupId) { graph->fitGroup (groupId); }
     float RoutingView::currentZoom() const noexcept { return graph->currentZoom(); }
 
     bool RoutingView::createVisualGroupFromSelection (const juce::String& name)
     {
+        if (refuseInLanes ("Grouping"))
+            return false;
         return graph->createVisualGroupFromSelection (name);
     }
 
@@ -3641,7 +3720,9 @@ namespace ms::app
 
     void RoutingView::refreshNow()
     {
-        if (graph->isVisible())
+        if (lanesMode)
+            lanesPanel->refresh();
+        else if (graph->isVisible())
             graph->refresh();
         else
             matrix->refresh();
@@ -3673,6 +3754,7 @@ namespace ms::app
     void RoutingView::showArrangeMenu (juce::Component* target)
     {
         juce::PopupMenu menu;
+        menu.addItem ("Tidy left to right", [this] { tidyLayout(); });
         menu.addItem ("Use available space", [this] { arrangeLayout (false); });
         menu.addItem ("Arrange unlocked (keep pins)", [this] { arrangeLayout (true); });
         menu.addSeparator();
@@ -3718,6 +3800,7 @@ namespace ms::app
         const auto& rv = studio.project().routingView;
         menu.addItem ("Group by role", true, rv.groupByRole, [this] { setGroupByRole (! isGroupByRole()); });
         menu.addSeparator();
+        menu.addItem ("Arrange: Tidy left to right", [this] { tidyLayout(); });
         menu.addItem ("Arrange: Use available space", [this] { arrangeLayout (false); });
         menu.addItem ("Arrange: Unlocked only", [this] { arrangeLayout (true); });
         menu.addItem ("Reset layout...", [this] { promptResetLayout(); });
@@ -3757,10 +3840,10 @@ namespace ms::app
         auto bar = r.removeFromTop (headerBarHeight).reduced (space::sm, 4);
         bar.removeFromLeft (dockTabsWidthFor (getWidth()) + 28);
 
-        const bool inGraph = ! matrixViewport.isVisible();
+        const bool inGraph = ! lanesMode && ! matrixViewport.isVisible();
         const int avail = bar.getWidth();
 
-        // Always keep Maximize / Restore and Graph / Matrix visible (never clip Restore when narrow!)
+        // Always keep Maximize / Restore and Lanes / Graph / Matrix visible (never clip Restore when narrow!)
         const int maxW = maximized ? 82 : 90;
         maximizeButton.setVisible (true);
         maximizeButton.setBounds (bar.removeFromRight (maxW));
@@ -3813,9 +3896,11 @@ namespace ms::app
             bar.removeFromRight (space::sm);
         }
 
-        const int modeW = std::min (180, std::max (110, bar.getWidth()));
+        const int modeW = std::min (240, std::max (110, bar.getWidth()));
+        modeSwitch.setCompact (modeW < 186);   // icons with tooltips when three names do not fit
         modeSwitch.setBounds (bar.removeFromRight (modeW));
 
+        lanesPanel->setBounds (r);
         graph->setBounds (r);
         matrixViewport.setBounds (r);
         if (matrixViewport.isVisible())
@@ -3830,14 +3915,14 @@ namespace ms::app
 
     void RoutingView::projectChanged()
     {
+        lanesPanel->editor().songTouched();
         const int gen = studio.songGeneration();
         if (gen != lastLoadedSongGen)
         {
             lastLoadedSongGen = gen;
-            const auto& rv = studio.project().routingView;
-            modeSwitch.setSelected (rv.matrixMode ? 1 : 0);
-            graph->setVisible (! rv.matrixMode);
-            matrixViewport.setVisible (rv.matrixMode);
+            matrixScrollLeft.reset();
+            lanesPanel->songChanged();
+            setPanel (false, studio.project().routingView.matrixMode);
             syncToolbarState();
             resized();
         }
@@ -3847,7 +3932,9 @@ namespace ms::app
         }
         if (! isShowing())
             return;
-        if (graph->isVisible())
+        if (lanesMode)
+            lanesPanel->refresh();
+        else if (graph->isVisible())
             graph->refresh();
         else
             matrix->refresh();
@@ -3855,11 +3942,14 @@ namespace ms::app
 
     void RoutingView::routingLayoutChanged()
     {
+        lanesPanel->editor().songTouched();
         syncToolbarState();
         graph->markTopologyDirty();
         if (! isShowing())
             return;
-        if (graph->isVisible())
+        if (lanesMode)
+            lanesPanel->refresh();
+        else if (graph->isVisible())
             graph->refreshLayoutOnly();
         else
             matrix->refresh();
@@ -3869,6 +3959,8 @@ namespace ms::app
     {
         if (! isShowing())
             return;
+        if (lanesMode)
+            lanesPanel->tick();   // looks for device and plugin changes only: no meters, no idle repaints
         // Matrix has no live meters and NEVER repaints on the 24 Hz timer! (CPU-05)
         if (graph->isVisible())
             graph->updateMeters();
