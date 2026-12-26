@@ -3,11 +3,18 @@
 #include "ViewUtils.h"
 #include <ms/model/RoutingLayout.h>
 
+#include <optional>
 #include <string>
 
 namespace ms::app
 {
-    /** Where every mixer channel goes, in two forms (ADR-0044, v5.1 Routing Workspace).
+    namespace lanes { class LanesView; }
+
+    /** Where every mixer channel goes, in three forms (ADR-0044, v5.1 Routing Workspace).
+
+        Lanes: one lane per channel, left to right, with the shared return and the master
+        docked below. Right-click anything to edit it, and drag a send's level. Which form is
+        showing is not saved for it.
 
         Graph: one node per channel, movable Master and device output pairs in an Outputs Rack,
         optional role-family frames and collapsible manual visual groups. Output cables are solid,
@@ -28,14 +35,19 @@ namespace ms::app
         void resized() override;
         void visibilityChanged() override;
 
-        /** Graph (false) or matrix (true). */
+        /** Graph (false) or matrix (true). Leaves Lanes. */
         void setMatrixMode (bool matrix);
         [[nodiscard]] bool isMatrixMode() const noexcept;
+        /** Shows Lanes. Changes nothing in the song, its saved Graph or Matrix choice included. */
+        void showLanes();
+        [[nodiscard]] bool isLanesMode() const noexcept { return lanesMode; }
 
         /** Width-aware arrangement of unlocked nodes (layout-only history, zero engine rebuilds). */
         void autoLayout();
         /** Arranges unlocked nodes using available viewport width (optionally preserving manual pins). */
         void arrangeLayout (bool respectManualPins);
+        /** One column per step of the signal, few crossings, shaped to the window. One undo step. */
+        void tidyLayout();
         /** Resets saved node/rack coordinates, pins, locks and visual groups (visual-only undo step). */
         void resetLayoutConfirmed();
 
@@ -73,6 +85,7 @@ namespace ms::app
         std::function<void (bool maximize)> onToggleMaximize;
 
         // Focused test / QA inspection helpers (no production overhead)
+        [[nodiscard]] lanes::LanesView& lanesView() noexcept { return *lanesPanel; }
         [[nodiscard]] int visibleSendBadgeCount() const;
         [[nodiscard]] juce::Rectangle<float> sendBadgeBounds (int fromChannel, int toChannel) const;
         [[nodiscard]] juce::Rectangle<float> nodeScreenBounds (int nodeId) const;
@@ -93,6 +106,19 @@ namespace ms::app
         void routingLayoutChanged() override;
         void timerCallback() override;
 
+        /** Three lanes, each a source and its path. Its own shape: Arrange beside it has the staggered bars. */
+        [[nodiscard]] static juce::Path lanesIcon()
+        {
+            juce::Path p;
+            for (const float y : { 3.0f, 10.0f, 17.0f })
+            {
+                p.addRoundedRectangle (2.0f, y, 4.0f, 4.0f, 1.0f);
+                p.addRoundedRectangle (9.0f, y, 13.0f, 4.0f, 1.0f);
+            }
+            return p;
+        }
+        void setPanel (bool showLanesPanel, bool showMatrix);
+        [[nodiscard]] bool refuseInLanes (const char* what);
         void syncToolbarState();
         void showArrangeMenu (juce::Component* target);
         void showLabelsMenu (juce::Component* target);
@@ -104,10 +130,14 @@ namespace ms::app
         std::unique_ptr<Graph> graph;
         std::unique_ptr<Matrix> matrix;
         juce::Viewport matrixViewport;
+        std::unique_ptr<lanes::LanesView> lanesPanel;
+        bool lanesMode = false;
+        std::optional<juce::Point<int>> matrixScrollLeft;     ///< where Matrix was when Lanes replaced it
         bool maximized = false;
         int lastLoadedSongGen = -1;
 
-        ui::Segmented modeSwitch { { { "Graph", ui::icons::routing(), "Nodes and cables: drag from a jack to patch" },
+        ui::Segmented modeSwitch { { { "Lanes", lanesIcon(), "One lane per channel, read left to right. Right-click anything to edit it" },
+                                     { "Graph", ui::icons::routing(), "Nodes and cables: drag from a jack to patch" },
                                      { "Matrix", ui::icons::steps(), "Every output and send as a grid" } } };
         ui::IconButton roleGroupButton { "Group channels visually by role family", ui::icons::folder() };
         ui::IconButton layoutButton { "Arrange routing nodes", ui::icons::arrange() };
