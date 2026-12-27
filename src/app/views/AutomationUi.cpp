@@ -251,6 +251,66 @@ namespace ms::app::automation
         return l.target != model::AutomationTarget::effectParam || specFor (p, l) != nullptr;
     }
 
+    void addShapeItems (juce::PopupMenu& m, model::AutomationShape current, int firstId, bool enabled)
+    {
+        static constexpr const char* names[model::numAutomationShapes] {
+            "Curve", "S-curve", "Smooth", "Half sine", "Hold", "Stairs", "Smooth stairs", "Pulse", "Wave" };
+        for (int i = 0; i < model::numAutomationShapes; ++i)
+            m.addItem (firstId + i, names[i], enabled, enabled && static_cast<int> (current) == i);
+    }
+
+    std::optional<float> parseValue (const model::Project& p, const model::AutomationLane& l, const juce::String& typed)
+    {
+        const auto t = typed.trim().toLowerCase().replaceCharacter (',', '.');
+        const bool decibels = l.target == model::AutomationTarget::volume || l.target == model::AutomationTarget::sendLevel;
+        if (decibels && t.startsWith ("-inf"))
+            return 0.0f;
+        if (l.target == model::AutomationTarget::pan && (t == "c" || t == "centre" || t == "center"))
+            return 0.0f;
+        const auto* s = specFor (p, l);
+        if (s != nullptr && s->toggle && (t == "on" || t == "off"))
+            return t == "on" ? 1.0f : 0.0f;
+        if (! t.containsAnyOf ("0123456789"))
+            return std::nullopt;
+        auto v = t.getFloatValue();
+        if (! std::isfinite (v))
+            return std::nullopt;
+        if (decibels)
+            v = v <= floorDb ? 0.0f : std::pow (10.0f, v / 20.0f);
+        else if (l.target == model::AutomationTarget::pan)
+            v = (t.endsWithChar ('l') ? -std::abs (v) : v) / 100.0f;
+        else if (isPluginLane (l))
+            v /= 100.0f;
+        else if (t.endsWith ("khz") || t.endsWithChar ('k'))
+            v *= 1000.0f;
+        const auto lo = fromNorm (p, l, 0.0f), hi = fromNorm (p, l, 1.0f);
+        return std::clamp (v, std::min (lo, hi), std::max (lo, hi));
+    }
+
+    std::optional<juce::Point<float>> tensionHandle (const model::Project& p, const model::AutomationLane& l, size_t i,
+                                                     juce::Point<float> from, juce::Point<float> to, juce::Rectangle<float> area)
+    {
+        if (i + 1 >= l.points.size() || to.x - from.x < 30.0f || std::abs (to.y - from.y) < 1.0f
+            || l.points[i].shape == model::AutomationShape::hold)
+            return std::nullopt;
+        const auto& a = l.points[i];
+        const auto& b = l.points[i + 1];
+        const auto x = (from.x + to.x) * 0.5f;
+        if (model::automationRepeats (a.shape, a.curve) > 0)
+            return juce::Point<float> { x, (from.y + to.y) * 0.5f };   // steady: the value there jumps about
+        const auto v = a.value + (b.value - a.value) * model::shapeCurve (0.5f, a.curve, a.shape);
+        if (a.shape == model::AutomationShape::sCurve || (a.shape == model::AutomationShape::curve && std::abs (a.curve) < 1.0e-4f))
+            return juce::Point<float> { x, (from.y + to.y) * 0.5f };
+        return juce::Point<float> { x, area.getBottom() - toNorm (p, l, v) * area.getHeight() };
+    }
+
+    float draggedTension (const model::AutomationPoint& a, const model::AutomationPoint& b, float start, float up)
+    {
+        // Up means more steps or waves; otherwise it bows the segment up, whichever way it runs.
+        const bool more = model::automationRepeats (a.shape, a.curve) > 0;
+        return std::clamp (start + (more || b.value < a.value ? up : -up) * 2.0f, -1.0f, 1.0f);
+    }
+
     juce::PopupMenu targetsMenu (const model::Project& p, AddLane add, PluginParams pluginParams)
     {
         juce::PopupMenu menu;

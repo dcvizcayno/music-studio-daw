@@ -160,3 +160,36 @@ TEST_CASE ("Automation clips follow mixer channels and live per arrangement", "[
     REQUIRE (arrangements::switchTo (s.p, 0));
     CHECK (autoclips::effectiveLanes (s.p).size() == 1);
 }
+
+TEST_CASE ("Automation clips: a clip over a resized lane, and a resized lane moved into a clip", "[autoclips][lanelength]")
+{
+    Song s;
+    const auto laneId = s.p.addAutomationLane (AutomationTarget::volume, 1);
+    auto* lane = s.p.findLane (laneId);
+    lane->points = { { 0.0, 0.0f }, { 40.0, 1.0f } };
+    setLaneSpan (*lane, 0.0, 20.0);
+    autoclips::place (s.p, s.track, s.ramp, 4.0);
+    const auto control = volumeOf (1);
+    CHECK (played (s.p, control, 2.0) == Approx (0.05f));
+    CHECK (played (s.p, control, 6.0) == Approx (0.5f));     // the clip
+    CHECK (played (s.p, control, 12.0) == Approx (0.3f));    // back to the lane
+    CHECK (played (s.p, control, 36.0) == Approx (0.5f));    // held from the lane's end
+
+    s.p.findTrack (s.track)->clips.clear();
+    const auto clip = autoclips::fromLane (s.p, laneId, s.track, "Half");
+    REQUIRE (clip != invalidId);
+    CHECK (s.p.findClip (clip)->lengthBeats == Approx (20.0));
+    CHECK (played (s.p, control, 10.0) == Approx (0.25f));
+    CHECK (played (s.p, control, 36.0) == Approx (0.5f));
+}
+
+TEST_CASE ("Automation clips: a wave cut by the clip's edge keeps its swing", "[autoclips][shapes]")
+{
+    Song s;
+    const auto wave = autoclips::create (s.p, volumeOf (1), "Wave", 8.0, { { 0.0, 0.0f, 0.0f, AutomationShape::wave }, { 8.0, 1.0f } });
+    const auto id = autoclips::place (s.p, s.track, wave, 0.0);
+    auto* c = s.p.findClip (id);
+    editing::trimTo (s.p, *c, 0.0, 5.0);
+    for (double b = 0.1; b < 4.9; b += 0.21)
+        CHECK (played (s.p, volumeOf (1), b) == Approx (automationValueAt (s.p.findAutomationClip (wave)->points, b)).margin (0.02));
+}

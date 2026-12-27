@@ -1045,9 +1045,18 @@ namespace ms::model::arrangements
                     m.beat += gapLen;
 
             for (auto& lane : p.automation)
+            {
                 for (auto& pt : lane.points)
                     if (pt.beat >= atBeat - sectionEps)
                         pt.beat += gapLen;
+                if (! lane.followsSong())   // a resized lane moves or stretches with the song (ADR-0222)
+                {
+                    if (lane.startBeat >= atBeat - sectionEps && lane.startBeat > sectionEps)
+                        lane.startBeat += gapLen;
+                    else if (lane.startBeat + lane.lengthBeats > atBeat + sectionEps)
+                        lane.lengthBeats += gapLen;
+                }
+            }
         }
 
         void closeTimeRange (Project& p, double fromBeat, double toBeat)
@@ -1231,6 +1240,12 @@ namespace ms::model::arrangements
                 for (auto& pt : lane.points)
                     if (pt.beat >= toBeat - sectionEps)
                         pt.beat = std::max (0.0, pt.beat - len);
+                if (! lane.followsSong())
+                {
+                    const auto closed = [fromBeat, toBeat, len] (double b) { return b >= toBeat ? b - len : std::min (b, fromBeat); };
+                    const auto from = closed (lane.startBeat), to = closed (lane.startBeat + lane.lengthBeats);
+                    setLaneSpan (lane, from, to);
+                }
             }
         }
 

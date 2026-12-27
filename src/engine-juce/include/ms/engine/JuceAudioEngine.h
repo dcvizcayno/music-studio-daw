@@ -44,6 +44,8 @@ namespace ms::engine
             window's "Play instruments from MIDI inputs"). The monitor sees everything. */
         void setMidiInputPlays (bool on) noexcept                               { midiForwarder.plays.store (on); }
         [[nodiscard]] bool midiInputPlays() const noexcept                      { return midiForwarder.plays.load(); }
+        /** Ports turned off because their keyboard plays through MIDI 2.0 instead. */
+        [[nodiscard]] const juce::StringArray& midi1PortsReplaced() const noexcept { return midi1TurnedOff; }
         [[nodiscard]] const MidiMonitor& midiMonitor() const noexcept           { return midiForwarder.monitor; }
 
         /** MIDI 2.0 input (ADR-0104). On: every endpoint that speaks MIDI 2.0 is opened through

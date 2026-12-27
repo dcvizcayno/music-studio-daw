@@ -153,6 +153,7 @@ namespace ms::app
         class Headers;
         class TrackHeader;
         class LaneHeader;
+        class TakeLaneHeader;
         class Picker;
 
         void projectChanged() override;
@@ -190,7 +191,13 @@ namespace ms::app
         [[nodiscard]] int laneHeight (int laneIndex) const noexcept;
         /** Per lane: the track index it sits under, -1 below the tracks, -2 folded away (ADR-0091). */
         [[nodiscard]] const std::vector<int>& laneOwnerRows() const;
-        /** Height of the lanes shown under a track. */
+        /** Take lanes right under their track, above its automation (ADR-0218): one row per take. A
+            row holds the n-th take of every take group on the track, since groups never overlap. */
+        static constexpr int takeLaneHeight = 40;
+        [[nodiscard]] int takeLaneCount (int trackIndex) const noexcept;
+        struct TakeRow { int track = -1, row = -1; };
+        [[nodiscard]] TakeRow takeRowAtY (int yInLanes) const noexcept;
+        /** Height of the take and automation lanes shown under a track. */
         [[nodiscard]] int underHeight (int trackIndex) const;
         /** Height of every shown track and lane row. */
         [[nodiscard]] int contentHeight() const noexcept;
@@ -220,6 +227,7 @@ namespace ms::app
         double pxPerBeat = 22.0;
         double viewStart = 0.0;
         int scrollY = 0;
+        int shownContentHeight = 0;
         int dropHighlightTrack = -1;
         double dropHighlightBeat = -1.0;
 

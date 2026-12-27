@@ -716,11 +716,13 @@ namespace ms::model
         if (span <= 0.0)
             return b.value;
         const auto t = static_cast<float> ((beat - a.beat) / span);
-        return a.value + (b.value - a.value) * bendCurve (t, a.curve);
+        return a.value + (b.value - a.value) * shapeCurve (t, a.curve, a.shape);
     }
 
     float AutomationLane::valueAt (double beat) const noexcept
     {
+        if (! followsSong())
+            beat = std::clamp (beat, startBeat, startBeat + lengthBeats);
         return automationValueAt (points, beat);
     }
 
@@ -732,6 +734,165 @@ namespace ms::model
             return t;
         // A power curve: exponent 1/8 to 8, symmetrical for opposite bends.
         return std::pow (t, std::pow (8.0f, curve));
+    }
+
+    int automationRepeats (AutomationShape shape, float curve) noexcept
+    {
+        if (shape != AutomationShape::stairs && shape != AutomationShape::smoothStairs
+            && shape != AutomationShape::pulse && shape != AutomationShape::wave)
+            return 0;
+        return std::clamp (static_cast<int> (std::lround (4.0f * std::pow (8.0f, std::clamp (curve, -1.0f, 1.0f)))), 1, 32);
+    }
+
+    float shapeCurve (float t, float curve, AutomationShape shape) noexcept
+    {
+        if (t <= 0.0f)
+            return 0.0f;
+        if (t >= 1.0f)
+            return 1.0f;
+        const auto smoothstep = [] (float x) { return x * x * (3.0f - 2.0f * x); };
+        constexpr float pi = 3.14159265358979f;
+        const auto n = static_cast<float> (automationRepeats (shape, curve));
+        switch (shape)
+        {
+            case AutomationShape::sCurve:
+                return t < 0.5f ? 0.5f * bendCurve (2.0f * t, curve) : 1.0f - 0.5f * bendCurve (2.0f - 2.0f * t, curve);
+            case AutomationShape::smooth:   return smoothstep (bendCurve (t, curve));
+            case AutomationShape::halfSine: return std::sin (0.5f * pi * bendCurve (t, curve));
+            case AutomationShape::hold:     return 0.0f;
+            case AutomationShape::stairs:   return std::floor (t * (n + 1.0f)) / (n + 1.0f);
+            case AutomationShape::smoothStairs:
+            {
+                const auto step = std::floor (t * n);
+                return (step + smoothstep (std::clamp ((t * n - step) * 2.0f - 0.5f, 0.0f, 1.0f))) / n;
+            }
+            case AutomationShape::pulse:    return static_cast<int> (t * 2.0f * n) % 2 == 0 ? 0.0f : 1.0f;
+            case AutomationShape::wave:     return 0.5f - 0.5f * std::cos (pi * (2.0f * n - 1.0f) * t);
+            case AutomationShape::curve:    break;
+        }
+        return bendCurve (t, curve);
+    }
+
+    namespace
+    {
+        constexpr const char* shapeNames[numAutomationShapes] { "curve", "sCurve", "smooth", "halfSine", "hold", "stairs", "smoothStairs", "pulse", "wave" };
+    }
+
+    const char* automationShapeName (AutomationShape s) noexcept
+    {
+        const auto i = static_cast<int> (s);
+        return i >= 0 && i < numAutomationShapes ? shapeNames[i] : shapeNames[0];
+    }
+
+    AutomationShape automationShapeFromName (const std::string& name) noexcept
+    {
+        for (int i = 0; i < numAutomationShapes; ++i)
+            if (name == shapeNames[i])
+                return static_cast<AutomationShape> (i);
+        return AutomationShape::curve;
+    }
+
+    std::vector<AutomationPoint> automationSlice (const std::vector<AutomationPoint>& points, double from, double to)
+    {
+        std::vector<AutomationPoint> out;
+        if (points.empty() || to < from)
+            return out;
+        constexpr double tiny = 1.0e-9;
+        const auto add = [&out] (AutomationPoint p)
+        {
+            const bool same = ! out.empty() && p.beat <= out.back().beat + tiny;
+            if (same && out.size() > 1 && std::abs (p.value - out.back().value) > 1.0e-6f)
+                out.push_back ({ out.back().beat + 1.0e-4, p.value, p.curve, p.shape });   // a jump: two points on one beat
+            else if (same)
+                out.back() = { out.back().beat, p.value, p.curve, p.shape };
+            else
+                out.push_back (p);
+        };
+        add ({ from, automationValueAt (points, from) });
+        for (size_t i = 0; i < points.size(); ++i)
+        {
+            const auto& a = points[i];
+            if (a.beat > to + tiny)
+                break;
+            const bool last = i + 1 >= points.size();
+            const auto end = last ? to : points[i + 1].beat;
+            if (end <= from + tiny && ! (last && a.beat >= from - tiny))
+                continue;
+            const auto u = std::max (a.beat, from), v = std::min (end, to);
+            const bool whole = a.beat >= from - tiny && end <= to + tiny;
+            const bool straight = a.shape == AutomationShape::curve && std::abs (a.curve) < 1.0e-4f;
+            if (last || whole || straight)
+            {
+                if (a.beat >= from - tiny)
+                    add ({ std::max (a.beat, from), a.value, whole || straight ? a.curve : 0.0f, last ? AutomationShape::curve : a.shape });
+                continue;
+            }
+            const auto span = end - a.beat;
+            const auto n = automationRepeats (a.shape, a.curve);
+            const bool jumps = a.shape == AutomationShape::hold || a.shape == AutomationShape::stairs || a.shape == AutomationShape::pulse;
+            if (jumps)
+            {
+                // Flat pieces: one held point where each begins.
+                const int pieces = a.shape == AutomationShape::hold ? 1 : a.shape == AutomationShape::stairs ? n + 1 : 2 * n;
+                for (int k = 0; k < pieces; ++k)
+                {
+                    const auto b0 = a.beat + span * k / pieces, b1 = a.beat + span * (k + 1) / pieces;
+                    if (b1 > u + tiny && b0 < v - tiny)
+                        add ({ std::max (b0, u), automationValueAt (points, 0.5 * (b0 + b1)), 0.0f, AutomationShape::hold });
+                }
+                continue;
+            }
+            const int steps = std::clamp (static_cast<int> (std::ceil ((v - u) * 16.0)), 16 * std::max (1, n), 1024);
+            for (int k = 0; k < steps; ++k)
+            {
+                const auto beat = u + (v - u) * k / steps;
+                add ({ beat, automationValueAt (points, beat) });
+            }
+        }
+        if (to > out.back().beat + tiny)
+            out.push_back ({ to, automationValueAt (points, to) });
+        return out;
+    }
+
+    void AutomationLane::cover (double fromBeat, double toBeat) noexcept
+    {
+        if (followsSong())
+            return;
+        const auto end = std::max (startBeat + lengthBeats, toBeat);
+        startBeat = std::max (0.0, std::min (startBeat, fromBeat));
+        lengthBeats = end - startBeat;
+    }
+
+    LaneSpan laneSpan (const Project& p, const AutomationLane& l)
+    {
+        if (! l.followsSong())
+            return { l.startBeat, l.startBeat + l.lengthBeats };
+        const auto bar = std::max (1.0e-6, p.beatsPerBar());
+        const bool anyClips = std::any_of (p.tracks.begin(), p.tracks.end(), [] (const Track& t) { return ! t.clips.empty(); });
+        auto end = anyClips ? p.contentEndBeat() : 4.0 * bar;   // an empty song: four bars to draw in
+        if (! l.points.empty())
+            end = std::max (end, l.points.back().beat);
+        return { 0.0, std::ceil (end / bar - 1.0e-6) * bar };
+    }
+
+    void setLaneSpan (AutomationLane& l, double from, double to)
+    {
+        l.startBeat = std::max (0.0, from);
+        l.lengthBeats = std::max (0.25, to - l.startBeat);
+    }
+
+    void moveLane (const Project& p, AutomationLane& l, double toBeat)
+    {
+        const auto span = laneSpan (p, l);
+        toBeat = std::max (0.0, toBeat);
+        const auto by = toBeat - span.from;
+        l.startBeat = toBeat;
+        l.lengthBeats = span.to - span.from;
+        // Unheard points that would fall before the song are cut off there.
+        if (! l.points.empty() && l.points.front().beat + by < 0.0)
+            l.points = automationSlice (l.points, -by, std::max (-by, l.points.back().beat));
+        for (auto& pt : l.points)
+            pt.beat += by;
     }
 
     std::vector<AutomationPoint> thinAutomation (const std::vector<AutomationPoint>& in, float tolerance)
@@ -819,7 +980,7 @@ namespace ms::model
         }
         for (const auto& p : pass)
             if (p.beat >= fromBeat - 1.0e-9 && p.beat <= toBeat + 1.0e-9 && points.size() < maxPoints)
-                points.push_back ({ std::clamp (p.beat, fromBeat, toBeat), p.value, p.curve });
+                points.push_back ({ std::clamp (p.beat, fromBeat, toBeat), p.value, p.curve, p.shape });
         if (holdAfter && hadPoints && points.size() < maxPoints)
             points.push_back ({ after, oldAfter, 0.0f });
         sortPoints();

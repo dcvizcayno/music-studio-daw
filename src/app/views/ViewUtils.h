@@ -5,6 +5,7 @@
 #include "../ui/Widgets.h"
 
 #include <cmath>
+#include <functional>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -180,6 +181,11 @@ namespace ms::app
     {
         return ui::contentColour (model::paletteColour (static_cast<int> (index % 8) + 2));
     }
+
+    /** One take's lane: its clips, and a bright outline where the comp plays it. Used by the
+        Takes tab and by the lanes under a track (ADR-0218). `beatToX` gives x in `row`'s space. */
+    void drawTakeLane (juce::Graphics&, Studio&, const model::TakeGroup&, size_t takeIndex, juce::Rectangle<int> row,
+                       const std::function<float (double)>& beatToX);
 
     /** Display options for drawWaveform() (ADR-0129). */
     struct WaveformOptions

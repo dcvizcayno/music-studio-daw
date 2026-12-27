@@ -251,6 +251,80 @@ namespace ms::model
         return true;
     }
 
+    std::vector<std::pair<double, double>> recordedSpans (const Take& take, double from, double to)
+    {
+        if (to - from < minPiece)
+            return {};
+        if (std::none_of (take.clips.begin(), take.clips.end(), [] (const Clip& c) { return c.kind == ClipKind::audio; }))
+            return { { from, to } };
+        std::vector<std::pair<double, double>> spans;
+        for (const auto& c : take.clips)
+            if (const auto a = std::max (from, c.startBeat), b = std::min (to, c.endBeat()); b - a >= minPiece)
+                spans.push_back ({ a, b });
+        std::sort (spans.begin(), spans.end());
+        std::vector<std::pair<double, double>> merged;
+        for (const auto& s : spans)
+        {
+            if (! merged.empty() && s.first - merged.back().second < minPiece)
+                merged.back().second = std::max (merged.back().second, s.second);
+            else
+                merged.push_back (s);
+        }
+        return merged;
+    }
+
+    bool setCompWhereRecorded (Project& song, Id trackId, Id groupId, double from, double to, Id takeId)
+    {
+        const auto* group = findTakeGroup (song, trackId, groupId);
+        const auto* take = group != nullptr ? group->findTake (takeId) : nullptr;
+        if (take == nullptr)
+            return false;
+        bool done = false;
+        for (const auto& [a, b] : recordedSpans (*take, std::max (from, group->fromBeat), std::min (to, group->toBeat)))
+            done = setComp (song, trackId, groupId, a, b, takeId) || done;
+        return done;
+    }
+
+    namespace
+    {
+        /** Gives every segment of `gone` to the newest take that covers it, piece by piece. */
+        void reassign (std::vector<CompSegment>& comp, const std::vector<Take>& takes, Id gone)
+        {
+            std::vector<CompSegment> out;
+            for (const auto& s : comp)
+            {
+                if (s.takeId != gone)
+                {
+                    out.push_back (s);
+                    continue;
+                }
+                std::vector<std::pair<double, double>> open { { s.fromBeat, s.toBeat } };
+                for (auto take = takes.rbegin(); take != takes.rend() && ! open.empty(); ++take)
+                {
+                    std::vector<std::pair<double, double>> rest;
+                    for (const auto& [from, to] : open)
+                    {
+                        auto at = from;
+                        for (const auto& [a, b] : recordedSpans (*take, from, to))
+                        {
+                            if (a - at >= minPiece)
+                                rest.push_back ({ at, a });
+                            out.push_back ({ a, b, take->id });
+                            at = b;
+                        }
+                        if (to - at >= minPiece)
+                            rest.push_back ({ at, to });
+                    }
+                    open = std::move (rest);
+                }
+                for (const auto& [a, b] : open)
+                    out.push_back ({ a, b, takes.back().id });
+            }
+            std::sort (out.begin(), out.end(), [] (const auto& a, const auto& b) { return a.fromBeat < b.fromBeat; });
+            comp = std::move (out);
+        }
+    }
+
     bool deleteTake (Project& song, Id trackId, Id groupId, Id takeId)
     {
         auto* track = trackOf (song, trackId);
@@ -269,15 +343,11 @@ namespace ms::model
             song.changed();
             return true;
         }
-        for (auto& s : group->comp)
-            if (s.takeId == takeId)
-                s.takeId = takes.back().id;
+        reassign (group->comp, takes, takeId);
         group->excludedTakes.erase (std::remove (group->excludedTakes.begin(), group->excludedTakes.end(), takeId),
                                     group->excludedTakes.end());
         for (auto& alt : group->alternateComps)
-            for (auto& s : alt.comp)
-                if (s.takeId == takeId)
-                    s.takeId = takes.back().id;
+            reassign (alt.comp, takes, takeId);
         normalise (*group);
         rebuildComp (song, trackId, groupId);
         song.changed();

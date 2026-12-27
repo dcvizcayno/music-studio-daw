@@ -25,6 +25,21 @@ namespace ms::model::patterns
         mode plays the pattern and not the song. A missing pattern gives a song with no clips. */
     [[nodiscard]] Project playOnly (const Project&, Id patternId);
 
+    /** True when the rack has a step switched on in the pattern (a drum loop). */
+    [[nodiscard]] bool hasSteps (const Pattern&) noexcept;
+
+    /** Makes a piano roll pattern as long as `beats` of it that a clip plays (ADR-0221). An empty
+        pattern takes that length. One with notes gets its repeats written out, in whole repeats,
+        so every clip sounds as it did; notes that lay past the old end are muted. Patterns with
+        rack steps, or too long to write out, stay as they are and loop. True when it changed.
+        Does not call changed(). */
+    bool followLength (Project&, Id patternId, double beats);
+
+    /** Makes room for notes up to `lastStart` / `lastEnd`, in whole bars, never shorter than now.
+        The pattern's only clip grows with it, up to the next clip on its track. Does not call
+        changed(). */
+    void growForRecording (Project&, Id patternId, double lastStart, double lastEnd);
+
     /** The track that plays `patternId` (ADR-0087, a click in the rack selects it): `preferred`
         when one of its clips plays the pattern, otherwise the first track in song order with
         such a clip. invalidId when no clip plays it. */

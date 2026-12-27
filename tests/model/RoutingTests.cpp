@@ -639,6 +639,15 @@ TEST_CASE ("A record track takes the recording whichever track is selected (ADR-
     const auto rec2 = routing::addRecordTrack (p);
     CHECK (p.findTrack (rec2)->name == "Record 2");
     CHECK (routing::recordTarget (p, rec2) == rec2);          // the selected armed record track
+
+    // Notes go to the instrument's own track (ADR-0219).
+    const auto piano = p.addInstrument ("Piano", InstrumentKind::synth), loose = p.addInstrument ("Loose", InstrumentKind::synth);
+    const auto pianoTrack = routing::addInstrumentTrack (p, piano, 0.0);
+    CHECK (routing::noteTarget (p, pianoTrack, piano, rec) == pianoTrack);
+    CHECK (routing::noteTarget (p, rec, piano, rec) == pianoTrack);     // whichever track is selected
+    CHECK (routing::noteTarget (p, pianoTrack, loose, rec) == rec);     // no track plays it: with the audio
+    const auto blank = p.addTrack ("Blank", TrackKind::midi);
+    CHECK (routing::noteTarget (p, blank, loose, rec) == blank);        // a selected MIDI track that is still empty
 }
 
 TEST_CASE ("Duplicating an effect preserves its editor windowScale (ADR-0123)", "[routing][effects]")

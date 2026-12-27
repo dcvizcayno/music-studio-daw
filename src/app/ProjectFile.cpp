@@ -503,6 +503,26 @@ namespace ms::app
 
     namespace
     {
+        /** Shapes of automation segments (ADR-0222) as [point index, name] pairs beside the points,
+            so an older version still reads every point and plays plain curves. */
+        void writeShapes (juce::var& o, const std::vector<model::AutomationPoint>& points)
+        {
+            juce::Array<var> shapes;
+            for (size_t i = 0; i < points.size(); ++i)
+                if (points[i].shape != model::AutomationShape::curve)
+                    shapes.add (juce::Array<var> { var (static_cast<int> (i)), var (model::automationShapeName (points[i].shape)) });
+            if (! shapes.isEmpty())
+                set (o, "shapes", shapes);
+        }
+
+        void readShapes (const juce::var& v, std::vector<model::AutomationPoint>& points)
+        {
+            if (const auto* arr = v["shapes"].getArray())
+                for (const auto& item : *arr)
+                    if (const auto* pair = item.getArray(); pair != nullptr && pair->size() == 2 && isNumber ((*pair)[0]))
+                        if (const auto i = static_cast<int> ((*pair)[0]); i >= 0 && i < static_cast<int> (points.size()))
+                            points[static_cast<size_t> (i)].shape = model::automationShapeFromName ((*pair)[1].toString().toStdString());
+        }
     }
 
     int songFormatVersionFor (const model::Project& p) noexcept
@@ -1179,6 +1199,12 @@ namespace ms::app
             for (const auto& pt : l.points)
                 points.add (std::abs (pt.curve) > 1.0e-4f ? juce::Array<var> { var (pt.beat), var (pt.value), var (pt.curve) }
                                                           : juce::Array<var> { var (pt.beat), var (pt.value) });
+            if (! l.followsSong())   // ADR-0222
+            {
+                set (o, "start", l.startBeat);
+                set (o, "length", l.lengthBeats);
+            }
+            writeShapes (o, l.points);
             set (o, "points", points);
             lanes.add (o);
         }
@@ -1232,6 +1258,7 @@ namespace ms::app
             for (const auto& pt : a.points)
                 points.add (std::abs (pt.curve) > 1.0e-4f ? juce::Array<var> { var (pt.beat), var (pt.value), var (pt.curve) }
                                                           : juce::Array<var> { var (pt.beat), var (pt.value) });
+            writeShapes (o, a.points);
             set (o, "points", points);
             curves.add (o);
         }
@@ -2486,6 +2513,13 @@ namespace ms::app
                                                       static_cast<float> (juce::jlimit (-1.0, 1.0, curve)) });
                         }
                 l.sortPoints();
+                readShapes (v, l.points);
+                if (const auto length = num (v["length"], 0.0); std::isfinite (length) && length > 0.0)
+                {
+                    const auto start = num (v["start"], 0.0);
+                    l.startBeat = std::isfinite (start) ? juce::jlimit (0.0, 65536.0, start) : 0.0;
+                    l.lengthBeats = juce::jlimit (0.25, 65536.0, length);
+                }
                 if (p.findLaneFor (l.target, l.channel, l.effectId, l.param, l.sendTarget) != nullptr)
                     continue;   // one lane per control
                 l.id = p.newId();
@@ -2562,6 +2596,7 @@ namespace ms::app
                         }
                 std::stable_sort (a.points.begin(), a.points.end(),
                                   [] (const model::AutomationPoint& x, const model::AutomationPoint& y) { return x.beat < y.beat; });
+                readShapes (v, a.points);
                 if (a.points.empty())
                     continue;
                 highest = std::max (highest, a.id);

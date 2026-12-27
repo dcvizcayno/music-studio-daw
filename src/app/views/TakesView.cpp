@@ -919,42 +919,7 @@ namespace ms::app
             g.drawText (label, names.getX() + space::lg, r.getY(), namesWidth - space::lg - space::sm, laneHeight,
                         juce::Justification::centredLeft, true);
 
-            for (const auto& clip : take.clips)
-            {
-                const auto x0 = beatToX (clip.startBeat), x1 = beatToX (clip.endBeat());
-                const auto box = juce::Rectangle<float> (x0, static_cast<float> (r.getY()) + 4.0f, x1 - x0, static_cast<float> (laneHeight) - 8.0f);
-                g.setColour (c.withAlpha (excluded ? 0.08f : 0.14f));
-                g.fillRoundedRectangle (box, 3.0f);
-                if (clip.kind == model::ClipKind::audio)
-                {
-                    if (const auto asset = studio.player().loadAudio (clip.audioFile))
-                        drawWaveform (g, *asset, clip, song.tempoAt (clip.startBeat), box.reduced (0.0f, 2.0f), c.withAlpha (excluded ? 0.30f : 0.55f));
-                }
-                else if (const auto* pattern = song.findPattern (clip.patternId))
-                {
-                    for (const auto& [inst, list] : pattern->notes)
-                        for (const auto& n : list)
-                        {
-                            const auto start = clip.startBeat + n.startBeat - clip.patternOffsetBeats;
-                            if (start < clip.startBeat || start >= clip.endBeat())
-                                continue;
-                            const auto y = box.getBottom() - 3.0f - (static_cast<float> (n.key % 36) / 36.0f) * (box.getHeight() - 6.0f);
-                            g.setColour (c.withAlpha (0.7f));
-                            g.fillRect (beatToX (start), y, std::max (2.0f, beatToX (start + n.lengthBeats) - beatToX (start)), 2.0f);
-                        }
-                }
-            }
-
-            for (const auto& seg : grp->comp)
-                if (seg.takeId == take.id)
-                {
-                    const auto x0 = beatToX (seg.fromBeat), x1 = beatToX (seg.toBeat);
-                    const auto box = juce::Rectangle<float> (x0, static_cast<float> (r.getY()) + 4.0f, x1 - x0, static_cast<float> (laneHeight) - 8.0f);
-                    g.setColour (c.withAlpha (0.22f));
-                    g.fillRoundedRectangle (box, 3.0f);
-                    g.setColour (c);
-                    g.drawRoundedRectangle (box.reduced (0.75f), 3.0f, 1.5f);
-                }
+            drawTakeLane (g, studio, *grp, i, juce::Rectangle<int> (0, r.getY(), getWidth(), laneHeight), [this] (double beat) { return static_cast<float> (beatToX (beat)); });
         }
 
         // Punch Assistant range & draggable handles overlay (P3-F02).
@@ -1058,15 +1023,7 @@ namespace ms::app
         auto* t = track();
         if (grp == nullptr || t == nullptr || takeIndex >= grp->takes.size())
             return;
-        const auto takeId = grp->takes[takeIndex].id;
-        const auto name = juce::String::fromUTF8 (grp->takes[takeIndex].name.c_str());
-        const auto before = studio.project();
-        if (model::setComp (studio.project(), t->id, groupId, from, to, takeId))
-        {
-            studio.checkpointFrom (before);
-            const auto bpb = studio.project().beatsPerBar();
-            studio.setMessage (name + " plays from bar " + barText (from, bpb) + " to bar " + barText (to, bpb));
-        }
+        studio.useTake (t->id, groupId, from, to, grp->takes[takeIndex].id);
     }
 
     void TakesView::mouseDown (const juce::MouseEvent& e)
@@ -1258,13 +1215,7 @@ namespace ms::app
             }
             else if (r == 2)
             {
-                const auto before = studio.project();
-                const auto name = juce::String::fromUTF8 (g->takes[takeIndex].name.c_str());
-                if (model::deleteTake (studio.project(), t->id, groupId, g->takes[takeIndex].id))
-                {
-                    studio.checkpointFrom (before);
-                    studio.setMessage ("Deleted " + name + " (Ctrl+Z brings it back)");
-                }
+                studio.removeTake (t->id, groupId, g->takes[takeIndex].id);
             }
         });
     }

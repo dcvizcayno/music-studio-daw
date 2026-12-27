@@ -102,6 +102,10 @@ namespace ms::app
         void setTyping (bool on);
         void setStepRecord (bool on);
         void pollStepRecord();
+        /** Follows a recording: the button, the notes as they are played, the view (ADR-0219). */
+        void followRecording();
+        /** Song beat of the grid's beat 0 while recording. */
+        [[nodiscard]] double recordingOrigin() const;
         [[nodiscard]] double stepBeats() const;
         void extendPatternToFit (double endBeat);
         void refreshLaneBox();
@@ -186,6 +190,7 @@ namespace ms::app
         ui::IconButton scaleButton { "Scale", ui::icons::magnet() };
         ui::IconButton quantizeButton { "Quantize", ui::icons::quantize() };
         ui::IconButton typingButton { "Musical typing", ui::icons::keys() };
+        ui::IconButton recordButton { "Record keyboard", ui::icons::record(), ui::colour::record };
         ui::IconButton stepButton { "Step record", ui::icons::record(), ui::colour::record };
         ui::IconButton toolsButton { "Tools", ui::icons::noteTools() };
         ui::IconButton midiButton { "MIDI", ui::icons::keys() };

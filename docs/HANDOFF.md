@@ -877,6 +877,17 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 - **EXTERNAL QA / AUDIT DOSSIER:** See `docs/QA_HOVER_WHEEL_AUDIT.md`, `docs/PLUGIN_UI_COVERAGE.md`, and `Test Scripts Music Studio DAW.md` (`UI-07` + Run record). Manual desktop physical-mouse owner sign-off on Build 520 remains open in the run record until the owner verifies `MusicStudio-Windows-Setup.exe` interactively.
 ---
 
+### Recording Over Clips: Layer, Tape or Lanes (`ADR-0218`)
+
+- **ADDED:** `src/model/include/ms/model/RecordOver.h`, `src/model/src/RecordOver.cpp` (the rules), `tests/model/RecordOverTests.cpp`, `tests/app/RecordOverStudioTests.cpp` (presses Record with a test tone, no audio device).
+- **MODIFIED:** `Takes.h/.cpp` (`recordedSpans`, `setCompWhereRecorded`; `deleteTake` prefers a take with sound there), `Studio.h/.cpp` (`setRecordOver`, `placeRecordedOver`, `finishRecording`, `finishAsTakes`), `TransportBar.cpp`, `MainComponent.cpp` (menu, palette, `recordOver` app setting), `TakesView.cpp`, `resources/guides/recording.json`.
+- **Take lanes under tracks:** `ArrangementView.h/.cpp` (`takeLaneCount`, `takeRowAtY`, `TakeLaneHeader`), `drawTakeLane` in `ViewUtils`, `Studio::{takeLanesShown, setTakeLanesShown, useTake, removeTake}`, `tests/app/TakeLanesViewTests.cpp`.
+- **MIDI keyboard recording (`ADR-0219`):** `routing::noteTarget` in `Routing.h/.cpp`, the piano roll's Record button and live notes in `PianoRollView`, `Studio::showTakeNotes`, `tests/app/KeyboardRecordTests.cpp`. The owner has recorded with a real keyboard.
+- **Busy keyboards (`ADR-0220`):** `src/engine-juce/include/ms/engine/MidiInputWatch.h`, `Studio::{watchMidiInputs, checkMidiInputs, setMidiInputWanted, midiInputWarning}`, the MIDI list in `SetupWindow.cpp`, `midiInputsOff` app setting. Reconnecting is tested with pretend keyboards only.
+- **Pattern length (`ADR-0221`):** `patterns::{hasSteps, followLength, growForRecording}`, `Studio::{followClipLength, setPatternRunsOn}`, the right-edge drag in `ArrangementView.cpp`, `patternRunsOn` app setting (on by default).
+- **Automation length and shapes (`ADR-0222`):** `Project.h/.cpp` (`AutomationShape`, `automationSlice`, `laneSpan`, `setLaneSpan`, `moveLane`), `AutomationClips.cpp`, `Arrangements.cpp`, `AutomationUi`, `ArrangementView.cpp`, `AutomationClipEditor`, `ProjectFile.cpp`, `SongTools.cpp`, `tests/app/AutomationLaneViewTests.cpp`.
+- **Open:** the owner's verdict on Lanes with a real microphone.
+
 ## 6. Developer Continuation Runbook (Exact Next Steps)
 
 ### Step 1 — Phase 3, Phase P2 (`P2-1`..`P2-6`) & Backlog (`BL-1`..`BL-4`) 100% Complete!

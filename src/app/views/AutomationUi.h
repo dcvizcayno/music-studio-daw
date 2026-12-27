@@ -5,6 +5,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -28,6 +29,18 @@ namespace ms::app
 
         /** True for a lane on a hosted plugin's parameter (values normalized 0..1). */
         [[nodiscard]] bool isPluginLane (const model::AutomationLane&);
+
+        /** The segment shapes (ADR-0222) as items firstId.. in AutomationShape's order; `current` is ticked. */
+        void addShapeItems (juce::PopupMenu&, model::AutomationShape current, int firstId, bool enabled = true);
+        /** Reads typed text in the control's own units ("-6", "-6 dB", "30 L", "1200 Hz", "50%"). */
+        [[nodiscard]] std::optional<float> parseValue (const model::Project&, const model::AutomationLane&, const juce::String&);
+
+        /** The handle in the middle of a segment that bends it, or sets how many steps, pulses or
+            waves it has. Nothing for a held or flat segment, which has nothing to bend. */
+        [[nodiscard]] std::optional<juce::Point<float>> tensionHandle (const model::Project&, const model::AutomationLane&, size_t segment,
+                                                                       juce::Point<float> from, juce::Point<float> to, juce::Rectangle<float> area);
+        /** A segment's new `curve` after its handle moved `up` (1 = the height of the area). */
+        [[nodiscard]] float draggedTension (const model::AutomationPoint& a, const model::AutomationPoint& b, float startCurve, float up);
 
         using AddLane = std::function<void (model::AutomationTarget, int channel, model::Id effectId, std::string param, std::string label, int sendTarget)>;
         /** A loaded plugin effect's automatable parameters: (id, name) in order. Empty when not loaded. */

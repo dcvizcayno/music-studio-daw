@@ -723,6 +723,19 @@ namespace ms::model
         }
     };
 
+    /** How the curve gets from one automation point to the next (ADR-0222). The point's `curve`
+        bends the first four; for stairs, smooth stairs, pulse and wave it sets how many there are
+        (automationRepeats). Hold ignores it. Every shape starts at this point's value and ends at
+        the next one's; pulse and wave swing between the two. */
+    enum class AutomationShape { curve, sCurve, smooth, halfSine, hold, stairs, smoothStairs, pulse, wave };
+    inline constexpr int numAutomationShapes = 9;
+    [[nodiscard]] const char* automationShapeName (AutomationShape) noexcept;            ///< for songs and tools: "sCurve"
+    [[nodiscard]] AutomationShape automationShapeFromName (const std::string&) noexcept; ///< curve when unknown
+    /** How many steps, pulses or waves a segment holds: 4 at rest, 1 to 32. 0 for the other shapes. */
+    [[nodiscard]] int automationRepeats (AutomationShape, float curve) noexcept;
+    /** Progress 0..1 along a segment, shaped. */
+    [[nodiscard]] float shapeCurve (float t, float curve, AutomationShape) noexcept;
+
     /** A breakpoint on an automation lane. `value` is in the target's own units:
         linear fader gain for volume (0..1.25), -1..1 for pan, the parameter's range for
         an effect parameter. */
@@ -734,6 +747,7 @@ namespace ms::model
         /** Bend of the segment that leaves this point, -1 to 1 (0 = straight). Positive
             stays near this point's value longer, then moves; negative moves early. */
         float curve = 0.0f;
+        AutomationShape shape = AutomationShape::curve;   ///< shape of the segment that leaves this point
     };
 
     enum class AutomationTarget { volume, pan, effectParam, sendLevel };
@@ -754,6 +768,10 @@ namespace ms::model
     /** A curve's value at `beat`: linear (or bent) between points, the first value before them,
         the last after them, 0 without points. Points must be sorted by beat. */
     [[nodiscard]] float automationValueAt (const std::vector<AutomationPoint>&, double beat) noexcept;
+
+    /** Points that play the same as `points` do between two beats, starting and ending exactly
+        there. Segments cut in two are written out in small steps. Empty without points. */
+    [[nodiscard]] std::vector<AutomationPoint> automationSlice (const std::vector<AutomationPoint>& points, double fromBeat, double toBeat);
 
     /** Shape of a bent segment: progress 0..1 with a bend of -1..1. */
     [[nodiscard]] float bendCurve (float t, float curve) noexcept;
@@ -777,6 +795,14 @@ namespace ms::model
         float trim = 0.0f;
         int rows = 1;                       ///< lane height in track rows, 1 to 3
         std::vector<AutomationPoint> points;   ///< kept sorted by beat
+        /** The stretch of the song the lane covers (ADR-0222). Length 0 = from the start to the
+            end of the song, growing with it (laneSpan). A lane that was resized keeps the points
+            outside its stretch, unheard; before and after it the value at its edge holds. */
+        double startBeat = 0.0, lengthBeats = 0.0;
+
+        [[nodiscard]] bool followsSong() const noexcept { return lengthBeats <= 0.0; }
+        /** Makes a resized lane long enough to cover the range (no change when it follows the song). */
+        void cover (double fromBeat, double toBeat) noexcept;
 
         /** Value at a song position. Requires at least one point. */
         [[nodiscard]] float valueAt (double beat) const noexcept;
@@ -817,6 +843,15 @@ namespace ms::model
         away with Track::lanesHidden or a collapsed folder). -1 for the rest (master, buses, channels no track plays), shown below
         the tracks. Index = lane, value = index into `tracks`. */
     [[nodiscard]] std::vector<int> laneOwners (const Project&);
+
+    /** Where an automation lane starts and ends in the song (ADR-0222). A lane that follows the
+        song ends with the last clip, or with its own last point when that is later, on a bar. */
+    struct LaneSpan { double from = 0.0, to = 0.0; };
+    [[nodiscard]] LaneSpan laneSpan (const Project&, const AutomationLane&);
+    /** Resizes a lane. Its points stay where they are in the song. */
+    void setLaneSpan (AutomationLane&, double fromBeat, double toBeat);
+    /** Moves a lane with its points so that it starts at `toBeat` (not before the song). */
+    void moveLane (const Project&, AutomationLane&, double toBeat);
 
     /** An automation clip's curve (ADR-0085, FL's automation clip): a curve for one mixer
         control, placed on tracks as clips (ClipKind::automation), like a pattern. Every clip of

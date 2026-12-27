@@ -12,11 +12,13 @@
 #include "SignalChainFile.h"
 #include "TranslatePreferences.h"
 
+#include <ms/engine/MidiInputWatch.h>
 #include <ms/engine/JuceAudioEngine.h>
 #include <ms/engine/PluginCatalog.h>
 #include <ms/engine/PluginLoadMarker.h>
 #include <ms/engine/PluginPolicy.h>
 #include <ms/engine/PluginRemoval.h>
+#include <ms/model/RecordOver.h>
 #include <ms/model/Lyrics.h>
 #include <ms/model/Project.h>
 #include <ms/model/Recording.h>
@@ -523,6 +525,19 @@ namespace ms::app
         /** Metronome clicks before recording starts from a stop. */
         void setCountIn (model::CountIn);
         [[nodiscard]] model::CountIn countIn() const noexcept { return countInSetting; }
+        /** What recording over existing material does (ADR-0218): layer, tape or lanes. A
+            recording keeps the mode it started with. The Punch Assistant ignores it. */
+        void setRecordOver (model::RecordOver);
+        [[nodiscard]] model::RecordOver recordOver() const noexcept { return recordOverSetting; }
+        /** Whether the arrangement shows a track's takes as lanes under it: as the user last set it,
+            else while recording in Lanes mode. A view choice, so it is not in the song or in undo. */
+        [[nodiscard]] bool takeLanesShown (const model::Track&) const;
+        void setTakeLanesShown (model::Id trackId, bool);
+        /** Plays a take in [from, to), where it has sound (one undo step). False when it has none there. */
+        bool useTake (model::Id trackId, model::Id groupId, double from, double to, model::Id takeId);
+        /** Shows a take's notes in the piano roll and the rack, playing or not. False when it has none. */
+        bool showTakeNotes (model::Id trackId, model::Id groupId, model::Id takeId);
+        bool removeTake (model::Id trackId, model::Id groupId, model::Id takeId);   ///< one undo step
         /** Punch: record only inside the loop range. Punch and Loop exclude each other: turning
             one on turns the other off. Audio recorded there replaces the track's audio in the range. */
         void togglePunch();
@@ -571,7 +586,8 @@ namespace ms::app
         /** What is being recorded right now, for the live preview on the track. */
         struct LivePreview
         {
-            model::Id trackId = model::invalidId;
+            model::Id trackId = model::invalidId;      ///< where the audio goes
+            model::Id noteTrackId = model::invalidId;  ///< where the notes go (ADR-0219)
             double fromBeat = 0.0;
             std::vector<std::pair<double, float>> peaks;   ///< input peak per timer tick, by beat
             std::vector<std::pair<double, float>> ghost;   ///< the previous loop pass, shown faint
@@ -635,6 +651,29 @@ namespace ms::app
         /** Notified whenever Studio disengages Mr Translate for safety (record, project change, etc.). */
         std::function<void()> onTranslateDisengaged;
         [[nodiscard]] bool isPlaying() const noexcept { return audio.projectPlayer().isPlaying(); }
+        // MIDI keyboards (ADR-0220). Nothing is opened until watchMidiInputs() is called.
+        /** Opens every MIDI input not listed in `off` (identifiers), and keeps trying the ones
+            another program holds, saying so once and again when they are back. */
+        void watchMidiInputs (juce::StringArray off);
+        /** Tries now (the device list changed). */
+        void checkMidiInputs();
+        /** The user's choice for one input, from Setup. */
+        void setMidiInputWanted (const juce::String& identifier, bool wanted);
+        [[nodiscard]] bool midiInputWanted (const juce::String& identifier) const { return ! midiInputsOff.contains (identifier); }
+        [[nodiscard]] const juce::StringArray& unwantedMidiInputs() const noexcept { return midiInputsOff; }
+        [[nodiscard]] const engine::MidiInputWatch& midiInputWatch() const noexcept { return midiWatch; }
+        /** "MPK mini is being used by another program...", or empty when every keyboard is open. */
+        [[nodiscard]] juce::String midiInputWarning() const;
+        /** The text, followed by that warning when there is one. */
+        [[nodiscard]] juce::String withMidiWarning (const juce::String& text) const
+        {
+            const auto warning = midiInputWarning();
+            return warning.isEmpty() ? text : text.trimCharactersAtEnd (".") + ". " + warning;
+        }
+        /** Lists the plugged-in inputs. A test gives its own, with midiWatchForTest(). */
+        std::function<juce::Array<juce::MidiDeviceInfo>()> availableMidiInputs { [] { return juce::MidiInput::getAvailableDevices(); } };
+        [[nodiscard]] engine::MidiInputWatch& midiWatchForTest() noexcept { return midiWatch; }
+
         [[nodiscard]] bool isRecording() const noexcept { return recordingTrack != model::invalidId || patternRecording; }
 
         // FL-style recording (ADR-0072)
@@ -649,6 +688,14 @@ namespace ms::app
         /** Input quantize: recorded note starts snap to this grid in beats (0 = off). */
         void setInputQuantize (double gridBeats);
         [[nodiscard]] double inputQuantize() const noexcept { return inputGrid; }
+        /** Pattern mode: record on past the pattern's end until stopped, and grow it (ADR-0221).
+            Off, or in a pattern with rack steps: loop it and add notes on every pass. */
+        void setPatternRunsOn (bool on);
+        [[nodiscard]] bool patternRunsOn() const noexcept { return patternRunsOnSetting; }
+        /** True while a recording runs on like that. */
+        [[nodiscard]] bool isPatternRunningOn() const noexcept { return patternRunningOn; }
+        /** After a clip's end was dragged: its piano roll pattern becomes as long as the clip. */
+        void followClipLength (model::Id clipId);
         /** FL's Cancel recording: stops, deletes the recorded file and keeps nothing played. */
         void cancelRecording();
         /** FL's "Dump score log to selected pattern": what was played on the computer keyboard or
@@ -782,8 +829,8 @@ namespace ms::app
         /** Merges 2+ selected Arrangement MIDI pattern clips into an independent clip in one atomic undo step. */
         core::Result mergeMidiClips (const model::ClipMergeRequest& request, model::ClipMergeResult* outResult = nullptr);
         // Automation clips (ADR-0085), each one undo step
-        /** A new automation clip for a control: a flat curve at the control's value now, four bars
-            long, at the playhead's bar on the "Automation" track. Returns the clip. */
+        /** A new automation clip for a control: a flat curve at the control's value now, from
+            the playhead's bar to the end of the song, on the "Automation" track. Returns the clip. */
         model::Id addAutomationClip (model::AutomationTarget, int channel, model::Id effectId, const std::string& param,
                                      const std::string& label, int sendTarget = -1);
         /** Moves a lane's points into an automation clip (autoclips::fromLane). Returns the clip. */
@@ -1050,7 +1097,13 @@ namespace ms::app
         bool perfRunning = false;
         bool looperFreeTake = false;   // the recording in progress is a free first loop
         /** Loop and punch recordings: one take per pass, added to the range's take group. */
-        void finishAsTakes (model::Id trackId, double endBeat, int wraps);
+        void finishAsTakes (model::Id audioTrackId, model::Id noteTrackId, double endBeat, int wraps);
+        void placeTakes (model::Id trackId, double endBeat, int wraps, const std::vector<model::PassSlice>& audioPasses,
+                         const std::map<int, std::vector<model::RecordedNote>>& midiPasses,
+                         std::map<int, std::vector<model::RecordedControl>> controlPasses, double latencySeconds);
+        /** Puts a finished recording on the track by the Tape or Lanes rule (ADR-0218). When it
+            cannot be placed the clips are added as they are and this returns false. */
+        bool placeRecordedOver (model::Id trackId, double from, double to, const std::vector<model::Clip>& recorded);
         void clearAutosave();
 
         mutable engine::JuceAudioEngine audio;  // const queries read engine state
@@ -1069,11 +1122,20 @@ namespace ms::app
         model::Id patternSel = model::invalidId, instrumentSel = model::invalidId,
                   trackSel = model::invalidId, clipSel = model::invalidId, chordSel = model::invalidId;
 
+        engine::MidiInputWatch midiWatch;
+        juce::StringArray midiInputsOff;
+        bool watchingMidi = false;
+        juce::uint32 lastMidiCheck = 0;
+        static constexpr juce::uint32 midiCheckMs = 3000;
+
         model::Id recordingTrack = model::invalidId;
+        model::Id recordingNoteTrack = model::invalidId;    // where the notes go: the instrument's own track (ADR-0219)
         model::Id recordingInstrument = model::invalidId;   // MIDI goes to this instrument's take
         bool recordingAudio = false;                         // false: MIDI only (no audio input)
         double recordMidiFrom = 0.0;                          // where the song starts (after any count-in)
         model::CountIn countInSetting = model::CountIn::off;
+        model::RecordOver recordOverSetting = model::RecordOver::layer, recordingOver = model::RecordOver::layer;
+        std::map<model::Id, bool> takeLanesChoice;   ///< tracks whose take lanes the user showed or hid
         float loudnessTargetLufs = -14.0f;
         bool punch = false;
         int preRoll = 1, postRoll = 0;
@@ -1082,6 +1144,7 @@ namespace ms::app
         /** Driver round trip plus the user's offset, in seconds (may be negative). */
         [[nodiscard]] double recordLatencySeconds() const;
         bool recordPunch = false;                            // punch was on when this take started
+        bool patternRunsOnSetting = true, patternRunningOn = false;
         bool patternRecording = false;                       // recording into the selected pattern (Pattern mode)
         model::Id recordingPattern = model::invalidId;
         RecordFilter filter;

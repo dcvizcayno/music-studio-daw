@@ -886,4 +886,18 @@ namespace ms::model::routing
                 return id;
         return p.findTrack (selected) != nullptr ? selected : invalidId;
     }
+
+    Id noteTarget (const Project& p, Id selected, Id instrument, Id audioTarget)
+    {
+        if (const auto* s = p.findTrack (selected); s != nullptr && s->kind == TrackKind::midi)
+        {
+            const auto bound = instrumentsBoundTo (p, *s);
+            if (bound.empty() || std::find (bound.begin(), bound.end(), instrument) != bound.end())
+                return selected;
+        }
+        for (const auto& t : p.tracks)
+            if (t.kind == TrackKind::midi && trackInstrument (p, t.id) == instrument)
+                return t.id;
+        return audioTarget;
+    }
 }

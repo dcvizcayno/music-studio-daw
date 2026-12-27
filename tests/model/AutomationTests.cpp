@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -329,4 +330,114 @@ TEST_CASE ("BL-1 sendLevel automation lanes validate, trim, prune, and remap acr
     p.pruneAutomation();
     CHECK (p.findLane (delayLane) == nullptr);
     CHECK (p.automation.empty());
+}
+
+// ---- ADR-0222: lanes with a length, and segment shapes ------------------------------------
+
+namespace
+{
+    ms::model::Project spanSong()
+    {
+        using namespace ms::model;
+        Project p;
+        p.mixer.resize (3);
+        const auto t = p.addTrack ("Keys", TrackKind::audio);
+        p.addAudioClip (t, "a.wav", 0.0, 30.0);   // seven and a half bars
+        const auto id = p.addAutomationLane (AutomationTarget::volume, 1);
+        p.findLane (id)->points = { { 0.0, 0.0f }, { 16.0, 1.0f } };
+        return p;
+    }
+}
+
+TEST_CASE ("A lane is as long as the song until it is resized", "[automation][lanelength]")
+{
+    using namespace ms::model;
+    using Catch::Approx;
+    auto p = spanSong();
+    auto& l = p.automation.front();
+    CHECK (laneSpan (p, l).to == Approx (32.0));   // the bar the song ends on
+    p.tracks.front().clips.front().lengthBeats = 48.0;
+    CHECK (laneSpan (p, l).to == Approx (48.0));   // it grows with the song
+    p.tracks.front().clips.clear();
+    CHECK (laneSpan (p, l).to == Approx (16.0));   // an empty song: four bars
+
+    setLaneSpan (l, 4.0, 12.0);
+    CHECK (l.valueAt (0.0) == Approx (0.25f));     // the value at the edge holds
+    CHECK (l.valueAt (8.0) == Approx (0.5f));
+    CHECK (l.valueAt (40.0) == Approx (0.75f));
+    CHECK (l.points.size() == 2);                  // nothing is lost
+    setLaneSpan (l, 0.0, 16.0);
+    CHECK (l.valueAt (40.0) == Approx (1.0f));
+
+    setLaneSpan (l, 4.0, 12.0);
+    moveLane (p, l, 0.0);                          // hidden points before the song are cut there
+    CHECK (l.startBeat == 0.0);
+    CHECK (l.lengthBeats == Approx (8.0));
+    CHECK (l.points.front().beat >= 0.0);
+    CHECK (l.valueAt (0.0) == Approx (0.25f));
+    CHECK (l.valueAt (4.0) == Approx (0.5f));
+    moveLane (p, l, 20.0);
+    CHECK (l.valueAt (24.0) == Approx (0.5f));
+}
+
+TEST_CASE ("Recording automation past a resized lane makes it longer", "[automation][lanelength]")
+{
+    using namespace ms::model;
+    using Catch::Approx;
+    auto p = spanSong();
+    auto& l = p.automation.front();
+    setLaneSpan (l, 0.0, 8.0);
+    AutomationWriter w;
+    w.tick (AutomationMode::touch, true, 10.0, 0.2f, true);
+    w.tick (AutomationMode::touch, true, 14.0, 0.2f, true);
+    REQUIRE (w.tick (AutomationMode::touch, true, 14.5, 0.2f, false));
+    w.commitTo (l, 0.001f);
+    CHECK (l.startBeat + l.lengthBeats >= 14.5);
+    CHECK (l.valueAt (12.0) == Approx (0.2f));
+}
+
+TEST_CASE ("Every segment shape starts and ends on its points", "[automation][shapes]")
+{
+    using namespace ms::model;
+    using Catch::Approx;
+    for (int i = 0; i < numAutomationShapes; ++i)
+        for (const auto tension : { -1.0f, -0.4f, 0.0f, 0.5f, 1.0f })
+        {
+            const auto s = static_cast<AutomationShape> (i);
+            CHECK (automationShapeFromName (automationShapeName (s)) == s);
+            CHECK (shapeCurve (0.0f, tension, s) == 0.0f);
+            CHECK (shapeCurve (1.0f, tension, s) == 1.0f);
+            for (float t = 0.0f; t <= 1.0f; t += 0.01f)
+            {
+                const auto v = shapeCurve (t, tension, s);
+                CHECK (v >= -1.0e-5f);
+                CHECK (v <= 1.00001f);
+            }
+        }
+    CHECK (shapeCurve (0.99f, 0.0f, AutomationShape::hold) == 0.0f);
+    CHECK (shapeCurve (0.3f, 0.0f, AutomationShape::curve) == Approx (0.3f));   // as before
+    CHECK (automationRepeats (AutomationShape::wave, 0.0f) == 4);
+    CHECK (automationRepeats (AutomationShape::wave, 1.0f) == 32);
+    CHECK (automationRepeats (AutomationShape::curve, 1.0f) == 0);
+}
+
+TEST_CASE ("A cut-out stretch of a curve plays the same", "[automation][shapes]")
+{
+    using namespace ms::model;
+    using Catch::Approx;
+    for (int i = 0; i < numAutomationShapes; ++i)
+    {
+        const auto s = static_cast<AutomationShape> (i);
+        const std::vector<AutomationPoint> pts { { 1.0, 0.1f, 0.3f, s }, { 9.0, 0.9f, -0.5f, s }, { 9.0, 0.4f }, { 12.0, 0.2f } };
+        const auto cut = automationSlice (pts, 2.3, 10.5);
+        REQUIRE (cut.size() >= 2);
+        CHECK (cut.front().beat == Approx (2.3));
+        CHECK (cut.back().beat == Approx (10.5));
+        int off = 0;
+        for (double b = 2.31; b < 10.5; b += 0.0137)
+            if (std::abs (automationValueAt (cut, b) - automationValueAt (pts, b)) > 0.02f)
+                ++off;
+        INFO (automationShapeName (s));
+        CHECK (off <= 1);   // at most a sample on a jump
+    }
 }

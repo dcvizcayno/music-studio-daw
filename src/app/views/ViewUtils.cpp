@@ -385,6 +385,56 @@ namespace ms::app
         return std::nullopt;
     }
 
+    void drawTakeLane (juce::Graphics& g, Studio& studio, const model::TakeGroup& group, size_t takeIndex, juce::Rectangle<int> row,
+                       const std::function<float (double)>& beatToX)
+    {
+        const auto& song = studio.project();
+        const auto& take = group.takes[takeIndex];
+        const bool excluded = model::isTakeExcluded (group, take.id);
+        const auto c = excluded ? ui::colour::textFaint : takeColour (takeIndex);
+        const auto box = [&] (double from, double to)
+        {
+            const auto x0 = beatToX (from), x1 = beatToX (to);
+            return juce::Rectangle<float> (x0, static_cast<float> (row.getY()) + 4.0f, x1 - x0, static_cast<float> (row.getHeight()) - 8.0f);
+        };
+        const auto visible = g.getClipBounds().toFloat();
+        for (const auto& clip : take.clips)
+        {
+            const auto area = box (clip.startBeat, clip.endBeat());
+            if (area.getRight() < visible.getX() || area.getX() > visible.getRight())
+                continue;
+            g.setColour (c.withAlpha (excluded ? 0.08f : 0.14f));
+            g.fillRoundedRectangle (area, 3.0f);
+            if (clip.kind == model::ClipKind::audio)
+            {
+                if (const auto asset = studio.player().loadAudio (clip.audioFile))
+                    drawWaveform (g, *asset, clip, song.tempoAt (clip.startBeat), area.reduced (0.0f, 2.0f), c.withAlpha (excluded ? 0.30f : 0.55f));
+            }
+            else if (const auto* pattern = song.findPattern (clip.patternId))
+            {
+                g.setColour (c.withAlpha (0.7f));
+                for (const auto& [inst, list] : pattern->notes)
+                    for (const auto& n : list)
+                    {
+                        const auto start = clip.startBeat + n.startBeat - clip.patternOffsetBeats;
+                        if (start < clip.startBeat || start >= clip.endBeat())
+                            continue;
+                        const auto y = area.getBottom() - 3.0f - (static_cast<float> (n.key % 36) / 36.0f) * (area.getHeight() - 6.0f);
+                        g.fillRect (beatToX (start), y, std::max (2.0f, beatToX (start + n.lengthBeats) - beatToX (start)), 2.0f);
+                    }
+            }
+        }
+        for (const auto& seg : group.comp)
+            if (seg.takeId == take.id)
+            {
+                const auto area = box (seg.fromBeat, seg.toBeat);
+                g.setColour (c.withAlpha (0.22f));
+                g.fillRoundedRectangle (area, 3.0f);
+                g.setColour (c);
+                g.drawRoundedRectangle (area.reduced (0.75f), 3.0f, 1.5f);
+            }
+    }
+
     void drawWaveform (juce::Graphics& g, const engine::AudioAsset& asset, const model::Clip& clip, double bpm,
                        juce::Rectangle<float> area, juce::Colour c, WaveformOptions options)
     {

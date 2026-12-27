@@ -158,6 +158,11 @@ namespace ms::model
         notes were added. Calls changed() if any. */
     int recordIntoPattern (Project&, Id patternId, Id instrumentId, std::vector<RecordedNote> notes);
 
+    /** Takes away the track's pattern clips that hold nothing at all and lie under a recording
+        (from..to), such as the empty clip a new instrument track starts with, and their patterns
+        when nothing else plays them (ADR-0219). Returns how many clips went. */
+    int clearEmptyClips (Project&, Id trackId, double from, double to);
+
     /** One live MIDI message kept by the always-on score log, in seconds of app time. */
     struct ScoreEvent
     {

@@ -189,7 +189,7 @@ namespace ms::app
 
         const auto tint = c->colour != 0 ? juce::Colour (c->colour) : colour::accent;
         juce::Path path;
-        const auto steps = juce::jmax (2, juce::roundToInt (area.getWidth() / 3.0f));
+        const auto steps = juce::jmax (2, juce::roundToInt (area.getWidth()));
         for (int i = 0; i <= steps; ++i)
         {
             const auto beat = c->lengthBeats * i / steps;
@@ -217,6 +217,15 @@ namespace ms::app
             g.drawEllipse (p.x - pointRadius, p.y - pointRadius, pointRadius * 2.0f, pointRadius * 2.0f, active ? 2.0f : 1.5f);
         }
 
+        for (size_t i = 0; i + 1 < c->points.size(); ++i)
+            if (const auto h = automation::tensionHandle (song, lane, i, toScreen (c->points[i]), toScreen (c->points[i + 1]), area))
+            {
+                g.setColour (colour::canvas);
+                g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre (*h));
+                g.setColour (tint);
+                g.drawEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre (*h), 1.2f);
+            }
+
         // The value under the pointer or being dragged.
         const auto shown = dragIndex >= 0 ? dragIndex : hoverIndex;
         if (shown >= 0 && shown < static_cast<int> (c->points.size()))
@@ -231,7 +240,7 @@ namespace ms::app
         auto footer = getLocalBounds().reduced (pad).removeFromBottom (footerHeight);
         g.setColour (colour::textFaint);
         g.setFont (font (type::caption));
-        g.drawText ("Click to add a point, drag to move it (Shift: no snap), double-click to remove, right-click for its shape",
+        g.drawText ("Click to add a point, drag to move it (Shift: no snap), drag a small ring to bend, right-click for shapes",
                     footer.withTrimmedRight (132), juce::Justification::centredLeft, true);
     }
 
@@ -258,12 +267,31 @@ namespace ms::app
             return;
         dragged = false;
         dragIndex = pointAt (e.position);
+        bendIndex = -1;
         if (e.mods.isPopupMenu())
         {
-            if (dragIndex >= 0)
-                showPointMenu (dragIndex);
+            // On a point, or anywhere on the segment that follows one.
+            auto index = dragIndex;
+            if (index < 0)
+                for (int i = 0; i + 1 < static_cast<int> (c->points.size()); ++i)
+                    if (const auto b = beatAtX (e.position.x); b >= c->points[static_cast<size_t> (i)].beat && b < c->points[static_cast<size_t> (i) + 1].beat)
+                        index = i;
+            if (index >= 0)
+                showPointMenu (index);
             dragIndex = -1;
             return;
+        }
+        if (dragIndex < 0)
+        {
+            const auto lane = c->asLane();
+            for (size_t i = 0; i + 1 < c->points.size(); ++i)
+                if (const auto h = automation::tensionHandle (studio.project(), lane, i, toScreen (c->points[i]), toScreen (c->points[i + 1]), plot());
+                    h && h->getDistanceFrom (e.position) <= hitRadius)
+                {
+                    bendIndex = static_cast<int> (i);
+                    bendStart = c->points[i].curve;
+                    return;
+                }
         }
         if (dragIndex < 0 && c->points.size() < model::AutomationClip::maxPoints)
         {
@@ -286,6 +314,21 @@ namespace ms::app
     void AutomationClipEditor::mouseDrag (const juce::MouseEvent& e)
     {
         auto* c = curve();
+        if (c != nullptr && bendIndex >= 0 && bendIndex + 1 < static_cast<int> (c->points.size()))
+        {
+            if (! dragged)
+            {
+                if (e.getDistanceFromDragStart() < 2)
+                    return;
+                studio.checkpoint();
+                dragged = true;
+            }
+            auto& a = c->points[static_cast<size_t> (bendIndex)];
+            const auto up = static_cast<float> (-e.getDistanceFromDragStartY()) / plot().getHeight();
+            a.curve = automation::draggedTension (a, c->points[static_cast<size_t> (bendIndex) + 1], bendStart, up);
+            studio.changed();
+            return;
+        }
         if (c == nullptr || dragIndex < 0 || dragIndex >= static_cast<int> (c->points.size()))
             return;
         if (! dragged)
@@ -309,7 +352,7 @@ namespace ms::app
 
     void AutomationClipEditor::mouseUp (const juce::MouseEvent&)
     {
-        dragIndex = -1;
+        dragIndex = bendIndex = -1;
         dragged = false;
         repaint();
     }
@@ -331,13 +374,11 @@ namespace ms::app
         const auto* c = curve();
         if (c == nullptr)
             return;
-        const auto bend = c->points[static_cast<size_t> (index)].curve;
         const bool last = index + 1 >= static_cast<int> (c->points.size());
         juce::PopupMenu m;
         m.addSectionHeader ("Shape to the next point");
-        m.addItem (1, "Straight", ! last, std::abs (bend) < 1.0e-4f);
-        m.addItem (2, "Hold, then move (slow start)", ! last, bend > 0.3f);
-        m.addItem (3, "Move, then settle (fast start)", ! last, bend < -0.3f);
+        automation::addShapeItems (m, c->points[static_cast<size_t> (index)].shape, 10, ! last);
+        m.addItem (1, "Reset tension", ! last && std::abs (c->points[static_cast<size_t> (index)].curve) > 1.0e-4f);
         m.addSeparator();
         m.addItem (4, "Remove point", c->points.size() > 1);
         juce::Component::SafePointer<AutomationClipEditor> safe (this);
@@ -351,8 +392,10 @@ namespace ms::app
             safe->studio.checkpoint();
             if (r == 4)
                 cv->points.erase (cv->points.begin() + index);
+            else if (r == 1)
+                cv->points[static_cast<size_t> (index)].curve = 0.0f;
             else
-                cv->points[static_cast<size_t> (index)].curve = r == 1 ? 0.0f : r == 2 ? 0.7f : -0.7f;
+                cv->points[static_cast<size_t> (index)].shape = static_cast<model::AutomationShape> (r - 10);
             safe->studio.changed();
         });
     }

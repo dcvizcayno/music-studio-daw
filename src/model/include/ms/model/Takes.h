@@ -3,6 +3,7 @@
 #include <ms/model/Project.h>
 
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace ms::model
@@ -45,8 +46,17 @@ namespace ms::model
         segments of the same take merge. Calls changed(). */
     bool setComp (Project&, Id trackId, Id groupId, double from, double to, Id takeId);
 
-    /** Removes a take. Its comp segments go to the newest remaining take; removing the
-        last take removes the group and its clips. Calls changed(). */
+    /** Where a take has something to play in [from, to): the stretches its audio clips cover,
+        in order. A take without audio covers everything, since silence between notes is part
+        of the performance (ADR-0218). */
+    [[nodiscard]] std::vector<std::pair<double, double>> recordedSpans (const Take&, double from, double to);
+    /** setComp over the stretches of [from, to) the take covers, so picking a lane that is
+        shorter than the group leaves the rest of the comp playing. False when it covers none. */
+    bool setCompWhereRecorded (Project&, Id trackId, Id groupId, double from, double to, Id takeId);
+
+    /** Removes a take. Its comp segments go to the newest remaining take that covers them (the
+        newest take when none does); removing the last take removes the group and its clips.
+        Calls changed(). */
     bool deleteTake (Project&, Id trackId, Id groupId, Id takeId);
 
     /** Takes of the group that the comp never plays. */
