@@ -838,3 +838,27 @@ TEST_CASE ("v5.1 RoutingReachability matches zero-copy canOutputTo/canSendTo and
     CHECK (p.mixer[2].role == "leadVocal");
     CHECK (p.mixer[1].output == busA);
 }
+
+TEST_CASE ("Several channels move together and keep their gaps (ADR-0224)", "[routing]")
+{
+    auto p = song();
+    p.mixer.resize (1);
+    for (const auto* n : { "A", "B", "C", "D", "E" })
+    {
+        MixerChannel m;
+        m.name = n;
+        p.mixer.push_back (m);
+    }
+    const auto order = [&p] { std::string s; for (size_t i = 1; i < p.mixer.size(); ++i) s += p.mixer[i].name; return s; };
+    p.mixer[1].output = 4;   // A into D
+    REQUIRE (routing::moveChannels (p, { 4, 2 }, -1));
+    CHECK (order() == "BADCE");
+    CHECK (p.mixer[2].output == 3);
+    CHECK_FALSE (routing::moveChannels (p, { 1, 3 }, -1));   // B is at the end: D waits too
+    CHECK (order() == "BADCE");
+    REQUIRE (routing::moveChannels (p, { 0, 1, 2 }, 1));     // the master never moves
+    CHECK (order() == "DBACE");
+    CHECK_FALSE (routing::moveChannels (p, { 4, 5 }, 1));
+    CHECK_FALSE (routing::moveChannels (p, { 0 }, 1));
+    CHECK_FALSE (routing::moveChannels (p, {}, 1));
+}

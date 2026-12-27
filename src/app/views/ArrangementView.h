@@ -187,8 +187,10 @@ namespace ms::app
         [[nodiscard]] int laneAtY (int yInLanes) const noexcept;
         [[nodiscard]] int rowCount() const noexcept;
         [[nodiscard]] int laneRowY (int laneIndex) const noexcept;
-        /** A lane's row height (1 to 3 track rows, ADR-0040). */
+        /** A lane's row height (1 to 3 track rows, ADR-0040, or the height it was dragged to, ADR-0224). */
         [[nodiscard]] int laneHeight (int laneIndex) const noexcept;
+        /** Sets a lane's height in pixels, kept in range. `checkpoint` false inside a drag, which took its own. */
+        void setLaneHeight (model::Id laneId, int height, bool checkpoint = true);
         /** Per lane: the track index it sits under, -1 below the tracks, -2 folded away (ADR-0091). */
         [[nodiscard]] const std::vector<int>& laneOwnerRows() const;
         /** Take lanes right under their track, above its automation (ADR-0218): one row per take. A

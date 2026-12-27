@@ -40,6 +40,8 @@ namespace ms::app
         void selectChannel (int channel, bool adding = false);
         /** Moves the current channel one place left (-1) or right (+1). */
         void moveCurrent (int direction);
+        /** What Alt+Left/Right moves: every selected channel, or the current one (ADR-0224). */
+        [[nodiscard]] std::vector<int> channelsToMove() const;
         void renameCurrent();
         /** Opens the master's loudness meter (momentary, range, target), as a click on its readout does. */
         void openMasterLoudness();

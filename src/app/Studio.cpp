@@ -1691,6 +1691,57 @@ namespace ms::app
         return result;
     }
 
+    core::Result Studio::normalizeClips (const std::vector<model::Id>& clipIds, float peakDb)
+    {
+        std::vector<model::Clip> done;
+        auto result = core::Result::failure ("Select an audio clip to normalize.");
+        int left = 0;
+        for (const auto id : clipIds)
+        {
+            const auto* clip = song.findClip (id);
+            if (clip == nullptr || clip->kind != model::ClipKind::audio)
+                continue;
+            if (clip->takeGroup != model::invalidId)
+            {
+                ++left;
+                if (done.empty())
+                    result = core::Result::failure ("This clip is part of a comp. Flatten its takes (Takes tab) before editing the audio.");
+                continue;
+            }
+            const auto clipSeconds = song.secondsAt (clip->startBeat + clip->lengthBeats) - song.secondsAt (clip->startBeat);
+            AudioEditRequest request;
+            request.op = AudioEdit::normalize;
+            request.normalizeDb = peakDb;
+            request.fromSeconds = clip->audioOffsetSeconds;
+            request.toSeconds = clip->audioOffsetSeconds + clipSeconds;
+            auto edited = *clip;
+            if (const auto r = editAudioClip (edited, song.tempoAt (edited.startBeat), request, audioEditsFolder()); ! r.ok())
+            {
+                ++left;
+                if (done.empty())
+                    result = r;
+                continue;
+            }
+            keepTempoMatchAfterEdit (edited);
+            edited.noteProcessing (processingLabel (request, clip->audioOffsetSeconds, clipSeconds));
+            done.push_back (std::move (edited));
+        }
+        if (done.empty())
+        {
+            setMessage (juce::String::fromUTF8 (result.message().c_str()));
+            return result;
+        }
+        checkpoint();
+        for (auto& edited : done)
+            *song.findClip (edited.id) = edited;
+        changed();
+        const auto n = static_cast<int> (done.size());
+        setMessage ("Normalized " + (n == 1 ? juce::String ("the clip") : juce::String (n) + " clips") + " to " + juce::String (juce::roundToInt (peakDb)) + " dB"
+                    + (left > 0 ? ", " + juce::String (left) + " left as " + (left == 1 ? "it was" : "they were") : juce::String())
+                    + ". The original recording is kept, so Undo brings it back.");
+        return core::Result::success();
+    }
+
     core::Result Studio::applySpectralRepair (model::Id clipId, const dsp::spectralRepair::Request& request,
                                               bool everyClipOfFile, dsp::spectralRepair::Report* reportOut)
     {

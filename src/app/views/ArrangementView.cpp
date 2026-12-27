@@ -957,8 +957,8 @@ namespace ms::app
             struct Value { double beat; float value; };
             /** point: one point; move: the selected points; bend: a segment's curve;
                 freehand: drawing; box: a selection rectangle. */
-            enum class Kind { point, move, bend, freehand, box, block, leftEdge, rightEdge };
-            // block: the whole lane by its title bar; the edges: its length (ADR-0222)
+            enum class Kind { point, move, bend, freehand, box, block, leftEdge, rightEdge, height };
+            // block: the whole lane by its title bar; the edges: its length (ADR-0222); height: its row (ADR-0224)
             model::LaneSpan span;                           // the lane's stretch when the drag began
             double grabBeat = 0.0;
             model::Id laneId = model::invalidId;
@@ -971,6 +971,7 @@ namespace ms::app
             model::AutomationLane originalLane;             // moving or resizing the lane
             int segment = -1;
             float startCurve = 0.0f;
+            int startHeight = 0;
             juce::Point<float> start;
         };
 
@@ -1698,16 +1699,19 @@ namespace ms::app
             g.setColour (l->enabled ? colour::accent : colour::textFaint);
             g.fillRect (r.removeFromLeft (2).reduced (0, 8));
 
-            auto text = r.reduced (space::md, 0).withTrimmedRight (30);
+            auto text = r.reduced (space::md, 0).withTrimmedRight (isLow() ? 54 : 30);
             g.setColour (l->mode == model::AutomationMode::read || l->mode == model::AutomationMode::off ? colour::textFaint
                          : l->mode == model::AutomationMode::trim ? colour::text : colour::record);
             g.setFont (font (type::caption, Weight::semibold));
+            const auto low = isLow();   // room for two lines only: the value stays in the curve
             g.drawText (l->mode == model::AutomationMode::read ? juce::String ("AUTOMATION")
                                                                : "AUTOMATION  " + juce::String (model::automationModeName (l->mode)).toUpperCase(),
-                        text.removeFromTop (24).withTrimmedTop (8), juce::Justification::centredLeft);
+                        text.removeFromTop (low ? 22 : 24).withTrimmedTop (low ? 6 : 8), juce::Justification::centredLeft);
             g.setColour (automation::isPlayable (song, *l) ? colour::text : colour::danger);
             g.setFont (font (type::label, Weight::medium));
             g.drawText (automation::name (song, *l), text.removeFromTop (18), juce::Justification::centredLeft, true);
+            if (low)
+                return;
 
             const auto value = l->points.empty() ? automation::currentControlValue (song, *l) : l->valueAt (owner.studio.playhead());
             g.setColour (colour::textDim);
@@ -1729,14 +1733,52 @@ namespace ms::app
 
         void resized() override
         {
-            onButton.setBounds (getLocalBounds().reduced (space::sm, 0).removeFromRight (20).withY (12).withHeight (18));
+            auto r = getLocalBounds().reduced (space::sm, 0);
+            if (isLow())   // side by side, so neither is cut off
+            {
+                onButton.setBounds (r.removeFromRight (20).withY (13).withHeight (18));
+                r.removeFromRight (space::xs);
+                modeButton.setBounds (r.removeFromRight (24).withY (12).withHeight (20));
+                return;
+            }
+            onButton.setBounds (r.removeFromRight (20).withY (12).withHeight (18));
             modeButton.setBounds (getLocalBounds().reduced (space::sm, 0).removeFromRight (24).withY (36).withHeight (20));
+        }
+
+        // The bottom edge drags the row taller or shorter and Alt+wheel does it in steps, as on a track (ADR-0224).
+        void mouseMove (const juce::MouseEvent& e) override
+        {
+            setMouseCursor (onResizeEdge (e.y) ? juce::MouseCursor::UpDownResizeCursor : juce::MouseCursor::NormalCursor);
         }
 
         void mouseDown (const juce::MouseEvent& e) override
         {
+            resizing = ! e.mods.isPopupMenu() && onResizeEdge (e.y);
+            resizeStart = getHeight();
+            resizeCheckpointed = false;
             if (e.mods.isPopupMenu())
                 showMenu();
+        }
+
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            const auto wanted = resizeStart + e.getDistanceFromDragStartY();
+            if (! resizing || (! resizeCheckpointed && wanted == resizeStart))
+                return;
+            if (! resizeCheckpointed)
+                owner.studio.checkpoint();   // the whole drag is one undo step
+            resizeCheckpointed = true;
+            owner.setLaneHeight (laneId, wanted, false);   // re-lays out this header
+        }
+
+        void mouseUp (const juce::MouseEvent&) override { resizing = false; }
+
+        void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+        {
+            if (! e.mods.isAltDown() || w.deltaY == 0.0f)
+                HeaderRow::mouseWheelMove (e, w);   // scrolls the header column
+            else
+                owner.setLaneHeight (laneId, getHeight() + (w.deltaY > 0 ? 8 : -8));
         }
 
         void showMenu()
@@ -1765,8 +1807,13 @@ namespace ms::app
         }
 
     private:
+        [[nodiscard]] bool isLow() const noexcept { return getHeight() < 60; }
+        [[nodiscard]] bool onResizeEdge (int y) const noexcept { return y >= getHeight() - 5; }
+
         ArrangementView& owner;
         model::Id laneId;
+        bool resizing = false, resizeCheckpointed = false;
+        int resizeStart = 0;
         PillToggle onButton { "A", colour::accent };
         juce::TextButton modeButton { "R" };
     };
@@ -2470,10 +2517,12 @@ namespace ms::app
                      std::max (4.0f, x1 - x0 - 1.0f), static_cast<float> (owner.laneHeight (laneIndex)) - 5.0f };
         }
 
-        enum class LanePart { outside, body, title, menu, leftEdge, rightEdge };
+        enum class LanePart { outside, body, title, menu, leftEdge, rightEdge, bottomEdge };
         LanePart lanePartAt (const model::Project& song, const model::AutomationLane& l, int laneIndex, juce::Point<float> pos) const
         {
             const auto r = laneBlock (song, l, laneIndex);
+            if (pos.y >= r.getBottom() - 2.0f)   // along the whole row, like a track's edge (ADR-0224)
+                return LanePart::bottomEdge;
             const auto grab = std::min (5.0f, r.getWidth() / 4.0f);
             if (std::abs (pos.x - r.getRight()) <= grab) return LanePart::rightEdge;
             if (std::abs (pos.x - r.getX()) <= grab)     return LanePart::leftEdge;
@@ -2742,7 +2791,7 @@ namespace ms::app
             addModeItems (modes, owner.studio.project(), l, 50);
             juce::PopupMenu heights;
             for (int rows = 1; rows <= 3; ++rows)
-                heights.addItem (60 + rows, rows == 1 ? "Normal" : rows == 2 ? "Tall" : "Extra tall", true, l.rows == rows);
+                heights.addItem (60 + rows, rows == 1 ? "Normal" : rows == 2 ? "Tall" : "Extra tall", true, l.height == 0 && l.rows == rows);
 
             // The segment that leaves the point, or for the last point the one that reaches it.
             const auto count = static_cast<int> (l.points.size());
@@ -2836,7 +2885,11 @@ namespace ms::app
                 }
                 if (r == 2) lane->points.clear();
                 if (r == 3) lane->enabled = ! lane->enabled;
-                if (r > 60 && r <= 63) lane->rows = r - 60;
+                if (r > 60 && r <= 63)
+                {
+                    lane->rows = r - 60;
+                    lane->height = 0;
+                }
                 if (r == 4) { owner.studio.project().removeAutomationLane (id); clearPointSelection(); return; }
                 clearPointSelection();
                 owner.studio.changed();
@@ -2933,6 +2986,12 @@ namespace ms::app
                 return;
             }
 
+            if (part == LanePart::bottomEdge)
+            {
+                laneDrag.kind = AutomationDrag::Kind::height;
+                laneDrag.startHeight = owner.laneHeight (laneIndex);
+                return;
+            }
             if (part == LanePart::title || part == LanePart::leftEdge || part == LanePart::rightEdge)
             {
                 laneDrag.kind = part == LanePart::title ? AutomationDrag::Kind::block
@@ -3029,6 +3088,11 @@ namespace ms::app
                 l = song.findLane (laneDrag.laneId);
             }
             laneDrag.dragging = true;
+            if (laneDrag.kind == AutomationDrag::Kind::height)
+            {
+                owner.setLaneHeight (laneDrag.laneId, laneDrag.startHeight + e.getDistanceFromDragStartY(), false);
+                return;
+            }
             const auto area = laneArea (laneIndex);
 
             switch (laneDrag.kind)
@@ -3116,6 +3180,7 @@ namespace ms::app
                     break;
                 }
                 case AutomationDrag::Kind::box:
+                case AutomationDrag::Kind::height:
                     break;
             }
             owner.studio.changed();
@@ -3134,7 +3199,7 @@ namespace ms::app
                 const auto& song = owner.studio.project();
                 const auto span = std::abs (automation::fromNorm (song, l, 1.0f) - automation::fromNorm (song, l, 0.0f));
                 // A drawn line is only as precise as the mouse: allow about 1.5 pixels of the lane's height.
-                const auto pixels = size::trackHeight * std::clamp (l.rows, 1, 3);
+                const auto pixels = model::laneRowHeight (l);
                 drawn = model::thinAutomation (drawn, span * 1.5f / static_cast<float> (pixels));
             }
             l.points = laneDrag.original;
@@ -3802,6 +3867,7 @@ namespace ms::app
                 const auto& l = song.automation[static_cast<size_t> (li)];
                 const auto part = lanePartAt (song, l, li, e.position);
                 setMouseCursor (pointAt (song, l, li, e.position) >= 0 ? juce::MouseCursor::DraggingHandCursor
+                                : part == LanePart::bottomEdge ? juce::MouseCursor::UpDownResizeCursor
                                 : part == LanePart::leftEdge || part == LanePart::rightEdge ? juce::MouseCursor::LeftRightResizeCursor
                                 : part == LanePart::title ? juce::MouseCursor::DraggingHandCursor
                                 : part == LanePart::menu ? juce::MouseCursor::PointingHandCursor
@@ -4651,6 +4717,14 @@ namespace ms::app
                 for (const int db : { 6, 3, 0, -3, -6, -12 })
                     gain.addItem (100 + db + 50, (db > 0 ? "+" : "") + juce::String (db) + " dB", true, currentDb == db);
                 m.addSubMenu ("Clip gain", gain);
+                {
+                    // The Audio tab's Normalize, over the whole clip or every selected one (ADR-0224).
+                    juce::PopupMenu normalize;
+                    normalize.addSectionHeader ("Loudest peak becomes");
+                    for (const int db : { 0, -1, -3, -6, -12 })
+                        normalize.addItem (normalizeIds - db, juce::String (db) + " dB" + (db == -1 ? "  (safe for most uses)" : ""));
+                    m.addSubMenu ("Normalize", normalize, clip->takeGroup == model::invalidId);
+                }
                 m.addItem (8, "Remove fades", clip->fadeInBeats > 0.0 || clip->fadeOutBeats > 0.0);
                 juce::PopupMenu inShape, outShape;
                 const std::array shapes { model::FadeShape::linear, model::FadeShape::fast, model::FadeShape::slow, model::FadeShape::sCurve };
@@ -4721,6 +4795,9 @@ namespace ms::app
                 }
                 else if (r == 31)
                     owner.studio.makeAutomationClipUnique (clipId);
+                else if (r >= normalizeIds && r <= normalizeIds + 12)
+                    (void) owner.studio.normalizeClips (owner.isClipSelected (clipId) ? owner.selectedClips() : std::vector<model::Id> { clipId },
+                                                        static_cast<float> (normalizeIds - r));
                 else if (r >= 40 && r < 40 + model::launch::slotCount)
                     owner.studio.putClipInSlot (clipId, r - 40);
                 else if (r == 11)
@@ -4841,6 +4918,7 @@ namespace ms::app
             });
         }
 
+        static constexpr int normalizeIds = 500;   // minus the level in dB
         static constexpr int addTrackIds = 5000;   // after the pattern ids (1000 + index)
 
         void showEmptyMenu (const juce::MouseEvent& e)
@@ -5731,7 +5809,24 @@ namespace ms::app
             return size::trackHeight;
         if (const auto& owners = laneOwnerRows(); laneIndex < static_cast<int> (owners.size()) && owners[static_cast<size_t> (laneIndex)] == -2)
             return 0;
-        return size::trackHeight * std::clamp (lanes[static_cast<size_t> (laneIndex)].rows, 1, 3);
+        return model::laneRowHeight (lanes[static_cast<size_t> (laneIndex)]);
+    }
+
+    void ArrangementView::setLaneHeight (model::Id laneId, int height, bool checkpoint)
+    {
+        const auto* lane = studio.project().findLane (laneId);
+        if (lane == nullptr)
+            return;
+        const auto pixels = std::clamp (height, model::laneHeightMin, model::laneHeightMax);
+        if (pixels == model::laneRowHeight (*lane))
+            return;
+        if (checkpoint)
+            studio.checkpoint();
+        auto& l = *studio.project().findLane (laneId);
+        // The nearest of the three set heights goes along, for versions that only know those.
+        l.rows = std::clamp (juce::roundToInt (static_cast<double> (pixels) / model::trackHeightNormal), 1, 3);
+        l.height = pixels == model::trackHeightNormal * l.rows ? 0 : pixels;
+        studio.changed();
     }
 
     int ArrangementView::contentHeight() const noexcept
