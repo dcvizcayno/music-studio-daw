@@ -5,6 +5,13 @@
 
 #include <catch2/catch_approx.hpp>
 
+#if JUCE_WINDOWS
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+#endif
+
 using namespace ms;
 using Catch::Approx;
 
@@ -155,3 +162,129 @@ TEST_CASE ("Typed automation values are read in the control's units", "[app][aut
     CHECK (app::automation::parseValue (song, l, "30 R").value() == Approx (0.3f));
     CHECK (app::automation::parseValue (song, l, "C").value() == 0.0f);
 }
+
+TEST_CASE ("A lane's row is dragged taller or shorter by its bottom edge (ADR-0224)", "[app][automation][laneheight]")
+{
+    Rig r;
+    const auto y = r.top();
+    REQUIRE (y > 0);
+    r.shoot ("lane-height-before");
+    CHECK (model::laneRowHeight (r.lane()) == 64);
+
+    r.drag ({ 60, y + 62 }, { 60, y + 132 });   // by the header
+    CHECK (model::laneRowHeight (r.lane()) == 134);
+    r.shoot ("lane-height-taller");
+    r.drag ({ r.xOf (10.0), y + 132 }, { r.xOf (10.0), y + 152 });   // by the timeline's edge
+    CHECK (model::laneRowHeight (r.lane()) == 154);
+    CHECK (r.lane().points.size() == 3);   // no point was added
+    r.drag ({ 60, y + 152 }, { 60, y - 40 });
+    CHECK (model::laneRowHeight (r.lane()) == model::laneHeightMin);
+    r.shoot ("lane-height-low");
+
+    for (int i = 0; i < 3; ++i)
+        r.studio.undo();   // a drag is one step
+    CHECK (model::laneRowHeight (r.lane()) == 64);
+}
+
+TEST_CASE ("Normalize from the clip menu does every selected clip in one undo step (ADR-0224)", "[app][normalize]")
+{
+    Rig r;   // its sound peaks at 0.3
+    auto& song = r.studio.project();
+    const auto track = song.tracks.front().id;
+    const auto a = song.tracks.front().clips.front().id;
+    const auto original = song.findClip (a)->audioFile;
+    const auto b = song.addAudioClip (track, original, 40.0, 4.0);
+    const auto other = song.addAudioClip (track, original, 48.0, 4.0);
+    const auto level = [&] (model::Id id)
+    {
+        float peak = 0.0f;
+        REQUIRE (app::clipPeak (*song.findClip (id), 120.0, peak).ok());
+        return peak;
+    };
+    CHECK (level (b) == Approx (0.3f).margin (0.01));
+
+    REQUIRE (r.studio.normalizeClips ({ a, b }, -1.0f).ok());
+    CHECK (level (a) == Approx (0.891f).margin (0.01));
+    CHECK (level (b) == Approx (0.891f).margin (0.01));
+    CHECK (song.findClip (a)->processing.back() == "Normalize -1 dB");
+    CHECK (song.findClip (other)->audioFile == original);
+
+    r.studio.undo();
+    CHECK (song.findClip (a)->audioFile == original);
+    CHECK (song.findClip (b)->audioFile == original);
+    CHECK_FALSE (r.studio.normalizeClips ({}, -1.0f).ok());
+}
+
+#if JUCE_WINDOWS   // a menu answers through the system's message queue, which this test has to run itself
+namespace
+{
+    void pumpWindow (int milliseconds)
+    {
+        const auto end = juce::Time::getMillisecondCounter() + static_cast<juce::uint32> (milliseconds);
+        while (juce::Time::getMillisecondCounter() < end)
+        {
+            MSG m;
+            while (PeekMessageW (&m, nullptr, 0, 0, PM_REMOVE))
+            {
+                TranslateMessage (&m);
+                DispatchMessageW (&m);
+            }
+            juce::Thread::sleep (5);
+        }
+    }
+}
+
+TEST_CASE ("The clip menu's Normalize lowers or raises the clip it was opened on (ADR-0224)", "[app][normalize]")
+{
+    Rig r;
+    const auto id = r.studio.project().tracks.front().clips.front().id;
+    const juce::Point<int> on (r.xOf (12.0), r.top() - 24);   // the audio track above the lane
+    auto* target = r.view->getComponentAt (on);
+    REQUIRE (target != nullptr);
+    r.view->addToDesktop (0);
+    const auto p = target->getLocalPoint (r.view.get(), on).toFloat();
+    const auto now = juce::Time::getCurrentTime();
+    target->mouseDown (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), p, juce::ModifierKeys::rightButtonModifier,
+                                         0.0f, 0.0f, 0.0f, 0.0f, 0.0f, target, target, now, p, now, 1, false));
+
+    // The open menus are windows of their own; an item says its name to screen readers.
+    const std::function<juce::Component* (juce::Component&, const juce::String&)> find = [&] (juce::Component& c, const juce::String& text) -> juce::Component*
+    {
+        if (auto* h = c.getAccessibilityHandler(); h != nullptr && h->getRole() == juce::AccessibilityRole::menuItem && h->getTitle().startsWith (text))
+            return &c;
+        for (auto* child : c.getChildren())
+            if (auto* found = find (*child, text))
+                return found;
+        return nullptr;
+    };
+    const auto item = [&] (const juce::String& text) -> juce::Component*
+    {
+        auto& desktop = juce::Desktop::getInstance();
+        for (int i = 0; i < desktop.getNumComponents(); ++i)
+            if (auto* c = desktop.getComponent (i); c != r.view.get())
+                if (auto* found = find (*c, text))
+                    return found;
+        return nullptr;
+    };
+    auto* normalize = item ("Normalize");
+    REQUIRE (normalize != nullptr);
+    CHECK (normalize->getAccessibilityHandler()->getActions().invoke (juce::AccessibilityActionType::showMenu));
+    auto* level = item ("-6 dB");
+    REQUIRE (level != nullptr);
+    if (const auto folder = juce::SystemStats::getEnvironmentVariable ("MS_SHOTS", {}); folder.isNotEmpty())
+        for (auto [name, part] : { std::pair { "clip-menu", normalize }, std::pair { "clip-menu-normalize", level } })
+        {
+            const auto file = juce::File (folder).getChildFile (juce::String (name) + ".png");
+            file.deleteFile();
+            juce::FileOutputStream out (file);
+            auto* menu = part->getTopLevelComponent();
+            juce::PNGImageFormat().writeImageToStream (menu->createComponentSnapshot (menu->getLocalBounds(), true, 1.0f), out);
+        }
+    CHECK (level->getAccessibilityHandler()->getActions().invoke (juce::AccessibilityActionType::press));
+    pumpWindow (500);
+    const auto* clip = r.studio.project().findClip (id);
+    REQUIRE_FALSE (clip->processing.empty());
+    CHECK (clip->processing.back() == "Normalize -6 dB");
+    juce::PopupMenu::dismissAllActiveMenus();
+}
+#endif

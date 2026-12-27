@@ -70,6 +70,12 @@ namespace ms::model::routing
         never moves. False when nothing moves. */
     bool moveChannel (Project&, int channel, int newIndex);
 
+    /** Moves several channels one place left (-1) or right (1) together, keeping their order and
+        the gaps between them (ADR-0224). The master is skipped. When the outermost one is
+        already at that end nothing moves, so the group never closes up. False when nothing moves. */
+    [[nodiscard]] bool canMoveChannels (const Project&, const std::vector<int>& channels, int direction);
+    bool moveChannels (Project&, std::vector<int> channels, int direction);
+
     /** Puts a saved channel state (ADR-0069) into `channel`: its name (when it has one), fader, pan,
         mono, effects (with fresh ids and no sidechain keys), EQ and the other channel controls.
         The channel keeps its routing, mute, solo and dock. Lanes that drove the old effects go. */

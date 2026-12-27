@@ -29,8 +29,7 @@ namespace ms::app
         constexpr int slotHeight = 22;
         constexpr int compactSlotHeight = 18;   // the send row height, used when ten full slots do not fit
         constexpr int tightSlotHeight = 12;     // the smallest slot, so a short mixer still lists every effect (ADR-0087)
-        constexpr int minFxRows = 3;
-        constexpr int minFaderHeight = 96;
+        constexpr int faderHeightNormal = 96, minFaderHeight = 72;   // the lower one only on a very low dock
         constexpr int controlsHeight = 28 + 4 + 20 + 8;   // pan/mute/solo row, gap, mono/arm row, gap
         constexpr int sendHeight = 18;
         constexpr double minDb = -60.0, maxDb = 6.0;
@@ -258,7 +257,7 @@ namespace ms::app
                         break;
                     }
                 if (anySendAutomated)
-                    repaint (sendsBounds());
+                    repaint (rackBounds());
                 bool isOutput = false;
                 if (routeState (isOutput) >= 0
                     && owner.studio.automatedValue (model::AutomationTarget::sendLevel, owner.currentChannel(), model::invalidId, {}, channel))
@@ -282,7 +281,7 @@ namespace ms::app
                     reduction[i] = gr < reduction[i] ? gr : reduction[i] + (gr - reduction[i]) * 0.25f;
                 }
             if (anyDynamics)
-                repaint (fxBounds());
+                repaint (rackBounds());
             repaint (readoutBounds());
             if (channel == 0)
                 repaint (loudnessBounds());
@@ -321,23 +320,35 @@ namespace ms::app
         }
 
         // ------------------------------------------------------------------ layout
-        /** Room for insert slot rows: all ten on a tall mixer; a short one lists every used slot
-            and the add slot in compact rows (ADR-0087), taking room from the fader if it must. */
-        int fxSpace() const
+        // From the bottom up: readout, routing, a fader of one height on every strip, then pan and
+        // mute. Effects and sends share the room left above (the rack) and scroll when they need
+        // more, so a long chain never squeezes the fader (ADR-0224).
+        static constexpr int rackTop = 44, comfortableRack = 100, smallestRack = 28;
+        static constexpr int masterReserve = 82, channelReserve = 78;
+        static constexpr int fixedHeight = rackTop + 8 + controlsHeight + masterReserve;   // all but rack and fader
+        static constexpr int fullRack = model::MixerChannel::maxEffects * (slotHeight + 2) - 2 + 6 + 2 * (sendHeight + 2) - 2;
+        /** A dock lower than this cuts strips off at the bottom instead of squeezing the fader. */
+        int stripHeight() const { return std::max (getHeight(), fixedHeight + smallestRack + minFaderHeight); }
+        /** Depends on the mixer's height only, never on what the channel holds. */
+        int faderHeight() const
         {
-            const int sends = sendRows() > 0 ? 6 + sendRows() * (sendHeight + 2) - 2 : 0;
-            const int fixed = nameBounds().getBottom() + 4 + sends + 8 + controlsHeight + bottomReserve() + minFaderHeight;
-            return getHeight() - fixed + 2;
+            const auto spare = stripHeight() - fixedHeight;
+            return std::max (spare - fullRack, std::clamp (spare - comfortableRack, minFaderHeight, faderHeightNormal));
         }
+        juce::Rectangle<int> rackBounds() const { return { 6, rackTop, getWidth() - 12, controlsTop() - 8 - rackTop }; }
+        int sendsHeight() const { return sendRows() > 0 ? 6 + sendRows() * (sendHeight + 2) - 2 : 0; }
+        int fxSpace() const { return rackBounds().getHeight() - sendsHeight() + 2; }
+        int rackOverflow() const { return std::max (0, fxRows() * (fxSlotHeight() + 2) - 2 + sendsHeight() - rackBounds().getHeight()); }
+        int rackOffset() const { return std::clamp (rackScroll, 0, rackOverflow()); }
         int effectCount() const
         {
             const auto& mixer = owner.studio.project().mixer;
             return channel < static_cast<int> (mixer.size()) ? static_cast<int> (mixer[static_cast<size_t> (channel)].effects.size()) : 0;
         }
         /** Rows every used slot and the add slot need (ADR-0087: a short mixer shows every effect). */
-        int fxRowsNeeded() const { return std::clamp (effectCount() + 1, minFxRows, model::MixerChannel::maxEffects); }
+        int fxRowsNeeded() const { return std::clamp (effectCount() + 1, 1, model::MixerChannel::maxEffects); }
         /** Full-height slots when all ten fit; otherwise the tallest compact height at which every
-            used slot shows, down to the tightest one (the fader then gives up the rest). */
+            used slot shows, down to the tightest one (the rack then scrolls). */
         int fxSlotHeight() const
         {
             const auto space = fxSpace();
@@ -352,7 +363,7 @@ namespace ms::app
         int fxRows() const
         {
             const int fit = fxSpace() / (fxSlotHeight() + 2);
-            return std::clamp (std::max (fit, fxRowsNeeded()), minFxRows, model::MixerChannel::maxEffects);
+            return std::clamp (std::max (fit, fxRowsNeeded()), 1, model::MixerChannel::maxEffects);
         }
         /** True when the last row stands for the effects that do not fit (and for adding more). */
         bool fxOverflow (int count) const
@@ -362,19 +373,19 @@ namespace ms::app
         }
         int sendRows() const { return channel == 0 ? 0 : 2; }
         juce::Rectangle<int> nameBounds() const { return { 0, 6, getWidth(), 34 }; }
-        juce::Rectangle<int> fxBounds() const { return { 6, 44, getWidth() - 12, fxRows() * (fxSlotHeight() + 2) - 2 }; }
+        juce::Rectangle<int> fxBounds() const { return { 6, rackTop - rackOffset(), getWidth() - 12, fxRows() * (fxSlotHeight() + 2) - 2 }; }
         juce::Rectangle<int> fxSlot (int i) const { const auto r = fxBounds(); return { r.getX(), r.getY() + i * (fxSlotHeight() + 2), r.getWidth(), fxSlotHeight() }; }
         juce::Rectangle<int> sendsBounds() const { return { 6, fxBounds().getBottom() + 6, getWidth() - 12, sendRows() * (sendHeight + 2) - 2 }; }
         juce::Rectangle<int> sendSlot (int i) const { const auto r = sendsBounds(); return { r.getX(), r.getY() + i * (sendHeight + 2), r.getWidth(), sendHeight }; }
-        int controlsTop() const { return (channel == 0 ? fxBounds() : sendsBounds()).getBottom() + 8; }
-        juce::Rectangle<int> readoutBounds() const { return { 4, getHeight() - 26, getWidth() - 8, 20 }; }
+        int controlsTop() const { return stripHeight() - bottomReserve() - faderHeight() - controlsHeight; }
+        juce::Rectangle<int> readoutBounds() const { return { 4, stripHeight() - 26, getWidth() - 8, 20 }; }
         juce::Rectangle<int> outputBounds() const { return { 6, readoutBounds().getY() - 24, getWidth() - 12, 20 }; }
         /** "From" cell (ADR-0069): routes the current channel into this one, as FL's send switch. */
         juce::Rectangle<int> routeBounds() const { return { 6, outputBounds().getY() - 20, getWidth() - 12, 18 }; }
         /** The effects switch, right of the channel number. */
         juce::Rectangle<int> fxSwitchBounds() const { return { getWidth() - 20, 7, 12, 12 }; }
         juce::Rectangle<int> loudnessBounds() const { return { 4, readoutBounds().getY() - 52, getWidth() - 8, 48 }; }
-        int bottomReserve() const { return channel == 0 ? 82 : 78; }
+        int bottomReserve() const { return channel == 0 ? masterReserve : channelReserve; }
 
         // ------------------------------------------------------------------ painting
         void paint (juce::Graphics& g) override
@@ -405,10 +416,16 @@ namespace ms::app
             g.drawText (channel == 0 ? juce::String ("Out 1/2") : juce::String::fromUTF8 (m->name.c_str()), name, juce::Justification::centred, true);
 
             paintFxSwitch (g, *m);
-            paintEffects (g, *m);
+            {
+                juce::Graphics::ScopedSaveState inRack (g);
+                g.reduceClipRegion (rackBounds());
+                paintEffects (g, *m);
+                if (channel > 0)
+                    paintSends (g, *m);
+            }
+            paintRackBar (g);
             if (channel > 0)
             {
-                paintSends (g, *m);
                 paintRoute (g);
                 paintOutput (g, *m);
             }
@@ -422,6 +439,20 @@ namespace ms::app
             g.setColour (heldPeak > 1.0f ? colour::meterHigh : colour::textDim);
             g.drawText (db <= minDb + 0.01 ? juce::String ("-inf") : (db > 0.05 ? "+" : "") + juce::String (db, 1),
                         readoutBounds(), juce::Justification::centred);
+        }
+
+        /** Beside a rack that scrolls: which part of it shows. */
+        void paintRackBar (juce::Graphics& g) const
+        {
+            const auto over = rackOverflow();
+            if (over == 0)
+                return;
+            const auto track = rackBounds().toFloat().withX (static_cast<float> (getWidth()) - 5.5f).withWidth (2.5f);
+            const auto content = track.getHeight() + static_cast<float> (over);
+            const auto thumb = std::max (10.0f, track.getHeight() * track.getHeight() / content);
+            const auto y = track.getY() + (track.getHeight() - thumb) * static_cast<float> (rackOffset()) / static_cast<float> (over);
+            g.setColour (colour::textDim);
+            g.fillRoundedRectangle (track.withY (y).withHeight (thumb), 1.25f);
         }
 
         void paintSlotFrame (juce::Graphics& g, juce::Rectangle<float> slot, bool filled, bool hovered) const
@@ -636,7 +667,7 @@ namespace ms::app
 
         void resized() override
         {
-            auto r = getLocalBounds().reduced (6, 0);
+            auto r = getLocalBounds().withHeight (stripHeight()).reduced (6, 0);
             r.removeFromTop (controlsTop());
             auto controls = r.removeFromTop (28);
             pan.setBounds (controls.removeFromLeft (28));
@@ -681,10 +712,13 @@ namespace ms::app
 
         Hover hitTest (juce::Point<int> p) const
         {
-            for (int i = 0; i < fxRows(); ++i)
-                if (fxSlot (i).contains (p)) return { Region::fx, i };
-            for (int i = 0; i < sendRows(); ++i)
-                if (sendSlot (i).contains (p)) return { Region::send, i };
+            if (rackBounds().contains (p))   // scrolled-away rows do not take clicks
+            {
+                for (int i = 0; i < fxRows(); ++i)
+                    if (fxSlot (i).contains (p)) return { Region::fx, i };
+                for (int i = 0; i < sendRows(); ++i)
+                    if (sendSlot (i).contains (p)) return { Region::send, i };
+            }
             if (channel > 0 && outputBounds().contains (p)) return { Region::output, 0 };
             if (channel == 0 && loudnessBounds().contains (p)) return { Region::loudness, 0 };
             bool isOutput = false;
@@ -857,7 +891,9 @@ namespace ms::app
                 const auto count = std::min (static_cast<int> (m->effects.size()), fxRows() - (fxOverflow (static_cast<int> (m->effects.size())) ? 1 : 0));
                 const auto row = (e.y - fxBounds().getY()) / (fxSlotHeight() + 2);
                 dropFx = std::clamp (row, 0, std::max (0, count - 1));
-                repaint (fxBounds().expanded (2));
+                if (! rackBounds().contains (rackBounds().getX(), e.y))   // on past the edge: bring the rest into view
+                    rackScroll = rackOffset() + (e.y < rackTop ? -8 : 8);
+                repaint (rackBounds().expanded (2));
                 return;
             }
 
@@ -932,7 +968,8 @@ namespace ms::app
             dragged = false;
         }
 
-        /** FL: Shift+wheel over an effect moves it up or down the chain. */
+        /** The wheel scrolls effects and sends that do not fit. FL: Shift+wheel over an effect moves
+            it up or down the chain. */
         void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
         {
             const auto h = hitTest (e.getPosition());
@@ -942,6 +979,15 @@ namespace ms::app
                 const auto to = h.index + (wheel.deltaY > 0.0f ? -1 : 1);
                 if (to >= 0 && to < static_cast<int> (mixerChannel()->effects.size()))
                     moveEffect (h.index, to);
+                return;
+            }
+            if (! e.mods.isShiftDown() && wheel.deltaY != 0.0f && rackOverflow() > 0 && rackBounds().contains (e.getPosition()))
+            {
+                const auto step = std::max (8, juce::roundToInt (std::abs (wheel.deltaY) * 100.0f));
+                rackScroll = std::clamp (rackOffset() + (wheel.deltaY > 0.0f ? -step : step), 0, rackOverflow());
+                hover = hitTest (e.getPosition());
+                setTooltip (tooltipFor (hover));
+                repaint();
                 return;
             }
             juce::Component::mouseWheelMove (e, wheel);
@@ -1192,7 +1238,7 @@ namespace ms::app
                 owner.studio.setMessage ("A channel holds up to " + juce::String (model::MixerChannel::maxEffects) + " effects.");
                 return;
             }
-            EffectPicker::open (*this, fxSlot (index), [safe = juce::Component::SafePointer<Strip> (this)] (EffectPicker::Choice c)
+            EffectPicker::open (*this, fxSlot (index).constrainedWithin (rackBounds()), [safe = juce::Component::SafePointer<Strip> (this)] (EffectPicker::Choice c)
             {
                 if (safe == nullptr)
                     return;
@@ -1248,7 +1294,7 @@ namespace ms::app
             if (m == nullptr || index < 0 || index >= static_cast<int> (m->effects.size()))
                 return;
             const auto slotId = m->effects[static_cast<size_t> (index)].id;
-            EffectPicker::open (*this, fxSlot (index), [safe = juce::Component::SafePointer<Strip> (this), slotId] (EffectPicker::Choice c)
+            EffectPicker::open (*this, fxSlot (index).constrainedWithin (rackBounds()), [safe = juce::Component::SafePointer<Strip> (this), slotId] (EffectPicker::Choice c)
             {
                 if (safe == nullptr)
                     return;
@@ -1479,14 +1525,24 @@ namespace ms::app
                 const auto key = keys::keyFor (layout, keys::Scope::mixer, a);
                 return key.isEmpty() ? text : text + "  (" + key + ")";
             };
-            const auto last = static_cast<int> (owner.studio.project().mixer.size()) - 1;
+            // On one of several selected channels, the moves are for all of them (ADR-0224).
+            const auto canMove = [this] (int direction)
+            {
+                return model::routing::canMoveChannels (owner.studio.project(), owner.isSelected (channel) ? owner.channelsToMove() : std::vector<int> { channel }, direction);
+            };
+            const auto move = [this] (int direction)
+            {
+                if (! owner.isSelected (channel))
+                    owner.selectChannel (channel);
+                owner.moveCurrent (direction);
+            };
             juce::PopupMenu menu;
             menu.addItem ("Strip on top (stays over every view)", [this] { FloatingStrip::show (owner.studio, channel); });
             if (channel > 0)
             {
                 menu.addItem (label ("Rename...", keys::Action::renameMixerChannel), [this] { rename(); });
-                menu.addItem (label ("Move left", keys::Action::moveMixerChannelLeft), channel > 1, false, [this] { owner.selectChannel (channel); owner.moveCurrent (-1); });
-                menu.addItem (label ("Move right", keys::Action::moveMixerChannelRight), channel < last, false, [this] { owner.selectChannel (channel); owner.moveCurrent (1); });
+                menu.addItem (label ("Move left", keys::Action::moveMixerChannelLeft), canMove (-1), false, [move] { move (-1); });
+                menu.addItem (label ("Move right", keys::Action::moveMixerChannelRight), canMove (1), false, [move] { move (1); });
                 juce::PopupMenu dock;
                 for (const auto& [d, text] : { std::pair { model::MixerDock::left, "Left" }, std::pair { model::MixerDock::middle, "Middle" },
                                                std::pair { model::MixerDock::right, "Right" } })
@@ -1583,6 +1639,7 @@ namespace ms::app
             void mouseDown (const juce::MouseEvent& e) override { mods = e.mods; }
         } muteClicks;
         std::map<int, double> groupStart;   // fader dB of each selected channel when a group move began
+        int rackScroll = 0;                 // how far the effects and sends are scrolled (see rackOffset)
         int dragFx = -1, dropFx = -1;       // effect being dragged to a new slot, and where it would land
         bool draggingRoute = false;
         int routeDragSource = -1;
@@ -1629,7 +1686,7 @@ namespace ms::app
             for (auto& s : strips)
                 s->refresh();
             if (dock == model::MixerDock::middle)
-                setSize (std::max (owner.viewport.getMaximumVisibleWidth(), naturalWidth()), std::max (360, owner.viewport.getMaximumVisibleHeight()));
+                setSize (std::max (owner.viewport.getMaximumVisibleWidth(), naturalWidth()), owner.viewport.getMaximumVisibleHeight());
             else
                 setSize (naturalWidth(), height);
             layout();
@@ -2029,21 +2086,31 @@ namespace ms::app
             chains->refresh();   // its buttons are about the selected channel
     }
 
+    std::vector<int> MixerView::channelsToMove() const
+    {
+        if (selection.count (current) == 0)
+            return { current };
+        return { selection.begin(), selection.end() };
+    }
+
     void MixerView::moveCurrent (int direction)
     {
         auto& song = studio.project();
-        const auto to = current + direction;
-        if (current <= 0 || to <= 0 || to >= static_cast<int> (song.mixer.size()))
+        const auto channels = channelsToMove();
+        if (! model::routing::canMoveChannels (song, channels, direction))
+        {
+            if (channels.size() > 1)
+                studio.setMessage (direction < 0 ? "The selected channels are already at the left end" : "The selected channels are already at the right end");
             return;
+        }
         studio.checkpoint();
-        if (! model::routing::moveChannel (song, current, to))
-            return;
-        // The selection follows the channels it named.
+        model::routing::moveChannels (song, channels, direction);
+        // The selection follows the channels it named; the master stays where it is.
         std::set<int> moved;
-        for (auto c : selection)
-            moved.insert (c == current ? to : c == to ? current : c);
+        for (const auto c : channels)
+            moved.insert (c > 0 ? c + direction : c);
         selection = std::move (moved);
-        current = to;
+        current += current > 0 ? direction : 0;
         studio.changed();
         panel->setChannel (current);
         const auto x = row->stripX (current);
@@ -2112,7 +2179,7 @@ namespace ms::app
         panel->refresh();
         layoutRows();
         // The middle row fills the viewport once the docked rows have taken their room.
-        row->setSize (std::max (viewport.getMaximumVisibleWidth(), row->naturalWidth()), std::max (360, viewport.getMaximumVisibleHeight()));
+        row->setSize (std::max (viewport.getMaximumVisibleWidth(), row->naturalWidth()), viewport.getMaximumVisibleHeight());
         leftRow->layout();
         rightRow->layout();
         if (chains != nullptr && chains->isShowing())

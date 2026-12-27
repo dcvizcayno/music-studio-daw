@@ -381,6 +381,36 @@ namespace ms::model::routing
         return true;
     }
 
+    bool canMoveChannels (const Project& p, const std::vector<int>& channels, int direction)
+    {
+        const auto n = static_cast<int> (p.mixer.size());
+        bool any = false;
+        for (const auto c : channels)
+        {
+            if (c <= 0)
+                continue;
+            if (c >= n || c + direction <= 0 || c + direction >= n)
+                return false;
+            any = true;
+        }
+        return any && (direction == 1 || direction == -1);
+    }
+
+    bool moveChannels (Project& p, std::vector<int> channels, int direction)
+    {
+        if (! canMoveChannels (p, channels, direction))
+            return false;
+        // The one in front goes first, so no selected channel steps over another.
+        std::sort (channels.begin(), channels.end());
+        channels.erase (std::unique (channels.begin(), channels.end()), channels.end());
+        if (direction > 0)
+            std::reverse (channels.begin(), channels.end());
+        for (const auto c : channels)
+            if (c > 0)
+                moveChannel (p, c, c + direction);
+        return true;
+    }
+
     bool applyChannelState (Project& p, int channel, MixerChannel state)
     {
         if (! valid (p, channel))

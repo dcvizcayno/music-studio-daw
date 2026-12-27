@@ -164,6 +164,7 @@ TEST_CASE ("Automation survives a save and load, with its effect found by positi
     original.findLane (pan)->setPoint ({ 4.0, 0.5f });
     original.findLane (pan)->mode = model::AutomationMode::touch;
     original.findLane (pan)->rows = 2;
+    original.findLane (pan)->height = 111;   // ADR-0224
 
     model::Project loaded;
     REQUIRE (app::projectFromJson (app::projectToJson (original), loaded).ok());
@@ -182,6 +183,8 @@ TEST_CASE ("Automation survives a save and load, with its effect found by positi
     CHECK (loaded.findLaneFor (model::AutomationTarget::pan, 2)->points[1].curve == 0.0f);
     CHECK (loaded.findLaneFor (model::AutomationTarget::pan, 2)->mode == model::AutomationMode::touch);
     CHECK (loaded.findLaneFor (model::AutomationTarget::pan, 2)->rows == 2);
+    CHECK (loaded.findLaneFor (model::AutomationTarget::pan, 2)->height == 111);
+    CHECK (l->height == 0);
     CHECK (loaded.findLaneFor (model::AutomationTarget::effectParam, 3, delayInLoaded.id, "mix")->mode == model::AutomationMode::read);
 }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -794,6 +795,7 @@ namespace ms::model
             volume, -1..1 added for pan, 0..1 added for plugin parameters; 0 = none. */
         float trim = 0.0f;
         int rows = 1;                       ///< lane height in track rows, 1 to 3
+        int height = 0;                     ///< row height in pixels once dragged (ADR-0224); 0 = by rows. See laneRowHeight()
         std::vector<AutomationPoint> points;   ///< kept sorted by beat
         /** The stretch of the song the lane covers (ADR-0222). Length 0 = from the start to the
             end of the song, growing with it (laneSpan). A lane that was resized keeps the points
@@ -817,6 +819,13 @@ namespace ms::model
         static constexpr size_t maxPoints = 4096;
         static constexpr float maxTrimDb = 24.0f;
     };
+
+    /** The height a lane's row is drawn at (ADR-0224): the one it was dragged to, else 1 to 3 track rows. */
+    inline constexpr int laneHeightMin = 48, laneHeightMax = trackHeightMax;
+    [[nodiscard]] inline int laneRowHeight (const AutomationLane& l) noexcept
+    {
+        return l.height > 0 ? std::clamp (l.height, laneHeightMin, laneHeightMax) : trackHeightNormal * std::clamp (l.rows, 1, 3);
+    }
 
     /** A built-in effect parameter's range (ADR-0099), which the model does not know: the
         caller looks it up in the effect's parameter list. Logarithmic ranges (frequencies, times)

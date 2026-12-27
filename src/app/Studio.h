@@ -273,6 +273,10 @@ namespace ms::app
         /** With `everyClipOfFile`, a length-keeping edit also moves the other clips that play
             the same file onto the edited copy (they keep their place). */
         core::Result editAudio (model::Id clipId, const AudioEditRequest&, bool everyClipOfFile = false);
+        /** The audio editor's Normalize over whole clips, one undo step for all of them (ADR-0224).
+            Each clip gets a new file of its own; other clips of the same recording stay as they are.
+            Silent clips, clips in a comp and clips that are not audio are left out. */
+        core::Result normalizeClips (const std::vector<model::Id>& clipIds, float peakDb);
         /** F02 · Spectral Repair (ADR-0153): non-destructive copy-on-write spectral edit with 1-step Undo. */
         core::Result applySpectralRepair (model::Id clipId, const dsp::spectralRepair::Request&,
                                           bool everyClipOfFile = false,

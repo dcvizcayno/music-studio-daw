@@ -721,8 +721,8 @@ namespace ms::app::keys
 
             // Mixer
             { Scope::mixer, Action::renameMixerChannel, "mixer.renameMixerChannel", "Mixer", "Rename Selected Mixer Channel" },
-            { Scope::mixer, Action::moveMixerChannelLeft, "mixer.moveMixerChannelLeft", "Mixer", "Move Selected Mixer Channel Left" },
-            { Scope::mixer, Action::moveMixerChannelRight, "mixer.moveMixerChannelRight", "Mixer", "Move Selected Mixer Channel Right" },
+            { Scope::mixer, Action::moveMixerChannelLeft, "mixer.moveMixerChannelLeft", "Mixer", "Move Selected Mixer Channels Left" },
+            { Scope::mixer, Action::moveMixerChannelRight, "mixer.moveMixerChannelRight", "Mixer", "Move Selected Mixer Channels Right" },
             { Scope::mixer, Action::selectAll, "mixer.selectAll", "Mixer", "Select All Mixer Channels" },
 
             // Routing workspace (v5.1)
@@ -938,8 +938,8 @@ namespace ms::app::keys
             { Scope::browser, Action::previousSampleToChannel, "previous sample to the selected instrument" },
             { Scope::browser, Action::nextSampleToChannel, "next sample to the selected instrument" },
             { Scope::mixer, Action::renameMixerChannel, "rename the selected channel" },
-            { Scope::mixer, Action::moveMixerChannelLeft, "move the selected channel left" },
-            { Scope::mixer, Action::moveMixerChannelRight, "move the selected channel right" },
+            { Scope::mixer, Action::moveMixerChannelLeft, "move the selected channels left" },
+            { Scope::mixer, Action::moveMixerChannelRight, "move the selected channels right" },
             { Scope::mixer, Action::selectAll, "select every channel" },
             { Scope::routing, Action::routingMaximize, "maximize or restore the routing workspace" },
             { Scope::routing, Action::routingArrange, "arrange unlocked routing nodes" },

@@ -887,6 +887,7 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 - **Pattern length (`ADR-0221`):** `patterns::{hasSteps, followLength, growForRecording}`, `Studio::{followClipLength, setPatternRunsOn}`, the right-edge drag in `ArrangementView.cpp`, `patternRunsOn` app setting (on by default).
 - **Automation length and shapes (`ADR-0222`):** `Project.h/.cpp` (`AutomationShape`, `automationSlice`, `laneSpan`, `setLaneSpan`, `moveLane`), `AutomationClips.cpp`, `Arrangements.cpp`, `AutomationUi`, `ArrangementView.cpp`, `AutomationClipEditor`, `ProjectFile.cpp`, `SongTools.cpp`, `tests/app/AutomationLaneViewTests.cpp`.
 - **Tooltip cards (`ADR-0223`):** `src/app/ui/Tooltip.h`, used by `LookAndFeel` and `MainComponent`; `tests/app/TooltipCardTests.cpp`.
+- **Fixed faders, lane heights, group channel moves, Normalize on clips (`ADR-0224`):** `MixerView.cpp` (`faderHeight`, `rackBounds`, `rackScroll`), `routing::{canMoveChannels, moveChannels}`, `AutomationLane::height`, `ArrangementView::setLaneHeight`, `Studio::normalizeClips`; `tests/app/MixerStripTests.cpp`.
 - **Open:** the owner's verdict on Lanes with a real microphone.
 
 ## 6. Developer Continuation Runbook (Exact Next Steps)

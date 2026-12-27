@@ -3018,3 +3018,15 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Security:** no network access, telemetry or new dependency.
 - **Rollback:** revert the code; nothing is saved in songs or settings.
 - **Tests:** `[tooltip]` in `tests/app/TooltipCardTests.cpp`, which also fails when a tip in the main window has no title.
+
+## ADR-0224: Fixed Faders, Lane Heights, Group Channel Moves And Normalize On Clips
+
+- **Status:** Accepted (28 Dec 2026). The owner asked for four fixes from daily use: Normalize in the clip menu, automation lanes that resize, Alt+Left/Right for every selected mixer channel, and a fader that a long effects list does not squash.
+- **Decision:**
+  - **Fader:** a strip is laid out from the bottom up. The fader is 96 px on every strip whatever the channel holds: taller only when ten full slots fit above it, and down to 72 px only when the mixer itself is very low. This replaces ADR-0087's "the fader gives up room". Effects and sends share the room above and still shrink to 12 px rows; when that is not enough they scroll with the mouse wheel, with a thin bar at the strip's edge. "+N more" stays gone. The middle row no longer has a 360 px minimum that hid outputs and levels on a low dock.
+  - **Lane height:** `AutomationLane::height` (0 = by `rows`, else 48 to 256 px), saved as `height` only when set. Drag the bottom edge of the lane's header or of its row (one undo step per drag), or Alt+wheel over the header, as on tracks (ADR-0087). The nearest Normal, Tall or Extra tall is saved in `rows` as well, so older versions open the song at about the same height. Below 60 px the header shows two lines, with its buttons side by side.
+  - **Moving channels:** `routing::moveChannels` moves the selection one place, keeping its order and gaps, as one undo step. If the outermost channel is at the end, nothing moves. The strip menu's Move left and Move right do the same when the strip is one of several selected.
+  - **Normalize:** the clip menu has the Audio tab's Normalize (0, -1, -3, -6, -12 dB) over the whole clip, or every selected audio clip in one undo step. It writes a new file per clip, as the Audio tab does; other clips of the same recording are left alone. Clips in a comp are excluded.
+- **Security:** no network access, telemetry or new dependency.
+- **Rollback:** revert the code; songs still open, without dragged lane heights.
+- **Tests:** `[mixer]` in `tests/app/MixerStripTests.cpp`, `[laneheight]` and `[normalize]` in `tests/app/AutomationLaneViewTests.cpp`, `[routing]`, and the lane round trip in `tests/app/ProjectFileTests.cpp`.

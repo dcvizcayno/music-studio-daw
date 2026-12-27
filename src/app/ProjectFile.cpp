@@ -1195,6 +1195,8 @@ namespace ms::app
                 set (o, "trim", l.trim);   // ADR-0091
             if (l.rows > 1)
                 set (o, "rows", l.rows);
+            if (l.height > 0)
+                set (o, "height", l.height);   // ADR-0224
             juce::Array<var> points;
             for (const auto& pt : l.points)
                 points.add (std::abs (pt.curve) > 1.0e-4f ? juce::Array<var> { var (pt.beat), var (pt.value), var (pt.curve) }
@@ -2497,6 +2499,8 @@ namespace ms::app
                 l.enabled = flag (v["enabled"], true);
                 l.mode = model::automationModeFromName (str (v["mode"]));
                 l.rows = juce::jlimit (1, 3, static_cast<int> (num (v["rows"], 1.0)));
+                if (const auto height = num (v["height"], 0.0); std::isfinite (height) && height > 0.0)
+                    l.height = static_cast<int> (std::clamp (height, static_cast<double> (model::laneHeightMin), static_cast<double> (model::laneHeightMax)));
                 if (const auto trim = num (v["trim"], 0.0); std::isfinite (trim))
                     l.trim = std::clamp (static_cast<float> (trim), -model::AutomationLane::maxTrimDb, model::AutomationLane::maxTrimDb);
                 if (const auto* pts = v["points"].getArray())
