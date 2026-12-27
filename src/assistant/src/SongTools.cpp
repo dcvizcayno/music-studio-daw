@@ -1285,7 +1285,14 @@ namespace ms::assistant
                     if (! isNumber (pv["bend"]) || std::abs (static_cast<double> (pv["bend"])) > 1.0) return "'bend' must be a number from -1 to 1";
                     bend = static_cast<float> (static_cast<double> (pv["bend"]));
                 }
-                next.push_back ({ barToBeat (p, bar), value, bend });
+                auto shape = model::AutomationShape::curve;
+                if (pv.hasProperty ("shape"))
+                {
+                    const auto name = pv["shape"].toString().toStdString();
+                    shape = model::automationShapeFromName (name);
+                    if (name != model::automationShapeName (shape)) return "'shape' must be curve, sCurve, smooth, halfSine, hold, stairs, smoothStairs, pulse or wave";
+                }
+                next.push_back ({ barToBeat (p, bar), value, bend, shape });
             }
             l.points.clear();
             for (const auto& pt : next)
@@ -1369,6 +1376,7 @@ namespace ms::assistant
                 if (const auto problem = readPoints (p, edited, a.raw ("points")); problem.isNotEmpty())
                     return ToolResult::failure (problem);
                 l->points = std::move (edited.points);
+                l->cover (l->points.front().beat, l->points.back().beat);
                 changes.add (juce::String (static_cast<int> (l->points.size())) + " points");
             }
             if (enabled) { l->enabled = *enabled; changes.add (*enabled ? "on" : "off"); }
@@ -2218,7 +2226,8 @@ namespace ms::assistant
 
                 auto pointItem = schema ({ { "bar", prop ("number", "1-based bar, fractions allowed: 3.5 is the middle of bar 3.") },
                                            { "value", prop ("number", "Volume in dB (-60 = silent, 0 = unity, max +1.9), pan -1..1, or the effect parameter's own value.") },
-                                           { "bend", prop ("number", "Optional -1..1: bend of the segment to the next point. Positive holds this value longer, negative moves early.") } },
+                                           { "bend", prop ("number", "Optional -1..1: bend of the segment to the next point. Positive holds this value longer, negative moves early.") },
+                                           { "shape", enumProp ({ "curve", "sCurve", "smooth", "halfSine", "hold", "stairs", "smoothStairs", "pulse", "wave" }, "Optional shape of the segment to the next point, default curve. With stairs, pulse and wave, bend sets how many (-1 few, 1 many).") } },
                                          { "bar", "value" });
                 auto pointsProp = prop ("array", "Breakpoints, any order. Replaces the lane's existing points.");
                 put (pointsProp, "items", pointItem);
@@ -2740,6 +2749,11 @@ namespace ms::assistant
                 }
                 if (! l.enabled) put (o, "enabled", false);
                 if (l.mode != model::AutomationMode::read) put (o, "mode", juce::String (model::automationModeName (l.mode)));
+                if (! l.followsSong())
+                {
+                    put (o, "from_bar", beatToBar (p, l.startBeat));
+                    put (o, "to_bar", beatToBar (p, l.startBeat + l.lengthBeats));
+                }
                 juce::Array<var> pts;
                 for (const auto& pt : l.points)
                 {
@@ -2748,6 +2762,7 @@ namespace ms::assistant
                     put (po, "bar", beatToBar (p, pt.beat));
                     put (po, "value", fromLaneValue (l, pt.value));
                     if (std::abs (pt.curve) > 1.0e-4f) put (po, "bend", round2 (pt.curve));
+                    if (pt.shape != model::AutomationShape::curve) put (po, "shape", juce::String (model::automationShapeName (pt.shape)));
                     pts.add (po);
                 }
                 put (o, "points", pts);

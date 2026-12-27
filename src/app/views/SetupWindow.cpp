@@ -851,7 +851,7 @@ namespace ms::app
         class MidiInputList final : public juce::Component
         {
         public:
-            explicit MidiInputList (juce::AudioDeviceManager& d) : devices (d) {}
+            explicit MidiInputList (Studio& s) : studio (s) {}
 
             void refresh()
             {
@@ -860,11 +860,13 @@ namespace ms::app
                 lights.clear();
                 for (const auto& info : inputs)
                 {
-                    auto* t = toggles.add (new juce::ToggleButton (info.name));
-                    t->setToggleState (devices.isMidiInputDeviceEnabled (info.identifier), juce::dontSendNotification);
+                    const bool busy = studio.midiInputWatch().isBusy (info.identifier);
+                    auto* t = toggles.add (new juce::ToggleButton (busy ? info.name + "  (in use by another program)" : info.name));
+                    t->setToggleState (studio.midiInputWanted (info.identifier)
+                                           && ! studio.engine().midi1PortsReplaced().contains (info.identifier), juce::dontSendNotification);
                     t->setTooltip ("Use " + info.name + " in Music Studio");
                     const auto id = info.identifier;
-                    t->onClick = [this, t, id] { devices.setMidiInputDeviceEnabled (id, t->getToggleState()); if (onChanged) onChanged(); };
+                    t->onClick = [this, t, id] { studio.setMidiInputWanted (id, t->getToggleState()); if (onChanged) onChanged(); };
                     addAndMakeVisible (t);
                     addAndMakeVisible (lights.add (new ActivityLight()));
                 }
@@ -917,7 +919,7 @@ namespace ms::app
             std::function<void()> onChanged;
 
         private:
-            juce::AudioDeviceManager& devices;
+            Studio& studio;
             juce::Array<juce::MidiDeviceInfo> inputs;
             juce::OwnedArray<juce::ToggleButton> toggles;
             juce::OwnedArray<ActivityLight> lights;
@@ -998,7 +1000,7 @@ namespace ms::app
             MidiPage (Studio& s, juce::PropertiesFile& p)
                 : FormPage ("MIDI", "Keyboards, pads and controllers that play Music Studio's instruments. "
                                     "New devices are switched on the first time Music Studio sees them."),
-                  studio (s), props (p), inputList (s.engine().deviceManager())
+                  studio (s), props (p), inputList (s)
             {
                 section ("Inputs");
                 row ("", playsToggle);
@@ -1056,7 +1058,7 @@ namespace ms::app
                 pauseToggle.setButtonText ("Pause the monitor");
                 pauseToggle.onClick = [this] { log.setPaused (pauseToggle.getToggleState()); };
                 styleButton (refreshButton, "Refresh", "Look for MIDI devices again");
-                refreshButton.onClick = [this] { refresh(); };
+                refreshButton.onClick = [this] { studio.checkMidiInputs(); refresh(); };
                 styleButton (clearButton, "Clear", "Clear the monitor");
                 clearButton.onClick = [this] { log.clear(); };
                 outputs.setSingleLine (true);

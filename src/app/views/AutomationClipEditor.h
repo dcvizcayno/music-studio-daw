@@ -41,6 +41,8 @@ namespace ms::app
         Studio& studio;
         model::Id curveId, clipId;
         int dragIndex = -1;
+        int bendIndex = -1;       ///< segment whose tension is being dragged
+        float bendStart = 0.0f;
         int hoverIndex = -1;
         bool dragged = false;
         juce::Label title;

@@ -2929,3 +2929,81 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Security:** no network access, telemetry or new dependency.
 - **Rollback:** remove the effect; possible without harm only until songs that use it have been saved.
 - **Consequences:** `[mrclarair]` tests cover the engine, registration, presets, editor, saving and live playback.
+
+## ADR-0218: Recording Over Clips, Layer, Tape or Lanes
+
+- **Status:** Accepted (27 Dec 2026), built at the owner's request. The owner has tried Tape with a real microphone, not Lanes yet.
+- **Context:** Recording over a clip stacked a second clip on it and both played. Punch and loop removed the audio they covered. The owner asked for two ways of working other studios offer: replace like tape, and keep every recording as a lane.
+- **Decision:**
+  - **One setting, three modes** (`model::RecordOver`), saved with the app under `recordOver`, not in the song. **Layer** is the default and is unchanged from before. A recording keeps the mode it started with.
+  - **Tape:** the recording replaces exactly what it covers. Clips are cut at its edges with 5 ms fades where sound was cut. Punch and loop replace too, and make no takes; a loop keeps the last full pass. Audio files are never deleted, and one undo brings everything back.
+  - **Tape over takes:** the recording joins the group as a take that plays there. Take clips are rebuilt from the comp, so cutting them would not survive a reload.
+  - **Lanes:** clips the recording meets become a take named "Original", and groups it meets become one group, so two groups never overlap on a track. The new take plays only where it was recorded. Comp choices, locked ranges and saved comps are kept. A first recording on empty track stays an ordinary clip.
+  - **Lanes under the track:** the arrangement shows one row per take right under the track, above its automation. They open after a Lanes recording and while Lanes is chosen; the plus or minus button in the track header, or its menu, shows or hides them. Drag across a lane to use it there, or press Play on a lane to hear only that one. The owner asked for this after the first try, because lanes seen only in the Takes tab looked the same as Tape. Which tracks show lanes is a view choice, not saved in the song.
+  - **Kinds stay apart:** audio only meets audio and notes only meet notes.
+  - **Takes of different lengths:** choosing a take uses it only where it has audio, and deleting one hands its place to the newest take that has sound there.
+  - The rules live in `ms/model/RecordOver.h`; `Studio` only calls them.
+- **Unchanged:** the Punch Assistant, Retrospective Record, the looper and Pattern mode recording ignore the setting.
+- **Alternatives:** showing lanes only in the Takes tab (tried first, see above). Playing several lanes at once (Layer does that).
+- **Limits:** Tape works per track and kind, so notes for one instrument replace a note clip of another on the same track. Overdubbing drums needs Layer. In Lanes a clip that only partly overlaps joins the group whole.
+- **Security:** no network access, telemetry or new dependency.
+- **Rollback:** choose Layer, or revert the code. The song format did not change, so songs made in any mode open in older builds.
+- **Consequences:** `[recordover]` tests cover the rules, and press Record in `Studio` with a test tone for ordinary, punch and loop recording. `[takelanes]` tests click and drag the lanes in the arrangement.
+
+## ADR-0219: Recorded Notes Go To The Instrument's Own Track
+
+- **Status:** Accepted (27 Dec 2026), after the owner could hear a MIDI keyboard but not record it in the piano roll.
+- **Context:** The piano roll played the keyboard but had no Record button, so nothing said that playing was not recording. When Record was pressed, the notes followed the audio to the record track (ADR-0089) and the instrument's own track stayed empty.
+- **Decision:**
+  - **Notes and sound have separate targets.** Sound keeps `routing::recordTarget`. Notes go to `routing::noteTarget`: the selected MIDI track when it plays the instrument or is empty, else the first MIDI track that plays it, else the audio's track as before. One recording stays one undo step, and punch, loop, Tape and Lanes apply on each track.
+  - **Notes only:** with the instrument's track selected and no track armed for audio, no audio file is made and nothing is armed. An armed audio track still records beside the notes.
+  - **Empty clips give way:** a clip that holds nothing, such as the one a new instrument track starts with, is replaced by the recording that covers it (`clearEmptyClips`).
+  - **Piano roll:** a Record button that a narrow dock never hides, the notes drawn as they are played, a view that follows them, and a hint in an empty pattern.
+  - **Takes and the piano roll:** after a recording it shows the take that plays; pressing Play on a lane, dragging across it or clicking it shows that take.
+- **Unchanged:** the Punch Assistant, Pattern mode recording, step record and the score log. Every connected keyboard plays and records the selected instrument.
+- **Security:** no network access, telemetry or new dependency.
+- **Rollback:** revert the code; the song format did not change.
+- **Consequences:** `[midirecord]` tests play a keyboard into the engine while the app's own Record runs.
+
+## ADR-0220: MIDI Keyboards Held By Another Program
+
+- **Status:** Accepted (27 Dec 2026), after the owner recorded twice and got nothing because a second window held the keyboards.
+- **Context:** Windows lets one program at a time open most USB keyboards. The app tried once at start, said nothing when that failed, and saved only the inputs that were open, so a busy keyboard could stay switched off for good.
+- **Decision:**
+  - `engine::MidiInputWatch` opens every wanted input and tries the refused ones again every 3 seconds, only while there are any.
+  - The status line, an empty piano roll, Setup and a recording that caught nothing all name the busy keyboard. A message says when it is back.
+  - The app saves which inputs the user switched **off** (`midiInputsOff`). Settings from before keep their switched-off inputs off.
+- **Limits:** the system does not say why an input will not open, so the text says "probably".
+- **Security:** no network access, telemetry or new dependency.
+- **Rollback:** revert the code; older builds ignore the new setting.
+- **Consequences:** `[midiwatch]` tests use pretend keyboards and never open real ones.
+
+## ADR-0221: Piano Roll Patterns Follow Their Clip, And Recording Runs On
+
+- **Status:** Accepted (27 Dec 2026), after the owner stretched a clip to 8 bars and recorded: the pattern stayed 1 bar, so every pass landed on the same bar.
+- **Decision:**
+  - Dragging a pattern clip's right end makes its piano roll pattern as long. Existing notes are written out in whole repeats, so every clip sounds the same. **Ctrl+drag** repeats the pattern instead.
+  - In Pattern mode, Record keeps going past the end until Stop, and the pattern grows in whole bars. Its only clip grows too, up to the next clip. A clip already stretched over a short pattern is written out when recording starts.
+  - Recording options > **Pattern mode: keep recording until I stop** (on by default) switches back to loop and add.
+  - Patterns with rack steps always loop, in both cases.
+- **Limits:** a pattern holds 4096 steps (256 bars of 4/4). Longer clips loop, and notes recorded past that are dropped.
+- **Also:** a keyboard switched off in Setup is saved at once (ADR-0220 saved it only with the recording options).
+- **Security:** no network access, telemetry or new dependency.
+- **Rollback:** revert the code; songs hold ordinary patterns and clips.
+- **Consequences:** changes ADR-0072's default for patterns without steps. Tests: `[follow]`.
+
+## ADR-0222: Automation Has A Length, Shapes And Handles
+
+- **Status:** Accepted (27 Dec 2026), after the owner found that automation ran on forever and asked for a length that matches the song, can be resized, and has the controls he knows from FL Studio's public manual.
+- **Decision:**
+  - A lane is drawn as a clip with a title bar, a menu arrow and its length. By default it ends with the song (last clip, or its own last point if later, on a bar) and grows with it: `laneSpan`.
+  - Dragging an edge gives it a length of its own (`AutomationLane::startBeat`, `lengthBeats`); dragging the title bar moves it with its points. Snap applies, Shift moves freely. **Length follows the song** in its menu goes back.
+  - Resizing never deletes points. Before and after the lane the value at its edge holds, so the control does not jump. Existing songs play exactly as before.
+  - `AutomationPoint::shape`: curve, S-curve, smooth, half sine, hold, stairs, smooth stairs, pulse, wave. A ring half way along each segment sets its bend, or how many steps or waves it has. Pulse and wave swing between their two points.
+  - Point menu: shapes, type in, copy and paste a value, delete. The clip editor (ADR-0085) has the same shapes and rings. A new automation clip runs to the end of the song instead of four bars.
+  - `automationSlice` keeps a shape exact where a clip or a lane's end cuts it.
+- **Song file:** optional lane keys `start` and `length`, and `shapes` beside `points`. Older versions read every point and play plain curves over the whole song.
+- **Limits:** one block per lane; repeats and copies need an automation clip ("Move into an automation clip"). No own name or colour for a lane.
+- **Security:** no network access, telemetry or new dependency.
+- **Rollback:** revert the code; songs still open.
+- **Tests:** `[lanelength]`, `[shapes]`.

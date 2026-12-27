@@ -955,7 +955,10 @@ namespace ms::app
             struct Value { double beat; float value; };
             /** point: one point; move: the selected points; bend: a segment's curve;
                 freehand: drawing; box: a selection rectangle. */
-            enum class Kind { point, move, bend, freehand, box };
+            enum class Kind { point, move, bend, freehand, box, block, leftEdge, rightEdge };
+            // block: the whole lane by its title bar; the edges: its length (ADR-0222)
+            model::LaneSpan span;                           // the lane's stretch when the drag began
+            double grabBeat = 0.0;
             model::Id laneId = model::invalidId;
             int point = -1;
             bool dragging = false, checkpointTaken = false;
@@ -963,6 +966,7 @@ namespace ms::app
             std::vector<model::AutomationPoint> original;   // the lane's points when the drag began
             std::vector<model::AutomationPoint> drawn;      // freehand points so far
             std::vector<bool> originalSelected;
+            model::AutomationLane originalLane;             // moving or resizing the lane
             int segment = -1;
             float startCurve = 0.0f;
             juce::Point<float> start;
@@ -1001,7 +1005,14 @@ namespace ms::app
                 addAndMakeVisible (*b);
             addChildComponent (disclosure);
             disclosure.setTooltip ("Show or hide the tracks in this folder");
-            disclosure.onClick = [this] { toggle ([] (model::Track& t) { t.collapsed = ! t.collapsed; }); };
+            disclosure.onClick = [this]
+            {
+                const auto* t = owner.studio.project().findTrack (trackId);
+                if (t != nullptr && t->kind != model::TrackKind::folder)
+                    owner.studio.setTakeLanesShown (trackId, ! owner.studio.takeLanesShown (*t));
+                else
+                    toggle ([] (model::Track& f) { f.collapsed = ! f.collapsed; });
+            };
 
             muteButton.onClick = [this] { toggle ([] (model::Track& t) { t.muted = ! t.muted; }); };
             soloButton.onClick = [this]
@@ -1041,9 +1052,11 @@ namespace ms::app
                 return;
             name.setText (juce::String::fromUTF8 (t->name.c_str()), juce::dontSendNotification);
             const bool isFolder = t->kind == model::TrackKind::folder;
-            disclosure.setVisible (isFolder);
-            disclosure.setIcon (t->collapsed ? ui::icons::plus() : ui::icons::minus());
-            disclosure.setTooltip (t->collapsed ? "Show the tracks in this folder" : "Hide the tracks in this folder");
+            const bool lanesOpen = owner.studio.takeLanesShown (*t);
+            disclosure.setVisible (isFolder || ! t->takeGroups.empty());
+            disclosure.setIcon ((isFolder ? t->collapsed : ! lanesOpen) ? ui::icons::plus() : ui::icons::minus());
+            disclosure.setTooltip (isFolder ? (t->collapsed ? "Show the tracks in this folder" : "Hide the tracks in this folder")
+                                            : (lanesOpen ? "Hide this track's take lanes" : "Show this track's takes as lanes"));
             armButton.setVisible (t->holdsClips());
             muteButton.setTooltip (isFolder ? "Mute every track in this folder" : "Mute track");
             soloButton.setTooltip (isFolder ? "Solo every track in this folder" : "Solo track (Ctrl-click: only this one). Drag the header to reorder.");
@@ -1372,6 +1385,8 @@ namespace ms::app
                 if (own > 0)
                     m.addItem (720, "Show its automation lanes (" + juce::String (own) + ")", true, ! self->lanesHidden);
             }
+            if (! self->takeGroups.empty())
+                m.addItem (721, "Show its takes as lanes", true, owner.studio.takeLanesShown (*self));
             m.addSubMenu ("Colour", colours);
             {
                 // Row height (ADR-0087). Also: drag the header's bottom edge, or Alt+wheel over it.
@@ -1451,6 +1466,12 @@ namespace ms::app
                 {
                     toggle ([] (model::Track& t) { t.lanesHidden = ! t.lanesHidden; });
                     owner.resized();
+                    return;
+                }
+                if (r == 721)
+                {
+                    if (const auto* t = s.findTrack (trackId))
+                        owner.studio.setTakeLanesShown (trackId, ! owner.studio.takeLanesShown (*t));
                     return;
                 }
                 if (r == 701 || r == 702)
@@ -1739,6 +1760,135 @@ namespace ms::app
     };
 
     // =================================================================================
+    /** The names of a track's take lanes (ADR-0218), with a button per lane that plays only it. */
+    class ArrangementView::TakeLaneHeader final : public juce::Component
+    {
+    public:
+        TakeLaneHeader (ArrangementView& o, model::Id track, int laneRow) : owner (o), trackId (track), row (laneRow)
+        {
+            useButton.setTooltip ("Play only this lane, wherever it has sound. To mix lanes, drag across the parts you want.");
+            useButton.onClick = [this] { useEverywhere(); };
+            addAndMakeVisible (useButton);
+            refresh();
+        }
+
+        void refresh()
+        {
+            bool any = false, all = true;
+            forEachTake ([&] (const model::TakeGroup& g, const model::Take& take)
+            {
+                for (const auto& [from, to] : model::recordedSpans (take, g.fromBeat, g.toBeat))
+                {
+                    any = true;
+                    double at = from;
+                    for (const auto& s : g.comp)
+                        if (s.takeId == take.id && s.fromBeat <= at + 1.0e-6)
+                            at = std::max (at, s.toBeat);
+                    all = all && at >= to - 0.02;
+                }
+            });
+            useButton.setToggleState (any && all, juce::dontSendNotification);
+            repaint();
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            auto r = getLocalBounds();
+            g.setColour (colour::panel);
+            g.fillRect (r);
+            g.setColour (colour::hairline);
+            g.fillRect (r.removeFromBottom (1));
+            juce::StringArray names;
+            forEachTake ([&names] (const model::TakeGroup&, const model::Take& take)
+                         { names.addIfNotAlreadyThere (juce::String::fromUTF8 (take.name.c_str())); });
+            r.removeFromLeft (18);   // indented under its track
+            g.setColour (takeColour (static_cast<size_t> (row)));
+            g.fillRect (r.removeFromLeft (3).reduced (0, 10));
+            g.setColour (colour::text);
+            g.setFont (font (type::label, Weight::medium));
+            g.drawText (names.joinIntoString (", "), r.withTrimmedLeft (space::sm).withRight (useButton.getX() - space::xs),
+                        juce::Justification::centredLeft, true);
+        }
+
+        void resized() override { useButton.setBounds (getLocalBounds().reduced (space::sm, 0).removeFromRight (40).withSizeKeepingCentre (40, 20)); }
+
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            owner.studio.selectTrack (trackId);
+            if (e.mods.isPopupMenu())
+                showMenu (this);
+        }
+
+        void showMenu (juce::Component* target)
+        {
+            juce::PopupMenu m;
+            m.addItem (1, "Play only this lane");
+            m.addItem (2, "Open in Takes");
+            m.addSeparator();
+            m.addItem (3, "Delete this take");
+            m.addItem (4, "Hide the take lanes");
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target),
+                             [safe = juce::Component::SafePointer<TakeLaneHeader> (this)] (int r)
+            {
+                if (safe == nullptr || r == 0)
+                    return;
+                auto& o = safe->owner;
+                const auto id = safe->trackId;
+                if (r == 1)
+                    safe->useEverywhere();
+                else if (r == 2)
+                {
+                    o.studio.selectTrack (id);
+                    if (o.onOpenTakes) o.onOpenTakes();
+                }
+                else if (r == 3)
+                {
+                    // With several groups on the track, the take under the playhead, else the first.
+                    model::Id group = model::invalidId, take = model::invalidId;
+                    const auto beat = o.studio.playhead();
+                    safe->forEachTake ([&] (const model::TakeGroup& g, const model::Take& t)
+                    {
+                        if (group == model::invalidId || (beat >= g.fromBeat && beat < g.toBeat))
+                        {
+                            group = g.id;
+                            take = t.id;
+                        }
+                    });
+                    o.studio.removeTake (id, group, take);   // may delete this header
+                }
+                else
+                    o.studio.setTakeLanesShown (id, false);   // deletes this header
+            });
+        }
+
+    private:
+        template <typename Fn>
+        void forEachTake (Fn&& fn) const
+        {
+            if (const auto* t = owner.studio.project().findTrack (trackId))
+                for (const auto& g : t->takeGroups)
+                    if (static_cast<size_t> (row) < g.takes.size())
+                        fn (g, g.takes[static_cast<size_t> (row)]);
+        }
+
+        void useEverywhere()
+        {
+            struct Pick { model::Id group, take; double from, to; };
+            std::vector<Pick> picks;
+            forEachTake ([&picks] (const model::TakeGroup& g, const model::Take& t) { picks.push_back ({ g.id, t.id, g.fromBeat, g.toBeat }); });
+            auto& studio = owner.studio;
+            const auto id = trackId;
+            for (const auto& p : picks)   // one step per group; almost always one
+                studio.useTake (id, p.group, p.from, p.to, p.take);
+        }
+
+        ArrangementView& owner;
+        model::Id trackId;
+        int row;
+        PillToggle useButton { "Play", colour::accent };
+    };
+
+    // =================================================================================
     class ArrangementView::Headers final : public juce::Component
     {
     public:
@@ -1768,6 +1918,23 @@ namespace ms::app
             }
             for (auto& r : rows)
                 r->refresh();
+
+            std::vector<std::pair<model::Id, int>> wanted;
+            for (const auto index : owner.shownTracks())
+                for (int row = 0; row < owner.takeLaneCount (index); ++row)
+                    wanted.push_back ({ song.tracks[static_cast<size_t> (index)].id, row });
+            if (wanted != takeRowIds)
+            {
+                takeRows.clear();
+                for (const auto& [track, row] : wanted)
+                {
+                    takeRows.push_back (std::make_unique<TakeLaneHeader> (owner, track, row));
+                    addAndMakeVisible (*takeRows.back());
+                }
+                takeRowIds = std::move (wanted);
+            }
+            for (auto& r : takeRows)
+                r->refresh();
             layout();
         }
 
@@ -1789,6 +1956,10 @@ namespace ms::app
                     rows[i]->setBounds (0, owner.laneRowY (lane), getWidth(), owner.laneHeight (lane));
                 }
             }
+            for (size_t i = 0; i < takeRows.size(); ++i)
+                if (const auto index = owner.studio.project().trackIndex (takeRowIds[i].first); index >= 0)
+                    takeRows[i]->setBounds (0, owner.trackRowY (index) + owner.trackHeightAt (index) + takeRowIds[i].second * takeLaneHeight,
+                                            getWidth(), takeLaneHeight);
         }
 
         void resized() override { layout(); }
@@ -1855,6 +2026,8 @@ namespace ms::app
         ArrangementView& owner;
         std::vector<std::unique_ptr<HeaderRow>> rows;
         std::vector<model::Id> rowIds;
+        std::vector<std::unique_ptr<TakeLaneHeader>> takeRows;
+        std::vector<std::pair<model::Id, int>> takeRowIds;   ///< track and lane of each
         int dropGap = -1;
 
     public:
@@ -2005,6 +2178,8 @@ namespace ms::app
                 drawTrackCrossfades (g, track, xfs, index);
             }
 
+            drawTakeLanes (g, song);
+
             // Automation lanes, below the tracks
             for (size_t i = 0; i < song.automation.size(); ++i)
                 drawLane (g, song, song.automation[i], static_cast<int> (i));
@@ -2072,17 +2247,20 @@ namespace ms::app
             const auto& live = owner.studio.livePreview();
             if (! owner.studio.isRecording() || live.trackId == model::invalidId)
                 return;
-            const auto row = song.trackIndex (live.trackId);
-            if (row < 0 || ! owner.isTrackRowShown (row))
-                return;
-            const auto area = juce::Rectangle<float> (0.0f, static_cast<float> (owner.trackRowY (row)) + 2.0f,
-                                                      static_cast<float> (getWidth()), static_cast<float> (owner.trackHeightAt (row)) - 5.0f);
+            const auto rowArea = [&] (model::Id track)   // empty when the row is hidden
+            {
+                const auto row = song.trackIndex (track);
+                return row < 0 || ! owner.isTrackRowShown (row) ? juce::Rectangle<float>()
+                    : juce::Rectangle<float> (0.0f, static_cast<float> (owner.trackRowY (row)) + 2.0f,
+                                              static_cast<float> (getWidth()), static_cast<float> (owner.trackHeightAt (row)) - 5.0f);
+            };
+            const auto area = rowArea (live.trackId), noteArea = rowArea (live.noteTrackId);
             const auto mid = area.getCentreY();
             const auto half = area.getHeight() * 0.42f;
 
             auto drawPeaks = [&] (const std::vector<std::pair<double, float>>& peaks, juce::Colour c)
             {
-                if (peaks.size() < 2)
+                if (peaks.size() < 2 || area.isEmpty())
                     return;
                 const auto x0 = static_cast<float> (owner.beatToX (peaks.front().first));
                 const auto x1 = static_cast<float> (owner.beatToX (peaks.back().first));
@@ -2108,13 +2286,13 @@ namespace ms::app
             drawPeaks (live.ghost, colour::record.withAlpha (0.3f));
             drawPeaks (live.peaks, colour::record.withAlpha (0.85f));
 
-            if (! live.midi.empty())
+            if (! live.midi.empty() && ! noteArea.isEmpty())
             {
                 const auto lastPass = live.midi.back().pass;
                 std::map<int, double> held;   // key -> start beat, for the current pass
                 auto dash = [&] (int key, double from, double to, bool current)
                 {
-                    const auto y = area.getBottom() - 3.0f - (static_cast<float> (key) / 127.0f) * (area.getHeight() - 6.0f);
+                    const auto y = noteArea.getBottom() - 3.0f - (static_cast<float> (key) / 127.0f) * (noteArea.getHeight() - 6.0f);
                     const auto x0 = static_cast<float> (owner.beatToX (from));
                     const auto x1 = static_cast<float> (owner.beatToX (to));
                     g.setColour (colour::record.withAlpha (current ? 0.9f : 0.3f));
@@ -2142,6 +2320,124 @@ namespace ms::app
             }
         }
 
+        // ---- take lanes (ADR-0218)
+        struct TakeDrag
+        {
+            model::Id track = model::invalidId, group = model::invalidId, take = model::invalidId;
+            int row = -1;
+            double anchor = 0.0, from = 0.0, to = 0.0;
+        };
+        TakeDrag takeDrag;
+
+        /** The group with a take in this row nearest to the beat (inside it, or beside it). */
+        const model::TakeGroup* takeGroupNear (const TakeRow& at, double beat) const
+        {
+            const model::TakeGroup* best = nullptr;
+            double bestDistance = 0.0;
+            for (const auto& g : owner.studio.project().tracks[static_cast<size_t> (at.track)].takeGroups)
+            {
+                if (static_cast<size_t> (at.row) >= g.takes.size())
+                    continue;
+                const auto distance = std::max ({ g.fromBeat - beat, beat - g.toBeat, 0.0 });
+                if (best == nullptr || distance < bestDistance)
+                {
+                    best = &g;
+                    bestDistance = distance;
+                }
+            }
+            return best;
+        }
+
+        void drawTakeLanes (juce::Graphics& g, const model::Project& song)
+        {
+            for (const auto index : owner.shownTracks())
+            {
+                const auto count = owner.takeLaneCount (index);
+                const auto top = owner.trackRowY (index) + owner.trackHeightAt (index);
+                const auto& track = song.tracks[static_cast<size_t> (index)];
+                for (int row = 0; row < count; ++row)
+                {
+                    const juce::Rectangle<int> r (0, top + row * takeLaneHeight, getWidth(), takeLaneHeight);
+                    if (r.getBottom() < 0 || r.getY() > getHeight())
+                        continue;
+                    g.setColour (colour::panel.withAlpha (0.55f));
+                    g.fillRect (r);
+                    g.setColour (colour::hairline);
+                    g.fillRect (r.withTop (r.getBottom() - 1));
+                    for (const auto& group : track.takeGroups)
+                        if (static_cast<size_t> (row) < group.takes.size())
+                            drawTakeLane (g, owner.studio, group, static_cast<size_t> (row), r,
+                                          [this] (double beat) { return static_cast<float> (owner.beatToX (beat)); });
+                    if (takeDrag.track == track.id && takeDrag.row == row && takeDrag.to > takeDrag.from)
+                    {
+                        const auto x0 = static_cast<float> (owner.beatToX (takeDrag.from)), x1 = static_cast<float> (owner.beatToX (takeDrag.to));
+                        const juce::Rectangle<float> swipe (x0, static_cast<float> (r.getY()), x1 - x0, static_cast<float> (r.getHeight()));
+                        g.setColour (colour::accent.withAlpha (0.25f));
+                        g.fillRect (swipe);
+                        g.setColour (colour::accent);
+                        g.drawRect (swipe, 1.5f);
+                    }
+                }
+            }
+        }
+
+        void takeMouseDown (const juce::MouseEvent& e, const TakeRow& at)
+        {
+            const auto trackId = owner.studio.project().tracks[static_cast<size_t> (at.track)].id;
+            owner.studio.selectTrack (trackId);
+            const auto beat = std::max (0.0, owner.xToBeat (e.x));
+            const auto* group = takeGroupNear (at, beat);
+            if (group == nullptr)
+                return;
+            const auto groupId = group->id, takeId = group->takes[static_cast<size_t> (at.row)].id;
+            if (e.mods.isPopupMenu())
+            {
+                juce::PopupMenu m;
+                m.addItem (1, "Play only this take");
+                m.addItem (2, "Open in Takes");
+                m.addSeparator();
+                m.addItem (3, "Delete this take");
+                m.showMenuAsync (juce::PopupMenu::Options(), [safe = juce::Component::SafePointer<Lanes> (this), trackId, groupId, takeId] (int r)
+                {
+                    if (safe == nullptr)
+                        return;
+                    auto& o = safe->owner;
+                    if (const auto* g = model::findTakeGroup (o.studio.project(), trackId, groupId); r == 1 && g != nullptr)
+                        o.studio.useTake (trackId, groupId, g->fromBeat, g->toBeat, takeId);
+                    else if (r == 2 && o.onOpenTakes)
+                        o.onOpenTakes();
+                    else if (r == 3)
+                        o.studio.removeTake (trackId, groupId, takeId);
+                });
+                return;
+            }
+            takeDrag = { trackId, groupId, takeId, at.row, beat, beat, beat };
+        }
+
+        void takeMouseDrag (const juce::MouseEvent& e)
+        {
+            if (std::abs (e.getDistanceFromDragStartX()) < 4 && takeDrag.to <= takeDrag.from)
+                return;
+            const auto beat = std::max (0.0, owner.xToBeat (e.x));
+            const auto low = std::min (takeDrag.anchor, beat), high = std::max (takeDrag.anchor, beat);
+            const auto step = e.mods.isAltDown() ? 0.0 : snapBeats (owner.snap, owner.studio.project().beatsPerBar());
+            takeDrag.from = step > 0.0 ? std::floor (low / step + 1.0e-9) * step : low;
+            takeDrag.to = step > 0.0 ? std::ceil (high / step - 1.0e-9) * step : high;
+            repaint();
+        }
+
+        void takeMouseUp()
+        {
+            const auto d = std::exchange (takeDrag, {});
+            repaint();
+            if (d.to - d.from > 1.0e-3)
+                owner.studio.useTake (d.track, d.group, d.from, d.to, d.take);
+            else if (owner.studio.showTakeNotes (d.track, d.group, d.take))
+                owner.studio.setMessage ("Showing this take's notes. Drag across a take to use it there");
+            else
+                owner.studio.setMessage ("Drag across a take to use it there");
+        }
+
         // ---- automation lanes
         static constexpr float pointRadius = 4.0f;
         static constexpr float pointHit = 8.0f;
@@ -2150,7 +2446,44 @@ namespace ms::app
         {
             const auto y = owner.laneRowY (laneIndex);
             return juce::Rectangle<float> (0.0f, static_cast<float> (y), static_cast<float> (getWidth()), static_cast<float> (owner.laneHeight (laneIndex)))
-                .reduced (0.0f, 8.0f);
+                .withTrimmedTop (static_cast<float> (clipTitleHeight) + 9.0f).withTrimmedBottom (8.0f);
+        }
+
+        /** The lane drawn as a clip: from where it starts to where it ends (ADR-0222). */
+        juce::Rectangle<float> laneBlock (const model::Project& song, const model::AutomationLane& l, int laneIndex) const
+        {
+            const auto span = model::laneSpan (song, l);
+            const auto x0 = static_cast<float> (owner.beatToX (span.from)), x1 = static_cast<float> (owner.beatToX (span.to));
+            return { x0 + 0.5f, static_cast<float> (owner.laneRowY (laneIndex)) + 2.0f,
+                     std::max (4.0f, x1 - x0 - 1.0f), static_cast<float> (owner.laneHeight (laneIndex)) - 5.0f };
+        }
+
+        enum class LanePart { outside, body, title, menu, leftEdge, rightEdge };
+        LanePart lanePartAt (const model::Project& song, const model::AutomationLane& l, int laneIndex, juce::Point<float> pos) const
+        {
+            const auto r = laneBlock (song, l, laneIndex);
+            const auto grab = std::min (5.0f, r.getWidth() / 4.0f);
+            if (std::abs (pos.x - r.getRight()) <= grab) return LanePart::rightEdge;
+            if (std::abs (pos.x - r.getX()) <= grab)     return LanePart::leftEdge;
+            if (pos.x < r.getX() || pos.x > r.getRight()) return LanePart::outside;
+            if (pos.y > r.getY() + static_cast<float> (clipTitleHeight)) return LanePart::body;
+            return pos.x < std::max (r.getX(), 0.0f) + 20.0f ? LanePart::menu : LanePart::title;
+        }
+
+        std::optional<juce::Point<float>> tensionHandle (const model::Project& song, const model::AutomationLane& l, size_t i, juce::Rectangle<float> area) const
+        {
+            if (i + 1 >= l.points.size())
+                return std::nullopt;
+            return automation::tensionHandle (song, l, i, pointPosition (song, l, l.points[i], area), pointPosition (song, l, l.points[i + 1], area), area);
+        }
+
+        int tensionAt (const model::Project& song, const model::AutomationLane& l, int laneIndex, juce::Point<float> pos) const
+        {
+            const auto area = laneArea (laneIndex);
+            for (size_t i = 0; i + 1 < l.points.size(); ++i)
+                if (const auto h = tensionHandle (song, l, i, area); h && h->getDistanceFrom (pos) <= 7.0f)
+                    return static_cast<int> (i);
+            return -1;
         }
 
         juce::Point<float> pointPosition (const model::Project& song, const model::AutomationLane& l, const model::AutomationPoint& pt,
@@ -2174,62 +2507,105 @@ namespace ms::app
 
             const auto area = laneArea (index);
             const auto on = l.enabled && l.mode != model::AutomationMode::off && automation::isPlayable (song, l);
-            const auto& lineColour = on ? colour::accent : colour::textFaint;
+            const auto lineColour = on ? colour::accent : colour::textFaint;
+            const auto span = model::laneSpan (song, l);
+            const auto block = laneBlock (song, l, index);
+            if (block.getRight() < 0.0f || block.getX() > static_cast<float> (getWidth()))
+                return;
+
+            // The lane as a clip: a title bar to move it by, a menu arrow, and its length.
+            g.setColour (lineColour.withAlpha (0.07f));
+            g.fillRoundedRectangle (block, size::radiusSmall);
+            const auto titleBar = block.withHeight (static_cast<float> (clipTitleHeight));
+            const auto titleFill = lineColour.withAlpha (on ? 0.88f : 0.45f);
+            const auto ink = textOnColour (titleFill);
+            {
+                juce::Graphics::ScopedSaveState clip (g);
+                g.reduceClipRegion (titleBar.toNearestInt());
+                g.setColour (titleFill);
+                g.fillRoundedRectangle (block, size::radiusSmall);
+            }
+            g.setColour (lineColour.withAlpha (0.85f));
+            g.drawRoundedRectangle (block.reduced (0.5f), size::radiusSmall, 1.0f);
+            {
+                auto text = titleBar.withLeft (std::max (titleBar.getX(), 0.0f)).withRight (std::min (titleBar.getRight(), static_cast<float> (getWidth()))).reduced (6.0f, 0.0f);
+                const auto arrow = text.removeFromLeft (14.0f).withSizeKeepingCentre (7.0f, 4.0f).translated (-3.0f, 0.0f);
+                juce::Path tri;
+                tri.addTriangle (arrow.getTopLeft(), arrow.getTopRight(), { arrow.getCentreX(), arrow.getBottom() });
+                g.setColour (ink);
+                g.fillPath (tri);
+                g.setFont (font (type::caption, Weight::medium));
+                if (text.getWidth() > 260.0f)
+                {
+                    const auto bars = (span.to - span.from) / std::max (1.0e-6, song.beatsPerBar());
+                    const auto whole = std::abs (bars - std::round (bars)) < 0.005;
+                    g.drawText (juce::String (bars, whole ? 0 : 2) + (std::abs (bars - 1.0) < 0.005 ? " bar" : " bars")
+                                    + (l.followsSong() ? ", follows the song" : ""),
+                                text.removeFromRight (150.0f), juce::Justification::centredRight, true);
+                }
+                g.drawText (automation::name (song, l).replace ("  ", " "), text, juce::Justification::centredLeft, true);
+            }
+            juce::Graphics::ScopedSaveState inBlock (g);
+            g.reduceClipRegion (block.expanded (pointRadius + 3.0f, 0.0f).toNearestInt());
 
             if (l.points.empty())
             {
                 const auto y = area.getBottom() - automation::toNorm (song, l, automation::currentControlValue (song, l)) * area.getHeight();
                 g.setColour (colour::textFaint);
                 const float dashes[] { 4.0f, 4.0f };
-                g.drawDashedLine ({ 0.0f, y, static_cast<float> (getWidth()), y }, dashes, 2, 1.0f);
+                g.drawDashedLine ({ block.getX(), y, block.getRight(), y }, dashes, 2, 1.0f);
                 g.setFont (font (type::caption));
-                const auto hint = area.toNearestInt().withTrimmedLeft (space::md);
-                g.drawText ("Click to add a point, Ctrl-drag (or the pen) to draw. Alt-drag a segment bends it; Shift-drag selects points.",
+                const auto hint = area.withLeft (std::max (block.getX(), 0.0f)).withRight (std::min (block.getRight(), area.getRight())).toNearestInt().reduced (space::md, 0);
+                g.drawText ("Click to add a point, Ctrl-drag (or the pen) to draw. Drag a small ring to bend; right-click for shapes.",
                             y < area.getCentreY() ? hint.withTrimmedTop (hint.getHeight() / 2) : hint.withTrimmedBottom (hint.getHeight() / 2),
                             juce::Justification::centredLeft, true);
                 return;
             }
 
-            // Curve: flat before the first point and after the last, straight lines between.
+            // The curve inside the lane's stretch, in small steps where a segment has a shape.
             juce::Path curve;
-            const auto first = pointPosition (song, l, l.points.front(), area);
-            curve.startNewSubPath (0.0f, first.y);
+            const auto left = std::max (block.getX(), -4.0f), right = std::min (block.getRight(), static_cast<float> (getWidth()) + 4.0f);
+            const auto yAt = [&] (double beat) { return area.getBottom() - automation::toNorm (song, l, l.valueAt (beat)) * area.getHeight(); };
+            curve.startNewSubPath (left, yAt (owner.xToBeat (left)));
             for (size_t i = 0; i < l.points.size(); ++i)
             {
-                const auto& pt = l.points[i];
-                const auto pos = pointPosition (song, l, pt, area);
-                if (i > 0 && std::abs (l.points[i - 1].curve) > 1.0e-4f)
+                const auto pos = pointPosition (song, l, l.points[i], area);
+                if (i > 0 && (std::abs (l.points[i - 1].curve) > 1.0e-4f || l.points[i - 1].shape != model::AutomationShape::curve))
                 {
-                    // A bent segment: follow the curve in small steps.
-                    const auto& a = l.points[i - 1];
-                    const auto from = pointPosition (song, l, a, area);
-                    const auto steps = juce::jlimit (4, 48, static_cast<int> ((pos.x - from.x) / 6.0f));
-                    for (int k = 1; k < steps; ++k)
-                    {
-                        const auto t = static_cast<float> (k) / static_cast<float> (steps);
-                        const auto beat = a.beat + (pt.beat - a.beat) * t;
-                        const auto value = l.valueAt (beat);
-                        curve.lineTo (std::max (0.0f, static_cast<float> (owner.beatToX (beat))),
-                                      area.getBottom() - automation::toNorm (song, l, value) * area.getHeight());
-                    }
+                    const auto from = static_cast<float> (owner.beatToX (l.points[i - 1].beat));
+                    for (auto x = std::max (from, left) + 1.0f; x < std::min (pos.x, right); x += 1.0f)
+                        curve.lineTo (x, yAt (owner.xToBeat (x)));
                 }
-                curve.lineTo (std::max (0.0f, pos.x), pos.y);
+                if (pos.x > left && pos.x < right)
+                    curve.lineTo (pos);
             }
-            curve.lineTo (static_cast<float> (getWidth()), pointPosition (song, l, l.points.back(), area).y);
+            curve.lineTo (right, yAt (std::min (owner.xToBeat (right), span.to)));
 
             auto fill = curve;
-            fill.lineTo (static_cast<float> (getWidth()), area.getBottom());
-            fill.lineTo (0.0f, area.getBottom());
+            fill.lineTo (right, area.getBottom());
+            fill.lineTo (left, area.getBottom());
             fill.closeSubPath();
-            g.setColour (lineColour.withAlpha (0.10f));
+            g.setColour (lineColour.withAlpha (0.14f));
             g.fillPath (fill);
             g.setColour (lineColour.withAlpha (on ? 1.0f : 0.6f));
-            g.strokePath (curve, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.strokePath (curve, juce::PathStrokeType (1.5f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
+
+            // Tension handles: small rings half way along each segment.
+            for (size_t i = 0; i + 1 < l.points.size(); ++i)
+                if (const auto h = tensionHandle (song, l, i, area); h && h->x > left && h->x < right)
+                {
+                    const bool active = laneDrag.laneId == l.id && laneDrag.kind == AutomationDrag::Kind::bend && laneDrag.segment == static_cast<int> (i);
+                    const auto ring = juce::Rectangle<float> (6.0f, 6.0f).withCentre (*h);
+                    g.setColour (colour::canvas);
+                    g.fillEllipse (ring);
+                    g.setColour (active ? colour::text : lineColour);
+                    g.drawEllipse (ring, 1.2f);
+                }
 
             for (size_t i = 0; i < l.points.size(); ++i)
             {
                 const auto pos = pointPosition (song, l, l.points[i], area);
-                if (pos.x < -pointHit || pos.x > static_cast<float> (getWidth()) + pointHit)
+                if (pos.x < -pointHit || pos.x > static_cast<float> (getWidth()) + pointHit || ! heard (span, l.points[i].beat))
                     continue;
                 const bool active = laneDrag.laneId == l.id && laneDrag.point == static_cast<int> (i);
                 const bool selected = isSelectedPoint (l.id, static_cast<int> (i));
@@ -2262,14 +2638,20 @@ namespace ms::app
             g.drawRect (boxRect, 1.0f);
         }
 
+        /** True for a beat inside a lane's stretch, its ends included. */
+        static bool heard (const model::LaneSpan& s, double beat) noexcept { return beat >= s.from - 1.0e-6 && beat <= s.to + 1.0e-6; }
+
         /** The point near `pos` on a lane row, or -1. */
         int pointAt (const model::Project& song, const model::AutomationLane& l, int laneIndex, juce::Point<float> pos) const
         {
             const auto area = laneArea (laneIndex);
+            const auto span = model::laneSpan (song, l);
             int best = -1;
             float bestDistance = pointHit;
             for (size_t i = 0; i < l.points.size(); ++i)
             {
+                if (! heard (span, l.points[i].beat))
+                    continue;
                 const auto d = pointPosition (song, l, l.points[i], area).getDistanceFrom (pos);
                 if (d <= bestDistance)
                 {
@@ -2286,7 +2668,9 @@ namespace ms::app
             const auto area = laneArea (laneIndex);
             // Freehand drawing follows the mouse, not the grid.
             const auto snapMode = free || e.mods.isShiftDown() ? Snap::off : (owner.snap == Snap::bar ? Snap::beat : owner.snap);
-            const auto beat = std::max (0.0, snapBeat (owner.xToBeat (e.position.x), snapMode, song.beatsPerBar()));
+            // Points stay inside the lane; its edges change how long it is.
+            const auto span = laneDrag.laneId == l.id && laneDrag.span.to > 0.0 ? laneDrag.span : model::laneSpan (song, l);
+            const auto beat = juce::jlimit (span.from, span.to, snapBeat (owner.xToBeat (e.position.x), snapMode, song.beatsPerBar()));
             const auto norm = juce::jlimit (0.0f, 1.0f, (area.getBottom() - e.position.y) / area.getHeight());
             return { beat, automation::fromNorm (song, l, norm) };
         }
@@ -2348,20 +2732,36 @@ namespace ms::app
             for (int rows = 1; rows <= 3; ++rows)
                 heights.addItem (60 + rows, rows == 1 ? "Normal" : rows == 2 ? "Tall" : "Extra tall", true, l.rows == rows);
 
+            // The segment that leaves the point, or for the last point the one that reaches it.
+            const auto count = static_cast<int> (l.points.size());
+            const auto shaped = hit >= 0 ? std::min (hit, count - 2) : segment;
+            juce::PopupMenu shapes;
+            automation::addShapeItems (shapes, shaped >= 0 ? l.points[static_cast<size_t> (shaped)].shape : model::AutomationShape::curve, 80, shaped >= 0);
             juce::PopupMenu m;
+            if (hit >= 0)
+            {
+                const auto value = l.points[static_cast<size_t> (hit)].value;
+                m.addSectionHeader ("Point " + juce::String (hit + 1) + " of " + juce::String (count) + ": " + automation::valueText (owner.studio.project(), l, value));
+                m.addItem (10, "Type in value...");
+                m.addItem (11, "Copy value");
+                m.addItem (12, "Paste value", copiedValue.has_value());
+            }
+            m.addSubMenu (hit >= 0 && hit == count - 1 ? "Shape from the last point" : "Shape to the next point", shapes, shaped >= 0);
+            m.addSeparator();
             m.addItem (1, "Delete point", hit >= 0);
             m.addItem (5, "Delete selected points (" + juce::String (static_cast<int> (selectedPoints.size())) + ")",
                        selectedLane == l.id && ! selectedPoints.empty());
-            m.addItem (6, "Straighten this segment", segment >= 0 && std::abs (l.points[static_cast<size_t> (segment)].curve) > 1.0e-4f);
+            m.addItem (6, "Reset tension", shaped >= 0 && std::abs (l.points[static_cast<size_t> (shaped)].curve) > 1.0e-4f);
             m.addItem (2, "Clear lane", ! l.points.empty());
             m.addItem (3, l.enabled ? "Turn lane off (bypass)" : "Turn lane on");
             m.addSeparator();
             m.addSubMenu ("Mode", modes);
             m.addSubMenu ("Height", heights);
+            m.addItem (8, "Length follows the song", true, l.followsSong());
             m.addSeparator();
             m.addItem (7, "Move into an automation clip", ! l.points.empty());
             m.addItem (4, "Delete lane");
-            m.showMenuAsync (juce::PopupMenu::Options(), [this, id = l.id, hit, segment] (int r)
+            m.showMenuAsync (juce::PopupMenu::Options(), [this, id = l.id, hit, shaped] (int r)
             {
                 auto* lane = owner.studio.project().findLane (id);
                 if (lane == nullptr || r == 0)
@@ -2381,12 +2781,47 @@ namespace ms::app
                     deleteSelectedPoints();
                     return;
                 }
+                const bool onPoint = hit >= 0 && hit < static_cast<int> (lane->points.size());
+                if (r == 10)
+                {
+                    if (onPoint)
+                        askPointValue (id, hit);
+                    return;
+                }
+                if (r == 11)
+                {
+                    if (onPoint)
+                        copiedValue = automation::toNorm (owner.studio.project(), *lane, lane->points[static_cast<size_t> (hit)].value);
+                    return;
+                }
                 owner.studio.checkpoint();
                 lane = owner.studio.project().findLane (id);
                 if (r == 1 && hit >= 0 && hit < static_cast<int> (lane->points.size()))
                     lane->points.erase (lane->points.begin() + hit);
-                if (r == 6 && segment >= 0 && segment < static_cast<int> (lane->points.size()))
-                    lane->points[static_cast<size_t> (segment)].curve = 0.0f;
+                if (r == 12 && onPoint && copiedValue)
+                    lane->points[static_cast<size_t> (hit)].value = automation::fromNorm (owner.studio.project(), *lane, *copiedValue);
+                if (shaped >= 0 && shaped + 1 < static_cast<int> (lane->points.size()))
+                {
+                    auto& a = lane->points[static_cast<size_t> (shaped)];
+                    if (r == 6)
+                        a.curve = 0.0f;
+                    if (r >= 80 && r < 80 + model::numAutomationShapes)
+                    {
+                        a.shape = static_cast<model::AutomationShape> (r - 80);
+                        if (a.shape != model::AutomationShape::hold && std::abs (a.value - lane->points[static_cast<size_t> (shaped) + 1].value) < 1.0e-6f)
+                            owner.studio.setMessage ("Both points have the same value: move one up or down to hear the shape.");
+                    }
+                }
+                if (r == 8)
+                {
+                    if (lane->followsSong())
+                    {
+                        const auto span = model::laneSpan (owner.studio.project(), *lane);
+                        model::setLaneSpan (*lane, span.from, span.to);
+                    }
+                    else
+                        lane->startBeat = lane->lengthBeats = 0.0;
+                }
                 if (r == 2) lane->points.clear();
                 if (r == 3) lane->enabled = ! lane->enabled;
                 if (r > 60 && r <= 63) lane->rows = r - 60;
@@ -2397,6 +2832,35 @@ namespace ms::app
             });
         }
 
+        void askPointValue (model::Id laneId, int point)
+        {
+            const auto& song = owner.studio.project();
+            const auto* lane = song.findLane (laneId);
+            auto* box = new juce::AlertWindow ("Point value", automation::name (song, *lane).replace ("  ", " "), juce::MessageBoxIconType::NoIcon, this);
+            box->addTextEditor ("value", automation::valueText (song, *lane, lane->points[static_cast<size_t> (point)].value));
+            box->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+            box->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            juce::Component::SafePointer<Lanes> safe (this);
+            box->enterModalState (true, juce::ModalCallbackFunction::create ([safe, box, laneId, point] (int r)
+            {
+                if (r != 1 || safe == nullptr)
+                    return;
+                auto& studio = safe->owner.studio;
+                const auto* l = studio.project().findLane (laneId);
+                if (l == nullptr || point >= static_cast<int> (l->points.size()))
+                    return;
+                const auto value = automation::parseValue (studio.project(), *l, box->getTextEditorContents ("value"));
+                if (! value)
+                {
+                    studio.setMessage ("Type a number, such as " + automation::valueText (studio.project(), *l, l->points[static_cast<size_t> (point)].value));
+                    return;
+                }
+                studio.checkpoint();
+                studio.project().findLane (laneId)->points[static_cast<size_t> (point)].value = *value;
+                studio.changed();
+            }), true);
+        }
+
         void laneMouseDown (const juce::MouseEvent& e, int laneIndex)
         {
             auto& song = owner.studio.project();
@@ -2405,7 +2869,15 @@ namespace ms::app
             laneDrag = {};
             laneDrag.laneId = l.id;
             laneDrag.start = e.position;
+            laneDrag.span = model::laneSpan (song, l);
             const auto beat = owner.xToBeat (e.position.x);
+            const auto part = lanePartAt (song, l, laneIndex, e.position);
+            if (part == LanePart::menu && ! e.mods.isPopupMenu())
+            {
+                showLaneMenu (l, -1, -1);
+                laneDrag = {};
+                return;
+            }
 
             if (e.mods.isPopupMenu())
             {
@@ -2449,11 +2921,29 @@ namespace ms::app
                 return;
             }
 
-            if (e.mods.isAltDown() && l.points.size() >= 2)
+            if (part == LanePart::title || part == LanePart::leftEdge || part == LanePart::rightEdge)
             {
-                // Alt-drag on a segment bends it.
+                laneDrag.kind = part == LanePart::title ? AutomationDrag::Kind::block
+                              : part == LanePart::leftEdge ? AutomationDrag::Kind::leftEdge : AutomationDrag::Kind::rightEdge;
+                laneDrag.grabBeat = beat;
+                laneDrag.originalLane = l;
+                clearPointSelection();
+                return;
+            }
+            if (part == LanePart::outside)
+            {
+                laneDrag = {};
+                clearPointSelection();
+                owner.studio.setMessage ("The automation does not reach here: drag its edge to make it longer.");
+                repaint();
+                return;
+            }
+
+            if (const auto handle = tensionAt (song, l, laneIndex, e.position); handle >= 0 || (e.mods.isAltDown() && l.points.size() >= 2))
+            {
+                // Dragging a segment's ring bends it; so does Alt-drag anywhere on it.
                 laneDrag.kind = AutomationDrag::Kind::bend;
-                laneDrag.segment = segmentAt (l, beat);
+                laneDrag.segment = handle >= 0 ? handle : segmentAt (l, beat);
                 if (laneDrag.segment < 0)
                     laneDrag = {};
                 else
@@ -2537,11 +3027,26 @@ namespace ms::app
                         return;
                     const auto& a = l->points[static_cast<size_t> (laneDrag.segment)];
                     const auto& b = l->points[static_cast<size_t> (laneDrag.segment) + 1];
-                    // Dragging up bows the segment up, whichever way it runs.
-                    const auto rising = b.value >= a.value;
                     const auto up = (laneDrag.start.y - e.position.y) / std::max (40.0f, area.getHeight());
                     l->points[static_cast<size_t> (laneDrag.segment)].curve
-                        = juce::jlimit (-1.0f, 1.0f, laneDrag.startCurve + (rising ? -up : up) * 2.0f);
+                        = automation::draggedTension (a, b, laneDrag.startCurve, up);
+                    break;
+                }
+                case AutomationDrag::Kind::block:
+                case AutomationDrag::Kind::leftEdge:
+                case AutomationDrag::Kind::rightEdge:
+                {
+                    const auto bar = song.beatsPerBar();
+                    const auto snapMode = e.mods.isShiftDown() || e.mods.isAltDown() ? Snap::off : owner.snap;
+                    const auto moved = owner.xToBeat (e.position.x) - laneDrag.grabBeat;
+                    const auto step = std::max (0.25, snapBeats (snapMode, bar));
+                    *l = laneDrag.originalLane;
+                    if (laneDrag.kind == AutomationDrag::Kind::block)
+                        model::moveLane (song, *l, snapBeat (laneDrag.span.from + moved, snapMode, bar));
+                    else if (laneDrag.kind == AutomationDrag::Kind::leftEdge)
+                        model::setLaneSpan (*l, juce::jlimit (0.0, std::max (0.0, laneDrag.span.to - step), snapBeat (laneDrag.span.from + moved, snapMode, bar)), laneDrag.span.to);
+                    else
+                        model::setLaneSpan (*l, laneDrag.span.from, std::max (laneDrag.span.from + step, snapBeat (laneDrag.span.to + moved, snapMode, bar)));
                     break;
                 }
                 case AutomationDrag::Kind::freehand:
@@ -2570,7 +3075,7 @@ namespace ms::app
                         const bool sel = laneDrag.originalSelected[i];
                         if (sel)
                         {
-                            p.beat = std::max (0.0, p.beat + dBeat);
+                            p.beat = juce::jlimit (laneDrag.span.from, laneDrag.span.to, p.beat + dBeat);
                             p.value = automation::fromNorm (song, *l, juce::jlimit (0.0f, 1.0f, automation::toNorm (song, *l, p.value) + dNorm));
                         }
                         moved.emplace_back (p, sel);
@@ -2591,9 +3096,9 @@ namespace ms::app
                     if (laneDrag.point < 0 || laneDrag.point >= static_cast<int> (l->points.size()))
                         return;
                     const auto v = pointFromMouse (song, *l, laneIndex, e);
-                    const auto curve = l->points[static_cast<size_t> (laneDrag.point)].curve;
+                    const auto old = l->points[static_cast<size_t> (laneDrag.point)];
                     l->points.erase (l->points.begin() + laneDrag.point);
-                    laneDrag.point = l->setPoint ({ v.beat, v.value, curve });
+                    laneDrag.point = l->setPoint ({ v.beat, v.value, old.curve, old.shape });
                     selectedLane = l->id;
                     selectedPoints = { laneDrag.point };
                     break;
@@ -2651,7 +3156,15 @@ namespace ms::app
             // On empty space the first click added a point here, so this removes it again.
             const auto hit = pointAt (song, l, laneIndex, e.position);
             if (hit < 0)
+            {
+                if (const auto ring = tensionAt (song, l, laneIndex, e.position); ring >= 0 && std::abs (l.points[static_cast<size_t> (ring)].curve) > 1.0e-4f)
+                {
+                    owner.studio.checkpoint();
+                    song.automation[static_cast<size_t> (laneIndex)].points[static_cast<size_t> (ring)].curve = 0.0f;
+                    owner.studio.changed();
+                }
                 return;
+            }
             owner.studio.checkpoint();
             song.automation[static_cast<size_t> (laneIndex)].points.erase (song.automation[static_cast<size_t> (laneIndex)].points.begin() + hit);
             owner.studio.changed();
@@ -3258,6 +3771,12 @@ namespace ms::app
 
         void mouseMove (const juce::MouseEvent& e) override
         {
+            if (owner.takeRowAtY (e.y).row >= 0)
+            {
+                mouseExit (e);
+                setMouseCursor (juce::MouseCursor::IBeamCursor);
+                return;
+            }
             if (const auto li = owner.laneAtY (e.y); li >= 0)
             {
                 if (hoverClipId != model::invalidId || hoverFade != 0 || hoverGain)
@@ -3268,8 +3787,15 @@ namespace ms::app
                     repaint();
                 }
                 const auto& song = owner.studio.project();
-                const auto over = pointAt (song, song.automation[static_cast<size_t> (li)], li, e.position) >= 0;
-                setMouseCursor (over ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::CrosshairCursor);
+                const auto& l = song.automation[static_cast<size_t> (li)];
+                const auto part = lanePartAt (song, l, li, e.position);
+                setMouseCursor (pointAt (song, l, li, e.position) >= 0 ? juce::MouseCursor::DraggingHandCursor
+                                : part == LanePart::leftEdge || part == LanePart::rightEdge ? juce::MouseCursor::LeftRightResizeCursor
+                                : part == LanePart::title ? juce::MouseCursor::DraggingHandCursor
+                                : part == LanePart::menu ? juce::MouseCursor::PointingHandCursor
+                                : part == LanePart::outside ? juce::MouseCursor::NormalCursor
+                                : tensionAt (song, l, li, e.position) >= 0 ? juce::MouseCursor::UpDownResizeCursor
+                                                                          : juce::MouseCursor::CrosshairCursor);
                 return;
             }
             const auto h = hitTest (e.getPosition());
@@ -3316,6 +3842,15 @@ namespace ms::app
         {
             grabKeyboardFocus();
             laneDrag = {};
+            takeDrag = {};
+            if (const auto at = owner.takeRowAtY (e.y); at.row >= 0)
+            {
+                toolDrag = {};
+                dragClipId = model::invalidId;
+                dragging = false;
+                takeMouseDown (e, at);
+                return;
+            }
             if (const auto li = owner.laneAtY (e.y); li >= 0)
             {
                 laneMouseDown (e, li);
@@ -3488,6 +4023,11 @@ namespace ms::app
 
         void mouseDrag (const juce::MouseEvent& e) override
         {
+            if (takeDrag.row >= 0)
+            {
+                takeMouseDrag (e);
+                return;
+            }
             if (laneDrag.laneId != model::invalidId)
             {
                 laneMouseDrag (e);
@@ -3616,11 +4156,18 @@ namespace ms::app
 
         void mouseUp (const juce::MouseEvent& e) override
         {
+            if (takeDrag.row >= 0)
+            {
+                takeMouseUp();
+                return;
+            }
             if (pendingToggle && ! dragging && dragClipId != model::invalidId)
                 owner.toggleInSelection (dragClipId);
             pendingToggle = false;
             copyOnDrag = false;
             const bool wasOverlay = mode == Mode::gain || mode == Mode::fadeIn || mode == Mode::fadeOut;
+            if (mode == Mode::resize && dragging)
+                owner.studio.followClipLength (dragClipId);   // Ctrl+drag (loopResize) repeats it instead
             mode = Mode::move;
             if (wasOverlay)
                 repaint();
@@ -3643,6 +4190,11 @@ namespace ms::app
 
         void mouseDoubleClick (const juce::MouseEvent& e) override
         {
+            if (owner.takeRowAtY (e.y).row >= 0)
+            {
+                if (owner.onOpenTakes) owner.onOpenTakes();
+                return;
+            }
             if (const auto li = owner.laneAtY (e.y); li >= 0)
             {
                 laneDoubleClick (e, li);
@@ -4324,6 +4876,7 @@ namespace ms::app
 
         ArrangementView& owner;
         AutomationDrag laneDrag;
+        std::optional<float> copiedValue;           // Copy value on an automation point, as a share of its range
         model::Id selectedLane = model::invalidId;   // automation points selected for moving or deleting
         std::vector<int> selectedPoints;
         juce::Rectangle<float> boxRect;
@@ -5016,7 +5569,7 @@ namespace ms::app
         placeAfterSelection (id);
         studio.changed();
         studio.selectTrack (id);
-        studio.setMessage ("Record track added, armed and hearing its input while armed. Recordings land on it whichever track is selected.");
+        studio.setMessage ("Record track added, armed and hearing its input while armed. Sound is recorded onto it whichever track is selected.");
     }
 
     void ArrangementView::addTrackOfKind (model::TrackKind kind)
@@ -5129,11 +5682,34 @@ namespace ms::app
     int ArrangementView::underHeight (int trackIndex) const
     {
         const auto& owners = laneOwnerRows();
-        int total = 0;
+        int total = takeLaneCount (trackIndex) * takeLaneHeight;
         for (size_t i = 0; i < owners.size(); ++i)
             if (owners[i] == trackIndex)
                 total += laneHeight (static_cast<int> (i));
         return total;
+    }
+
+    int ArrangementView::takeLaneCount (int trackIndex) const noexcept
+    {
+        const auto& tracks = studio.project().tracks;
+        if (trackIndex < 0 || trackIndex >= static_cast<int> (tracks.size()) || ! studio.takeLanesShown (tracks[static_cast<size_t> (trackIndex)]))
+            return 0;
+        size_t most = 0;
+        for (const auto& g : tracks[static_cast<size_t> (trackIndex)].takeGroups)
+            most = std::max (most, g.takes.size());
+        return static_cast<int> (most);
+    }
+
+    ArrangementView::TakeRow ArrangementView::takeRowAtY (int y) const noexcept
+    {
+        for (const auto index : shownTracks())
+            if (const auto count = takeLaneCount (index); count > 0)
+            {
+                const auto top = trackRowY (index) + trackHeightAt (index);
+                if (y >= top && y < top + count * takeLaneHeight)
+                    return { index, (y - top) / takeLaneHeight };
+            }
+        return {};
     }
 
     int ArrangementView::laneHeight (int laneIndex) const noexcept
@@ -5161,7 +5737,7 @@ namespace ms::app
         // Under its track (ADR-0091), after the track's earlier lanes; the rest below the tracks.
         const auto& owners = laneOwnerRows();
         const auto owner = laneIndex >= 0 && laneIndex < static_cast<int> (owners.size()) ? owners[static_cast<size_t> (laneIndex)] : -1;
-        int y = owner >= 0 ? trackRowY (owner) + scrollY + trackHeightAt (owner) : shownTracksHeight();
+        int y = owner >= 0 ? trackRowY (owner) + scrollY + trackHeightAt (owner) + takeLaneCount (owner) * takeLaneHeight : shownTracksHeight();
         for (int i = 0; i < laneIndex && i < static_cast<int> (owners.size()); ++i)
             if (owners[static_cast<size_t> (i)] == owner || (owner < 0 && owners[static_cast<size_t> (i)] < 0))
                 y += laneHeight (i);
@@ -5932,6 +6508,7 @@ namespace ms::app
                                                 [&song] (model::Id id) { return song.trackIndex (id) < 0; }),
                                 range.tracks.end());
         }
+        shownContentHeight = contentHeight();
         headers->rebuild();
         if (const auto label = juce::String::fromUTF8 (studio.project().arrangementName.c_str()); label != arrangementLabel)
         {
@@ -5973,6 +6550,12 @@ namespace ms::app
         ruler->repaint();
         videoLane->repaint();
         if (chordLane != nullptr) chordLane->repaint(); if (lyricsLane != nullptr) lyricsLane->repaint();
+        if (const auto height = contentHeight(); height != shownContentHeight)
+        {
+            shownContentHeight = height;   // choosing Lanes to record in shows the take lanes (ADR-0218)
+            headers->rebuild();
+            updateScrollBars();
+        }
         lanes->repaint();
     }
 
@@ -5999,9 +6582,9 @@ namespace ms::app
 
         if (studio.isRecording())
         {
-            const auto row = studio.project().trackIndex (studio.livePreview().trackId);
-            if (row >= 0 && isTrackRowShown (row))
-                lanes->repaint (0, trackRowY (row), lanes->getWidth(), trackHeightAt (row));
+            for (const auto id : { studio.livePreview().trackId, studio.livePreview().noteTrackId })
+                if (const auto row = studio.project().trackIndex (id); row >= 0 && isTrackRowShown (row))
+                    lanes->repaint (0, trackRowY (row), lanes->getWidth(), trackHeightAt (row));
         }
 
         const auto x = beatToX (beat);

@@ -1,4 +1,6 @@
 #include "ms/model/Recording.h"
+#include "ms/model/Arrangements.h"
+#include "ms/model/Patterns.h"
 #include "ms/model/Controls.h"
 
 #include <algorithm>
@@ -450,6 +452,34 @@ namespace ms::model
         std::stable_sort (list.begin(), list.end(), [] (const Note& a, const Note& b) { return a.startBeat < b.startBeat; });
         song.changed();
         return added;
+    }
+
+    int clearEmptyClips (Project& song, Id trackId, double from, double to)
+    {
+        const auto empty = [] (const auto& lists)
+        {
+            return std::all_of (lists.begin(), lists.end(), [] (const auto& l) { return l.second.empty(); });
+        };
+        std::vector<std::pair<Id, Id>> found;   // clip, pattern
+        if (const auto* t = song.findTrack (trackId))
+            for (const auto& c : t->clips)
+                if (c.kind == ClipKind::pattern && c.takeGroup == invalidId && c.startBeat < to && c.endBeat() > from)
+                    if (const auto* p = song.findPattern (c.patternId);
+                        p != nullptr && empty (p->notes) && empty (p->controls)
+                        && std::all_of (p->steps.begin(), p->steps.end(), [] (const auto& s)
+                                        { return std::all_of (s.second.begin(), s.second.end(), [] (auto v) { return v == 0; }); }))
+                        found.emplace_back (c.id, c.patternId);
+        for (const auto& [clip, pattern] : found)
+        {
+            if (arrangements::patternUses (song, pattern) == 1 && song.patterns.size() > 1
+                && patterns::deletePattern (song, pattern, 1).empty())
+                continue;
+            auto& clips = song.findTrack (trackId)->clips;
+            clips.erase (std::remove_if (clips.begin(), clips.end(), [id = clip] (const auto& c) { return c.id == id; }), clips.end());
+        }
+        if (! found.empty())
+            song.changed();
+        return static_cast<int> (found.size());
     }
 
     std::map<Id, std::vector<RecordedNote>> scoreLogNotes (const std::vector<ScoreEvent>& log, double fromSeconds,

@@ -9,6 +9,7 @@
 #include <ms/model/Arrangements.h>
 #include <ms/model/AutomationClips.h>
 #include <ms/model/Editing.h>
+#include <ms/model/Patterns.h>
 #include <ms/model/Takes.h>
 
 #include <algorithm>
@@ -58,6 +59,30 @@ namespace ms::app
         listeners.call ([] (Listener& l) { l.transportChanged(); });
     }
 
+    void Studio::setPatternRunsOn (bool on)
+    {
+        if (patternRunsOnSetting == on)
+            return;
+        patternRunsOnSetting = on;
+        setMessage (on ? "Pattern mode: recording keeps going until you stop, and the pattern grows"
+                       : "Pattern mode: recording loops the pattern, and every pass adds notes");
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    void Studio::followClipLength (model::Id clipId)
+    {
+        const auto* clip = song.findClip (clipId);
+        if (clip == nullptr || clip->kind != model::ClipKind::pattern)
+            return;
+        const auto id = clip->patternId;
+        if (! model::patterns::followLength (song, id, clip->patternOffsetBeats + clip->lengthBeats))
+            return;
+        changed();
+        const auto* p = song.findPattern (id);
+        const auto bars = juce::String (p->lengthBeats() / song.beatsPerBar(), 2).trimCharactersAtEnd ("0").trimCharactersAtEnd (".");
+        setMessage (text (p->name) + " is now " + bars + (bars == "1" ? " bar" : " bars") + " in the piano roll too (Ctrl+drag repeats it instead)");
+    }
+
     void Studio::cancelRecording()
     {
         if (! isRecording())
@@ -73,14 +98,73 @@ namespace ms::app
         if (recordingAudio)
             recordingFile.deleteFile();
         recordedMidi.clear();
-        recordingTrack = model::invalidId;
+        recordingTrack = recordingNoteTrack = model::invalidId;
         patternRecording = false;
         recordingPattern = model::invalidId;
         recordingAudio = false;
         live = {};
         audio.projectPlayer().stop();
+        if (std::exchange (patternRunningOn, false))
+        {
+            pushToEngine();
+            audio.projectPlayer().setPlayheadBeat (0.0);
+        }
         setMessage ("Recording cancelled: nothing was kept");
         listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    // ---- MIDI keyboards (ADR-0220) -------------------------------------------------------
+
+    void Studio::watchMidiInputs (juce::StringArray off)
+    {
+        midiInputsOff = std::move (off);
+        auto& devices = audio.deviceManager();
+        if (! midiWatch.isOpen)
+            midiWatch.isOpen = [&devices] (const juce::String& id) { return devices.isMidiInputDeviceEnabled (id); };
+        if (! midiWatch.open)
+            midiWatch.open = [&devices] (const juce::String& id) { devices.setMidiInputDeviceEnabled (id, true); };
+        watchingMidi = true;
+        checkMidiInputs();
+    }
+
+    void Studio::checkMidiInputs()
+    {
+        if (! watchingMidi)
+            return;
+        lastMidiCheck = juce::Time::getMillisecondCounter();
+        auto off = midiInputsOff;
+        off.addArray (audio.midi1PortsReplaced());
+        const auto change = midiWatch.check (availableMidiInputs(), off);
+        if (! change.back.isEmpty())
+            setMessage (change.back.joinIntoString (", ") + (change.back.size() == 1 ? " is" : " are") + " connected again and ready to record");
+        if (! change.busy.isEmpty())
+            setMessage (midiInputWarning());
+        if (! change.back.isEmpty() || ! change.busy.isEmpty())
+            listeners.call ([] (Listener& l) { l.selectionChanged(); });   // the piano roll shows the warning
+    }
+
+    void Studio::setMidiInputWanted (const juce::String& identifier, bool wanted)
+    {
+        if (wanted)
+            midiInputsOff.removeString (identifier);
+        else
+        {
+            midiInputsOff.addIfNotAlreadyThere (identifier);
+            audio.deviceManager().setMidiInputDeviceEnabled (identifier, false);
+        }
+        checkMidiInputs();
+        if (onAppSettingChanged)
+            onAppSettingChanged();
+    }
+
+    juce::String Studio::midiInputWarning() const
+    {
+        const auto names = midiWatch.busyNames();
+        if (names.isEmpty())
+            return {};
+        return names.joinIntoString (", ") + " cannot be opened: another program is probably using "
+               + (names.size() == 1 ? "it. Close that program and it connects by itself"
+                                    : "them. Close that program and they connect by themselves");
     }
 
     // ---- Recording into the pattern (Pattern mode) ---------------------------------------
@@ -105,6 +189,28 @@ namespace ms::app
         recordingAudio = false;
         recordedMidi.clear();
         live = {};
+        const auto patternId = pattern->id;
+        const auto name = text (pattern->name), player = text (inst->name);
+        patternRunningOn = patternRunsOnSetting && ! model::patterns::hasSteps (*pattern);
+        if (patternRunningOn)
+        {
+            // A clip stretched over a short pattern: write its bars out first, so new notes land once.
+            double longest = 0.0;
+            for (const auto& t : song.tracks)
+                for (const auto& c : t.clips)
+                    if (c.kind == model::ClipKind::pattern && c.patternId == patternId)
+                        longest = std::max (longest, c.patternOffsetBeats + c.lengthBeats);
+            const auto before = song;
+            if (longest > pattern->lengthBeats() && model::patterns::followLength (song, patternId, longest))
+            {
+                checkpointFrom (before);
+                changed();
+            }
+            else
+                pushToEngine();
+            if (playhead() >= song.findPattern (patternId)->lengthBeats())
+                audio.projectPlayer().setPlayheadBeat (0.0);
+        }
         audio.projectPlayer().resetLoopCount();
         audio.projectPlayer().setMidiCapture (true);
         recordMidiFrom = playhead();
@@ -113,7 +219,7 @@ namespace ms::app
             audio.projectPlayer().playWithCountIn (countBeats);
         else if (! isPlaying())
             audio.projectPlayer().play();
-        setMessage ("Recording " + text (inst->name) + " into " + text (pattern->name) + " (it loops; every pass adds notes)...");
+        setMessage ("Recording " + player + " into " + name + (patternRunningOn ? " until you stop..." : " (it loops; every pass adds notes)..."));
         listeners.call ([] (Listener& l) { l.transportChanged(); });
     }
 
@@ -125,12 +231,22 @@ namespace ms::app
         const auto patternId = recordingPattern;
         recordingPattern = model::invalidId;
         live = {};
+        const bool ranOn = std::exchange (patternRunningOn, false);
+        const auto endBeat = playhead();
+        const juce::ScopeGuard backToLoop { [this, ranOn, patternId]
+        {
+            if (! ranOn)
+                return;
+            pushToEngine();
+            if (const auto* p = song.findPattern (patternId); p != nullptr && playhead() >= p->lengthBeats())
+                audio.projectPlayer().setPlayheadBeat (0.0);
+        } };
 
         const auto* pattern = song.findPattern (patternId);
         if (pattern == nullptr || song.findInstrument (recordingInstrument) == nullptr || recordedMidi.empty())
         {
             recordedMidi.clear();
-            setMessage ("Nothing was played, so the pattern is unchanged");
+            setMessage (withMidiWarning ("Nothing was played, so the pattern is unchanged"));
             return;
         }
 
@@ -140,19 +256,37 @@ namespace ms::app
         const auto outBeats = status.sampleRate > 0.0 ? status.reportedOutputLatencySamples / status.sampleRate * song.bpm / 60.0 : 0.0;
         for (auto& e : recordedMidi)
         {
+            if (ranOn)
+            {
+                e.beat = std::max (0.0, e.beat - outBeats);
+                continue;
+            }
             e.beat = std::fmod (e.beat - outBeats, length);
             if (e.beat < 0.0)
                 e.beat += length;
         }
-        auto notes = model::pairNotes (recordedMidi, length, length);
+        if (ranOn)
+            std::erase_if (recordedMidi, [] (const auto& e) { return e.pass > 0; });   // past the longest pattern there is
+        auto notes = ranOn ? model::pairNotes (recordedMidi, std::max (0.0, endBeat - outBeats), 0.0)
+                           : model::pairNotes (recordedMidi, length, length);
         recordedMidi.clear();
         model::quantizeRecorded (notes, inputGrid);
         if (notes.empty())
         {
-            setMessage ("Nothing was played, so the pattern is unchanged");
+            setMessage (withMidiWarning ("Nothing was played, so the pattern is unchanged"));
             return;
         }
         checkpoint();
+        if (ranOn)
+        {
+            double lastStart = 0.0, lastEnd = 0.0;
+            for (const auto& n : notes)
+            {
+                lastStart = std::max (lastStart, n.startBeat);
+                lastEnd = std::max (lastEnd, n.startBeat + n.lengthBeats);
+            }
+            model::patterns::growForRecording (song, patternId, lastStart, lastEnd);
+        }
         const auto added = model::recordIntoPattern (song, patternId, recordingInstrument, notes);
         changed();
         setMessage ("Recorded " + juce::String (added) + (added == 1 ? " note into " : " notes into ")
@@ -744,13 +878,14 @@ namespace ms::app
         }
         auto before = song;
         const auto bar = song.beatsPerBar();
-        const auto length = 4.0 * bar;
+        // As long as the song from the playhead's bar, at least one bar (ADR-0222).
+        const auto at = std::floor (std::max (0.0, playhead()) / bar + 1.0e-9) * bar;
+        const auto length = std::max (bar, model::laneSpan (song, control).to - at);
         const auto value = automation::currentControlValue (song, control);
         const auto name = automation::name (song, control).replace ("  ", " ").toStdString();
         const auto curve = model::autoclips::create (song, control, name, length,
                                                      { { 0.0, value, 0.0f }, { length, value, 0.0f } }, value);
         const auto track = model::autoclips::trackNamed (song, "Automation");
-        const auto at = std::floor (std::max (0.0, playhead()) / bar + 1.0e-9) * bar;
         const auto clip = model::autoclips::place (song, track, curve, at);
         if (clip == model::invalidId)
         {

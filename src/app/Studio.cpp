@@ -1462,7 +1462,15 @@ namespace ms::app
     void Studio::pushToEngine()
     {
         if (patternPlay)
-            audio.projectPlayer().setProject (model::patterns::playOnly (song, patternSel));
+        {
+            auto only = model::patterns::playOnly (song, patternSel);
+            if (auto* p = only.findPattern (patternSel); patternRunningOn && p != nullptr)
+            {
+                p->lengthSteps = model::maxPatternSteps;   // nothing repeats until Stop
+                only.tracks.front().clips.front().lengthBeats = only.loopEndBeat = p->lengthBeats();
+            }
+            audio.projectPlayer().setProject (only);
+        }
         else
             audio.projectPlayer().setProject (song);
         audio.projectPlayer().setLiveInstrument (instrumentSel);
@@ -2832,15 +2840,31 @@ namespace ms::app
 
         // Audio from the input and, at the same time, MIDI played on the selected instrument.
         // Whatever actually arrives is kept: notes become a pattern, sound becomes an audio clip.
+        recordingInstrument = filter.notes && song.findInstrument (instrumentSel) != nullptr ? instrumentSel : model::invalidId;
+
+        // Notes go to the instrument's own track, sound to the record track (ADR-0219). With an
+        // instrument track selected and no track armed for audio, only the notes are recorded.
+        recordingNoteTrack = target->id;
+        bool wantAudio = filter.audio;
+        if (recordingInstrument != model::invalidId && ! punchState.active)
+        {
+            recordingNoteTrack = model::routing::noteTarget (song, trackSel, recordingInstrument, target->id);
+            const bool forAudio = target->kind != model::TrackKind::midi && (target->armed || recordingNoteTrack != trackSel);
+            if (! forAudio && song.findTrack (recordingNoteTrack)->kind == model::TrackKind::midi)
+            {
+                wantAudio = false;
+                target = song.findTrack (recordingNoteTrack);
+            }
+        }
+
         const auto folder = recordingsFolder();
         recordingFile = folder.getNonexistentChildFile (juce::String (target->name) + " "
                                                         + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H%M%S"), ".wav");
-        const auto started = filter.audio
+        const auto started = wantAudio
             ? audio.startRecording (core::pathFromUtf8 (recordingFile.getFullPathName().toStdString()),
                                     target->input.first, target->input.channels)
             : core::Result::failure ("audio is off in the record filter");
         recordingAudio = started.ok();
-        recordingInstrument = filter.notes && song.findInstrument (instrumentSel) != nullptr ? instrumentSel : model::invalidId;
         if (! recordingAudio && recordingInstrument == model::invalidId)
         {
             setMessage ("Cannot record: " + juce::String::fromUTF8 (started.message().c_str())
@@ -2849,7 +2873,7 @@ namespace ms::app
             return;
         }
 
-        if (! target->armed)
+        if (! target->armed && (wantAudio || target->kind != model::TrackKind::midi))
         {
             checkpoint();
             target->armed = true;
@@ -2863,6 +2887,7 @@ namespace ms::app
             audio.projectPlayer().setPlayheadBeat (std::max (0.0, song.loopStartBeat - preRoll * song.beatsPerBar()));
 
         recordingTrack = target->id;
+        recordingOver = recordOverSetting;
         audio.projectPlayer().resetLoopCount();
         recordStartFallback = playhead();
         recordMidiFrom = playhead();
@@ -2870,6 +2895,7 @@ namespace ms::app
         { std::vector<model::NoteDetail> stale; audio.drainNoteDetails (stale); }   // MIDI 2.0 detail from before this take
         live = {};
         live.trackId = target->id;
+        live.noteTrackId = recordingNoteTrack;
         live.fromBeat = playhead();
         audio.inputPeak();   // forget the level from before recording
         audio.projectPlayer().setMidiCapture (recordingInstrument != model::invalidId);
@@ -2888,8 +2914,13 @@ namespace ms::app
                      << " to " << juce::String (song.loopEndBeat / song.beatsPerBar(), 2).trimCharactersAtEnd ("0").trimCharactersAtEnd (".");
         if (counting)
             what << " after a " << model::countInName (countInSetting) << " count-in";
-        setMessage ("Recording " + what + " onto " + juce::String::fromUTF8 (target->name.c_str())
-                    + (recordingAudio ? juce::String() : " (no audio input: " + juce::String::fromUTF8 (started.message().c_str()) + ")") + "...");
+        if (! punchState.active && recordingOver != model::RecordOver::layer)
+            what << (recordingOver == model::RecordOver::tape ? ", Tape (replaces what it covers)" : ", Lanes (keeps every take)");
+        juce::String where = " onto " + juce::String::fromUTF8 (target->name.c_str());
+        if (recordingNoteTrack != target->id)
+            where << ", notes onto " << juce::String::fromUTF8 (song.findTrack (recordingNoteTrack)->name.c_str());
+        setMessage ("Recording " + what + where
+                    + (recordingAudio || ! wantAudio ? juce::String() : " (no audio input: " + juce::String::fromUTF8 (started.message().c_str()) + ")") + "...");
         listeners.call ([] (Listener& l) { l.transportChanged(); });
     }
 
@@ -2911,6 +2942,85 @@ namespace ms::app
         setMessage (punch ? juce::String ("Punch on (loop off): recording keeps only what you play inside the range")
                           : juce::String ("Punch off"));
         listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    void Studio::setRecordOver (model::RecordOver mode)
+    {
+        if (recordOverSetting == mode)
+            return;
+        recordOverSetting = mode;
+        setMessage (mode == model::RecordOver::tape  ? "Recording over clips: Tape. The new recording replaces what it covers"
+                    : mode == model::RecordOver::lanes ? "Recording over clips: Lanes. Every recording gets its own lane under the track"
+                                                       : "Recording over clips: Layer. The old and the new clip both play");
+        listeners.call ([] (Listener& l) { l.transportChanged(); });
+    }
+
+    bool Studio::takeLanesShown (const model::Track& t) const
+    {
+        if (t.takeGroups.empty())
+            return false;
+        const auto choice = takeLanesChoice.find (t.id);
+        return choice != takeLanesChoice.end() ? choice->second : recordOverSetting == model::RecordOver::lanes;
+    }
+
+    void Studio::setTakeLanesShown (model::Id trackId, bool shown)
+    {
+        takeLanesChoice[trackId] = shown;
+        listeners.call ([] (Listener& l) { l.projectChanged(); });   // the rows move
+    }
+
+    bool Studio::showTakeNotes (model::Id trackId, model::Id groupId, model::Id takeId)
+    {
+        const auto* group = model::findTakeGroup (song, trackId, groupId);
+        const auto* take = group != nullptr ? group->findTake (takeId) : nullptr;
+        if (take == nullptr)
+            return false;
+        for (const auto& c : take->clips)
+            if (c.kind == model::ClipKind::pattern && song.findPattern (c.patternId) != nullptr)
+            {
+                const auto pattern = c.patternId;
+                selectPattern (pattern);
+                selectInstrument (model::patterns::instrumentWithNotes (song, pattern, instrumentSel));
+                return true;
+            }
+        return false;
+    }
+
+    bool Studio::useTake (model::Id trackId, model::Id groupId, double from, double to, model::Id takeId)
+    {
+        const auto* group = model::findTakeGroup (song, trackId, groupId);
+        const auto* take = group != nullptr ? group->findTake (takeId) : nullptr;
+        if (take == nullptr)
+            return false;
+        const auto name = juce::String::fromUTF8 (take->name.c_str());
+        const auto spans = model::recordedSpans (*take, std::max (from, group->fromBeat), std::min (to, group->toBeat));
+        const auto before = song;
+        if (! model::setCompWhereRecorded (song, trackId, groupId, from, to, takeId))
+        {
+            setMessage (name + " has nothing recorded there");
+            return false;
+        }
+        checkpointFrom (before);
+        showTakeNotes (trackId, groupId, takeId);
+        const auto bpb = song.beatsPerBar();
+        const auto bar = [bpb] (double beat) { return juce::String (beat / bpb + 1.0, 2).trimCharactersAtEnd ("0").trimCharactersAtEnd ("."); };
+        setMessage (name + " plays from bar " + bar (spans.front().first) + " to bar " + bar (spans.back().second));
+        return true;
+    }
+
+    bool Studio::removeTake (model::Id trackId, model::Id groupId, model::Id takeId)
+    {
+        const auto* group = model::findTakeGroup (song, trackId, groupId);
+        const auto* take = group != nullptr ? group->findTake (takeId) : nullptr;
+        if (take == nullptr)
+            return false;
+        const auto name = juce::String::fromUTF8 (take->name.c_str());
+        const auto before = song;
+        if (! model::deleteTake (song, trackId, groupId, takeId))
+            return false;
+        checkpointFrom (before);
+        setMessage ("Deleted " + name + " (Ctrl+Z brings it back)");
+        return true;
     }
 
     void Studio::setPunchRolls (int preRollBars, int postRollBars)
@@ -3122,7 +3232,8 @@ namespace ms::app
         drainRecordedMidi();
         audio.projectPlayer().setMidiCapture (false);
         const auto trackId = recordingTrack;
-        recordingTrack = model::invalidId;
+        const auto noteTrackId = song.findTrack (recordingNoteTrack) != nullptr ? recordingNoteTrack : trackId;
+        recordingTrack = recordingNoteTrack = model::invalidId;
         live = {};
         const auto endBeat = playhead();
 
@@ -3134,7 +3245,7 @@ namespace ms::app
         const auto wraps = looping ? static_cast<int> (audio.projectPlayer().loopCount()) : 0;
         if (wraps > 0 || recordPunch)
         {
-            finishAsTakes (trackId, endBeat, wraps);
+            finishAsTakes (trackId, noteTrackId, endBeat, wraps);
             return;
         }
 
@@ -3206,18 +3317,23 @@ namespace ms::app
 
         if (asset == nullptr && notes.empty())
         {
-            setMessage ("Nothing was recorded (no notes and no sound), so nothing was added.");
+            setMessage (withMidiWarning ("Nothing was recorded (no notes and no sound), so nothing was added."));
             return;
         }
 
         checkpoint();   // audio and notes together are one undo step
         juce::StringArray made;
         model::Id select = model::invalidId;
+        struct Part { model::Id track; std::vector<model::Id> clips; double from, to; };   // what this recording covers, per track
+        std::vector<Part> parts;
         if (asset != nullptr)
         {
             const auto clipId = song.addAudioClip (trackId, path, audioStart, song.beatsForSeconds (audioStart, seconds));
             if (auto* clip = song.findClip (clipId))
+            {
                 clip->audioOffsetSeconds = latencySeconds;
+                parts.push_back ({ trackId, { clipId }, clip->startBeat, clip->endBeat() });
+            }
             select = clipId;
             made.add (juce::String (seconds, 1) + " s of audio");
         }
@@ -3228,9 +3344,19 @@ namespace ms::app
                 if (juce::String::fromUTF8 (p.name.c_str()).startsWith ("Take "))
                     ++takes;
             const auto takeFrom = std::min (recordMidiFrom, notes.front().startBeat);
-            const auto take = model::addRecordedTake (song, trackId, recordingInstrument, notes, takeFrom, endBeat,
+            model::clearEmptyClips (song, noteTrackId, takeFrom, endBeat);
+            const auto take = model::addRecordedTake (song, noteTrackId, recordingInstrument, notes, takeFrom, endBeat,
                                                       "Take " + std::to_string (takes + 1));
             model::addRecordedControls (song, take, recordingInstrument, controls);
+            if (parts.empty() || noteTrackId != trackId)
+                parts.push_back ({ noteTrackId, take.clips, takeFrom, endBeat });
+            else
+            {
+                auto& part = parts.front();
+                part.clips.insert (part.clips.end(), take.clips.begin(), take.clips.end());
+                part.from = std::min (part.from, takeFrom);
+                part.to = std::max (part.to, endBeat);
+            }
             if (! take.clips.empty())
             {
                 select = take.clips.front();
@@ -3238,13 +3364,63 @@ namespace ms::app
             }
             made.add (juce::String (take.notes) + (take.notes == 1 ? " note" : " notes"));
         }
+
+        // Tape and Lanes (ADR-0218): when the recording met something, take its clips off the
+        // track again and put them back by the mode's rule. On empty track they stay as they are.
+        model::Id placedOn = model::invalidId;
+        for (const auto& part : parts)
+        {
+            if (recordingOver == model::RecordOver::layer)
+                break;
+            auto& clips = song.findTrack (part.track)->clips;
+            const auto isNew = [&part] (const model::Clip& c) { return std::find (part.clips.begin(), part.clips.end(), c.id) != part.clips.end(); };
+            const auto middle = std::stable_partition (clips.begin(), clips.end(), [&isNew] (const auto& c) { return ! isNew (c); });
+            std::vector<model::Clip> recorded (middle, clips.end());
+            clips.erase (middle, clips.end());
+            if (! model::recordsOver (song, part.track, part.from, part.to, recorded))
+                clips.insert (clips.end(), recorded.begin(), recorded.end());
+            else if (placeRecordedOver (part.track, part.from, part.to, recorded))
+                placedOn = part.track;
+        }
+        if (placedOn != model::invalidId)
+        {
+            changed();
+            selectTrack (placedOn);
+            setMessage ("Recorded " + made.joinIntoString (" and ")
+                        + (recordingOver == model::RecordOver::tape ? ", replacing what was there (Ctrl+Z brings it back)"
+                                                                    : ". Every take has its own lane under the track; drag across a lane to use it there"));
+            return;
+        }
         changed();
         if (select != model::invalidId)
             selectClip (select);
         setMessage ("Recorded " + made.joinIntoString (" and "));
     }
 
-    void Studio::finishAsTakes (model::Id trackId, double endBeat, int wraps)
+    bool Studio::placeRecordedOver (model::Id trackId, double from, double to, const std::vector<model::Clip>& recorded)
+    {
+        bool placed = false;
+        if (recordingOver == model::RecordOver::tape)
+            placed = model::recordTape (song, trackId, from, to, recorded);
+        else
+        {
+            model::Take take;
+            take.name = "Take " + std::to_string (std::max (model::takesOver (song, trackId, from, to), 1) + 1);   // the first is the original
+            take.clips = recorded;
+            placed = model::recordLanes (song, trackId, from, to, { std::move (take) }).groupId != model::invalidId;
+            if (placed)
+                takeLanesChoice[trackId] = true;   // show where the recording went
+        }
+        if (! placed)   // too short to place: never lose a recording
+        {
+            auto& clips = song.findTrack (trackId)->clips;
+            clips.insert (clips.end(), recorded.begin(), recorded.end());
+        }
+        changed();
+        return placed;
+    }
+
+    void Studio::finishAsTakes (model::Id audioTrackId, model::Id noteTrackId, double endBeat, int wraps)
     {
         const auto status = audio.deviceStatus();
         const auto from = song.loopStartBeat, to = song.loopEndBeat;
@@ -3273,7 +3449,7 @@ namespace ms::app
         recordedMidi.clear();
 
         // Audio: one slice of the file per pass, if anything was heard.
-        std::vector<model::PassSlice> audioPasses;
+        std::vector<model::PassSlice> allAudio;
         double latencySeconds = 0.0;
         const auto path = recordingFile.getFullPathName().toStdString();
         if (recordingAudio)
@@ -3289,21 +3465,42 @@ namespace ms::app
                 fileStart = place.startBeat;
                 latencySeconds = place.fileOffsetSeconds;
                 const auto fileBeats = (asset->lengthSeconds() - latencySeconds) * bps;
-                audioPasses = model::slicePasses (fileStart, fileBeats, from, to, looping, song.tempoAt (from));
+                allAudio = model::slicePasses (fileStart, fileBeats, from, to, looping, song.tempoAt (from));
             }
-            if (audioPasses.empty())
+            if (allAudio.empty())
                 recordingFile.deleteFile();
         }
 
-        if (audioPasses.empty() && midiPasses.empty())
+        if (allAudio.empty() && midiPasses.empty())
         {
-            setMessage ("Nothing was recorded inside the loop range, so nothing was added.");
+            setMessage (withMidiWarning ("Nothing was recorded inside the loop range, so nothing was added."));
             return;
         }
 
         checkpoint();   // every take of this recording is one undo step
+        if (! midiPasses.empty())
+            model::clearEmptyClips (song, noteTrackId, from, to);
+        if (audioTrackId == noteTrackId || allAudio.empty() || midiPasses.empty())
+        {
+            placeTakes (allAudio.empty() ? noteTrackId : audioTrackId, endBeat, wraps, allAudio, midiPasses, controlPasses, latencySeconds);
+            return;
+        }
+        // Sound and notes on tracks of their own (ADR-0219): takes on each.
+        placeTakes (audioTrackId, endBeat, wraps, allAudio, {}, {}, latencySeconds);
+        placeTakes (noteTrackId, endBeat, wraps, {}, midiPasses, controlPasses, latencySeconds);
+    }
+
+    void Studio::placeTakes (model::Id trackId, double endBeat, int wraps, const std::vector<model::PassSlice>& audioPasses,
+                             const std::map<int, std::vector<model::RecordedNote>>& midiPasses,
+                             std::map<int, std::vector<model::RecordedControl>> controlPasses, double latencySeconds)
+    {
+        const auto from = song.loopStartBeat, to = song.loopEndBeat;
+        const bool looping = wraps > 0;
+        const auto path = recordingFile.getFullPathName().toStdString();
         const auto* existing = model::takeGroupAt (song, trackId, from, to);
-        const auto firstNumber = existing != nullptr ? static_cast<int> (existing->takes.size()) + 1 : 1;
+        const auto firstNumber = recordingOver == model::RecordOver::lanes && ! punchState.active
+                                   ? model::takesOver (song, trackId, from, to) + 1   // Lanes also joins groups of another range
+                                   : existing != nullptr ? static_cast<int> (existing->takes.size()) + 1 : 1;
 
         // A take per pass, holding that pass's audio slice and MIDI pattern.
         std::map<int, model::Take> byPass;
@@ -3367,12 +3564,59 @@ namespace ms::app
             return;
         }
 
+        // Stopped part way through the last loop pass: the full pass before it keeps playing.
+        // A last pass that caught nothing made no take, so the newest take is a full pass.
+        const bool lastIsPartial = looping && endBeat < to - 1.0e-3 && count > 1 && byPass.rbegin()->first >= wraps;
+
+        // The piano roll shows the notes that will play.
+        for (const auto& c : takes[takes.size() - (lastIsPartial ? 2 : 1)].clips)
+            if (c.kind == model::ClipKind::pattern)
+            {
+                patternSel = c.patternId;
+                break;
+            }
+
+        if (recordingOver != model::RecordOver::layer)
+        {
+            // Tape and Lanes (ADR-0218) cover only what was recorded, so a punch stopped early
+            // leaves the rest of the range alone.
+            const bool tape = recordingOver == model::RecordOver::tape;
+            const auto& playing = takes[takes.size() - (lastIsPartial ? 2 : 1)];
+            double a = looping ? from : std::max (from, recordMidiFrom), b = looping ? to : std::min (to, endBeat);
+            if (tape || ! looping)
+            {
+                double audioFrom = to, audioTo = from;
+                for (const auto& c : playing.clips)
+                    if (c.kind == model::ClipKind::audio)
+                    {
+                        audioFrom = std::min (audioFrom, c.startBeat);
+                        audioTo = std::max (audioTo, c.endBeat());
+                    }
+                if (audioTo > audioFrom)
+                {
+                    a = audioFrom;
+                    b = audioTo;
+                }
+            }
+            const bool placed = tape ? model::recordTape (song, trackId, a, b, playing.clips)
+                                     : model::recordLanes (song, trackId, a, b, takes, lastIsPartial).groupId != model::invalidId;
+            if (placed)
+            {
+                if (! tape)
+                    takeLanesChoice[trackId] = true;
+                changed();
+                selectTrack (trackId);
+                setMessage (tape ? juce::String (looping ? "Recorded over the loop: the last full pass replaced what was there (Ctrl+Z brings it back)"
+                                                         : "Punched in, replacing what was there (Ctrl+Z brings it back)")
+                                 : "Recorded " + juce::String (count) + (count == 1 ? " take" : " takes")
+                                       + ". Every take has its own lane under the track; drag across a lane to use it there");
+                return;
+            }
+        }
+
         // Audio takes replace plain audio the track had in the range (the files stay; undo restores it).
         if (! audioPasses.empty())
             model::clearAudioRange (song, trackId, from, to);
-
-        // Stopped part way through the last loop pass: the full pass before it keeps playing.
-        const bool lastIsPartial = looping && endBeat < to - 1.0e-3 && count > 1;
         const auto group = model::addTakes (song, trackId, from, to, std::move (takes), lastIsPartial);
         changed();
         (void) group;
@@ -3709,6 +3953,7 @@ namespace ms::app
         ++generation;
         attachToSong();
         undoStack.clear();
+        takeLanesChoice.clear();   // another song: its tracks reuse the ids
         redoStack.clear();
         undoKinds.clear();
         redoKinds.clear();
@@ -3961,6 +4206,10 @@ namespace ms::app
         pollSampleScan();
         pollSimilarSearch();
         drainScoreLog();
+        // Only while something is held elsewhere: new devices announce themselves.
+        if (watchingMidi && ! midiWatch.busyNames().isEmpty()
+            && juce::Time::getMillisecondCounter() - lastMidiCheck >= midiCheckMs)
+            checkMidiInputs();
         (void) liftTypedKeys();
         if (isRecording())
         {

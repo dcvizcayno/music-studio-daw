@@ -210,18 +210,24 @@ namespace ms::app
         undoButton.setTooltip (keys::withKey ("Undo", layout, g, A::undo));
         redoButton.setTooltip (keys::withKey ("Redo", layout, g, A::redo));
         playButton.setTooltip (keys::withKey ("Play / stop", layout, g, A::play));
-        recordButton.setTooltip (keys::withKey ("Record onto the armed track", layout, g, A::record));
+        recordButton.setTooltip (keys::withKey (studio.recordOver() == model::RecordOver::tape  ? "Record onto the armed track. Tape: replaces what it covers"
+                                                : studio.recordOver() == model::RecordOver::lanes ? "Record onto the armed track. Lanes: keeps every take"
+                                                                                                  : "Record onto the armed track", layout, g, A::record));
         loopButton.setTooltip (keys::withKey ("Loop", layout, g, A::loop));
         metronomeButton.setTooltip (keys::withKey ("Metronome", layout, g, A::metronome));
         browserButton.setTooltip (keys::withKey ("Show or hide the browser", layout, g, A::browser));
         stopButton.setTooltip ("Stop. Press again to return to the start and silence stuck notes (MIDI panic, "
                                + keys::keyFor (layout, g, A::panic) + ")");
-        recordOptionsButton.setToggleState (studio.punchEnabled() || studio.countIn() != model::CountIn::off || studio.inputHistorySettings().enabled,
+        recordOptionsButton.setToggleState (studio.punchEnabled() || studio.countIn() != model::CountIn::off || studio.inputHistorySettings().enabled
+                                                || studio.recordOver() != model::RecordOver::layer,
                                             juce::dontSendNotification);
         {
-            juce::String tip = "Recording options: count-in, punch, pre-roll and post-roll, offset, retrospective input history, score log, audio logger, cancel";
+            juce::String tip = "Recording options: count-in, recording over clips (Layer, Tape or Lanes), punch, pre-roll and post-roll, offset, retrospective input history, score log, audio logger, cancel";
             if (studio.countIn() != model::CountIn::off)
                 tip << ". Count-in: " << model::countInName (studio.countIn());
+            if (studio.recordOver() != model::RecordOver::layer)
+                tip << (studio.recordOver() == model::RecordOver::tape ? ". Tape: recording replaces what it covers"
+                                                                       : ". Lanes: recording keeps every take");
             if (studio.punchEnabled())
                 tip << ". Punch is on (records only inside the range, " << studio.preRollBars() << " bar pre-roll, "
                     << studio.postRollBars() << " bar post-roll)";
@@ -535,6 +541,13 @@ namespace ms::app
             m.addItem (100 + static_cast<int> (c), c == model::CountIn::off ? juce::String ("Off") : name, true, studio.countIn() == c);
         }
         m.addSeparator();
+        m.addSectionHeader ("When you record over clips");
+        m.addItem (20, "Layer: the old and the new both play", true, studio.recordOver() == model::RecordOver::layer);
+        m.addItem (21, "Tape: the new replaces what it covers", true, studio.recordOver() == model::RecordOver::tape);
+        m.addItem (22, "Lanes: keep every take, play the newest", true, studio.recordOver() == model::RecordOver::lanes);
+        m.addSeparator();
+        m.addItem (23, "Pattern mode: keep recording until I stop (off: loop and add)", true, studio.patternRunsOn());
+        m.addSeparator();
         m.addItem (1, "Punch in and out at the range (turns Loop off)", true, studio.punchEnabled());
         juce::PopupMenu pre, post;
         for (int bars = 0; bars <= 4; ++bars)
@@ -693,6 +706,10 @@ namespace ms::app
                 studio.setPunchRolls (r - 200, studio.postRollBars());
             else if (r >= 100)
                 studio.setCountIn (static_cast<model::CountIn> (r - 100));
+            else if (r >= 20 && r <= 22)
+                studio.setRecordOver (r == 21 ? model::RecordOver::tape : r == 22 ? model::RecordOver::lanes : model::RecordOver::layer);
+            else if (r == 23)
+                studio.setPatternRunsOn (! studio.patternRunsOn());
             else if (r == 1)
                 studio.togglePunch();
             else if (r == 2)

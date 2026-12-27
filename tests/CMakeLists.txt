@@ -13,6 +13,7 @@ add_executable(ms_model_tests
     model/ProjectTests.cpp
     model/RecordingTests.cpp
     model/TakesTests.cpp
+    model/RecordOverTests.cpp
     model/ControlsTests.cpp
     model/GeneralMidiTests.cpp
     model/NotationTests.cpp
@@ -397,6 +398,7 @@ catch_discover_tests(ms_v51_plugins_ui_tests PROPERTIES RESOURCE_LOCK app_settin
 # Piano Roll MIDI Import/Export & Arrangement MIDI Merge Studio + Dialog integration suite.
 add_executable(ms_midi_workflow_tests
     app/MidiWorkflowIntegrationTests.cpp
+    app/RecordOverStudioTests.cpp
     ${PROJECT_SOURCE_DIR}/src/app/Studio.cpp
     ${PROJECT_SOURCE_DIR}/src/app/StudioWorkflows.cpp
     ${PROJECT_SOURCE_DIR}/src/app/StudioLaunch.cpp
@@ -414,6 +416,21 @@ target_link_libraries(ms_midi_workflow_tests PRIVATE
     ms_browser ms_guides ms_chains ms_model ms_dsp ms_juce ms_app_fonts ms_icon_data Catch2::Catch2WithMain)
 target_compile_definitions(ms_midi_workflow_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 catch_discover_tests(ms_midi_workflow_tests PROPERTIES RESOURCE_LOCK app_settings)
+
+# The arrangement's take lanes (ADR-0218). The arrangement needs most of the app, so this links the
+# app's own compiled objects (all but Main.cpp) instead of compiling them again.
+add_executable(ms_take_lanes_tests
+    app/TakeLanesViewTests.cpp
+    app/KeyboardRecordTests.cpp
+    app/AutomationLaneViewTests.cpp
+    "$<FILTER:$<TARGET_OBJECTS:MusicStudio>,EXCLUDE,/Main\\.cpp>")
+target_include_directories(ms_take_lanes_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(ms_take_lanes_tests PRIVATE
+    ms_build_info ms_looks_ui ms_theme_manager ms_effect_picker ms_ai_connections_ui ms_assistant_store ms_assistant
+    ms_analysis_tools ms_engine_juce ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys
+    ms_browser ms_guides ms_chains ms_model ms_dsp ms_juce ms_app_fonts ms_icon_data Catch2::Catch2WithMain)
+target_compile_definitions(ms_take_lanes_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+catch_discover_tests(ms_take_lanes_tests PROPERTIES RESOURCE_LOCK app_settings)
 
 # Routing workspace integration & regression suite (CPU-01..06, WS-01..09, LV-01..03).
 add_executable(ms_routing_workspace_tests

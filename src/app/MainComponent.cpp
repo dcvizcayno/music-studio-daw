@@ -101,7 +101,7 @@ namespace ms::app
             cmdAddAudioTrack = 320, cmdAddMidiTrack, cmdAddBusTrack, cmdAddFolder, cmdRemoveTrack,
             cmdBrowser = 40, cmdAssistant, cmdRack, cmdPiano, cmdFretboard, cmdStarter, cmdMixer, cmdTakes, cmdAudio, cmdLooper, cmdScore, cmdBigDock, cmdRouting, cmdChords, cmdChordLane, cmdLyricsLane, cmdGuides, cmdMaster, cmdControlRoom,
             cmdPlay = 60, cmdStop, cmdRecord, cmdLoop, cmdMetronome, cmdStart, cmdPrevMarker, cmdNextMarker, cmdPanic, cmdEngine,
-            cmdLoopIn, cmdLoopOut, cmdPunch,
+            cmdLoopIn, cmdLoopOut, cmdPunch, cmdRecordLayer, cmdRecordTape, cmdRecordLanes,
             cmdAbout = 80, cmdShortcuts, cmdLogs,
             cmdSetupAudio = 85, cmdSetupMidi, cmdSetupFiles, cmdSetupThirdPartyPlugins, cmdSetupLocalAi, cmdSetupAppearance,
             cmdImportVideo = 90, cmdVideoLane, cmdVideoPlayer, cmdRemoveVideo,
@@ -426,6 +426,8 @@ namespace ms::app
                         : bars == 1 ? model::CountIn::oneBar : model::CountIn::off;
             }
             studio.setCountIn (countIn);
+            studio.setRecordOver (model::recordOverFromName (appSettings->getValue ("recordOver").toStdString()));
+            studio.setPatternRunsOn (appSettings->getBoolValue ("patternRunsOn", true));
             studio.setPunchRolls (appSettings->getIntValue ("preRollBars", 1), appSettings->getIntValue ("postRollBars", 0));
             studio.setRecordOffsetMs (appSettings->getDoubleValue ("recordOffsetMs", 0.0));
             studio.setLoudnessTarget (static_cast<float> (appSettings->getDoubleValue ("loudnessTarget", -14.0)));
@@ -435,6 +437,8 @@ namespace ms::app
         studio.onAppSettingChanged = [this]
         {
             appSettings->setValue ("keyLayout", juce::String (keys::layoutId (studio.keyLayout())));
+            if (appSettings->containsKey ("midiInputsOff"))   // not before the keyboards were first looked at
+                appSettings->setValue ("midiInputsOff", studio.unwantedMidiInputs().joinIntoString ("\n"));
             appSettings->setValue ("loudnessTarget", static_cast<double> (studio.loudnessTarget()));
             const auto logger = studio.audioLogger();
             appSettings->setValue (setup::key::audioLogOn, logger.on);
@@ -449,6 +453,8 @@ namespace ms::app
         transport.onRecordOptionsChanged = [this]
         {
             appSettings->setValue ("countIn", juce::String (model::countInName (studio.countIn())));
+            appSettings->setValue ("patternRunsOn", studio.patternRunsOn());
+            appSettings->setValue ("recordOver", juce::String (model::recordOverName (studio.recordOver())));
             appSettings->setValue ("preRollBars", studio.preRollBars());
             appSettings->setValue ("postRollBars", studio.postRollBars());
             appSettings->setValue ("recordOffsetMs", studio.recordOffsetMs());
@@ -693,6 +699,9 @@ namespace ms::app
         // Transport
         addCmd ("cmd:stop", "Transport", "Stop Transport", cmdStop, "halt playback");
         addCmd ("cmd:punch", "Transport", "Toggle Punch Recording", cmdPunch, "punch in out");
+        addCmd ("cmd:recordLayer", "Transport", "Record Over Clips: Layer (Both Play)", cmdRecordLayer, "overdub overlap recording mode");
+        addCmd ("cmd:recordTape", "Transport", "Record Over Clips: Tape (Replace)", cmdRecordTape, "overwrite destructive recording mode");
+        addCmd ("cmd:recordLanes", "Transport", "Record Over Clips: Lanes (Keep Every Take)", cmdRecordLanes, "takes comp recording mode");
         addCmd ("cmd:engine", "Transport", "Toggle Audio Engine On / Off", cmdEngine, "device sound");
 
         // Control Room & Mixer
@@ -2249,6 +2258,13 @@ namespace ms::app
             m.addSeparator();
             m.addItem (item (cmdLoop, "Loop", keyText (keys::Action::loop), true, studio.project().loopEnabled));
             m.addItem (item (cmdPunch, "Punch", {}, true, studio.punchEnabled()));
+            {
+                juce::PopupMenu over;
+                over.addItem (item (cmdRecordLayer, "Layer: both play", {}, true, studio.recordOver() == model::RecordOver::layer));
+                over.addItem (item (cmdRecordTape, "Tape: replace", {}, true, studio.recordOver() == model::RecordOver::tape));
+                over.addItem (item (cmdRecordLanes, "Lanes: keep every take", {}, true, studio.recordOver() == model::RecordOver::lanes));
+                m.addSubMenu ("Record over clips", over);
+            }
             m.addItem (item (cmdLoopIn, "Set loop in at playhead", keyText (keys::Action::loopIn)));
             m.addItem (item (cmdLoopOut, "Set loop out at playhead", keyText (keys::Action::loopOut)));
             m.addItem (item (cmdMetronome, "Metronome", keyText (keys::Action::metronome), true, studio.player().metronome()));
@@ -2416,6 +2432,14 @@ namespace ms::app
             case cmdRecord:       studio.toggleRecord(); break;
             case cmdLoop:         studio.toggleLoop(); break;
             case cmdPunch:        studio.togglePunch(); break;
+            case cmdRecordLayer:
+            case cmdRecordTape:
+            case cmdRecordLanes:
+                studio.setRecordOver (c == cmdRecordTape ? model::RecordOver::tape
+                                      : c == cmdRecordLanes ? model::RecordOver::lanes : model::RecordOver::layer);
+                if (transport.onRecordOptionsChanged)
+                    transport.onRecordOptionsChanged();
+                break;
             case cmdLoopIn:       studio.setLoopInAtPlayhead(); break;
             case cmdLoopOut:      studio.setLoopOutAtPlayhead(); break;
             case cmdMetronome:    studio.toggleMetronome(); break;
@@ -2721,11 +2745,25 @@ namespace ms::app
         auto known = juce::StringArray::fromLines (appSettings->getValue ("knownMidiInputs"));
         known.removeEmptyStrings();
         bool changed = false;
+        const bool migrated = ! appSettings->containsKey ("midiInputsOff");
+        if (migrated)
+        {
+            // Settings from before ADR-0220 only kept what was open: a known input that is not
+            // among them was switched off, and stays off.
+            juce::StringArray on, off;
+            if (const auto saved = appSettings->getXmlValue (setup::key::audioDevice))
+                for (const auto* e : saved->getChildWithTagNameIterator ("MIDIINPUT"))
+                    on.add (e->getStringAttribute ("identifier"));
+            for (const auto& id : known)
+                if (! on.contains (id) && ! studio.engine().deviceManager().isMidiInputDeviceEnabled (id))
+                    off.add (id);
+            appSettings->setValue ("midiInputsOff", off.joinIntoString ("\n"));
+            changed = true;
+        }
         for (const auto& info : juce::MidiInput::getAvailableDevices())
             if (! known.contains (info.identifier))
             {
                 known.add (info.identifier);
-                studio.engine().deviceManager().setMidiInputDeviceEnabled (info.identifier, true);
                 applog::write ("MIDI input found and switched on: " + info.name);
                 changed = true;
             }
@@ -2733,6 +2771,18 @@ namespace ms::app
         {
             appSettings->setValue ("knownMidiInputs", known.joinIntoString ("\n"));
             appSettings->saveIfNeeded();
+        }
+        auto off = juce::StringArray::fromLines (appSettings->getValue ("midiInputsOff"));
+        off.removeEmptyStrings();
+        studio.watchMidiInputs (off);
+        if (migrated)
+        {
+            juce::StringArray names;
+            for (const auto& info : juce::MidiInput::getAvailableDevices())
+                if (off.contains (info.identifier))
+                    names.add (info.name);
+            if (! names.isEmpty())   // an older version may have lost them rather than the user
+                studio.setMessage ("Switched off: " + names.joinIntoString (", ") + ". To play them, turn them on in Setup > MIDI");
         }
     }
 

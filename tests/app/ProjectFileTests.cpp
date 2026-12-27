@@ -3947,3 +3947,30 @@ TEST_CASE ("v5.1 Routing layout saves signed coords, rack, destinations and visu
     CHECK_FALSE (presetJson.contains ("graphLayout"));
     CHECK_FALSE (presetJson.contains ("\"graph\""));
 }
+
+TEST_CASE ("Automation length and segment shapes survive a save and load (ADR-0222)", "[songfile][automation][lanelength]")
+{
+    model::Project original;
+    original.mixer.resize (3);
+    const auto id = original.addAutomationLane (model::AutomationTarget::volume, 1);
+    auto* lane = original.findLane (id);
+    lane->points = { { 0.0, 0.2f, 0.0f, model::AutomationShape::hold }, { 4.0, 0.8f, 0.5f, model::AutomationShape::wave }, { 8.0, 0.1f } };
+    model::setLaneSpan (*lane, 2.0, 7.0);
+    const auto follows = original.addAutomationLane (model::AutomationTarget::pan, 1);
+    original.findLane (follows)->points = { { 0.0, 0.0f } };
+    const auto track = original.addTrack ("Automation", model::TrackKind::audio);
+    const auto curve = model::autoclips::create (original, original.findLane (id)->mode == model::AutomationMode::read ? *original.findLane (id) : model::AutomationLane {}, "Steps", 4.0,
+                                                 { { 0.0, 0.0f, -0.3f, model::AutomationShape::stairs }, { 4.0, 1.0f } });
+    REQUIRE (model::autoclips::place (original, track, curve, 0.0) != model::invalidId);
+
+    model::Project loaded;
+    const auto json = app::projectToJson (original);
+    REQUIRE (app::projectFromJson (json, loaded).ok());
+    REQUIRE (loaded.automation.size() == 2);
+    CHECK (loaded.automation[0].startBeat == 2.0);
+    CHECK (loaded.automation[0].lengthBeats == 5.0);
+    CHECK (loaded.automation[0].points == original.findLane (id)->points);
+    CHECK (loaded.automation[1].followsSong());
+    REQUIRE (loaded.automationClips.size() == 1);
+    CHECK (loaded.automationClips[0].points == original.automationClips[0].points);
+}

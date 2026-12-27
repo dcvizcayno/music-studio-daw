@@ -3,6 +3,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdint>
+#include <set>
+#include <vector>
 
 using namespace ms::model;
 
@@ -278,4 +280,72 @@ TEST_CASE ("Rack moves are atomic and preserve musical data", "[patterns][rackfi
     CHECK (p.findInstrument (y) != nullptr);
     p.patterns.resize (1);
     CHECK_FALSE (patterns::deletePattern (p, p.patterns.front().id, 0).empty());
+}
+
+TEST_CASE ("A piano roll pattern follows a longer clip without changing what is heard", "[patterns][follow]")
+{
+    Project p;
+    const auto keys = p.addInstrument ("Keys", InstrumentKind::synth);
+    const auto pat = p.addPattern ("A");
+    auto pattern = [&]() -> Pattern& { return *p.findPattern (pat); };
+
+    CHECK (patterns::followLength (p, pat, 32.0));   // empty: takes the length, longer or shorter
+    CHECK (pattern().lengthSteps == 128);
+    CHECK (patterns::followLength (p, pat, 4.0));
+    CHECK (pattern().lengthSteps == 16);
+
+    Note n;
+    n.startBeat = 3.0;
+    n.lengthBeats = 2.0;                             // runs past the end: cut there, as when it looped
+    p.addNote (pat, keys, n);
+    n.startBeat = 5.0;                               // past the end: never heard
+    p.addNote (pat, keys, n);
+    pattern().controls[keys][64] = { { 0.0, 1.0f }, { 2.0, 0.0f }, { 6.0, 1.0f } };
+
+    CHECK_FALSE (patterns::followLength (p, pat, 4.0));
+    CHECK (patterns::followLength (p, pat, 10.0));   // whole repeats: 3 bars, so other clips still loop in step
+    CHECK (pattern().lengthSteps == 48);
+    std::vector<double> heard;
+    std::set<Id> ids;
+    for (const auto& x : pattern().notes[keys])
+    {
+        ids.insert (x.id);
+        if (! x.muted)
+        {
+            heard.push_back (x.startBeat);
+            CHECK (x.lengthBeats == 1.0);
+        }
+    }
+    CHECK (heard == std::vector<double> { 3.0, 7.0, 11.0 });
+    CHECK (ids.size() == 4);
+    CHECK (pattern().controls[keys][64].size() == 6);
+    CHECK_FALSE (patterns::followLength (p, pat, 1.0e6));   // too long to write out: it loops
+    CHECK (pattern().lengthSteps == 48);
+
+    const auto drums = p.addPattern ("Drums");
+    p.toggleStep (drums, keys, 0);
+    CHECK_FALSE (patterns::followLength (p, drums, 32.0));   // a rack loop stays a loop
+    CHECK (p.findPattern (drums)->lengthSteps == 16);
+}
+
+TEST_CASE ("A recording grows the pattern in whole bars, and its only clip up to the next one", "[patterns][follow]")
+{
+    Project p;
+    const auto pat = p.addPattern ("A"), other = p.addPattern ("B");
+    const auto track = p.addTrack ("T", TrackKind::midi);
+    const auto clip = p.addPatternClip (track, pat, 0.0);
+    patterns::growForRecording (p, pat, 7.0, 8.1);   // let go a hair late: still 2 bars
+    CHECK (p.findPattern (pat)->lengthSteps == 32);
+    CHECK (p.findClip (clip)->lengthBeats == 8.0);
+    patterns::growForRecording (p, pat, 1.0, 2.0);   // never shorter
+    CHECK (p.findPattern (pat)->lengthSteps == 32);
+
+    p.findClip (p.addPatternClip (track, other, 10.0))->lengthBeats = 4.0;
+    patterns::growForRecording (p, pat, 14.0, 15.0);
+    CHECK (p.findPattern (pat)->lengthSteps == 64);
+    CHECK (p.findClip (clip)->lengthBeats == 10.0);
+
+    p.findClip (p.addPatternClip (track, pat, 20.0))->lengthBeats = 16.0;       // used twice: the clips are left alone
+    patterns::growForRecording (p, pat, 18.0, 19.0);
+    CHECK (p.findClip (clip)->lengthBeats == 10.0);
 }

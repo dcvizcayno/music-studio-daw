@@ -328,6 +328,50 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** Switching modes leaves only one enabled. Playback includes the rolls, replacement audio occupies exactly bar 2, and material outside that bar is preserved. The earlier recording remains available as a take.
 
+### TRN-06b · Recording over a clip: Layer, Tape and Lanes
+
+**P0 | Setup.** An eight-bar recording on one track, and an input that sounds different.
+
+1. In Recording options choose Tape. Record over bars 3 to 4. Listen, press Undo, listen again, then Redo.
+
+2. On a copy of the track choose Lanes. Record over bars 3 to 4, then over bars 4 to 6. Drag across each lane under the track, then press Play on one lane.
+
+3. On another copy choose Layer and record over bars 3 to 4.
+
+4. Save, reopen the song and restart the app.
+
+**Pass when** Tape plays only the new sound in bars 3 to 4 and the old sound elsewhere, and Undo restores it. Lanes shows Original, Take 2 and Take 3 in one group, and each lane can be chosen where it has sound. Layer plays both. The song sounds the same after reopening and the mode is remembered.
+
+### TRN-06c · Recording a MIDI keyboard
+
+**P0 | Setup.** A MIDI keyboard, one instrument track and no armed audio track.
+
+1. Select the instrument's track and open Piano. Play, press Record, play four bars and stop.
+
+2. In Pattern mode, drag a one-bar pattern clip to eight bars. Then record past the end of a one-bar pattern and stop. Repeat with Pattern mode: keep recording until I stop turned off.
+
+3. In Lanes, record twice over the same bars. Press Play on each lane.
+
+4. Close Music Studio, open the keyboard in another program, then start Music Studio. Close the other program and wait ten seconds.
+
+5. Switch one keyboard off in Setup > MIDI and restart the app.
+
+**Pass when** the notes land on the instrument's own track and appear while playing, with no audio file made. The piano roll becomes eight bars long; recording runs on until Stop with no pass on top of another, and with the option off it loops and adds. The piano roll shows the notes of the lane that plays. The busy keyboard is named, then reconnects without a restart. The keyboard switched off stays off.
+
+### ARR-AUT · Automation length and shapes
+
+**P0 | Setup.** An eight-bar song with a volume automation lane and three points.
+
+1. Add a clip that ends at bar 12. Drag the lane's right edge to bar 6, play past it, then drag it back out.
+
+2. Drag the lane by its title bar. Undo. Choose Length follows the song in its menu.
+
+3. Drag the ring on a segment. Right-click a point and try every shape. Type in a value.
+
+4. Save, reopen and export the song.
+
+**Pass when** the lane ends with the song and follows it to bar 12, resizing loses no points, the last value holds after its end, every shape is heard as drawn, and the reopened song and the export sound the same.
+
 ### TRN-07 · Metronome, panic and device interruption
 
 **P1 | Setup.** Sustaining MIDI instrument with an independent audio clip.

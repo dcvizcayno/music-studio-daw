@@ -5,6 +5,34 @@
   "topic": "recording",
   "steps": [
     {
+      "id": "record-over",
+      "title": "Choose what recording over a clip does",
+      "body": "Open Recording options in the transport bar, or Transport > Record over clips. Layer keeps the old clip and the new one, and both play: good for overdubs. Tape replaces exactly what you record over: good for quick fixes when you know the old part can go. Undo brings it back and no audio file is deleted. Lanes gives every recording its own lane under the track and plays the newest one where you recorded it: good for vocals and solos. Drag across the best parts of the lanes to build the final version, or press Play on a lane to hear only that one. The minus button in the track header hides the lanes.",
+      "showMe": "arrangement",
+      "check": "manual"
+    },
+    {
+      "id": "midi-keyboard",
+      "title": "Record a MIDI keyboard",
+      "body": "Select the instrument's track, open Piano and play a few keys. You should hear the instrument. Click the round Record button, play, then click it again to stop. Your notes appear as you play and stay exactly as you played them. Every keyboard that is switched on in Setup > MIDI plays and records the selected instrument. If a Record track is armed, its microphone records at the same time; disarm it when you only want notes.",
+      "showMe": "pianoRoll",
+      "check": "manual"
+    },
+    {
+      "id": "midi-pattern-length",
+      "title": "Set the pattern length, or just keep playing",
+      "body": "In Pattern mode, Record keeps going until you stop, and the pattern grows in whole bars. To set the length first, drag the right end of its clip in the arrangement: the piano roll becomes just as long, and notes already there are copied into the added bars so the clip sounds the same. Hold Ctrl while you drag to repeat a short pattern instead. To record in a loop and add notes on each pass, turn off Pattern mode: keep recording until I stop in Recording options. Patterns with Rack steps always loop.",
+      "showMe": "arrangement",
+      "check": "manual"
+    },
+    {
+      "id": "midi-busy",
+      "title": "If a MIDI keyboard is silent",
+      "body": "Most MIDI keyboards on Windows work in one program at a time. If another program probably has yours, the status line, an empty piano roll and Setup > MIDI name the keyboard. Close the other program and wait a few seconds: Music Studio reconnects by itself and tells you. If there is no warning, check that the keyboard is switched on in Setup > MIDI.",
+      "showMe": "pianoRoll",
+      "check": "manual"
+    },
+    {
       "id": "retro-enable",
       "title": "Turn on Retrospective Record when you want it",
       "body": "Retrospective input history defaults to Off and never starts automatically when you open Help or a project. Open Recording options in the transport bar and enable Retrospective input history for the physical microphone or stereo pair you want to buffer. A persistent MIC indicator appears in the transport bar even while transport is stopped, and the dialog displays the retained duration and bounded RAM estimate (sample rate x channels x seconds x 4 bytes). Audio that never reached an enabled input cannot be recovered.",

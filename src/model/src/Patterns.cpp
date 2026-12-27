@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <set>
 
@@ -50,6 +51,123 @@ namespace ms::model::patterns
         while (names.count ("Pattern " + std::to_string (number)) > 0)
             ++number;
         return song.addPattern ("Pattern " + std::to_string (number));
+    }
+
+    namespace
+    {
+        void setSteps (Pattern& p, int steps)
+        {
+            p.lengthSteps = std::clamp (steps, 1, maxPatternSteps);
+            for (auto& [inst, lane] : p.steps)
+                lane.resize (static_cast<size_t> (p.lengthSteps), 0);
+        }
+    }
+
+    bool hasSteps (const Pattern& p) noexcept
+    {
+        for (const auto& [inst, lane] : p.steps)
+            for (const auto v : lane)
+                if (v != 0)
+                    return true;
+        return false;
+    }
+
+    bool followLength (Project& song, Id patternId, double beats)
+    {
+        auto* p = song.findPattern (patternId);
+        if (p == nullptr || ! std::isfinite (beats) || beats <= 0.0 || hasSteps (*p))
+            return false;
+        const auto wanted = std::ceil (beats / beatsPerStep - 1.0e-6);
+        const auto old = p->lengthSteps;
+        if (isEmpty (*p))
+        {
+            setSteps (*p, static_cast<int> (std::min (wanted, static_cast<double> (maxPatternSteps))));
+            return p->lengthSteps != old;
+        }
+        if (old <= 0 || wanted <= old)
+            return false;
+        const auto repeats = std::ceil (wanted / old);
+        if (repeats * old > maxPatternSteps)
+            return false;
+
+        const auto length = p->lengthBeats();
+        const auto count = static_cast<int> (repeats);
+        for (auto& [inst, list] : p->notes)
+        {
+            const auto first = list;
+            for (auto& n : list)
+            {
+                if (n.startBeat >= length)
+                    n.muted = true;   // never heard until now
+                else
+                    n.lengthBeats = std::min (n.lengthBeats, length - n.startBeat);
+            }
+            for (int r = 1; r < count; ++r)
+                for (auto n : first)
+                    if (n.startBeat < length)
+                    {
+                        n.id = song.newId();
+                        n.lengthBeats = std::min (n.lengthBeats, length - n.startBeat);
+                        n.startBeat += r * length;
+                        list.push_back (n);
+                    }
+            std::stable_sort (list.begin(), list.end(), [] (const Note& a, const Note& b) { return a.startBeat < b.startBeat; });
+        }
+        for (auto& [inst, lanes] : p->controls)
+            for (auto& [cc, points] : lanes)
+            {
+                std::erase_if (points, [length] (const ControlPoint& c) { return c.beat >= length; });
+                const auto first = points;
+                for (int r = 1; r < count; ++r)
+                    for (auto c : first)
+                    {
+                        c.beat += r * length;
+                        points.push_back (c);
+                    }
+            }
+        setSteps (*p, old * count);
+        return true;
+    }
+
+    void growForRecording (Project& song, Id patternId, double lastStart, double lastEnd)
+    {
+        auto* p = song.findPattern (patternId);
+        if (p == nullptr)
+            return;
+        const auto bar = p->timeSigNumerator > 0 && p->timeSigDenominator > 0 ? 4.0 * p->timeSigNumerator / p->timeSigDenominator
+                                                                             : song.beatsPerBar();
+        // A last note let go a hair into the next bar does not add an empty bar.
+        const auto bars = std::max (std::floor (lastStart / bar + 1.0e-9) + 1.0, std::ceil ((lastEnd - 0.25) / bar - 1.0e-9));
+        const auto steps = static_cast<int> (std::min (std::ceil (bars * bar / beatsPerStep - 1.0e-6), static_cast<double> (maxPatternSteps)));
+        if (steps <= p->lengthSteps)
+            return;
+        setSteps (*p, steps);
+
+        Clip* only = nullptr;
+        Track* on = nullptr;
+        int uses = 0;
+        for (auto& t : song.tracks)
+        {
+            for (auto& c : t.clips)
+                if (c.kind == ClipKind::pattern && c.patternId == patternId)
+                {
+                    ++uses;
+                    only = &c;
+                    on = &t;
+                }
+            for (const auto& g : t.takeGroups)
+                for (const auto& take : g.takes)
+                    for (const auto& c : take.clips)
+                        if (c.kind == ClipKind::pattern && c.patternId == patternId)
+                            uses += 2;   // the comp decides what plays
+        }
+        if (uses != 1 || only->patternOffsetBeats != 0.0)
+            return;
+        auto end = only->startBeat + p->lengthBeats();
+        for (const auto& c : on->clips)
+            if (c.id != only->id && c.startBeat >= only->endBeat() - 1.0e-6)
+                end = std::min (end, c.startBeat);
+        only->lengthBeats = std::max (only->lengthBeats, end - only->startBeat);
     }
 
     Project playOnly (const Project& song, Id patternId)

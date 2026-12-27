@@ -258,7 +258,7 @@ namespace ms::app
 
             // Beyond the pattern end
             const auto endX = static_cast<float> (owner.beatToX (pattern->lengthBeats()));
-            if (endX < static_cast<float> (getWidth()))
+            if (endX < static_cast<float> (getWidth()) && ! owner.studio.isPatternRunningOn())
             {
                 g.setColour (colour::canvas.withAlpha (0.6f));
                 g.fillRect (endX, 0.0f, static_cast<float> (getWidth()) - endX, static_cast<float> (getHeight()));
@@ -384,6 +384,8 @@ namespace ms::app
                 g.setColour (colour::hairline);
                 g.fillRect (0, chordStripHeight, getWidth(), 1);
             }
+
+            drawRecording (g, *pattern);
 
             // Step record cursor
             if (owner.stepRecord)
@@ -995,6 +997,57 @@ namespace ms::app
             }
         }
 
+        /** The notes of a running recording as they are played, and what to do in an empty pattern (ADR-0219). */
+        void drawRecording (juce::Graphics& g, const model::Pattern& pattern)
+        {
+            auto& studio = owner.studio;
+            if (! studio.isRecording())
+            {
+                const auto notes = pattern.notes.find (studio.selectedInstrument());
+                if (! owner.stepRecord && studio.selectedInstrument() != model::invalidId && (notes == pattern.notes.end() || notes->second.empty()))
+                {
+                    const auto warning = studio.midiInputWarning();
+                    g.setColour (warning.isEmpty() ? colour::textFaint : colour::warning);
+                    g.setFont (font (type::body));
+                    if (warning.isNotEmpty())
+                        g.drawFittedText (warning, getLocalBounds().removeFromTop (getHeight() / 3).reduced (space::md, 0), juce::Justification::centred, 2);
+                    else
+                    g.drawText ("Press the red Record button and play your MIDI keyboard, or click here to draw notes",
+                                getLocalBounds().removeFromTop (getHeight() / 3), juce::Justification::centred);
+                }
+                return;
+            }
+            const auto& live = studio.livePreview();
+            if (live.midi.empty())
+                return;
+            const auto origin = owner.recordingOrigin();
+            const auto length = pattern.lengthBeats();
+            const auto place = [&] (double beat) { return studio.patternMode() && ! studio.isPatternRunningOn() && length > 0.0 ? std::fmod (std::max (0.0, beat), length) : beat - origin; };
+            const auto lastPass = live.midi.back().pass;
+            const auto bar = [&] (int key, double from, double to)
+            {
+                const auto x0 = static_cast<float> (owner.beatToX (place (from)));
+                const auto w = std::max (3.0f, static_cast<float> (std::max (0.0, to - from) * owner.pxPerBeat));
+                g.setColour (colour::record.withAlpha (0.85f));
+                g.fillRoundedRectangle (x0, static_cast<float> (owner.keyToY (key)) + 1.0f, w, static_cast<float> (owner.rowHeight - 2), 2.0f);
+            };
+            std::map<int, double> held;
+            for (const auto& e : live.midi)
+            {
+                if (e.pass != lastPass)
+                    continue;
+                if ((e.status & 0xf0) == 0x90 && e.data2 > 0)
+                    held[e.data1] = e.beat;
+                else if (const auto it = held.find (e.data1); it != held.end())
+                {
+                    bar (e.data1, it->second, e.beat);
+                    held.erase (it);
+                }
+            }
+            for (const auto& [key, from] : held)
+                bar (key, from, std::max (from, studio.playhead()));
+        }
+
         double playheadBeat = -1.0;
         double midiDropBeat = -1.0;
 
@@ -1602,6 +1655,11 @@ namespace ms::app
                                  "(A S D F ... white keys, W E T Y U black keys, Z and X octave)");
         typingButton.onClick = [this] { setTyping (! studio.typingKeyboard()); };
         addAndMakeVisible (typingButton);
+
+        recordButton.setClickingTogglesState (false);
+        recordButton.setTooltip ("Record what you play on any connected MIDI keyboard onto this instrument's track (R). Click again to stop");
+        recordButton.onClick = [this] { studio.toggleRecord(); };
+        addAndMakeVisible (recordButton);
 
         stepButton.setClickingTogglesState (false);
         stepButton.setTooltip ("Step record: each note or chord you play is written at the red cursor, which then moves on "
@@ -2369,12 +2427,63 @@ namespace ms::app
         studio.changed();
     }
 
+    double PianoRollView::recordingOrigin() const
+    {
+        if (studio.patternMode())
+            return 0.0;
+        const auto& live = studio.livePreview();
+        // The clip being recorded over, else the bar the new clip will start at.
+        if (const auto* t = studio.project().findTrack (live.noteTrackId))
+            for (const auto& c : t->clips)
+                if (c.kind == model::ClipKind::pattern && c.patternId == studio.selectedPattern()
+                    && live.fromBeat >= c.startBeat && live.fromBeat < c.endBeat())
+                    return c.startBeat;
+        const auto bar = std::max (0.25, studio.project().beatsPerBar());
+        return std::floor (live.fromBeat / bar + 1.0e-9) * bar;
+    }
+
+    void PianoRollView::followRecording()
+    {
+        const bool on = studio.isRecording();
+        if (recordButton.getToggleState() != on)
+        {
+            recordButton.setToggleState (on, juce::dontSendNotification);
+            grid->repaint();
+        }
+        if (! on)
+            return;
+        if ((! studio.patternMode() || studio.isPatternRunningOn()) && studio.isPlaying())   // keep the playhead in view, a page at a time
+        {
+            const auto beat = studio.playhead() - recordingOrigin();
+            const auto page = grid->getWidth() / pxPerBeat;
+            if (page > 0.0 && (beat > viewStart + page * 0.95 || (beat >= 0.0 && beat < viewStart)))
+            {
+                viewStart = std::max (0.0, beat - page * 0.05);
+                updateScrollBars();
+                velocity->repaint();
+            }
+        }
+        const auto& played = studio.livePreview().midi;
+        if (played.empty())
+            return;
+        if (const auto key = static_cast<int> (played.back().data1); (played.back().status & 0xf0) == 0x90
+            && (keyToY (key) < 0 || keyToY (key) + rowHeight > grid->getHeight()))   // a key out of view: bring it in
+        {
+            scrollY = std::max (0, (127 - key) * rowHeight - grid->getHeight() / 2);
+            updateScrollBars();
+            keyboard->repaint();
+        }
+        grid->repaint();
+    }
+
     void PianoRollView::resized()
     {
         auto r = getLocalBounds();
         auto bar = r.removeFromTop (headerBarHeight).reduced (space::sm, 4);
         bar.removeFromLeft (dockTabsWidthFor (getWidth()) + 28);
-        instrumentBox.setBounds (bar.removeFromLeft (170));
+        recordButton.setBounds (bar.removeFromLeft (bar.getHeight()));   // first, so a narrow dock never hides it
+        bar.removeFromLeft (space::xs);
+        instrumentBox.setBounds (bar.removeFromLeft (170 - bar.getHeight() - space::xs));
         bar.removeFromLeft (space::sm);
         toolBox.setBounds (bar.removeFromLeft (96));
         bar.removeFromLeft (space::sm);
@@ -2469,6 +2578,7 @@ namespace ms::app
     {
         if (stepRecord)
             pollStepRecord();
+        followRecording();
         if (typingButton.getToggleState() != studio.typingKeyboard())   // Ctrl+T works in every view
             typingButton.setToggleState (studio.typingKeyboard(), juce::dontSendNotification);
         double beat = -1.0;
@@ -2477,7 +2587,9 @@ namespace ms::app
             {
                 const auto playhead = studio.playhead();
                 if (studio.patternMode())   // Pattern mode plays this pattern from beat 0, looped (ADR-0064)
-                    beat = std::fmod (std::max (0.0, playhead), p->lengthBeats());
+                    beat = studio.isPatternRunningOn() ? playhead : std::fmod (std::max (0.0, playhead), p->lengthBeats());
+                else if (studio.isRecording())
+                    beat = playhead - recordingOrigin();
                 else
                 for (const auto& t : studio.project().tracks)
                     for (const auto& c : t.clips)

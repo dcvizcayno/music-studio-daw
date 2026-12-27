@@ -107,6 +107,7 @@ namespace ms::model
         if (pass.size() == 1 && doneTo > doneFrom)
             pass.push_back ({ doneTo, pass.front().value, 0.0f });   // a held value covers its whole range
         lane.replaceRange (doneFrom, doneTo, pass, true);
+        lane.cover (doneFrom, doneTo);   // what was written plays, also past a resized end (ADR-0222)
         done.clear();
     }
 

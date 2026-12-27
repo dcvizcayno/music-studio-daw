@@ -123,6 +123,11 @@ namespace ms::model::routing
         armed track, else the selected track. invalidId when there is none. */
     [[nodiscard]] Id recordTarget (const Project&, Id selectedTrack);
 
+    /** The track that notes played on `instrument` are recorded onto (ADR-0219): the selected MIDI
+        track when it plays that instrument (or nothing yet), else the first MIDI track that plays
+        it, else `audioTarget`, where the audio goes. */
+    [[nodiscard]] Id noteTarget (const Project&, Id selectedTrack, Id instrument, Id audioTarget);
+
     /** giveTrackChannel() for every audio track that plays to the master. Returns how many got one. */
     int giveEveryTrackAChannel (Project&);
 

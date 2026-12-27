@@ -21,16 +21,6 @@ namespace ms::model::autoclips
                 points.resize (AutomationClip::maxPoints);
         }
 
-        /** The bend of the curve's segment that holds `beat` (0 outside the points). */
-        float bendAt (const std::vector<AutomationPoint>& points, double beat) noexcept
-        {
-            const auto next = std::upper_bound (points.begin(), points.end(), beat,
-                                                [] (double b, const AutomationPoint& p) { return b < p.beat; });
-            if (next == points.begin() || next == points.end())
-                return 0.0f;
-            return (next - 1)->curve;
-        }
-
         struct Instance
         {
             double start = 0.0, end = 0.0;
@@ -64,6 +54,17 @@ namespace ms::model::autoclips
             if (! pts.empty() && beat <= pts.back().beat + 1.0e-9)
                 return;
             pts.push_back ({ beat, value, curve });
+        }
+
+        /** Adds a curve's stretch from..to, moved by `shift` beats. */
+        void pushSlice (std::vector<AutomationPoint>& pts, const std::vector<AutomationPoint>& curve, double from, double to, double shift = 0.0)
+        {
+            for (auto pt : automationSlice (curve, from, to))
+            {
+                pt.beat += shift;
+                if (pts.empty() || pt.beat > pts.back().beat + 1.0e-9)
+                    pts.push_back (pt);
+            }
         }
 
         bool sameControl (const AutomationLane& a, const AutomationLane& b)
@@ -132,11 +133,12 @@ namespace ms::model::autoclips
         if (lane == nullptr || lane->points.empty())
             return invalidId;
         const auto bar = std::max (1.0e-6, p.beatsPerBar());
-        const auto from = std::floor (lane->points.front().beat / bar + 1.0e-9) * bar;
-        auto to = std::ceil (lane->points.back().beat / bar - 1.0e-9) * bar;
+        const bool resized = ! lane->followsSong();   // its own length, when it has one (ADR-0222)
+        const auto from = resized ? lane->startBeat : std::floor (lane->points.front().beat / bar + 1.0e-9) * bar;
+        auto to = resized ? from + lane->lengthBeats : std::ceil (lane->points.back().beat / bar - 1.0e-9) * bar;
         if (to <= from + 1.0e-9)
             to = from + bar;
-        auto points = lane->points;
+        auto points = resized ? automationSlice (lane->points, from, to) : lane->points;
         for (auto& pt : points)
             pt.beat -= from;
         const auto control = *lane;
@@ -238,6 +240,7 @@ namespace ms::model::autoclips
 
         AutomationLane out = control;
         out.points.clear();
+        out.startBeat = out.lengthBeats = 0.0;   // written into the points below
         out.enabled = true;
         if (! hasLane)
         {
@@ -245,7 +248,8 @@ namespace ms::model::autoclips
             out.mode = AutomationMode::read;
         }
         auto& pts = out.points;
-        auto baseAt = [&control] (double beat) { return control.valueAt (beat); };
+        const auto basePoints = control.followsSong() ? control.points
+                                                      : automationSlice (control.points, control.startBeat, control.startBeat + control.lengthBeats);
 
         double cursor = -std::numeric_limits<double>::infinity();
         float last = 0.0f;
@@ -263,12 +267,8 @@ namespace ms::model::autoclips
             const bool gap = ! std::isfinite (cursor) || s - cursor > 2.0 * edge;
             if (gap && base)
             {
-                if (std::isfinite (cursor))
-                    push (pts, cursor, baseAt (cursor), 0.0f);
-                for (const auto& pt : control.points)
-                    if (pt.beat > cursor + edge && pt.beat < s - edge)
-                        push (pts, pt.beat, pt.value, pt.curve);
-                push (pts, s - edge, baseAt (s - edge), 0.0f);
+                const auto from = std::isfinite (cursor) ? cursor : std::min (basePoints.front().beat, s - edge);
+                pushSlice (pts, basePoints, from, s - edge);
             }
             else if (gap && std::isfinite (cursor))
             {
@@ -278,14 +278,7 @@ namespace ms::model::autoclips
             // The clip itself.
             const auto& curve = *in.curve;
             const auto offset = in.clip->patternOffsetBeats - in.clip->startBeat;   // song beat + offset = curve beat
-            push (pts, s, clipValueAt (curve, *in.clip, s), bendAt (curve.points, s + offset));
-            for (const auto& pt : curve.points)
-            {
-                const auto at = pt.beat - offset;
-                if (at > s + edge && at < e - edge)
-                    push (pts, at, pt.value, pt.curve);
-            }
-            push (pts, e - edge, clipValueAt (curve, *in.clip, e - edge), 0.0f);
+            pushSlice (pts, curve.points, s + offset, e - edge + offset, -offset);
             last = clipValueAt (curve, *in.clip, e);   // what holds after it
             cursor = e;
         }
@@ -294,10 +287,7 @@ namespace ms::model::autoclips
             push (pts, cursor, last, 0.0f);   // the value the last clip ended on holds
         if (base && std::isfinite (cursor))
         {
-            push (pts, cursor, baseAt (cursor), 0.0f);
-            for (const auto& pt : control.points)
-                if (pt.beat > cursor + edge)
-                    push (pts, pt.beat, pt.value, pt.curve);
+            pushSlice (pts, basePoints, cursor, std::max (cursor, basePoints.back().beat));
         }
         if (pts.empty())
             return base ? std::optional<AutomationLane> (control) : std::nullopt;
