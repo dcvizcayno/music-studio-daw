@@ -682,7 +682,7 @@ namespace ms::app
         search.onReturnKey = [this] { list->grabKeyboardFocus(); };
         addAndMakeVisible (search);
 
-        collectionBox.setTooltip ("Filter third-party plugins by virtual collection (Setup > Third-party plugins)");
+        collectionBox.setTooltip ("Plugin collection: filter third-party plugins by virtual collection (Setup > Third-party plugins)");
         collectionBox.onChange = [this] { rebuildItems(); };
         addChildComponent (collectionBox);
         managePluginsBtn.setTooltip ("Open Setup > Third-party plugins");
@@ -704,7 +704,7 @@ namespace ms::app
         };
         addChildComponent (similarActionBtn);
 
-        similarCategoryBox.setTooltip ("Filter similar sound results by sample category");
+        similarCategoryBox.setTooltip ("Sample category: filter similar sound results by sample category");
         similarCategoryBox.addItem ("All categories", 1);
         {
             int id = 2;

@@ -1,4 +1,5 @@
 #include "LookAndFeel.h"
+#include "Tooltip.h"
 
 namespace ms::ui
 {
@@ -380,24 +381,15 @@ namespace ms::ui
 
     juce::Rectangle<int> StudioLookAndFeel::getTooltipBounds (const juce::String& text, juce::Point<int> pos, juce::Rectangle<int> parent)
     {
-        const auto f = font (type::label);
-        const auto w = juce::roundToInt (juce::GlyphArrangement::getStringWidth (f, text)) + 20;
-        const auto h = 26;
-        return juce::Rectangle<int> (pos.x > parent.getCentreX() ? pos.x - (w + 12) : pos.x + 12,
-                                     pos.y > parent.getCentreY() ? pos.y - (h + 8) : pos.y + 16, w, h)
-            .constrainedWithin (parent);
+        const auto placed = tooltip::place (tooltip::split (text), pos, parent);
+        tooltipPointerX = placed.pointerX;
+        tooltipBelow = placed.below;
+        return placed.bounds;
     }
 
     void StudioLookAndFeel::drawTooltip (juce::Graphics& g, const juce::String& text, int w, int h)
     {
-        const auto r = juce::Rectangle<int> (w, h).toFloat();
-        g.setColour (colour::raised.brighter (0.05f));
-        g.fillRoundedRectangle (r, 5.0f);
-        g.setColour (colour::line);
-        g.drawRoundedRectangle (r.reduced (0.5f), 5.0f, 1.0f);
-        g.setColour (colour::text);
-        g.setFont (font (type::label));
-        g.drawText (text, r.reduced (10.0f, 0.0f), juce::Justification::centredLeft);
+        tooltip::draw (g, tooltip::split (text), w, h, tooltipPointerX, tooltipBelow);
     }
 
     void StudioLookAndFeel::drawStretchableLayoutResizerBar (juce::Graphics& g, int w, int h, bool vertical, bool over, bool dragging)

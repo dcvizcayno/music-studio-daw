@@ -63,7 +63,7 @@ namespace ms::app
         Studio& studio;
         juce::ComboBox lengthBox, quantizeBox;
         juce::Label lengthLabel, quantizeLabel;
-        ui::IconButton stopAllButton { "Stop every pad at the next launch point and cancel a recording (Esc)", ui::icons::stop() };
+        ui::IconButton stopAllButton { "Stop all pads: stop every pad at the next launch point and cancel a recording (Esc)", ui::icons::stop() };
         ui::IconButton bankButton { "Show 8 or 16 pads (hidden pads keep their loops)", ui::icons::pads() };
         ui::IconButton hearButton { "Hear Input: the audio input plays to the master, so you hear what you loop", ui::icons::wave() };
         ui::IconButton optionsButton { "Looper options", ui::icons::gear() };

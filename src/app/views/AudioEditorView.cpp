@@ -64,7 +64,7 @@ namespace ms::app
         setup (processButton, "Insert silence, swap channels, mix to mono, remove DC offset, crossfade a join", [this] { showProcessMenu(); });
         setup (clipButton, "Clip gain, baking, reverse, loop and tempo matching", [this] { showClipMenu(); });
         setup (playButton, "Play from the cursor or the selection start; again to stop (Space plays the song)", [this] { togglePlay(); });
-        setup (splitButton, "Show left and right as separate lanes", [this]
+        setup (splitButton, "Left and right: show left and right as separate lanes", [this]
         {
             splitChannels = ! splitChannels;
             splitButton.setToggleState (splitChannels, juce::dontSendNotification);
@@ -170,7 +170,7 @@ namespace ms::app
         for (const int pct : { 0, 15, 30, 50, 75 })
             deRevDryBox.addItem ("Dry blend: " + juce::String (pct) + "%", pct + 1);
         deRevDryBox.setSelectedId (16, juce::dontSendNotification); // 15% default dry blend
-        deRevDryBox.setTooltip ("Dry signal blended back for natural room cohesion");
+        deRevDryBox.setTooltip ("Dry blend: dry signal blended back for natural room cohesion");
         deRevDryBox.onChange = [this] { stopDeReverbPreview(); };
         deRevDryBox.setWantsKeyboardFocus (false);
         addAndMakeVisible (deRevDryBox);
@@ -195,7 +195,7 @@ namespace ms::app
         specToolBox.addItem ("Select: Rect", 1);
         specToolBox.addItem ("Select: Freehand", 2);
         specToolBox.setSelectedId (1, juce::dontSendNotification);
-        specToolBox.setTooltip ("Draw a rectangular or freehand time-frequency selection on the spectrogram");
+        specToolBox.setTooltip ("Spectral selection: draw a rectangular or freehand time-frequency selection on the spectrogram");
         specToolBox.onChange = [this]
         {
             specTool = specToolBox.getSelectedId() == 2 ? dsp::spectralRepair::SelectionShape::freehand
@@ -208,7 +208,7 @@ namespace ms::app
         specOpBox.addItem ("Op: Isolate", 2);
         specOpBox.addItem ("Op: Repair (Interpolate)", 3);
         specOpBox.setSelectedId (1, juce::dontSendNotification);
-        specOpBox.setTooltip ("Attenuate reduces selected bins; Isolate keeps them; Repair interpolates from clean neighbors");
+        specOpBox.setTooltip ("Repair mode: attenuate reduces selected bins; Isolate keeps them; Repair interpolates from clean neighbors");
         specOpBox.onChange = [this] { stopSpectralPreview(); updateButtons(); };
         specOpBox.setWantsKeyboardFocus (false);
         addAndMakeVisible (specOpBox);
@@ -219,7 +219,7 @@ namespace ms::app
         specAttenBox.addItem ("Amount: -36 dB", 36);
         specAttenBox.addItem ("Amount: -48 dB", 48);
         specAttenBox.setSelectedId (24, juce::dontSendNotification);
-        specAttenBox.setTooltip ("Attenuation depth for Attenuate / Isolate");
+        specAttenBox.setTooltip ("Reduction: attenuation depth for Attenuate / Isolate");
         specAttenBox.onChange = [this] { stopSpectralPreview(); };
         specAttenBox.setWantsKeyboardFocus (false);
         addAndMakeVisible (specAttenBox);
@@ -229,7 +229,7 @@ namespace ms::app
         specFeatherBox.addItem ("Feather: 30 ms", 30);
         specFeatherBox.addItem ("Feather: 60 ms", 60);
         specFeatherBox.setSelectedId (12, juce::dontSendNotification);
-        specFeatherBox.setTooltip ("Smooth time & frequency edge feathering to prevent boundary clicks");
+        specFeatherBox.setTooltip ("Edge feather: smooth time & frequency edge feathering to prevent boundary clicks");
         specFeatherBox.onChange = [this] { stopSpectralPreview(); repaint(); };
         specFeatherBox.setWantsKeyboardFocus (false);
         addAndMakeVisible (specFeatherBox);
@@ -257,7 +257,7 @@ namespace ms::app
         snapBox.addItem ("Snap: beat", 4);
         snapBox.addItem ("Snap: bar", 5);
         snapBox.setSelectedId (1, juce::dontSendNotification);
-        snapBox.setTooltip ("Snap the selection to the song's grid (hold Alt to drag freely)");
+        snapBox.setTooltip ("Snap to grid: snap the selection to the song's grid (hold Alt to drag freely)");
         snapBox.setWantsKeyboardFocus (false);
         addAndMakeVisible (snapBox);
 
@@ -266,7 +266,7 @@ namespace ms::app
         curveBox.addItem ("Curve: fast", 3);
         curveBox.addItem ("Curve: slow", 4);
         curveBox.setSelectedId (1, juce::dontSendNotification);
-        curveBox.setTooltip ("Shape of Fade in and Fade out");
+        curveBox.setTooltip ("Fade shape: shape of Fade in and Fade out");
         curveBox.onChange = [this]
         {
             static constexpr FadeCurve curves[] { FadeCurve::smooth, FadeCurve::linear, FadeCurve::fast, FadeCurve::slow };

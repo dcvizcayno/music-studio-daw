@@ -538,7 +538,7 @@ namespace ms::app
         for (size_t i = 0; i < tunings.size(); ++i)
             tuningBox.addItem (juce::String (tunings[i].name), static_cast<int> (i) + 1);
         tuningBox.setSelectedId (1, juce::dontSendNotification);
-        tuningBox.setTooltip ("Guitar, bass or ukulele tuning");
+        tuningBox.setTooltip ("Tuning: guitar, bass or ukulele tuning");
         tuningBox.onChange = [this]
         {
             tuningIndex = std::clamp (tuningBox.getSelectedId() - 1, 0, static_cast<int> (fb::builtInTunings().size()) - 1);
@@ -568,7 +568,7 @@ namespace ms::app
         labelBox.addItem ("Degrees", 2);
         labelBox.addItem ("No labels", 3);
         labelBox.setSelectedId (1, juce::dontSendNotification);
-        labelBox.setTooltip ("Show pitch names or scale degrees on fretboard dots");
+        labelBox.setTooltip ("Dot labels: show pitch names or scale degrees on fretboard dots");
         labelBox.onChange = [this]
         {
             labelMode = static_cast<LabelMode> (std::clamp (labelBox.getSelectedId() - 1, 0, 2));
@@ -604,7 +604,7 @@ namespace ms::app
         stepBox.addItem ("1/2", 4);
         stepBox.addItem ("1 bar", 5);
         stepBox.setSelectedId (3, juce::dontSendNotification);
-        stepBox.setTooltip ("Note length for step-writing and chord stamps");
+        stepBox.setTooltip ("Step length: note length for step-writing and chord stamps");
         addAndMakeVisible (stepBox);
 
         // Strum feel
@@ -612,7 +612,7 @@ namespace ms::app
         strumBox.addItem ("Strum 15 ms", 2);
         strumBox.addItem ("Strum 30 ms", 3);
         strumBox.setSelectedId (2, juce::dontSendNotification);
-        strumBox.setTooltip ("Strum stagger timing between strings");
+        strumBox.setTooltip ("Strum speed: strum stagger timing between strings");
         addAndMakeVisible (strumBox);
 
         // Neck size (ADR-0201)

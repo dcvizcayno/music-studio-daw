@@ -1628,7 +1628,7 @@ namespace ms::app
         snapBox.onChange = [this] { snap = snapFromMenu (snapBox.getSelectedId()); };
         addAndMakeVisible (snapBox);
 
-        laneBox.setTooltip ("What the lane under the notes edits: a note property (velocity, pan, release, fine pitch, mod X or Y) "
+        laneBox.setTooltip ("Note property lane: what the lane under the notes edits: a note property (velocity, pan, release, fine pitch, mod X or Y) "
                             "or a MIDI controller such as the mod wheel, sustain pedal or pitch bend. Shift+F or the mouse wheel steps through them");
         laneBox.setScrollWheelEnabled (true);
         laneBox.onChange = [this]
@@ -1692,7 +1692,7 @@ namespace ms::app
             addAndMakeVisible (toolBox);
         }
 
-        instrumentBox.setTooltip ("Instrument whose notes you are editing");
+        instrumentBox.setTooltip ("Instrument: instrument whose notes you are editing");
         instrumentBox.onChange = [this]
         {
             if (updatingHeader)

@@ -151,9 +151,10 @@ namespace ms::app
     // Interactive Song Map strip (BL-4, ADR-0184): section chips aligned with the
     // arrangement timeline above the ruler. Click to jump, drag horizontally to reorder
     // sections atomically, right-click to duplicate, move, or loop.
-    class ArrangementView::SongMapStrip final : public juce::Component, public juce::TooltipClient
+    class ArrangementView::SongMapStrip final : public juce::Component, public juce::TooltipClient, public tooltip::Titled
     {
     public:
+        juce::String getTooltipTitle() override { return "Song Map"; }
         explicit SongMapStrip (ArrangementView& o) : owner (o) {}
 
         void paint (juce::Graphics& g) override
@@ -348,7 +349,7 @@ namespace ms::app
 
         juce::String getTooltip() override
         {
-            return "Song Map: click a section to jump the playhead, drag horizontally to reorder sections, "
+            return "Click a section to jump the playhead, drag horizontally to reorder sections, "
                    "or right-click to duplicate, move left/right, or loop.";
         }
 
@@ -420,9 +421,10 @@ namespace ms::app
     };
 
     // =================================================================================
-    class ArrangementView::Ruler final : public juce::Component, public juce::TooltipClient
+    class ArrangementView::Ruler final : public juce::Component, public juce::TooltipClient, public tooltip::Titled
     {
     public:
+        juce::String getTooltipTitle() override { return "Timeline"; }
         explicit Ruler (ArrangementView& o) : owner (o) { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
 
         void paint (juce::Graphics& g) override
@@ -979,7 +981,7 @@ namespace ms::app
         };
     }
 
-    class ArrangementView::TrackHeader final : public HeaderRow
+    class ArrangementView::TrackHeader final : public HeaderRow, public juce::TooltipClient, public tooltip::Titled
     {
     public:
         TrackHeader (ArrangementView& o, model::Id id) : owner (o), trackId (id)
@@ -1004,7 +1006,7 @@ namespace ms::app
             for (auto* b : { &muteButton, &soloButton, &armButton })
                 addAndMakeVisible (*b);
             addChildComponent (disclosure);
-            disclosure.setTooltip ("Show or hide the tracks in this folder");
+            disclosure.setTooltip ("Folder: show or hide its tracks");
             disclosure.onClick = [this]
             {
                 const auto* t = owner.studio.project().findTrack (trackId);
@@ -1045,6 +1047,16 @@ namespace ms::app
             refresh();
         }
 
+        juce::String getTooltipTitle() override { return name.getText(); }
+        juce::String getTooltip() override
+        {
+            const auto* t = owner.studio.project().findTrack (trackId);
+            if (t == nullptr)
+                return {};
+            return (t->kind == model::TrackKind::folder ? juce::String ("Folder track. ") : juce::String())
+                 + "Click to select, double-click the name to rename. Drag up or down to reorder, right-click for more.";
+        }
+
         void refresh() override
         {
             const auto* t = owner.studio.project().findTrack (trackId);
@@ -1055,8 +1067,8 @@ namespace ms::app
             const bool lanesOpen = owner.studio.takeLanesShown (*t);
             disclosure.setVisible (isFolder || ! t->takeGroups.empty());
             disclosure.setIcon ((isFolder ? t->collapsed : ! lanesOpen) ? ui::icons::plus() : ui::icons::minus());
-            disclosure.setTooltip (isFolder ? (t->collapsed ? "Show the tracks in this folder" : "Hide the tracks in this folder")
-                                            : (lanesOpen ? "Hide this track's take lanes" : "Show this track's takes as lanes"));
+            disclosure.setTooltip (isFolder ? (t->collapsed ? "Folder: show its tracks" : "Folder: hide its tracks")
+                                            : (lanesOpen ? "Take lanes: hide this track's takes" : "Take lanes: show this track's takes as rows"));
             armButton.setVisible (t->holdsClips());
             muteButton.setTooltip (isFolder ? "Mute every track in this folder" : "Mute track");
             soloButton.setTooltip (isFolder ? "Solo every track in this folder" : "Solo track (Ctrl-click: only this one). Drag the header to reorder.");

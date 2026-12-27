@@ -1323,7 +1323,12 @@ namespace ms::ui
         if (hover < 0)
             return {};
         const auto& item = items[static_cast<size_t> (hover)];
-        return compact && ! item.icon.isEmpty() && item.label.isNotEmpty() ? item.label + ": " + item.tooltip : item.tooltip;
+        return item.tooltip.isEmpty() && compact && ! item.icon.isEmpty() ? item.label : item.tooltip;
+    }
+
+    juce::String Segmented::getTooltipTitle()
+    {
+        return hover >= 0 && items[static_cast<size_t> (hover)].label.length() > 2 ? items[static_cast<size_t> (hover)].label : juce::String();
     }
 
     void Segmented::paint (juce::Graphics& g)

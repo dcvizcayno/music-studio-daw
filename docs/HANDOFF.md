@@ -886,6 +886,7 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 - **Busy keyboards (`ADR-0220`):** `src/engine-juce/include/ms/engine/MidiInputWatch.h`, `Studio::{watchMidiInputs, checkMidiInputs, setMidiInputWanted, midiInputWarning}`, the MIDI list in `SetupWindow.cpp`, `midiInputsOff` app setting. Reconnecting is tested with pretend keyboards only.
 - **Pattern length (`ADR-0221`):** `patterns::{hasSteps, followLength, growForRecording}`, `Studio::{followClipLength, setPatternRunsOn}`, the right-edge drag in `ArrangementView.cpp`, `patternRunsOn` app setting (on by default).
 - **Automation length and shapes (`ADR-0222`):** `Project.h/.cpp` (`AutomationShape`, `automationSlice`, `laneSpan`, `setLaneSpan`, `moveLane`), `AutomationClips.cpp`, `Arrangements.cpp`, `AutomationUi`, `ArrangementView.cpp`, `AutomationClipEditor`, `ProjectFile.cpp`, `SongTools.cpp`, `tests/app/AutomationLaneViewTests.cpp`.
+- **Tooltip cards (`ADR-0223`):** `src/app/ui/Tooltip.h`, used by `LookAndFeel` and `MainComponent`; `tests/app/TooltipCardTests.cpp`.
 - **Open:** the owner's verdict on Lanes with a real microphone.
 
 ## 6. Developer Continuation Runbook (Exact Next Steps)

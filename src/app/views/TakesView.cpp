@@ -31,10 +31,10 @@ namespace ms::app
         fillSnapMenu (snapBox);
         snapBox.setSelectedId (menuFromSnap (snap), juce::dontSendNotification);
         snapBox.onChange = [this] { snap = snapFromMenu (snapBox.getSelectedId()); };
-        snapBox.setTooltip ("Swipes and phrase/punch handles snap to this grid");
+        snapBox.setTooltip ("Snap: swipes and phrase/punch handles snap to this grid");
         addAndMakeVisible (snapBox);
 
-        groupBox.setTooltip ("Recorded ranges on this track that have takes");
+        groupBox.setTooltip ("Take range: recorded ranges on this track that have takes");
         groupBox.onChange = [this]
         {
             const auto* t = track();
@@ -48,7 +48,7 @@ namespace ms::app
         };
         addAndMakeVisible (groupBox);
 
-        altCompBox.setTooltip ("Compare or switch to a saved alternate comp version");
+        altCompBox.setTooltip ("Alternate comps: compare or switch to a saved alternate comp version");
         altCompBox.onChange = [this]
         {
             const auto* t = track();
@@ -144,7 +144,7 @@ namespace ms::app
         punchStatusLabel.setColour (juce::Label::textColourId, colour::textDim);
         addAndMakeVisible (punchStatusLabel);
 
-        punchInputBox.setTooltip ("Confirm physical input for this track before pressing Record punch");
+        punchInputBox.setTooltip ("Input check: confirm physical input for this track before pressing Record punch");
         punchInputBox.onChange = [this]
         {
             auto* t = track();

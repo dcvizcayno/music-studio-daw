@@ -89,7 +89,7 @@ namespace ms::app
         mutable AssistantConnectionsStore store;
 
         ui::IconButton historyButton { "Earlier chats for this song", ui::icons::history() };
-        ui::IconButton detailsButton { "Show the tool calls behind each change", ui::icons::details() };
+        ui::IconButton detailsButton { "Tool calls: show the tool calls behind each change", ui::icons::details() };
         ui::IconButton newChatButton { "New chat (the current one stays in this song's history)", ui::icons::plus() };
         ui::IconButton settingsButton { "AI Connections: manage profiles, models and tests", ui::icons::gear() };
         juce::TextButton profileSwitcherButton { "Not connected" };

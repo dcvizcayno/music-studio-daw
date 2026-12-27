@@ -287,7 +287,7 @@ namespace ms::app
         for (const auto& c : lengthChoices)
             lengthBox.addItem (c.label, c.id);
         lengthBox.setSelectedId (1, juce::dontSendNotification);
-        lengthBox.setTooltip ("How long a chord added from a pad or key is");
+        lengthBox.setTooltip ("Chord length: how long a chord added from a pad or key is");
         lengthBox.onChange = [this]
         {
             for (const auto& c : lengthChoices)
@@ -323,19 +323,19 @@ namespace ms::app
         };
         sizeSwitch.onChange = [this] (int i) { chords::editSelected (studio, [i] (model::ChordSymbol& c) { c.notes = 3 + i; }); };
         inversionSwitch.onChange = [this] (int i) { chords::editSelected (studio, [i] (model::ChordSymbol& c) { c.inversion = i - 1; }); };
-        bassBox.setTooltip ("Play another note in the bass (a slash chord, e.g. C/E)");
+        bassBox.setTooltip ("Bass note: play another note in the bass (a slash chord, e.g. C/E)");
         bassBox.onChange = [this]
         {
             const auto id = bassBox.getSelectedId();
             if (id > 0) chords::editSelected (studio, [id] (model::ChordSymbol& c) { c.bass = id == 1 ? -1 : id - 2; });
         };
-        targetBox.setTooltip ("Make it the dominant (V) of another degree: a secondary dominant pulls towards that chord");
+        targetBox.setTooltip ("Secondary dominant: makes it the dominant (V) of another degree, so it pulls towards that chord");
         targetBox.onChange = [this]
         {
             const auto id = targetBox.getSelectedId();
             if (id > 0) chords::editSelected (studio, [id] (model::ChordSymbol& c) { c.secondaryOf = id == 1 ? -1 : id; });
         };
-        borrowBox.setTooltip ("Take the chord from a scale that shares the key's tonic (a borrowed chord)");
+        borrowBox.setTooltip ("Borrowed chord: take the chord from a scale that shares the key's tonic (a borrowed chord)");
         borrowBox.onChange = [this]
         {
             const auto id = borrowBox.getSelectedId();

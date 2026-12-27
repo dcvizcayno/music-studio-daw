@@ -3,6 +3,7 @@
 #include <optional>
 
 #include "../Theme.h"
+#include "Tooltip.h"
 
 #include <functional>
 
@@ -124,7 +125,7 @@ namespace ms::ui
         SplitBar (juce::StretchableLayoutManager* layout, int itemIndex)
             : juce::StretchableLayoutResizerBar (layout, itemIndex, false)
         {
-            setTooltip ("Drag to resize the dock. Double-click: the dock fills the room, or goes back");
+            setTooltip ("Dock size: drag to resize the dock. Double-click: the dock fills the room, or goes back");
         }
 
         std::function<void()> onDoubleClick, onMoved;
@@ -260,7 +261,7 @@ namespace ms::ui
     };
 
     /** Segmented control used for view switching. */
-    class Segmented final : public juce::Component, public juce::TooltipClient
+    class Segmented final : public juce::Component, public juce::TooltipClient, public tooltip::Titled
     {
     public:
         struct Item { juce::String label; juce::Path icon; juce::String tooltip; };
@@ -283,6 +284,8 @@ namespace ms::ui
         void focusGained (FocusChangeType) override { repaint(); }
         void focusLost (FocusChangeType) override { repaint(); }
         juce::String getTooltip() override;
+        /** The segment under the mouse, unless its label is only a symbol or a letter. */
+        juce::String getTooltipTitle() override;
 
     private:
         int indexAt (juce::Point<int>) const;

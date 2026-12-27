@@ -92,8 +92,8 @@ namespace ms::app
         model::harmony::Borrow borrowFrom = model::harmony::Borrow::parallel;
 
         // Header
-        ui::IconButton makePartButton { "Write a part from the chords on an instrument: block chords or a bass line", ui::icons::plus() };
-        ui::IconButton updateButton { "Rewrite every part from the chords, also parts whose notes were edited by hand", ui::icons::redo() };
+        ui::IconButton makePartButton { "Write a part: write a part from the chords on an instrument: block chords or a bass line", ui::icons::plus() };
+        ui::IconButton updateButton { "Rewrite parts: rewrite every part from the chords, also parts whose notes were edited by hand", ui::icons::redo() };
         ui::IconButton playButton { "Play the selected chord (Enter)", ui::icons::play() };
         juce::TextButton keyButton;   ///< the key at the working place; opens the Key panel (ADR-0074)
         juce::ComboBox lengthBox;
@@ -113,7 +113,7 @@ namespace ms::app
                                      { "Bass notes", {}, "The selected chord over another bass note" } } };
         ui::Segmented tagSwitch { { { "All", {}, "" }, { "Verse", {}, "" }, { "Pre", {}, "Pre-chorus" }, { "Chorus", {}, "" },
                                     { "Bridge", {}, "" }, { "Turn", {}, "Turnarounds and endings" }, { "Mine", {}, "Progressions you saved" } } };
-        ui::IconButton saveProgressionButton { "Save the selected chord and the ones after it (up to 8, to the end of the section) as a progression", ui::icons::plus() };
+        ui::IconButton saveProgressionButton { "Save progression: save the selected chord and the ones after it (up to 8, to the end of the section) as a progression", ui::icons::plus() };
         ui::PillToggle countToggle { "Count my songs", ui::colour::accent };
         juce::Viewport progressionView;
         std::unique_ptr<ProgressionList> progressionList;

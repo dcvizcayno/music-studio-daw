@@ -42,7 +42,7 @@ namespace ms::app
     public:
         explicit EqGraph (ChannelPanel& o) : owner (o)
         {
-            setTooltip ("Drag a band: sideways for frequency, up or down for gain. Right-drag the middle band sideways for its width. "
+            setTooltip ("EQ bands: drag a band: sideways for frequency, up or down for gain. Right-drag the middle band sideways for its width. "
                         "Double-click a band for 0 dB.");
         }
 
