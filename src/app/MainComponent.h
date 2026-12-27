@@ -223,7 +223,7 @@ namespace ms::app
         bool guidesVisible = false;
         static constexpr int assistantWidth = 360;
         bool dockLarge = false;
-        juce::TooltipWindow tooltips { this, 600 };
+        ui::tooltip::Window tooltips { this };
         std::unique_ptr<juce::FileChooser> chooser;
         std::unique_ptr<juce::PropertiesFile> appSettings;
         std::unique_ptr<ThemeManager> themeManager;

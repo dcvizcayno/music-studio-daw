@@ -423,6 +423,7 @@ add_executable(ms_take_lanes_tests
     app/TakeLanesViewTests.cpp
     app/KeyboardRecordTests.cpp
     app/AutomationLaneViewTests.cpp
+    app/TooltipCardTests.cpp
     "$<FILTER:$<TARGET_OBJECTS:MusicStudio>,EXCLUDE,/Main\\.cpp>")
 target_include_directories(ms_take_lanes_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
 target_link_libraries(ms_take_lanes_tests PRIVATE

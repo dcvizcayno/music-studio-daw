@@ -139,13 +139,13 @@ namespace ms::app
         ui::Segmented modeSwitch { { { "Lanes", lanesIcon(), "One lane per channel, read left to right. Right-click anything to edit it" },
                                      { "Graph", ui::icons::routing(), "Nodes and cables: drag from a jack to patch" },
                                      { "Matrix", ui::icons::steps(), "Every output and send as a grid" } } };
-        ui::IconButton roleGroupButton { "Group channels visually by role family", ui::icons::folder() };
+        ui::IconButton roleGroupButton { "Group by role: group channels visually by role family", ui::icons::folder() };
         ui::IconButton layoutButton { "Arrange routing nodes", ui::icons::arrange() };
         ui::IconButton labelsButton { "Send level badge visibility (Auto / Always / On focus)", ui::icons::details() };
         ui::IconButton fitButton { "Zoom to fit nodes (camera only)", ui::icons::search() };
         ui::IconButton busButton { "Add a bus", ui::icons::plus() };
         ui::IconButton overflowButton { "More routing workspace tools", ui::icons::details() };
-        ui::IconButton maximizeButton { "Maximize or restore Routing workspace", ui::icons::range() };
+        ui::IconButton maximizeButton { "Full-size Routing: maximize or restore Routing workspace", ui::icons::range() };
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (RoutingView)
     };

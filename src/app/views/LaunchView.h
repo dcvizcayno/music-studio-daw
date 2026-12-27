@@ -49,7 +49,7 @@ namespace ms::app
         Studio& studio;
         juce::ComboBox syncBox;
         ui::IconButton padsButton { "Back to the looper pads", ui::icons::pads() };
-        ui::IconButton stopAllButton { "Stop every slot at the next launch point (Esc)", ui::icons::stop() };
+        ui::IconButton stopAllButton { "Stop all slots: stop every slot at the next launch point (Esc)", ui::icons::stop() };
         ui::IconButton optionsButton { "Launcher options: fill slots, keep the performance", ui::icons::gear() };
         int firstRow = 0;
         int hoverRow = -2, hoverSlot = -2;

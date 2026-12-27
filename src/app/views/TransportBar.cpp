@@ -149,7 +149,7 @@ namespace ms::app
         addAndMakeVisible (tempo);
 
         transpose.setCaption ("Transpose");
-        transpose.setTooltip ("Plays every pitched instrument higher or lower by semitones (drums and audio stay). "
+        transpose.setTooltip ("Transpose song: plays every pitched instrument higher or lower by semitones (drums and audio stay). "
                               "The notes themselves do not change. Double-click to type; 0 is off");
         transpose.onGestureStart = [this] { studio.checkpoint(); };
         transpose.onChange = [this] (double v)

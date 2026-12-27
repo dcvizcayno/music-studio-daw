@@ -42,7 +42,7 @@ namespace ms::app
 
         Studio& studio;
         ui::IconButton newButton { "New song (Ctrl+N)", ui::icons::plus() },
-                       openButton { "Open a song or a recent one (Ctrl+O opens the file picker)", ui::icons::folder() },
+                       openButton { "Open: open a song or a recent one (Ctrl+O opens the file picker)", ui::icons::folder() },
                        saveButton { "Save song (Ctrl+S)", ui::icons::save() },
                        exportButton { "Export audio (WAV, Ctrl+E)", ui::icons::exportAudio() },
                        undoButton { "Undo (Ctrl+Z)", ui::icons::undo() },

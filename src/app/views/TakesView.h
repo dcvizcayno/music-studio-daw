@@ -67,7 +67,7 @@ namespace ms::app
         juce::Label trackLabel;
         juce::TextButton analyzeButton { "Analyze takes" };
         juce::TextButton vocalAlignButton { "Vocal Align..." };
-        ui::IconButton flattenButton { "Keep the comp as ordinary clips and remove the takes", ui::icons::takes() };
+        ui::IconButton flattenButton { "Flatten comp: keep the comp as ordinary clips and remove the takes", ui::icons::takes() };
         juce::String emptyText;
 
         // Shared Comp Assistant & Punch Assistant footer controls (shown when a TakeGroup exists)

@@ -45,7 +45,7 @@ namespace ms::app
         syncBox.addItem ("Next bar", 1);
         syncBox.addItem ("Next beat", 2);
         syncBox.addItem ("At once", 3);
-        syncBox.setTooltip ("When a slot starts or stops after you press it");
+        syncBox.setTooltip ("Launch timing: when a slot starts or stops after you press it");
         syncBox.onChange = [this]
         {
             const auto id = syncBox.getSelectedId();

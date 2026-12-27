@@ -67,5 +67,9 @@ namespace ms::ui
         juce::Font getAlertWindowTitleFont() override { return font (type::title, Weight::semibold); }
         juce::Font getAlertWindowMessageFont() override { return font (type::body); }
         juce::Font getAlertWindowFont() override { return font (type::body); }
+
+    private:
+        float tooltipPointerX = 0.0f;   ///< where getTooltipBounds put the pointer, for drawTooltip
+        bool tooltipBelow = false;
     };
 }

@@ -40,7 +40,7 @@ namespace ms::app
     }
 
     // =================================================================================
-    class MixerView::Strip final : public juce::Component, public juce::DragAndDropTarget, public juce::SettableTooltipClient
+    class MixerView::Strip final : public juce::Component, public juce::DragAndDropTarget, public juce::SettableTooltipClient, public tooltip::Titled
     {
     public:
         void restyle() { fader.setColour (juce::Slider::trackColourId, channel == 0 ? colour::accent : colour::textFaint); }
@@ -144,7 +144,7 @@ namespace ms::app
             monoButton.setTooltip ("Mono: sum left and right after the effects, before pan");
             monoButton.onClick = [this] { editFlag ([] (model::MixerChannel& m) { m.mono = ! m.mono; }); };
             addAndMakeVisible (monoButton);
-            armButton.setTooltip ("Arm for recording the first track that plays through this channel");
+            armButton.setTooltip ("Record arm: arm for recording the first track that plays through this channel");
             armButton.onClick = [this]
             {
                 auto& song = owner.studio.project();
@@ -714,18 +714,54 @@ namespace ms::app
             repaint();
         }
 
-        juce::String tooltipFor (Hover h) const
+        juce::String tooltipFor (Hover h)
         {
+            const auto* m = mixerChannel();
             switch (h.region)
             {
-                case Region::fx:       return "Click to edit, right-click for options. Drag to move, Alt-drag to copy. Drop a plugin here to add it.";
-                case Region::send:     return "Drag left or right to set the send level. Click for options.";
-                case Region::output:   return "Where this channel goes: the master or a bus";
-                case Region::loudness: return "Master loudness (EBU R 128). Click for momentary, range, target and Reset.";
+                case Region::fx:
+                    if (m != nullptr && h.index >= static_cast<int> (m->effects.size()))
+                        return "Click to choose a built-in effect or a plugin, or drop a plugin here.";
+                    return "Click to edit, right-click for options. Drag to move, Alt-drag to copy. Drop a plugin here to add it.";
+                case Region::send:
+                    if (m != nullptr && h.index >= static_cast<int> (m->sends.size()))
+                        return "Click to send some of this channel to a bus, for a shared reverb or delay.";
+                    return "Drag left or right to set the send level. Click for options.";
+                case Region::output:   return "Where this channel goes: the master or a bus. Click to change it.";
+                case Region::loudness: return "How loud the whole song is (EBU R 128). Click for momentary, range, target and Reset.";
                 case Region::route:    return "Click to send the selected channel here (again to remove). Drag for the level. "
                                               "Right-click to route it here only.";
-                case Region::fxSwitch: return "Effects switch: all of this channel's effects off or on";
-                case Region::name:     return "Click to select (Ctrl or Shift adds). F2 renames, Alt+Left/Right moves, right-click for more.";
+                case Region::fxSwitch: return "Turns all of this channel's effects off or on.";
+                case Region::name:
+                    return (channel == 0 ? juce::String ("The master: every channel ends here. ") : "Mixer channel " + juce::String (channel) + ". ")
+                         + "Click to select (Ctrl or Shift adds). F2 renames, Alt+Left/Right moves, right-click for more.";
+                case Region::none:     break;
+            }
+            return {};
+        }
+
+        /** What the mouse is over, by the name the song gives it: "Open hat", "Mr Reverb", "Send to Reverb bus". */
+        juce::String getTooltipTitle() override
+        {
+            const auto* m = mixerChannel();
+            if (m == nullptr)
+                return {};
+            const auto index = static_cast<size_t> (std::max (0, hover.index));
+            switch (hover.region)
+            {
+                case Region::fx:
+                    if (hover.index == fxRows() - 1 && fxOverflow (static_cast<int> (m->effects.size())))
+                        return "More effects";
+                    return index < m->effects.size() ? effectName (m->effects[index]) : juce::String ("Add an effect");
+                case Region::send:
+                    if (hover.index == sendRows() - 1 && static_cast<int> (m->sends.size()) > sendRows())
+                        return "More sends";
+                    return index < m->sends.size() ? "Send to " + channelName (m->sends[index].target) : juce::String ("Add a send");
+                case Region::output:   return "Output";
+                case Region::loudness: return "Master loudness";
+                case Region::route:    return "Send to " + channelName (channel);
+                case Region::fxSwitch: return "Effects switch";
+                case Region::name:     return channelName (channel);
                 case Region::none:     break;
             }
             return {};

@@ -41,7 +41,7 @@ namespace ms::app
         for (const auto bars : lengthChoices)
             lengthBox.addItem (juce::String (bars) + (bars == 1 ? " bar" : " bars"), bars);
         lengthBox.addItem ("Free", 100);
-        lengthBox.setTooltip ("Length of a new loop recording. Free: it runs until you press the pad again, then closes on the next bar");
+        lengthBox.setTooltip ("Loop length: length of a new loop recording. Free: it runs until you press the pad again, then closes on the next bar");
         lengthBox.onChange = [this] { const auto id = lengthBox.getSelectedId(); studio.looperSetRecordBars (id == 100 ? 0 : id); };
         addAndMakeVisible (lengthBox);
 
@@ -49,7 +49,7 @@ namespace ms::app
         quantizeBox.addItem ("Next beat", 2);
         quantizeBox.addItem ("At once", 3);
         quantizeBox.addItem ("Loop start", 4);
-        quantizeBox.setTooltip ("When a pad starts or stops after you press it. Loop start waits for the longest playing loop to come round. "
+        quantizeBox.setTooltip ("Launch timing: when a pad starts or stops after you press it. Loop start waits for the longest playing loop to come round. "
                                 "A press just after the point still counts for it");
         quantizeBox.onChange = [this]
         {

@@ -43,8 +43,8 @@ namespace ms::app
         ui::PillToggle swapButton { "Swap L/R", ui::colour::accent }, invertButton { "Invert", ui::colour::accent };
         ui::DragNumber delay { 0.0, model::MixerChannel::maxDelayMs, 0.1, 1 };
         ui::PillToggle dockLeft { "Left", ui::colour::accent }, dockMiddle { "Middle", ui::colour::accent }, dockRight { "Right", ui::colour::accent };
-        ui::IconButton saveButton { "Save this channel's state (effects, EQ, fader) to a file", ui::icons::save() };
-        ui::IconButton loadButton { "Load a channel state from a file into this channel", ui::icons::folder() };
+        ui::IconButton saveButton { "Save channel state: keeps this channel's effects, EQ and fader in a file", ui::icons::save() };
+        ui::IconButton loadButton { "Load channel state: load a channel state from a file into this channel", ui::icons::folder() };
 
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChannelPanel)
     };

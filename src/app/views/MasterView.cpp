@@ -861,7 +861,7 @@ namespace ms::app
             if (const auto* guide = masteringGuide())
             {
                 const auto& step = guide->steps[static_cast<size_t> (i)];
-                return juce::String::fromUTF8 (step.title.c_str()) + " (" + stepCaption (step.id) + "). Click to open it in the Mastering guide.";
+                return juce::String::fromUTF8 (step.title.c_str()) + ": " + stepCaption (step.id) + ". Click to open it in the Mastering guide.";
             }
         for (const auto& [row, detail] : checkRows)
             if (row.contains (p))

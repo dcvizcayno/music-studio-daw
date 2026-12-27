@@ -702,7 +702,7 @@ namespace ms::app
         sourceBox.addItem ("Selected pattern", 1);
         sourceBox.addItem ("Whole song", 2);
         sourceBox.setSelectedId (1, juce::dontSendNotification);
-        sourceBox.setTooltip ("Score the selected instrument in the selected pattern, or everywhere it plays in the song");
+        sourceBox.setTooltip ("Score range: score the selected instrument in the selected pattern, or everywhere it plays in the song");
         sourceBox.onChange = [this] { wholeSong = sourceBox.getSelectedId() == 2; refresh(); };
         addAndMakeVisible (sourceBox);
 
@@ -722,7 +722,7 @@ namespace ms::app
         splitBox.addItem ("Treble staff only", 4);
         splitBox.addItem ("Bass staff only", 5);
         splitBox.setSelectedId (6, juce::dontSendNotification);
-        splitBox.setTooltip ("Which notes go to the upper (right hand) and lower (left hand) staff. Automatic follows how a pianist would share them.");
+        splitBox.setTooltip ("Staff split: which notes go to the upper (right hand) and lower (left hand) staff. Automatic follows how a pianist would share them.");
         splitBox.onChange = [this] { refresh(); };
         addAndMakeVisible (splitBox);
 
@@ -730,7 +730,7 @@ namespace ms::app
         chordBox.addItem ("Chords per bar", 2);
         chordBox.addItem ("Chords per beat", 3);
         chordBox.setSelectedId (2, juce::dontSendNotification);
-        chordBox.setTooltip ("Chord names above the staff, worked out from the notes");
+        chordBox.setTooltip ("Chord names: chord names above the staff, worked out from the notes");
         chordBox.onChange = [this] { refresh(); };
         addAndMakeVisible (chordBox);
 

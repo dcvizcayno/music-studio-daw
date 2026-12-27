@@ -24,8 +24,8 @@ namespace ms::app
 
         struct TechSpec { const char* label; const char* tip; };
         constexpr TechSpec techSpecs[] {
-            { "H", "Hammer-on from the previous note on this string" },
-            { "P", "Pull-off from the previous note on this string" },
+            { "H", "Hammer-on: hammer-on from the previous note on this string" },
+            { "P", "Pull-off: pull-off from the previous note on this string" },
             { "Bend", "Bend: none, half (one semitone), full (two semitones)" },
             { "Release", "Release the bend back to the written pitch" },
             { "Slide up", "Slide up into the next note on this string" },

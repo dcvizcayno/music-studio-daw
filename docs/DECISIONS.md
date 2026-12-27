@@ -3007,3 +3007,14 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Security:** no network access, telemetry or new dependency.
 - **Rollback:** revert the code; songs still open.
 - **Tests:** `[lanelength]`, `[shapes]`.
+
+## ADR-0223: Tooltip Cards With A Title
+
+- **Status:** Accepted (27 Dec 2026). The owner found tooltips cut off ("right-click for mor...") and asked for a card with a title and its instructions, after a sample he supplied, without its button.
+- **Decision:**
+  - `ui::tooltip` (`src/app/ui/Tooltip.h`): a light card with a bold title, wrapped text and a pointer at the mouse, above it when there is room. One layout measures and draws the text, so it cannot be cut off. The card lets the mouse through.
+  - Views still write plain `setTooltip` text. The title is, in order: the one a `Titled` component gives for the spot under the mouse (dock tabs, mixer channels, tracks, timeline), the control's accessible title, the name its tip opens with ("Solo (Ctrl-click: ...)", "Tuning: ..."), its button text, its component name. The text then leaves the title out.
+  - Colours are existing tokens: `text` as paper and `canvas` as ink in dark looks, `raised` and `text` with a `lineStrong` edge in light looks. No new token, so looks and theme files are unchanged.
+- **Security:** no network access, telemetry or new dependency.
+- **Rollback:** revert the code; nothing is saved in songs or settings.
+- **Tests:** `[tooltip]` in `tests/app/TooltipCardTests.cpp`, which also fails when a tip in the main window has no title.

@@ -337,7 +337,7 @@ namespace ms::app
         for (const auto& info : rhy::allStyles())
             styleBox.addItem (info.name, styleId++);
         styleBox.setSelectedId (1, juce::dontSendNotification);
-        styleBox.setTooltip ("Musical genre & rhythmic style preset");
+        styleBox.setTooltip ("Style: musical genre & rhythmic style preset");
         styleBox.onChange = [this]
         {
             if (updatingControls)
@@ -391,7 +391,7 @@ namespace ms::app
         for (int i = 0; i < st::arrangementFormCount; ++i)
             formBox.addItem (st::arrangementFormName (static_cast<st::ArrangementForm> (i)), i + 1);
         formBox.setSelectedId (1, juce::dontSendNotification);
-        formBox.setTooltip ("Multi-section arrangement template used by Build arrangement");
+        formBox.setTooltip ("Song form: multi-section arrangement template used by Build arrangement");
         addAndMakeVisible (formBox);
 
         // BPM
@@ -426,12 +426,12 @@ namespace ms::app
             k.onValueChange = [this] { if (! updatingControls) { feedbackText.clear(); rebuildPack(); } };
             addAndMakeVisible (k);
         };
-        wireKnob (energyKnob, "Overall velocity, register lift and harmonic drive");
-        wireKnob (densityKnob, "Sparse minimal groove -> busy full pattern");
-        wireKnob (syncopationKnob, "Straight on-beats -> pushed off-beats and ghosts");
-        wireKnob (complexityKnob, "Core triads & roots -> 7ths/9ths, passing bass and richer fills");
-        wireKnob (swingKnob, "Shuffle / swing amount applied to 16th off-beats");
-        wireKnob (humanizeKnob, "Deterministic velocity humanization");
+        wireKnob (energyKnob, "Energy: overall velocity, register lift and harmonic drive");
+        wireKnob (densityKnob, "Density: sparse minimal groove -> busy full pattern");
+        wireKnob (syncopationKnob, "Syncopation: straight on-beats -> pushed off-beats and ghosts");
+        wireKnob (complexityKnob, "Complexity: core triads & roots -> 7ths/9ths, passing bass and richer fills");
+        wireKnob (swingKnob, "Swing: shuffle / swing amount applied to 16th off-beats");
+        wireKnob (humanizeKnob, "Humanize: deterministic velocity humanization");
 
         // 5 Per-part locks
         auto wireLock = [this] (ui::PillToggle& b, const juce::String& tip)
