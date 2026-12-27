@@ -62,6 +62,8 @@ namespace ms::app
         void projectChanged() override;
         void reload();
         void filter();
+        [[nodiscard]] bool groupsInBox() const noexcept { return groups.size() > 10; }
+        [[nodiscard]] int selectedGroup() const;
         [[nodiscard]] model::Effect* effect();
         [[nodiscard]] std::vector<float> valuesToApply (const Card&);
         [[nodiscard]] bool inUse (const Card&);
@@ -79,6 +81,7 @@ namespace ms::app
         dsp::EffectType fxType;
         std::vector<juce::String> groups;   ///< "All", the built-in groups, "Yours"
         std::unique_ptr<ui::Segmented> groupBar;
+        juce::ComboBox groupBox;            ///< takes the bar's place when there are too many groups to read on it
         juce::TextEditor search;
         ui::PillToggle hearOnHover { "Hear on hover", ui::colour::accent };
         juce::TextButton saveButton { "Save as preset..." };

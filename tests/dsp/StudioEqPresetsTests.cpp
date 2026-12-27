@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <set>
 #include <string>
 
@@ -19,10 +20,10 @@ namespace
     }
 }
 
-TEST_CASE ("Studio EQ presets: twenty-three, unique ids, known groups, every band fits", "[dsp][studioEq][presets]")
+TEST_CASE ("Studio EQ presets: unique ids, known groups, every band fits", "[dsp][studioEq][presets]")
 {
     const auto& list = studioEq::presets();
-    REQUIRE (list.size() == 23);
+    REQUIRE (list.size() == 152);
     std::set<std::string> ids, names;
     const auto& groups = studioEq::presetGroups();
     for (const auto& p : list)
@@ -60,7 +61,9 @@ TEST_CASE ("Studio EQ presets: twenty-three, unique ids, known groups, every ban
                 case K::highCut: CHECK (s.highCut == Approx (b.hz)); break;
                 case K::lowShelf: CHECK (s.freq[0] == Approx (b.hz)); CHECK (s.gain[0] == Approx (b.db)); break;
                 case K::highShelf: CHECK (s.freq[6] == Approx (b.hz)); CHECK (s.gain[6] == Approx (b.db)); break;
-                case K::dynamic: CHECK (s.dynFreq == Approx (b.hz)); CHECK (s.dynRange == Approx (b.db)); break;
+                case K::dynamic: CHECK (s.dynFreq == Approx (b.hz)); CHECK (s.dynRange == Approx (b.db));
+                                 CHECK (s.dynQ == Approx (b.q)); CHECK (s.dynThreshold == Approx (b.threshold));
+                                 CHECK (s.dynAttack == Approx (b.attack)); CHECK (s.dynRelease == Approx (b.release)); break;
             }
         }
         CHECK (bells <= studioEq::bandCount - 2);
@@ -136,4 +139,44 @@ TEST_CASE ("Studio EQ presets: mid and side, hits and tails", "[dsp][studioEq][p
         CHECK (k.gain[static_cast<size_t> (b)] == 0.0f);
     const auto groups = studioEq::presetGroups();
     CHECK (std::find (groups.begin(), groups.end(), "Hits and tails") != groups.end());
+}
+
+TEST_CASE ("Studio EQ presets: the owner's 129 are grouped, and Dynamic ones carry their own timing (ADR-0225)", "[dsp][studioEq][presets]")
+{
+    std::map<std::string, int> count;
+    for (const auto& p : studioEq::presets())
+        ++count[p.group];
+    CHECK (count["Tracks"] == 57);
+    CHECK (count["Genres"] == 30);
+    CHECK (count["Dynamic"] == 15);
+    CHECK (count["Quick fixes"] == 15);
+    CHECK (count["Danyel OZ"] == 12);
+    CHECK (studioEq::presets().front().id == "analog-midrange");   // the first 23 keep their places
+    CHECK (studioEq::presets()[22].id == "transient-smile");
+
+    for (const auto& p : studioEq::presets())
+    {
+        INFO (p.name);
+        const auto s = settingsOf (p);
+        if (p.group == "Dynamic")
+        {
+            CHECK (s.dynamicOn());
+            CHECK (s.dynRange < 0.0f);
+            CHECK (studioEq::dynamicGainFor (s, 0.0f) < -0.5f);            // moves when loud
+            CHECK (studioEq::dynamicGainFor (s, -60.0f) == Approx (0.0f).margin (0.05f));   // rests when quiet
+        }
+        if (p.group == "Tracks" || p.group == "Genres" || p.group == "Quick fixes" || p.group == "Danyel OZ")
+            CHECK_FALSE (s.dynamicOn());
+    }
+
+    const auto* sib = studioEq::findPreset ("dynamic-vocal-sibilance");
+    REQUIRE (sib != nullptr);
+    CHECK (settingsOf (*sib).dynAttack < 5.0f);
+
+    // Cleanup, then Tone, is Complete split in two.
+    const auto cleanup = settingsOf (*studioEq::findPreset ("track-vocal-lead-warm-cleanup"));
+    const auto tone = settingsOf (*studioEq::findPreset ("track-vocal-lead-warm-tone"));
+    const auto both = settingsOf (*studioEq::findPreset ("track-vocal-lead-warm-complete"));
+    for (const double hz : { 60.0, 250.0, 1000.0, 3000.0, 12000.0 })
+        CHECK (studioEq::responseDb (cleanup, hz) + studioEq::responseDb (tone, hz) == Approx (studioEq::responseDb (both, hz)).margin (0.05f));
 }

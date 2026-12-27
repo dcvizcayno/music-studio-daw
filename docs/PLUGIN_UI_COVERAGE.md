@@ -96,7 +96,7 @@ Every registered built-in effect (47 from `main @ d1afd38` plus `#48 mrLovendor`
 | 48 | `mrAir` | Mr Air | 4 | No | `MrAirView` | `ADR-0216` | New | Native `960x508` `PluginChrome` v5.1 editor: Added lift display (now, maximum, input spectrum, held-back dB), RMS and peak after Trim, resettable clip, Link, Match, Hear added, Help guide, `30` factory presets, `50%..200%` with a compact layout under 75% |
 | 49 | `mrClarAir` | Mr ClarAir | 15 | No | `MrClarAirView` | `ADR-0217` | New | Native `960x508` `PluginChrome` v5.1 editor: response graph (Contour, Shine, together), pad for both bands with Fine, one lane shown at a time in Dual mono and Mid-Side, input and output peaks, VU with a chosen reference, resettable clip, Match, Halve, Help guide, `30` factory presets, `50%..200%` with menus instead of button rows under 75% |
 
-**Totals reconciled:** `49` active registered built-in effects, `867` factory presets (`844` shared + `23` Studio EQ), `38` in-app Help guides, `0` unauthorized hardcoded colour literals across all effect views (only the documented functional red/white `ND` label on dark tokenized backing in `MrLovendorView`). (`mrVocalStudio` retired from DAW built-ins; standalone/external plug-in unaffected.)
+**Totals reconciled:** `49` active registered built-in effects, `1024` factory presets (`872` shared + `152` Studio EQ), `38` in-app Help guides, `0` unauthorized hardcoded colour literals across all effect views (only the documented functional red/white `ND` label on dark tokenized backing in `MrLovendorView`). (`mrVocalStudio` retired from DAW built-ins; standalone/external plug-in unaffected.)
 
 ---
 

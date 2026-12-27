@@ -50,7 +50,14 @@ namespace ms::app
         groupBar = std::make_unique<ui::Segmented> (groupItems (groups));
         groupBar->setSelected (0);
         groupBar->onChange = [this] (int) { firstRow = 0; filter(); };
-        addAndMakeVisible (*groupBar);
+        addChildComponent (*groupBar);
+        for (int i = 0; i < static_cast<int> (groups.size()); ++i)
+            groupBox.addItem (groups[static_cast<size_t> (i)], i + 1);
+        groupBox.setSelectedItemIndex (0, juce::dontSendNotification);
+        groupBox.setTooltip ("Which group of presets to show");
+        groupBox.onChange = [this] { firstRow = 0; filter(); };
+        addChildComponent (groupBox);
+        (groupsInBox() ? static_cast<juce::Component&> (groupBox) : *groupBar).setVisible (true);
 
         search.setTextToShowWhenEmpty ("Search presets", colour::textFaint);
         search.setTooltip ("Finds presets by name, group or description");
@@ -189,7 +196,7 @@ namespace ms::app
     void EffectPresetView::filter()
     {
         shown.clear();
-        const auto group = groups[static_cast<size_t> (std::clamp (groupBar->getSelected(), 0, static_cast<int> (groups.size()) - 1))];
+        const auto group = groups[static_cast<size_t> (std::clamp (selectedGroup(), 0, static_cast<int> (groups.size()) - 1))];
         const auto words = juce::StringArray::fromTokens (search.getText().trim(), true);
         for (size_t i = 0; i < cards.size(); ++i)
         {
@@ -217,7 +224,17 @@ namespace ms::app
         return i >= 0 && i < static_cast<int> (shown.size()) ? cards[static_cast<size_t> (shown[static_cast<size_t> (i)])].name : juce::String();
     }
 
-    void EffectPresetView::setGroup (int index) { groupBar->setSelected (std::clamp (index, 0, static_cast<int> (groups.size()) - 1)); firstRow = 0; filter(); }
+    int EffectPresetView::selectedGroup() const { return groupsInBox() ? groupBox.getSelectedItemIndex() : groupBar->getSelected(); }
+
+    void EffectPresetView::setGroup (int index)
+    {
+        const auto i = std::clamp (index, 0, static_cast<int> (groups.size()) - 1);
+        groupBar->setSelected (i);
+        groupBox.setSelectedItemIndex (i, juce::dontSendNotification);
+        firstRow = 0;
+        filter();
+    }
+
     void EffectPresetView::setSearch (const juce::String& t) { search.setText (t, juce::dontSendNotification); firstRow = 0; filter(); }
 
     std::vector<float> EffectPresetView::valuesToApply (const Card& c)
@@ -490,6 +507,7 @@ namespace ms::app
         const int searchW = std::min (200, std::max (130, bar.getWidth() / 3));
         search.setBounds (bar.removeFromRight (searchW));
         bar.removeFromRight (space::md);
+        groupBox.setBounds (bar.withWidth (std::min (bar.getWidth(), 200)));
         groupBar->setBounds (bar.removeFromLeft (std::min (bar.getWidth(), 90 * static_cast<int> (groups.size()))));
         auto footer = getLocalBounds().reduced (space::lg).removeFromBottom (size::controlHeight);
         saveButton.setBounds (footer.removeFromRight (150));
@@ -560,7 +578,7 @@ namespace ms::app
         }
         g.setColour (colour::text);
         g.setFont (font (type::body, Weight::semibold));
-        g.drawText (c.name, top, juce::Justification::centredLeft, true);
+        g.drawFittedText (c.name, top, juce::Justification::centredLeft, 1, 0.7f);   // long names end in the part that matters
         g.setColour (colour::textFaint);
         g.setFont (font (type::caption));
         g.drawText (c.group.toUpperCase(), inner.removeFromTop (14), juce::Justification::centredLeft);

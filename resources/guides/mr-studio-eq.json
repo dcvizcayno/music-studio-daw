@@ -39,7 +39,7 @@
     {
       "id": "amount-match-meters-and-presets",
       "title": "Scale with Amount, Match level, and Preset Gallery",
-      "body": "On the right panel, drag Amount from 0% to 200% (unity at 100%) to scale active band gains together, and toggle Match level to automatically compensate average loudness changes. Monitor real processed levels on the stereo L/R bars and peak readout, which highlights overload above 0 dBFS. Click the preset search bar in the header to open the searchable preset gallery with miniature response cards, category filters, reversible Hear on hover audition, and Save as preset.",
+      "body": "On the right panel, drag Amount from 0% to 200% (unity at 100%) to scale active band gains together, and toggle Match level to automatically compensate average loudness changes. Monitor real processed levels on the stereo L/R bars and peak readout, which highlights overload above 0 dBFS. Click the preset search bar in the header to open the searchable preset gallery with 152 factory presets on miniature response cards, category filters (Tracks, Genres, Dynamic, Quick fixes and more), reversible Hear on hover audition, and Save as preset.",
       "showMe": "mixer",
       "check": "manual",
       "hint": "Hovering a factory preset card previews it without adding undo history and preserves your Output Gain."

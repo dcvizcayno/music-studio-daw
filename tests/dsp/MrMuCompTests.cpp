@@ -437,7 +437,7 @@ TEST_CASE ("Mr MUComp sidechain HPF, external key routing and disconnected fallb
     }
 }
 
-TEST_CASE ("Mr MUComp stability across 44.1/48/96 kHz, extreme inputs, all 8 factory presets and click-free preset switching", "[dsp][mucomp]")
+TEST_CASE ("Mr MUComp stability across 44.1/48/96 kHz, extreme inputs, all 9 factory presets and click-free preset switching", "[dsp][mucomp]")
 {
     for (double sr : { 44100.0, 48000.0, 96000.0 })
     {
@@ -464,11 +464,12 @@ TEST_CASE ("Mr MUComp stability across 44.1/48/96 kHz, extreme inputs, all 8 fac
 
     const auto& presets = builtInPresets (EffectType::mrMuComp);
     const auto& specs = paramSpecs (EffectType::mrMuComp);
-    REQUIRE (presets.size() == 8);
+    REQUIRE (presets.size() == 9);
 
     const std::vector<std::string> expectedIds {
         "mrMuCompInitClean", "mrMuCompVocalGlue", "mrMuCompDrumBusSmash", "mrMuCompParallelCrunch",
-        "mrMuCompBassLeveler", "mrMuCompMasterBusPolish", "mrMuCompWarmTubeSaturation", "mrMuCompSidechainPump"
+        "mrMuCompBassLeveler", "mrMuCompMasterBusPolish", "mrMuCompWarmTubeSaturation", "mrMuCompSidechainPump",
+        "mrMuCompDrumBusGlue"
     };
     for (size_t idx = 0; idx < expectedIds.size(); ++idx)
         CHECK (presets[idx].id == expectedIds[idx]);
@@ -488,7 +489,7 @@ TEST_CASE ("Mr MUComp stability across 44.1/48/96 kHz, extreme inputs, all 8 fac
             REQUIRE (std::isfinite (s));
     }
 
-    // Smooth click-free preset switching across all 8 presets mid-stream (~5 ms Glide)
+    // Smooth click-free preset switching across all 9 presets mid-stream (~5 ms Glide)
     {
         auto fx = createEffect (EffectType::mrMuComp);
         fx->prepare (48000.0, 256);
@@ -522,7 +523,7 @@ TEST_CASE ("Mr MUComp stability across 44.1/48/96 kHz, extreme inputs, all 8 fac
                 }
             }
         }
-        INFO ("Max sample-to-sample step across all 8 preset switches = " << maxSwitchStep);
+        INFO ("Max sample-to-sample step across all 9 preset switches = " << maxSwitchStep);
         CHECK (maxSwitchStep < 0.12f);
     }
 }

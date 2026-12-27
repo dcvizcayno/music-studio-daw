@@ -22,6 +22,8 @@ namespace ms::dsp::studioEq
         /** Not stereo, or not always (ADR-0108): the band goes on a free band, in the order listed. */
         Place place = Place::stereo;
         Timing timing = Timing::always;
+        /** The dynamic band only: dBFS it starts at, and how fast it moves and lets go (ms). The EQ's defaults. */
+        float threshold = -24.0f, attack = 5.0f, release = 120.0f;
         [[nodiscard]] bool needsFreeBand() const noexcept { return place != Place::stereo || timing != Timing::always; }
     };
 

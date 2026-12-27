@@ -2263,7 +2263,7 @@ TEST_CASE ("Mr Compero saves and reloads all 23 parameters, windowScale, sidecha
         REQUIRE (arr != nullptr);
         const auto& codeBank = dsp::builtInPresets (dsp::EffectType::mrCompero);
         const auto& specs = dsp::paramSpecs (dsp::EffectType::mrCompero);
-        REQUIRE (codeBank.size() == 12);
+        REQUIRE (codeBank.size() == 17);
         REQUIRE (arr->size() == static_cast<int> (codeBank.size()));
 
         for (size_t i = 0; i < codeBank.size(); ++i)

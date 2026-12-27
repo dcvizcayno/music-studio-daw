@@ -1646,7 +1646,7 @@ namespace ms::app
                 "Envelope curve chooses Natural, Fast tail (0.5x release time) or Slow tail (2x release time). "
                 "Makeup (+0 to +24 dB) lifts the wet path before Mix (0% to 100%) blends dry and wet.\n\n"
                 "Presets, A/B Compare & Shortcuts\n"
-                "All 40 factory presets are read-only and reset the five v5.1 extensions to neutral defaults on recall. "
+                "All 52 factory presets are read-only and reset the five v5.1 extensions to neutral defaults on recall. "
                 "A/B banks store independent parameter sets; host Active/Bypass, sidechain routing and graph view stay outside A/B copies. "
                 "Drag dials vertically, hold Shift for fine adjustment, double-click to reset, click any readout to type exact numbers, "
                 "or use Arrow, PageUp/PageDown, Home and End keys on focused controls. Press Escape to close overlays.");
@@ -1739,7 +1739,7 @@ namespace ms::app
         addAndMakeVisible (*prevPresetBtn);
 
         presetBrowserBtn = std::make_unique<ActionButton> (*this, "Search presets",
-            "Search and browse all 40 factory presets and saved user presets");
+            "Search and browse all 52 factory presets and saved user presets");
         presetBrowserBtn->onClick = [this] { openPresetBrowser(); };
         addAndMakeVisible (*presetBrowserBtn);
 

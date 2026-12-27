@@ -46,8 +46,8 @@
     },
     {
       "id": "presets-ab-and-shortcuts",
-      "title": "40 factory presets, A/B compare, controls and zoom",
-      "body": "Browse all 40 read-only factory presets across Vocals, Drums, Strings, Bass and Bus, or save and delete your own user presets. Compare ideas with independent A/B banks and directional copy while Active/Bypass, Sidechain and graph view stay outside A/B copies. Open Controls in the footer for all 12 parameters, click any readout to type exact numbers, use Undo/Redo, and resize smoothly from 50% to 200%.",
+      "title": "52 factory presets, A/B compare, controls and zoom",
+      "body": "Browse all 52 read-only factory presets across Vocals, Drums, Strings, Bass and Bus, or save and delete your own user presets. Compare ideas with independent A/B banks and directional copy while Active/Bypass, Sidechain and graph view stay outside A/B copies. Open Controls in the footer for all 12 parameters, click any readout to type exact numbers, use Undo/Redo, and resize smoothly from 50% to 200%.",
       "showMe": "mixer",
       "check": "manual",
       "hint": "Press Escape to close Help or the Controls drawer; double-click the corner grip to return to 100% zoom."
