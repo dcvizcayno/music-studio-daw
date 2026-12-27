@@ -23,7 +23,7 @@ namespace ms::app
         secondary editors (searchable Preset Gallery with miniature response cards & reversible
         hover audition, Edit band, Adaptive Resonance settings, Controls - 98 drawer, numeric
         entry, Save/Delete user presets, Look picker, and Help guide) open as bounded
-        owner-contained non-modal overlays. Preserves all 98 parameter IDs/bindings, 23 factory
+        owner-contained non-modal overlays. Preserves all 98 parameter IDs/bindings, 152 factory
         presets, classic + dynamic + 8 free bands, Mid/Side, Hits/Tails, Linear phase, Adaptive
         Resonance, A/B banks, undo/redo, bypass, 14+ Looks, and 50%-200% scaling. */
     class StudioEqView final : public juce::Component,

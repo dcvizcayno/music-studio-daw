@@ -3030,3 +3030,18 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Security:** no network access, telemetry or new dependency.
 - **Rollback:** revert the code; songs still open, without dragged lane heights.
 - **Tests:** `[mixer]` in `tests/app/MixerStripTests.cpp`, `[laneheight]` and `[normalize]` in `tests/app/AutomationLaneViewTests.cpp`, `[routing]`, and the lane round trip in `tests/app/ProjectFileTests.cpp`.
+
+## ADR-0225: Compressor Goal Presets And The Owner's Studio EQ Library
+
+- **Status:** Accepted (28 Dec 2026). The owner asked for the settings on a compression reference sheet to be presets in the right compressors, and for two sets of their own Studio EQ preset files to be built in.
+- **Decision:**
+  - **What was missing:** the sheet has 26 instrument and goal pairs (smooth, punch, sustain, glue). Twelve were already covered by a preset for the same source. The other 14 are now 12 in Mr Compressor and 2 in Mr Glue.
+  - **Character versions:** 14 more, only where the circuit suits the goal: Mr Opto for sustain (4), Mr FET for punch (4), Mr Compero's FET circuit for punch (5), Mr MUComp for drum glue (1). Mr FET cannot attack slower than 0.8 ms, so its punch comes from a dry blend; Mr Compero's FET attack goes slow enough to do it directly.
+  - **Tuning:** each one was rendered through its effect on real tracks at about -20 LUFS, until the reduction sat inside the stated range and the loudness was within 0.2 LU of bypass. Kick and snare used synthesised hits. Every description says how much reduction to aim for.
+  - **Studio EQ:** 129 presets from the owner's files, in five new groups: Tracks (57), Genres (30), Dynamic (15), Quick fixes (15), Danyel OZ (12). `PresetBand` gained the dynamic band's threshold, attack and release, so the Dynamic ones keep their own timing.
+  - **Groups on screen:** the EQ's gallery takes its groups from `presetGroups()`. The general preset browser shows a list instead of the button bar above 10 groups.
+  - Presets are appended only. The existing ones keep their ids, places and values. Totals: 872 shared, 152 Studio EQ, 1024 in all.
+- **Limits:** a compressor preset depends on the level coming in, so the threshold is a starting point. Nobody has judged these by ear yet. Someone who installed the EQ files by hand also sees them under Yours; those files are not touched.
+- **Security:** no network access, telemetry or new dependency. No third-party text or names from the sheet are used.
+- **Rollback:** revert the code. Songs store the settings, not the preset, so they sound the same.
+- **Tests:** `[goals]` and `[factoryBanks]` in `tests/dsp/FactoryPresetBanksTests.cpp`, `[studioEq][presets]` in `tests/dsp/StudioEqPresetsTests.cpp`.

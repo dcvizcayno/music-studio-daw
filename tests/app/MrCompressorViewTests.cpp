@@ -526,7 +526,7 @@ TEST_CASE ("Mr Compressor v5.1 native editor interactions, A/B isolation, versio
         {
             const auto& specs = dsp::paramSpecs (dsp::EffectType::compressor);
             const auto& presets = dsp::builtInPresets (dsp::EffectType::compressor);
-            REQUIRE (presets.size() == 40u);
+            REQUIRE (presets.size() >= 40u);
 
             std::vector<float> candidateAll;
             auto append = [&] (const std::vector<float>& v)
@@ -543,8 +543,9 @@ TEST_CASE ("Mr Compressor v5.1 native editor interactions, A/B isolation, versio
             mixZeroVals[dsp::mrCompressor::mixIndex] = 0.0f;
             append (renderCompressorScenario (mixZeroVals, false));
 
-            for (const auto& p : presets)
-                append (renderCompressorScenario (dsp::valuesFor (dsp::EffectType::compressor, p), false));
+            // The baseline holds the first 40; later presets are appended after them (ADR-0225).
+            for (size_t i = 0; i < 40u; ++i)
+                append (renderCompressorScenario (dsp::valuesFor (dsp::EffectType::compressor, presets[i]), false));
 
             std::ofstream af (outDir / "candidate_40_presets.f32", std::ios::binary);
             af.write (reinterpret_cast<const char*> (candidateAll.data()),

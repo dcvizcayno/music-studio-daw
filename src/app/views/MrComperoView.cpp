@@ -1803,7 +1803,7 @@ namespace ms::app
         addAndMakeVisible (*controlsDrawerBtn);
 
         initBtn = std::make_unique<ActionButton> (*this, "Init",
-            "Restore all 23 processor defaults and enable power (separate from the 12 factory presets)");
+            "Restore all 23 processor defaults and enable power (separate from the 17 factory presets)");
         initBtn->onClick = [this] { resetToInit(); };
         addAndMakeVisible (*initBtn);
 

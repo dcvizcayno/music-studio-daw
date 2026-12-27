@@ -31,7 +31,7 @@ namespace
     {
         static const std::vector<BankExpectation> banks {
             { EffectType::limiter,    40, { { "Master", 8 }, { "Genre", 10 }, { "Vocals", 6 }, { "Bus", 8 }, { "Utility", 8 } } },
-            { EffectType::compressor, 40, { { "Vocals", 12 }, { "Drums", 8 }, { "Strings", 6 }, { "Bass", 6 }, { "Bus", 8 } }, true },
+            { EffectType::compressor, 52, { { "Vocals", 13 }, { "Drums", 12 }, { "Strings", 9 }, { "Bass", 8 }, { "Bus", 10 } }, true },
             { EffectType::eq,         40, { { "Vocals", 12 }, { "Strings", 8 }, { "Rhythm", 10 }, { "Keys", 4 }, { "Bus", 6 } }, true },
             { EffectType::deEsser,    20, { { "Vocals", 10 }, { "Stacks", 4 }, { "Speech", 2 }, { "Music", 4 } }, true },
             { EffectType::reverb,     40, { { "Vocals", 12 }, { "Rooms", 8 }, { "Music", 12 }, { "Returns", 8 } }, true },
@@ -233,7 +233,7 @@ namespace
     }
 }
 
-TEST_CASE ("Factory Preset Banks - Batch 1 (230 presets: Limiter, Compressor, EQ, De-esser, Reverb, Delay, Gate)", "[dsp][presets][factoryBanks]")
+TEST_CASE ("Factory Preset Banks - Batch 1 (242 presets: Limiter, Compressor, EQ, De-esser, Reverb, Delay, Gate)", "[dsp][presets][factoryBanks]")
 {
     verifyBanks (batch1Banks());
     verifyRecallAndDspEquivalence (batch1Banks());
@@ -315,7 +315,7 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
     {
         if (type == EffectType::studioEq)
         {
-            REQUIRE (studioEq::presets().size() == 23);
+            REQUIRE (studioEq::presets().size() == 152);
             REQUIRE (builtInPresets (type).empty()); // Studio EQ stays on its dedicated provider
             ++effectsWithPresets;
             continue;
@@ -333,17 +333,18 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
     REQUIRE (allEffectTypes.size() == 49);
     REQUIRE (effectsWithPresets == 49);
 
-    // 14 new banks contribute exactly 380 presets (230 + 115 + 35).
+    // 14 new banks contribute exactly 392 presets (242 + 115 + 35).
     size_t newBanksTotal = 0;
     for (const auto& b : batch1Banks()) newBanksTotal += builtInPresets (b.type).size();
     for (const auto& b : batch2Banks()) newBanksTotal += builtInPresets (b.type).size();
     for (const auto& b : batch3Banks()) newBanksTotal += builtInPresets (b.type).size();
-    REQUIRE (newBanksTotal == 380);
+    REQUIRE (newBanksTotal == 392);
 
-    // 49/49 built-in effects covered: 844 shared (895 - 111 retired Mr. Vocal Studio + 30 Mr Air + 30 Mr ClarAir) + 23 Studio EQ = 867 total.
-    REQUIRE (sharedTotal == 844);
-    REQUIRE (sharedTotal + studioEq::presets().size() == 867);
-    REQUIRE (allGlobalIds.size() == 867);
+    // 49/49 built-in effects covered: 872 shared (895 - 111 retired Mr. Vocal Studio + 30 Mr Air + 30 Mr ClarAir + 28 compressor goals,
+    // ADR-0225) + 152 Studio EQ (23 + 129, ADR-0225) = 1024 total.
+    REQUIRE (sharedTotal == 872);
+    REQUIRE (sharedTotal + studioEq::presets().size() == 1024);
+    REQUIRE (allGlobalIds.size() == 1024);
 }
 
 TEST_CASE ("Mr Britie factory preset bank (41 presets) meets all invariants, ASCII hygiene, and DSP equivalence", "[dsp][presets][factoryBanks][britie]")
@@ -560,17 +561,17 @@ TEST_CASE ("Mr Machinist factory preset bank (45 presets) meets all invariants, 
         CHECK (iv[i] == Approx (specs[i].defaultValue));
 }
 
-TEST_CASE ("Mr Compero factory preset bank (12 presets) meets all invariants and DSP equivalence", "[dsp][presets][factoryBanks][compero]")
+TEST_CASE ("Mr Compero factory preset bank (17 presets) meets all invariants and DSP equivalence", "[dsp][presets][factoryBanks][compero]")
 {
     static const std::vector<BankExpectation> comperoBank {
-        { EffectType::mrCompero, 12,
-          { { "Vocals", 2 }, { "Drums", 2 }, { "Bass", 2 }, { "Mix Bus", 1 },
+        { EffectType::mrCompero, 17,
+          { { "Vocals", 3 }, { "Drums", 5 }, { "Bass", 3 }, { "Mix Bus", 1 },
             { "Mastering", 1 }, { "Parallel", 2 }, { "Color", 1 }, { "Sidechain", 1 } } },
     };
     verifyBanks (comperoBank);
     verifyRecallAndDspEquivalence (comperoBank);
 
-    // Verify all 12 factory presets keep power active (1.0f) and key presets expose exact contracted character.
+    // Verify all 17 factory presets keep power active (1.0f) and key presets expose exact contracted character.
     for (const auto& p : builtInPresets (EffectType::mrCompero))
     {
         const auto vals = valuesFor (EffectType::mrCompero, p);
@@ -597,6 +598,53 @@ TEST_CASE ("Mr Compero factory preset bank (12 presets) meets all invariants and
     REQUIRE (sc != nullptr);
     const auto scVals = valuesFor (EffectType::mrCompero, *sc);
     CHECK (scVals[static_cast<size_t> (paramIndex (EffectType::mrCompero, "s2_ext"))] == Approx (1.0f));
+}
+
+TEST_CASE ("Compressor goal presets: punch waits, sustain holds, each says what to aim for (ADR-0225)", "[dsp][presets][factoryBanks][goals]")
+{
+    // Reduction and loudness were set on real tracks; here, the settings that make a goal what it is.
+    auto value = [] (const char* id, const char* param)
+    {
+        EffectType type = EffectType::eq;
+        const auto* p = findBuiltInPreset (id, &type);
+        INFO (id);
+        REQUIRE (p != nullptr);
+        CHECK (p->description.find ("Aim for") != std::string::npos);
+        return valuesFor (type, *p)[static_cast<size_t> (paramIndex (type, param))];
+    };
+    for (const auto* id : { "mrCompressorBassPunch", "mrCompressorAcousticPunch", "mrCompressorElectricPunch",
+                            "mrCompressorPianoPunch", "mrCompressorKickPunch" })
+    {
+        CHECK (value (id, "attack") >= 18.0f);
+        CHECK (value (id, "release") <= 130.0f);
+    }
+    for (const auto* id : { "mrCompressorVocalSustain", "mrCompressorBassSustain", "mrCompressorAcousticSustain",
+                            "mrCompressorPianoSustain", "mrCompressorKickSustain", "mrCompressorSnareSustain" })
+    {
+        CHECK (value (id, "attack") <= 12.0f);
+        CHECK (value (id, "release") >= 150.0f);
+    }
+    CHECK (value ("mrCompressorSnareSmooth", "ratio") == Approx (3.0f));
+
+    // The FET is never slow, so its punch comes from the dry blend.
+    for (const auto* id : { "vocalFrontPunch", "electricFrontPunch", "kickFrontPunch", "snareFrontPunch" })
+    {
+        CHECK (value (id, "attack") == Approx (1.0f));
+        CHECK (value (id, "mix") < 0.8f);
+    }
+    // Mr Compero's are its FET circuit alone, with Stage 2 at rest.
+    for (const auto* id : { "mrComperoVocalPunch", "mrComperoBassPunch", "mrComperoKickPunch", "mrComperoSnarePunch", "mrComperoDrumBusFetPunch" })
+    {
+        CHECK (value (id, "s1_fet") == Approx (1.0f));
+        CHECK (value (id, "s1_attack") >= 30.0f);
+        for (const auto* off : { "s1_vca", "s1_opto", "s2_vca", "s2_fet", "s2_opto" })
+            CHECK (value (id, off) == Approx (0.0f));
+    }
+    for (const auto* id : { "bassLongNotes", "acousticRing", "electricLongNotes", "keysHeldChords" })
+        CHECK (value (id, "limit") == Approx (0.0f));
+    CHECK (value ("mrGlueMixBusTogether", "ratio") == Approx (0.0f));
+    CHECK (value ("mrGlueMixBusPunch", "release") == Approx (0.0f));
+    CHECK (value ("mrMuCompDrumBusGlue", "time_constant") == Approx (0.0f));
 }
 
 TEST_CASE ("Mr OSS factory preset bank (21 presets) meets all invariants, ASCII clean-room hygiene, and DSP equivalence", "[dsp][presets][factoryBanks][oss]")

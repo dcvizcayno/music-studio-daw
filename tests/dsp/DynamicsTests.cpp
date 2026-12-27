@@ -240,8 +240,8 @@ TEST_CASE ("Opto levels slowly and its release slows after long compression", "[
 
 TEST_CASE ("Built-in dynamics presets are complete and in range", "[dsp][dynamics][presets]")
 {
-    CHECK (builtInPresets (EffectType::fetCompressor).size() == 10);
-    CHECK (builtInPresets (EffectType::optoLeveler).size() == 10);
+    CHECK (builtInPresets (EffectType::fetCompressor).size() == 14);
+    CHECK (builtInPresets (EffectType::optoLeveler).size() == 14);
     CHECK (builtInPresets (EffectType::reverb).size() == 40);   // Mr Reverb factory bank (40 presets)
     std::set<std::string> ids;
     for (auto type : { EffectType::fetCompressor, EffectType::optoLeveler })

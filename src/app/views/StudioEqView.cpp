@@ -1885,7 +1885,7 @@ namespace ms::app
                     }
                     g.setColour (colour::text);
                     g.setFont (font (13.0f, Weight::semibold));
-                    g.drawText (entry.name, top, juce::Justification::centredLeft, true);
+                    g.drawFittedText (entry.name, top, juce::Justification::centredLeft, 1, 0.7f);   // long names end in the part that matters
 
                     g.setColour (colour::textDim);
                     g.setFont (font (10.8f, Weight::regular));
@@ -2019,7 +2019,10 @@ namespace ms::app
             viewport.setViewedComponent (&content, false);
             addAndMakeVisible (viewport);
 
-            groupNames = { "All", "Low end", "Midrange", "High end", "Character", "Instrument", "Mid and side", "Hits and tails", "Yours" };
+            groupNames.push_back ("All");
+            for (const auto& g : eq::presetGroups())
+                groupNames.push_back (juce::String::fromUTF8 (g.c_str()));
+            groupNames.push_back ("Yours");
         }
 
         ~OwnerOverlay() override
@@ -3379,7 +3382,7 @@ namespace ms::app
             presetCatalog.push_back (std::move (init));
         }
 
-        // Built-in factory presets (23+)
+        // Built-in factory presets
         for (const auto& p : eq::presets())
         {
             PresetEntry e;

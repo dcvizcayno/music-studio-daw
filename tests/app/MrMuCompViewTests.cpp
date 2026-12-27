@@ -339,7 +339,7 @@ TEST_CASE ("Mr MUComp v5.1 meter calibration, elliptical angle, 30 Hz ballistics
     CHECK (MrMuCompView::chooseHistorySpanDb (30.0f) == 32);
 }
 
-TEST_CASE ("Mr MUComp v5.1 full contract, 8 presets, Classic/Modern, A/B, Ext SC, I/O bypass, Looks, zoom & parity",
+TEST_CASE ("Mr MUComp v5.1 full contract, 9 presets, Classic/Modern, A/B, Ext SC, I/O bypass, Looks, zoom & parity",
            "[ui][mrMuComp][v51]")
 {
     const juce::ScopedJuceInitialiser_GUI juceInit;
@@ -420,10 +420,10 @@ TEST_CASE ("Mr MUComp v5.1 full contract, 8 presets, Classic/Modern, A/B, Ext SC
     CHECK (view.presetCount() >= 8);
     CHECK (! view.canDeleteCurrentPreset());
 
-    // 3. All 8 factory presets + exact parameter recall + Restore + User preset Save/Delete
+    // 3. All 9 factory presets + exact parameter recall + Restore + User preset Save/Delete
     {
         const auto& factory = dsp::builtInPresets (dsp::EffectType::mrMuComp);
-        REQUIRE (factory.size() == 8u);
+        REQUIRE (factory.size() == 9u);
         for (size_t i = 0; i < factory.size(); ++i)
         {
             view.applyPresetByIndex (static_cast<int> (i));

@@ -375,10 +375,10 @@ TEST_CASE ("StudioEq v5.1 Gain independence, -6 dB amplitude, telemetry, and pre
     // Open searchable preset gallery, filter, hover-preview Lead Vocal, cancel, then commit
     view.openOverlay (StudioEqView::OverlayKind::presetBrowser);
     REQUIRE (view.currentOverlay() == StudioEqView::OverlayKind::presetBrowser);
-    CHECK (view.presetBrowserShownCount() >= 23);
+    CHECK (view.presetBrowserShownCount() >= 152);
 
     view.setPresetBrowserSearch ("Lead Vocal");
-    REQUIRE (view.presetBrowserShownCount() == 1);
+    REQUIRE (view.presetBrowserShownCount() >= 1);
     CHECK (view.presetBrowserShownName (0) == "Lead Vocal");
 
     // Hover preview MUST preserve Gain (-6 dB) and NOT add an undo step
@@ -696,7 +696,8 @@ TEST_CASE ("StudioEq v5.1 QA parity check, CPU benchmark, and visual captures (g
                              const char* filename,
                              float scale = 1.0f,
                              StudioEqView::OverlayKind overlayKind = StudioEqView::OverlayKind::none,
-                             float dynGainPreview = 0.0f)
+                             float dynGainPreview = 0.0f,
+                             const char* presetSearch = nullptr)
     {
         applyLook (lookId);
         laf.applyTokens();
@@ -735,6 +736,8 @@ TEST_CASE ("StudioEq v5.1 QA parity check, CPU benchmark, and visual captures (g
             view.selectBand (selectIdx);
         if (overlayKind != StudioEqView::OverlayKind::none)
             view.openOverlay (overlayKind);
+        if (presetSearch != nullptr)
+            view.setPresetBrowserSearch (presetSearch);
 
         const auto snap = view.createComponentSnapshot (view.getLocalBounds());
         savePng (snap, postDir / filename);
@@ -750,6 +753,7 @@ TEST_CASE ("StudioEq v5.1 QA parity check, CPU benchmark, and visual captures (g
 
     // Additional UI evidence: Preset Browser Gallery, Resonance Settings, Controls - 98 Drawer, 50% Compact Zoom
     captureState ("moss-signal", "clear-bass", 0.0f, 2, 1, false, false, false, -12.6f, "07_preset_browser_gallery.png", 1.0f, StudioEqView::OverlayKind::presetBrowser);
+    captureState ("moss-signal", "track-acoustic-guitar-solo-detail-complete", 0.0f, 2, 1, false, false, false, -12.6f, "11_preset_browser_long_names.png", 1.0f, StudioEqView::OverlayKind::presetBrowser, 0.0f, "Tracks Guitar");
     captureState ("studio-night", "lead-vocal", -3.0f, 1, 1, false, true, false, -18.7f, "08_resonance_settings_overlay.png", 1.0f, StudioEqView::OverlayKind::resonanceSettings);
     captureState ("moss-signal", "clear-bass", 0.0f, 2, 1, false, false, false, -12.6f, "09_controls_98_drawer.png", 1.0f, StudioEqView::OverlayKind::controlsDrawer);
     captureState ("moss-signal", "clear-bass", 0.0f, 2, 1, false, false, false, -12.6f, "10_zoom_50_percent.png", 0.5f);
