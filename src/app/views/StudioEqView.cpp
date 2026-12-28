@@ -4062,12 +4062,14 @@ namespace ms::app
         {
             spectrumDb.assign (points, kSpectrumFloorDb);
             holdDb.assign (points, kSpectrumFloorDb);
+            holdUntil.assign (points, now);
             spots.clear();
             spotBoxes.clear();
             return;
         }
 
-        if (spectrumDb.size() != levels.size())
+        // All three are read together below, and Watch clears only the held line.
+        if (spectrumDb.size() != levels.size() || holdDb.size() != levels.size() || holdUntil.size() != levels.size())
         {
             spectrumDb = levels;
             holdDb = levels;

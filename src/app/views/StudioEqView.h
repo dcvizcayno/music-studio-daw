@@ -415,7 +415,7 @@ namespace ms::app
 
         std::optional<bool> reducedMotionOverride;
         int activeTimerHz = 0;
-        juce::Component* focusBeforeOverlay = nullptr;
+        juce::Component::SafePointer<juce::Component> focusBeforeOverlay;   ///< may be deleted while a panel is open
 
         // Cached static plot grid image (rebuilt only on size, range, or Look change)
         mutable juce::Image cachedGridImage;

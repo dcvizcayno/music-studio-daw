@@ -889,6 +889,7 @@ Between `2026-12-13` and `2026-12-14`, Music Studio DAW went through a complete 
 - **Tooltip cards (`ADR-0223`):** `src/app/ui/Tooltip.h`, used by `LookAndFeel` and `MainComponent`; `tests/app/TooltipCardTests.cpp`.
 - **Fixed faders, lane heights, group channel moves, Normalize on clips (`ADR-0224`):** `MixerView.cpp` (`faderHeight`, `rackBounds`, `rackScroll`), `routing::{canMoveChannels, moveChannels}`, `AutomationLane::height`, `ArrangementView::setLaneHeight`, `Studio::normalizeClips`; `tests/app/MixerStripTests.cpp`.
 - **Compressor goal presets and the owner's Studio EQ library (`ADR-0225`):** `BuiltInPresets.cpp`, `StudioEqPresets.h/.cpp`, `EffectPresetView` (group list above 10 groups), `StudioEqView`; open: a listening verdict.
+- **Mr Studio EQ crash fix:** the live spectrum in `StudioEqView::takeSpectrum` no longer reads missing hold times when sound follows silence, and closing a panel no longer uses a deleted control (`focusBeforeOverlay`). Tests: `Studio EQ:` cases in `tests/app/LiveDisplayTests.cpp`.
 - **Open:** the owner's verdict on Lanes with a real microphone.
 
 ## 6. Developer Continuation Runbook (Exact Next Steps)

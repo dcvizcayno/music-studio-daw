@@ -125,7 +125,7 @@ namespace ms::app::test
     class HeadlessPeer final : public juce::ComponentPeer
     {
     public:
-        HeadlessPeer (juce::Component& c, int style) : juce::ComponentPeer (c, style) {}
+        HeadlessPeer (juce::Component& c, int style, bool focused) : juce::ComponentPeer (c, style), hasFocus (focused) {}
 
         void* getNativeHandle() const override { return nullptr; }
         void setVisible (bool) override {}
@@ -148,7 +148,7 @@ namespace ms::app::test
         bool setAlwaysOnTop (bool) override { return true; }
         void toFront (bool) override {}
         void toBehind (juce::ComponentPeer*) override {}
-        bool isFocused() const override { return false; }
+        bool isFocused() const override { return hasFocus; }
         void grabFocus() override {}
         void textInputRequired (juce::Point<int>, juce::TextInputTarget&) override {}
         void repaint (const juce::Rectangle<int>&) override {}
@@ -158,6 +158,7 @@ namespace ms::app::test
 
     private:
         juce::Rectangle<int> area;
+        const bool hasFocus;
     };
 
     /** A window around an editor. show() opens it. */
@@ -178,8 +179,9 @@ namespace ms::app::test
             return isShowing();
         }
 
-        juce::ComponentPeer* createNewPeer (int style, void*) override { return new HeadlessPeer (*this, style); }
+        juce::ComponentPeer* createNewPeer (int style, void*) override { return new HeadlessPeer (*this, style, focused); }
 
+        bool focused = false;     ///< set before show(): the window has the keyboard
         juce::Component holder;   ///< stands in for a tab or panel that hides and shows its content
     };
 }
