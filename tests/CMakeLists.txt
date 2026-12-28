@@ -11,6 +11,7 @@ catch_discover_tests(ms_core_tests)
 
 add_executable(ms_model_tests
     model/ProjectTests.cpp
+    model/PadDrummerTests.cpp
     model/RecordingTests.cpp
     model/TakesTests.cpp
     model/RecordOverTests.cpp
@@ -64,6 +65,7 @@ catch_discover_tests(ms_model_tests)
 
 add_executable(ms_songfile_tests
     app/ProjectFileTests.cpp
+    app/DrummerFileTests.cpp
     app/SessionRecoveryTests.cpp
     app/MidiImportTests.cpp
     app/MidiExportTests.cpp
@@ -88,6 +90,7 @@ add_subdirectory(fixtures/vst3-test-synth)
 # Engine tests: drive EngineProcessor and the plugin hosts offline, no audio device needed.
 add_executable(ms_engine_tests
     engine/AudioFidelityRegressionTests.cpp
+    engine/DrummerTests.cpp
     engine/EngineProcessorTests.cpp
     engine/LooperTests.cpp
     engine/MidiInputQueueTests.cpp
@@ -584,6 +587,30 @@ target_link_libraries(ms_mr_instruments_tests PRIVATE
     ms_browser ms_guides ms_chains ms_model ms_dsp ms_juce ms_app_fonts ms_icon_data Catch2::Catch2WithMain)
 target_compile_definitions(ms_mr_instruments_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 catch_discover_tests(ms_mr_instruments_tests PROPERTIES RESOURCE_LOCK app_settings)
+
+# Mr Drummer's window, picker entry, Learn and beats (ADR-0226).
+add_executable(ms_mr_drummer_tests
+    app/MrDrummerViewTests.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/AutomationUi.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/Studio.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioWorkflows.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioLaunch.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioProject.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StudioChains.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/AppLog.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/ui/LookAndFeel.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/ViewUtils.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/InstrumentPicker.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/views/MrDrummerView.cpp)
+target_link_libraries(ms_mr_drummer_tests PRIVATE
+    ms_build_info ms_looks_ui ms_theme_manager ms_effect_picker ms_assistant_store ms_assistant
+    ms_analysis_tools ms_engine_juce ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys
+    ms_browser ms_guides ms_chains ms_model ms_dsp ms_juce ms_app_fonts ms_icon_data Catch2::Catch2WithMain)
+target_compile_definitions(ms_mr_drummer_tests PRIVATE MS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+if(MS_GM_SOUNDFONT)
+    target_compile_definitions(ms_mr_drummer_tests PRIVATE MS_TEST_SOUNDFONT="${MS_GM_SOUNDFONT}")
+endif()
+catch_discover_tests(ms_mr_drummer_tests PROPERTIES RESOURCE_LOCK app_settings)
 
 # Gate P real-time callback & CPU benchmark harness for Mr Instruments (standalone, not a CTest case).
 add_executable(ms_mr_instruments_bench

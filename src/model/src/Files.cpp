@@ -50,6 +50,10 @@ namespace ms::model::files
             for (auto& z : i.sampler.zones)
                 visitPath (z.file, visit);
             visitPath (i.soundFont, visit);
+            if (i.drummer)
+                for (auto& pad : i.drummer->pads)
+                    for (auto& layer : pad.layers)
+                        visitPath (layer.file, visit);
         }
         visitTracks (p.tracks, visit);
         for (auto& a : p.otherArrangements)

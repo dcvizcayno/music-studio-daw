@@ -5,6 +5,7 @@
 #include "BuiltInInstruments.h"
 #include "DiskAudio.h"
 #include "NoteExpression.h"
+#include "DrummerInstrument.h"
 #include "SamplerInstrument.h"
 #include "SoundFontInstrument.h"
 
@@ -192,6 +193,9 @@ namespace ms::engine
         model::PluckedSettings pluckedSettings;   // the Plucked Strings settings last sent to builtIn (F14, ADR-0165)
         model::instruments::MrInstrumentState mrState;   // the Mr Instrument state last sent to builtIn (ADR-0207)
 
+        model::drummer::Kit drummerKit;   // Mr Drummer's kit last sent to builtIn (ADR-0226)
+        DrummerInstrument* drummer = nullptr;   // builtIn, when it is a Mr Drummer
+
         std::unique_ptr<BuiltInInstrument> builtIn;
         std::unique_ptr<HostedPlugin> plugin;
         bool pluginPrepared = false;
@@ -371,6 +375,13 @@ namespace ms::engine
             bool idle = false;       // only frozen tracks use it: it runs only for previews and live play
             int midiChannel = 1;     // plugins get their MIDI on this channel (ADR-0036)
             std::bitset<model::lastControlLane + 1> controlLanes;   // controller lanes the song plays on it
+            /** Mr Drummer's pads with a mixer channel of their own; -1 = the instrument's (ADR-0226). */
+            std::array<std::int16_t, static_cast<size_t> (model::drummer::padCount)> padChannels = []
+            {
+                std::array<std::int16_t, static_cast<size_t> (model::drummer::padCount)> none {};
+                none.fill (-1);
+                return none;
+            }();
         };
 
         struct EffectSlot
@@ -1004,8 +1015,35 @@ namespace ms::engine
                         assets[z.file] = loadAudio (z.file);
             }
 
+        // Mr Drummer's layers (ADR-0226): the user's files and the built-in drums share one table.
+        std::vector<std::string> drummerProblems;
+        const FactoryDrumSession drumSession;
+        for (const auto& inst : project.instruments)
+            if (inst.drummer)
+                for (const auto& pad : inst.drummer->pads)
+                    for (const auto& layer : pad.layers)
+                    {
+                        const auto& key = layer.file.empty() ? layer.sound : layer.file;
+                        if (key.empty())
+                            continue;
+                        auto it = assets.find (key);
+                        if (it == assets.end())
+                        {
+                            std::string error;
+                            it = assets.emplace (key, drummerSound (layer, error)).first;
+                        }
+                        if (it->second == nullptr)
+                        {
+                            std::string error;
+                            (void) drummerSound (layer, error);
+                            const auto problem = inst.name + ": " + error;
+                            if (std::find (drummerProblems.begin(), drummerProblems.end(), problem) == drummerProblems.end())
+                                drummerProblems.push_back (problem);
+                        }
+                    }
+
         const std::lock_guard lock (runtimeMutex);
-        loadProblems.clear();
+        loadProblems = std::move (drummerProblems);
         skippedPluginList.clear();
 
         snap->panLaw = project.panLaw;
@@ -1481,6 +1519,20 @@ namespace ms::engine
                      + ":" + std::to_string (z.gainDb) + ":" + std::to_string (z.tuneCents);
             return key;
         };
+        auto drummerSoundsOf = [&assets] (const model::drummer::Kit& kit)
+        {
+            DrummerSounds sounds;
+            for (const auto& pad : kit.pads)
+            {
+                auto& row = sounds.emplace_back();
+                for (const auto& layer : pad.layers)
+                {
+                    const auto it = assets.find (layer.file.empty() ? layer.sound : layer.file);
+                    row.push_back (it != assets.end() ? it->second : nullptr);
+                }
+            }
+            return sounds;
+        };
         for (const auto& inst : project.instruments)
         {
             std::shared_ptr<InstrumentRuntime> runtime;
@@ -1521,6 +1573,12 @@ namespace ms::engine
                         runtime->mrState = desired;
                         runtime->builtIn->setMrInstrumentState (desired);
                     }
+                }
+                // An edited Mr Drummer kit is swapped in under the ringing drums (ADR-0226).
+                if (runtime->drummer != nullptr && inst.drummer && ! (*inst.drummer == runtime->drummerKit))
+                {
+                    runtime->drummerKit = *inst.drummer;
+                    runtime->drummer->setKit (*inst.drummer, drummerSoundsOf (*inst.drummer));
                 }
             }
             else
@@ -1623,6 +1681,13 @@ namespace ms::engine
                                                          : model::instruments::defaultStateForFamily (inst.preset);
                     runtime->builtIn = createMrInstrument (runtime->mrState);
                 }
+                else if (inst.kind == model::InstrumentKind::drummer)
+                {
+                    runtime->drummerKit = inst.drummer ? *inst.drummer : model::drummer::makeKit ("empty");
+                    auto pads = std::make_unique<DrummerInstrument> (runtime->drummerKit, drummerSoundsOf (runtime->drummerKit));
+                    runtime->drummer = pads.get();
+                    runtime->builtIn = std::move (pads);
+                }
                 else
                 {
                     runtime->builtIn = createBuiltInInstrument (inst.kind, inst.preset);
@@ -1638,6 +1703,10 @@ namespace ms::engine
                                            panGains (snap->panLaw, std::clamp (inst.volume, 0.0f, 2.0f), inst.pan),
                                            inst.muted || (anyInstrumentSolo && ! inst.solo), false,
                                            std::clamp (inst.midiChannel, 1, 16), {} });
+            if (runtime->drummer != nullptr && inst.drummer)
+                for (size_t p = 0; p < inst.drummer->pads.size() && p < static_cast<size_t> (model::drummer::padCount); ++p)
+                    if (const auto out = inst.drummer->pads[p].output; out >= 0)
+                        snap->instruments.back().padChannels[p] = static_cast<std::int16_t> (validChannel (out));
         }
         instrumentCache = std::move (newInstruments);
 
@@ -1778,7 +1847,8 @@ namespace ms::engine
         };
         auto expressive = [] (const InstrumentRuntime* rt)
         {
-            return rt->builtIn != nullptr && (rt->kind == model::InstrumentKind::synth || rt->kind == model::InstrumentKind::sampler);
+            return rt->builtIn != nullptr && (rt->kind == model::InstrumentKind::synth || rt->kind == model::InstrumentKind::sampler
+                                              || rt->kind == model::InstrumentKind::drummer);
         };
 
         auto addControl = [&snap] (InstrumentRuntime* rt, double at, int lane, float value)
@@ -1923,10 +1993,12 @@ namespace ms::engine
                         auto* rt = runtimeFor (instrumentId);
                         if (rt == nullptr)
                             continue;
-                        const int stepKey = project.transpose != 0 && model::scale::isPitched (project, instrumentId)
+                        int stepKey = project.transpose != 0 && model::scale::isPitched (project, instrumentId)
                                                 ? 60 + std::clamp (project.transpose, -model::Project::maxTranspose, model::Project::maxTranspose) : 60;
                         // Main swing (ADR-0075): every second step plays late, scaled by the channel's mix.
                         const auto* owner = project.findInstrument (instrumentId);
+                        if (owner != nullptr && owner->drummer)
+                            stepKey = model::drummer::stepNote (*owner->drummer);   // the kick pad
                         const auto swingMix = owner != nullptr ? static_cast<double> (owner->swingMix) : 1.0;
                         for (size_t s = 0; s < lane.size() && static_cast<int> (s) < pattern->lengthSteps; ++s)
                         {
@@ -3388,7 +3460,24 @@ namespace ms::engine
             auto* left = rt.buffer.getWritePointer (0);
             auto* right = rt.buffer.getWritePointer (1);
 
-            if (rt.builtIn != nullptr)
+            if (rt.drummer != nullptr)
+            {
+                // Pads with a channel of their own go straight there; the rest into this instrument's buffer.
+                DrummerInstrument::Routes routes;
+                for (size_t p = 0; p < routes.size(); ++p)
+                {
+                    const auto c = static_cast<int> (slot.padChannels[p]);
+                    if (c < 0)
+                        routes[p] = { left, right, 1.0f, 1.0f };
+                    else if (! slot.muted && snap.channels[static_cast<size_t> (c)].active)
+                    {
+                        auto& bus = buses[static_cast<size_t> (c)];
+                        routes[p] = { bus.getWritePointer (0), bus.getWritePointer (1), slot.gain.left, slot.gain.right };
+                    }
+                }
+                rt.drummer->renderRouted (routes, n, rt.midi);
+            }
+            else if (rt.builtIn != nullptr)
                 rt.builtIn->render (left, right, n, rt.midi);
             else
             {
@@ -4452,6 +4541,44 @@ namespace ms::engine
         if (const auto it = instrumentCache.find (instrument); it != instrumentCache.end() && it->second->builtIn != nullptr)
             return it->second->builtIn->mrInstrumentTelemetry();
         return {};
+    }
+
+    std::shared_ptr<const AudioAsset> ProjectPlayer::drummerSound (const model::drummer::Layer& layer, std::string& error)
+    {
+        if (layer.file.empty())
+            return layer.sound.empty() ? nullptr : factoryDrumSound (layer.sound, error);
+        auto sound = loadAudio (layer.file);
+        if (sound == nullptr)
+            error = "cannot read the sample " + layer.file;
+        return sound;
+    }
+
+    void ProjectPlayer::updateDrummerLive (model::Id instrument, const model::drummer::Kit& kit)
+    {
+        const FactoryDrumSession session;
+        DrummerSounds sounds;
+        for (const auto& pad : kit.pads)
+        {
+            auto& row = sounds.emplace_back();
+            for (const auto& layer : pad.layers)
+            {
+                std::string error;
+                row.push_back (drummerSound (layer, error));   // takes the lock itself
+            }
+        }
+        const std::lock_guard<std::mutex> lock (runtimeMutex);
+        if (const auto it = instrumentCache.find (instrument); it != instrumentCache.end() && it->second->drummer != nullptr)
+        {
+            it->second->drummerKit = kit;
+            it->second->drummer->setKit (kit, std::move (sounds));
+        }
+    }
+
+    DrummerHits ProjectPlayer::drummerHits (model::Id instrument) const
+    {
+        const std::lock_guard<std::mutex> lock (runtimeMutex);
+        const auto it = instrumentCache.find (instrument);
+        return it != instrumentCache.end() && it->second->drummer != nullptr ? it->second->drummer->hits() : DrummerHits {};
     }
 
     void ProjectPlayer::updateMrInstrumentLive (model::Id instrument, const model::instruments::MrInstrumentState& state)

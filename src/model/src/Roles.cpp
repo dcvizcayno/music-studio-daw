@@ -329,6 +329,7 @@ namespace ms::model::roles
                 }
                 return guessFromName (inst.name, rules);
             }
+            case InstrumentKind::drummer: return Role::drumBus;
             case InstrumentKind::soundfont:
             {
                 if (inst.bank == 128) return Role::drumBus;

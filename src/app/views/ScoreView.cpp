@@ -820,7 +820,7 @@ namespace ms::app
         emptyText.clear();
         if (inst == nullptr)
             emptyText = "Select an instrument to see its notes as sheet music.";
-        else if (model::isDrum (inst->kind) || (inst->kind == model::InstrumentKind::soundfont && inst->bank == 128))
+        else if (model::isDrum (inst->kind) || model::isKit (*inst))
             emptyText = juce::String::fromUTF8 (inst->name.c_str()) + " is a drum kit. Sheet music shows pitched parts; drums stay in the rack and piano roll.";
         else if (notes.empty())
             emptyText = "No notes for " + juce::String::fromUTF8 (inst->name.c_str()) + " " + where

@@ -291,7 +291,8 @@ namespace ms::model::chains
             else if (t.kind == TrackKind::midi) midi = true;
         });
         for (const auto& i : p.instruments)
-            if (i.mixerChannel == channel)
+            if (i.mixerChannel == channel
+                || (i.drummer && std::any_of (i.drummer->pads.begin(), i.drummer->pads.end(), [channel] (const auto& pad) { return pad.output == channel; })))
                 midi = true;
         for (const auto& pad : p.looper.pads)
             if (! pad.audioFile.empty() && pad.mixerChannel == channel)

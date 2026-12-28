@@ -244,12 +244,18 @@ namespace ms::model::routing
         return depth;
     }
 
+    /** Mr Drummer's pads can play through channels of their own (ADR-0226). */
+    static bool padsPlayThrough (const Instrument& i, int channel)
+    {
+        return i.drummer && std::any_of (i.drummer->pads.begin(), i.drummer->pads.end(), [channel] (const auto& pad) { return pad.output == channel; });
+    }
+
     int usersOf (const Project& p, int channel)
     {
         int n = 0;
         arrangements::forEachTrack (p, [&n, channel] (const Track& t) { if (t.mixerChannel == channel) ++n; });
         for (const auto& i : p.instruments)
-            if (i.mixerChannel == channel) ++n;
+            if (i.mixerChannel == channel || padsPlayThrough (i, channel)) ++n;
         for (const auto& pad : p.looper.pads)
             if (! pad.audioFile.empty() && pad.mixerChannel == channel) ++n;
         return n;
@@ -282,7 +288,12 @@ namespace ms::model::routing
             shift (t.mixerChannel, 0);
             for (auto& stem : t.frozenStems) shift (stem.channel, 0);
         });
-        for (auto& i : p.instruments) shift (i.mixerChannel, 0);
+        for (auto& i : p.instruments)
+        {
+            shift (i.mixerChannel, 0);
+            if (i.drummer)
+                for (auto& pad : i.drummer->pads) shift (pad.output, drummer::ownOutput);
+        }
         for (auto& pad : p.looper.pads) shift (pad.mixerChannel, 0);
         p.automation.erase (std::remove_if (p.automation.begin(), p.automation.end(), [channel] (const AutomationLane& l)
         {
@@ -357,7 +368,12 @@ namespace ms::model::routing
             for (auto& stem : t.frozenStems) fix (stem.channel);
         });
         for (auto& g : p.trackGroups) fix (g.bus);
-        for (auto& i : p.instruments) fix (i.mixerChannel);
+        for (auto& i : p.instruments)
+        {
+            fix (i.mixerChannel);
+            if (i.drummer)
+                for (auto& pad : i.drummer->pads) fix (pad.output);
+        }
         for (auto& pad : p.looper.pads) fix (pad.mixerChannel);
         for (auto& l : p.automation)
         {
@@ -875,11 +891,17 @@ namespace ms::model::routing
         const auto* inst = p.findInstrument (instrumentId);
         if (inst == nullptr)
             return false;
-        const auto ch = inst->mixerChannel;
+        std::vector<int> channels;
+        if (inst->mixerChannel > 0)
+            channels.push_back (inst->mixerChannel);
+        if (inst->drummer)
+            for (const auto& pad : inst->drummer->pads)
+                if (pad.output > 0 && std::find (channels.begin(), channels.end(), pad.output) == channels.end())
+                    channels.push_back (pad.output);
         p.removeInstrument (instrumentId);
         int removed = 0;
-        if (ch > 0)
-            removeChannelsIfUnused (p, { ch }, removed);
+        if (! channels.empty())
+            removeChannelsIfUnused (p, channels, removed);
         return removed > 0;
     }
 

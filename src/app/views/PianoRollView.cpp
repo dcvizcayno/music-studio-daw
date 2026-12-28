@@ -47,15 +47,27 @@ namespace ms::app
 
         bool isDrumKit (const model::Instrument* inst) noexcept
         {
-            return inst != nullptr && inst->kind == model::InstrumentKind::soundfont && inst->bank == model::gm::drumBank;
+            return inst != nullptr && model::isKit (*inst);
+        }
+
+        /** The drum a kit plays on a key: Mr Drummer's pad name or the General MIDI drum; empty for none. */
+        juce::String drumLabel (const model::Instrument* inst, int key)
+        {
+            if (inst == nullptr || ! model::isKit (*inst))
+                return {};
+            if (inst->drummer)
+            {
+                const auto pad = model::drummer::padForNote (*inst->drummer, key);
+                return pad >= 0 ? juce::String::fromUTF8 (inst->drummer->pads[static_cast<size_t> (pad)].name.c_str()) : juce::String();
+            }
+            return juce::String (std::string (model::gm::drumName (key)));
         }
 
         /** The drum's name on a kit ("Acoustic Snare"), otherwise the note name. */
         juce::String keyLabel (const model::Instrument* inst, int key)
         {
-            if (isDrumKit (inst))
-                if (const auto drum = model::gm::drumName (key); ! drum.empty())
-                    return juce::String (std::string (drum));
+            if (const auto drum = drumLabel (inst, key); drum.isNotEmpty())
+                return drum;
             return noteName (key);
         }
     }
@@ -234,12 +246,14 @@ namespace ms::app
             if (drumNames)
             {
                 g.setFont (font (type::caption - 1.0f));
-                for (int key = 35; key <= 81; ++key)
+                for (int key = 0; key < 128; ++key)
                 {
                     const auto y = owner.keyToY (key);
                     if (y > getHeight() || y + owner.rowHeight < 0)
                         continue;
-                    const auto label = juce::String (std::string (model::gm::drumName (key)));
+                    const auto label = drumLabel (kit, key);
+                    if (label.isEmpty())
+                        continue;
                     const auto area = juce::Rectangle<int> (4, y, 150, owner.rowHeight);
                     g.setColour ((isBlackKey (key) ? colour::blackKeyRow : colour::whiteKeyRow).withAlpha (0.85f));
                     g.fillRect (area.withWidth (juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), label) + 6));

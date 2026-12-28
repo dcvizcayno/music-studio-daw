@@ -43,6 +43,7 @@ namespace ms::model::rack
                 case InstrumentKind::mrInstrument: return 2;
                 case InstrumentKind::soundfont: return 3;
                 case InstrumentKind::plugin:    return 4;
+                case InstrumentKind::drummer:   return 1;
                 default:                        return 1;   // built-in drum voices
             }
         }

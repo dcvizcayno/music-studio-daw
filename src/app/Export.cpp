@@ -752,8 +752,14 @@ namespace ms::app
             if (t.mixerChannel > 0 && t.mixerChannel < n && ! t.clips.empty())
                 fed[static_cast<size_t> (t.mixerChannel)] = true;
         for (const auto& i : song.instruments)
+        {
             if (i.mixerChannel > 0 && i.mixerChannel < n)
                 fed[static_cast<size_t> (i.mixerChannel)] = true;
+            if (i.drummer)   // Mr Drummer's pads can have channels of their own (ADR-0226)
+                for (const auto& pad : i.drummer->pads)
+                    if (pad.output > 0 && pad.output < n)
+                        fed[static_cast<size_t> (pad.output)] = true;
+        }
         for (const auto& pad : song.looper.pads)
             if (! pad.audioFile.empty() && pad.mixerChannel > 0 && pad.mixerChannel < n)
                 fed[static_cast<size_t> (pad.mixerChannel)] = true;
@@ -856,8 +862,18 @@ namespace ms::app
                                                        [] (const model::Clip& c) { return c.kind == model::ClipKind::audio; }),
                                        t.clips.end());
                 for (auto& i : p.instruments)
-                    if (i.mixerChannel == 0)
+                {
+                    if (i.drummer)
+                    {
+                        // Only the pads that go straight to the master; the others have a bus. Turned
+                        // down, not muted, so their hits still choke the pads that are heard.
+                        for (auto& pad : i.drummer->pads)
+                            if (pad.output == 0 || (pad.output < 0 && i.mixerChannel == 0))
+                                pad.volume = 0.0f;
+                    }
+                    else if (i.mixerChannel == 0)
                         i.muted = true;
+                }
                 for (auto& pad : p.looper.pads)
                     if (pad.mixerChannel == 0)
                         pad.audioFile.clear();
@@ -877,7 +893,12 @@ namespace ms::app
                                                  return t.mixerChannel == 0 && ! t.muted
                                                      && std::any_of (t.clips.begin(), t.clips.end(), [] (const model::Clip& c) { return c.kind == model::ClipKind::audio; });
                                              })
-                             || std::any_of (stemSong.instruments.begin(), stemSong.instruments.end(), [] (const model::Instrument& i) { return i.mixerChannel == 0 && ! i.muted; })
+                             || std::any_of (stemSong.instruments.begin(), stemSong.instruments.end(), [] (const model::Instrument& i)
+                                             {
+                                                 return ! i.muted && (i.drummer ? std::any_of (i.drummer->pads.begin(), i.drummer->pads.end(), [&i] (const auto& pad)
+                                                                                                  { return pad.output == 0 || (pad.output < 0 && i.mixerChannel == 0); })
+                                                                                : i.mixerChannel == 0);
+                                             })
                              || std::any_of (stemSong.looper.pads.begin(), stemSong.looper.pads.end(), [] (const auto& pad) { return pad.mixerChannel == 0 && ! pad.audioFile.empty(); });
             if (direct)
             {

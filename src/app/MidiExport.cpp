@@ -122,7 +122,8 @@ namespace ms::app
                 if (const auto sit = pattern.steps.find (inst.id); sit != pattern.steps.end())
                 {
                     const int channel = (isDrumKit || isBuiltInDrum) ? 10 : (baseChannel0 + 1);
-                    const int key = isBuiltInDrum ? std::clamp (mappedDrumKey, 0, 127) : 60;
+                    const int key = isBuiltInDrum ? std::clamp (mappedDrumKey, 0, 127)
+                                  : inst.drummer ? model::drummer::stepNote (*inst.drummer) : 60;
                     for (size_t s = 0; s < sit->second.size(); ++s)
                     {
                         const auto vel = sit->second[s];
@@ -238,7 +239,7 @@ namespace ms::app
             return file;
         }
 
-        const bool kit = inst->kind == model::InstrumentKind::soundfont && inst->bank == model::gm::drumBank;
+        const bool kit = model::isKit (*inst);
         const bool singleDrum = model::isDrum (inst->kind);
         const int baseChannel0 = (kit || singleDrum) ? 9 : (std::clamp (inst->midiChannel, 1, 16) - 1);
         file.addTrack (buildInstrumentTrack (song, *pattern, *inst, baseChannel0, kit, singleDrum,
@@ -319,7 +320,7 @@ namespace ms::app
             PatternMidiExportTrackInfo info;
             info.instrumentId = inst.id;
             info.name = inst.name;
-            info.isDrumKit = (inst.kind == model::InstrumentKind::soundfont && inst.bank == model::gm::drumBank);
+            info.isDrumKit = model::isKit (inst);
             info.isBuiltInDrumVoice = model::isDrum (inst.kind);
             info.noteCount = noteCount;
             info.stepCount = stepCount;

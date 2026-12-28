@@ -353,7 +353,7 @@ namespace ms::model::scale
             return false;
         if (isDrum (inst->kind))
             return false;
-        return ! (inst->kind == InstrumentKind::soundfont && inst->bank == gm::drumBank);
+        return ! isKit (*inst);
     }
 
     int moveSongToKey (Project& p, SongKey from, SongKey to)

@@ -436,7 +436,12 @@ namespace ms::app
 
         void mouseDoubleClick (const juce::MouseEvent& e) override
         {
-            if (nameBounds().contains (e.getPosition()) && owner.onOpenPianoRoll)
+            if (! nameBounds().contains (e.getPosition()))
+                return;
+            const auto* inst = owner.studio.project().findInstrument (instrumentId);
+            if (inst != nullptr && inst->drummer && owner.onOpenDrummer)
+                owner.onOpenDrummer (instrumentId);   // its pads; the menu still has the piano roll
+            else if (owner.onOpenPianoRoll)
                 owner.onOpenPianoRoll (instrumentId);
         }
 
@@ -484,7 +489,7 @@ namespace ms::app
         static constexpr int synthPresetItem = 10, maxSynthPresetItems = 20, synthEditItem = 32, drumStyleItem = 950,
                              articulationLoadItem = 33, articulationRemoveItem = 34,
                              pluckedEditItem = 35, pluckedPresetItem = 850,
-                             mrEditItem = 36, mrPresetItem = 860;
+                             mrEditItem = 36, mrPresetItem = 860, drummerEditItem = 37;
 
         void showMenu()
         {
@@ -534,6 +539,8 @@ namespace ms::app
                 }
                 m.addItem (mrEditItem, juce::String ("Edit ") + (def != nullptr ? def->displayName : instrumentBrand::collection) + "...");
             }
+            if (inst->kind == model::InstrumentKind::drummer)
+                m.addItem (drummerEditItem, juce::String ("Open ") + instrumentBrand::drummer + "...");
             if (model::drums::hasStyles (inst->kind))
             {
                 // Kick and snare styles (ADR-0095).
@@ -574,7 +581,7 @@ namespace ms::app
             if (inst->kind == model::InstrumentKind::sampler)
                 m.addSubMenu (instrumentBrand::sampler, samplerMenu (*inst));
             m.addItem (3, "Open piano roll");
-            if (! model::isDrum (inst->kind) && ! (inst->kind == model::InstrumentKind::soundfont && inst->bank == 128))
+            if (! model::isDrum (inst->kind) && ! model::isKit (*inst))
                 m.addItem (5, "Split into left and right hands");
 
             juce::PopupMenu route;
@@ -784,6 +791,8 @@ namespace ms::app
                     owner.onOpenPlayableInstrument (instrumentId);
                 else if (r == pluckedEditItem && owner.onOpenPluckedEditor)
                     owner.onOpenPluckedEditor (instrumentId);
+                else if (r == drummerEditItem && owner.onOpenDrummer)
+                    owner.onOpenDrummer (instrumentId);
                 else if (r == mrEditItem && owner.onOpenMrInstrumentEditor)
                     owner.onOpenMrInstrumentEditor (instrumentId);
                 else if (r >= mrPresetItem && r < mrPresetItem + 16)
@@ -1471,6 +1480,8 @@ namespace ms::app
                 studio.selectPattern (pattern);   // the destination is selected after a redirect
         }
         studio.selectInstrument (id);
+        if (const auto* added = studio.project().findInstrument (id); added != nullptr && added->drummer && isShowing() && onOpenDrummer)
+            onOpenDrummer (id);
     }
 
     juce::String PatternView::destinationPromptText() const

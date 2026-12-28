@@ -14,6 +14,7 @@ namespace ms::app::instrumentpicker
         "plugin:<path>"             a plugin instrument file
         "sample:<path>"             a sampler channel playing an audio file (ADR-0065)
         "mr:<familyId>"             a native Mr Instrument from the 65-lead collection (ADR-0207)
+        "drummer:<kit>"             Mr Drummer, the pad instrument, with a starter kit (ADR-0226)
         "rack:<id>"                 an instrument already in the rack (only when `withRack`)
         "browse"                    ask for a plugin file first (resolve() turns it into "plugin:")
         "browseSample"              ask for an audio file first (resolve() turns it into "sample:") */

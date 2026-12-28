@@ -18,7 +18,7 @@ namespace ms::app::instrumentpicker
     {
         // Offsets from firstId (mrAt sits cleanly above gmAt's 1000..1599 range; zero collisions).
         constexpr int drumsAt = 1, synthsAt = 10, browseAt = 20, sampleAt = 21, kickStylesAt = 30, snareStylesAt = 40,
-                      pluckedAt = 50, pluginsAt = 100, rackAt = 600, gmAt = 1000, mrAt = 1600;
+                      pluckedAt = 50, pluginsAt = 100, rackAt = 600, drummerAt = 60, gmAt = 1000, mrAt = 1600;
         constexpr int maxListed = 400;   // scanned plugins and rack instruments each
 
         const std::map<int, const char*>& builtInSpecs()
@@ -125,6 +125,12 @@ namespace ms::app::instrumentpicker
                 mrCollection.addSubMenu (grp.title, grp.sub);
         }
 
+        juce::PopupMenu drummer;
+        int kitIndex = 0;
+        for (const auto& kit : model::drummer::kitPresets())
+            drummer.addItem (firstId + drummerAt + kitIndex++, kit.name);
+
+        menu.addSubMenu (juce::String (instrumentBrand::drummer) + " (drum pads)", drummer);
         menu.addSubMenu (juce::String (instrumentBrand::collection) + " (65 leads)", mrCollection);
         menu.addSubMenu (juce::String (instrumentBrand::bank) + " (General MIDI)", gmSounds);
         menu.addSubMenu (instrumentBrand::drums, drums);
@@ -163,6 +169,8 @@ namespace ms::app::instrumentpicker
             if (offset >= at && offset < at + static_cast<int> (styles.size()))
                 return juce::String (model::toString (kind)) + ":" + styles[static_cast<size_t> (offset - at)].id;
         }
+        if (const auto& kits = model::drummer::kitPresets(); offset >= drummerAt && offset < drummerAt + static_cast<int> (kits.size()))
+            return "drummer:" + juce::String (kits[static_cast<size_t> (offset - drummerAt)].id);
         if (offset == browseAt)
             return "browse";
         if (offset == sampleAt)
@@ -316,6 +324,18 @@ namespace ms::app::instrumentpicker
             }
             song.changed();
         }
+        else if (spec.startsWith ("drummer:"))
+        {
+            id = song.addInstrument (instrumentBrand::drummer, model::InstrumentKind::drummer);
+            song.findInstrument (id)->drummer = model::drummer::makeKit (spec.fromFirstOccurrenceOf ("drummer:", false, false).toStdString());
+            song.changed();
+            for (const auto& p : studio.player().problems())
+                if (const auto text = juce::String::fromUTF8 (p.c_str()); text.startsWith (instrumentBrand::drummer))
+                {
+                    studio.setMessage (text);
+                    break;
+                }
+        }
         else if (spec.startsWith ("plucked:"))
         {
             const auto preset = spec.fromFirstOccurrenceOf ("plucked:", false, false).toStdString();
@@ -398,6 +418,12 @@ namespace ms::app::instrumentpicker
             inst.mrInstrument = model::instruments::defaultStateForFamily (familyId);
             const auto* def = model::instruments::findLeadByFamily (familyId);
             inst.name = def != nullptr ? std::string (def->displayName) : familyId;
+        }
+        else if (spec.startsWith ("drummer:"))
+        {
+            inst.kind = model::InstrumentKind::drummer;
+            inst.name = instrumentBrand::drummer;
+            inst.drummer = model::drummer::makeKit (spec.fromFirstOccurrenceOf ("drummer:", false, false).toStdString());
         }
         else if (spec.startsWith ("plucked:"))
         {

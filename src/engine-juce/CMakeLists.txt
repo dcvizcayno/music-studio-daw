@@ -14,6 +14,7 @@ add_library(ms_engine_juce STATIC
     src/plugins/PluginSandbox.cpp
     src/project/BuiltInInstruments.cpp
     src/project/DiskAudio.cpp
+    src/project/DrummerInstrument.cpp
     src/project/ProjectPlayer.cpp
     src/project/SamplerInstrument.cpp
     src/project/SoundFontInstrument.cpp

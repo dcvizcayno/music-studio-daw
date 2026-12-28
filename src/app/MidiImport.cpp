@@ -72,7 +72,7 @@ namespace ms::app
             if (inst == nullptr)
                 return false;
             return model::isDrum (inst->kind)
-                || (inst->kind == model::InstrumentKind::soundfont && inst->bank == model::gm::drumBank);
+                || model::isKit (*inst);
         }
 
         bool isBankOrProgramLane (int lane) noexcept

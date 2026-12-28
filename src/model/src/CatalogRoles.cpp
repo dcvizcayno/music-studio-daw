@@ -155,6 +155,7 @@ namespace ms::model::roles
             case InstrumentKind::hat:     return Role::hiHat;
             case InstrumentKind::openHat: return Role::openHat;
             case InstrumentKind::tom:     return Role::toms;
+            case InstrumentKind::drummer: return Role::drumBus;
             default:                      return std::nullopt;
         }
     }

@@ -1,5 +1,5 @@
 # Song file format (JSON), separate so tests can use it without the GUI.
-add_library(ms_songfile STATIC ProjectFile.cpp ProjectPackages.cpp SessionRecovery.cpp MidiImport.cpp MidiExport.cpp ChordLibrary.cpp ArticulationMapFile.cpp)
+add_library(ms_songfile STATIC ProjectFile.cpp ProjectPackages.cpp SessionRecovery.cpp MidiImport.cpp MidiExport.cpp ChordLibrary.cpp ArticulationMapFile.cpp DrummerFile.cpp)
 target_include_directories(ms_songfile PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_songfile PUBLIC ms_model ms_core ms_juce)
 ms_enable_warnings(ms_songfile)
@@ -309,7 +309,8 @@ target_sources(MusicStudio PRIVATE
     views/MrSpectralDelayView.cpp
     views/MrGranularView.cpp
     views/PluckedStringEditor.cpp
-    views/MrInstrumentEditor.cpp)
+    views/MrInstrumentEditor.cpp
+    views/MrDrummerView.cpp)
 
 target_include_directories(MusicStudio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(MusicStudio PRIVATE ms_build_info ms_looks_ui ms_theme_manager ms_effect_picker ms_ai_connections_ui ms_assistant_store ms_engine_juce ms_assistant ms_analysis_tools ms_export ms_audioedit ms_video ms_songfile ms_setup ms_keys ms_browser ms_guides ms_chains ms_model ms_juce ms_app_fonts ms_icon_data)

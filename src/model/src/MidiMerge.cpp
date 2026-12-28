@@ -28,7 +28,7 @@ namespace ms::model
             if (inst == nullptr)
                 return false;
             return isDrum (inst->kind)
-                || (inst->kind == InstrumentKind::soundfont && inst->bank == gm::drumBank);
+                || isKit (*inst);
         }
 
         bool isBankOrProgramLane (int lane) noexcept

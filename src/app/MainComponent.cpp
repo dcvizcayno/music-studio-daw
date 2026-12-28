@@ -14,6 +14,7 @@
 #include <ms/model/Editing.h>
 #include "views/SynthEditor.h"
 #include "views/MrInstrumentEditor.h"
+#include "views/MrDrummerView.h"
 #include "GuideLibrary.h"
 
 #include <ms/model/Beats.h>
@@ -375,6 +376,7 @@ namespace ms::app
         {
             openMrInstrumentEditor (instrument);
         };
+        rack.onOpenDrummer = [this] (model::Id instrument) { drummerWindow::open (studio, instrument); };
         fretboard.onOpenPluckedEditor = [this] (model::Id instrument)
         {
             openPluckedStringEditor (instrument);
@@ -516,6 +518,7 @@ namespace ms::app
         VocalHarmonyView::closeWindow();
         closeAllPluginEditors();
         EffectEditor::closeAll();
+        drummerWindow::closeAll();
     }
 
     void MainComponent::openMrTranslate()
@@ -2036,6 +2039,7 @@ namespace ms::app
                 const bool safeMode = crashFromPlugin && result == 1;
                 closeAllPluginEditors();
                 EffectEditor::closeAll();
+                drummerWindow::closeAll();
                 if (const auto r = studio.recover (e, safeMode); r.failed())
                     juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Could not recover",
                                                             juce::String::fromUTF8 (r.message().c_str()));
@@ -2076,7 +2080,7 @@ namespace ms::app
             if (! ok)
                 return;
             // The song info form chooses empty or demo, and only clears the project when confirmed (ADR-0058).
-            SongInfoDialog::show (studio, appSettings.get(), SongInfoDialog::Mode::newSong, [this] { closeAllPluginEditors(); EffectEditor::closeAll(); });
+            SongInfoDialog::show (studio, appSettings.get(), SongInfoDialog::Mode::newSong, [this] { closeAllPluginEditors(); EffectEditor::closeAll(); drummerWindow::closeAll(); });
         });
     }
 
@@ -2099,6 +2103,7 @@ namespace ms::app
                                           return;
                                       closeAllPluginEditors();
                                       EffectEditor::closeAll();
+                                      drummerWindow::closeAll();
                                       if (const auto result = studio.openFrom (file, safeWithoutThirdParty); result.failed())
                                           juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Could not open the song",
                                                                                   juce::String::fromUTF8 (result.message().c_str()));
@@ -2581,6 +2586,7 @@ namespace ms::app
                 return;
             closeAllPluginEditors();
             EffectEditor::closeAll();
+            drummerWindow::closeAll();
             if (const auto result = studio.openFrom (file); result.failed())
                 juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Could not open the song",
                                                         juce::String::fromUTF8 (result.message().c_str()));
@@ -6967,6 +6973,31 @@ namespace ms::app
                     MrClarAirView off (studio, clarId);
                     snapSingle ("mr-clarair-bypassed", "studio-night", off, MrClarAirView::baseWidth, MrClarAirView::baseHeight);
                 }
+            }
+
+            // 160-163: Mr Drummer's window (ADR-0226)
+            {
+                const auto drummerId = studio.project().addInstrument ("Mr Drummer", model::InstrumentKind::drummer);
+                studio.changed();
+                MrDrummerView view (studio, drummerId);
+                for (const auto& pair : std::array<std::pair<const char*, const char*>, 3> {{
+                        { "160-mr-drummer-studio-night", "studio-night" },
+                        { "161-mr-drummer-porcelain", "porcelain" },
+                        { "162-mr-drummer-afterglow", "afterglow" } }})
+                {
+                    setLook (pair.second, false);
+                    addAndMakeVisible (view);
+                    view.sendLookAndFeelChange();
+                    saveImage (pair.first, view.createComponentSnapshot (view.getLocalBounds()));
+                    removeChildComponent (&view);
+                }
+                setLook ("studio-night", false);
+                view.setSize (MrDrummerView::minWidth, MrDrummerView::minHeight);
+                view.setBank (1);
+                addAndMakeVisible (view);
+                view.sendLookAndFeelChange();
+                saveImage ("163-mr-drummer-small-bank-b", view.createComponentSnapshot (view.getLocalBounds()));
+                removeChildComponent (&view);
             }
 
             // 158-159: Native Mr Instruments Collection editor (ADR-0207, P03 Mr Pocket)
