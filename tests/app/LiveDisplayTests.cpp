@@ -251,6 +251,90 @@ TEST_CASE ("Live displays: playing, opening and coming back restart the picture"
     }
 }
 
+TEST_CASE ("Studio EQ: sound after silence draws the spectrum instead of crashing", "[ui][live][studioEq]")
+{
+    // The display read its hold times before they existed whenever the first thing it heard was silence,
+    // such as a song's quiet start or a gap in the track. That closed the app.
+    LiveSoundRig rig ([] (double t, int side) { return t < 1.0 ? 0.0f : tone (t, side) * (side == 0 ? 1.0f : -0.5f); });
+    const auto id = rig.add ("studioEq");
+    StudioEqView v (rig.studio, id);
+    Window window (v);
+    REQUIRE (window.show());
+
+    SECTION ("a song that starts with silence")
+    {
+        rig.play();
+        rig.run (0.6);
+        CHECK (v.hotSpots().empty());
+        CHECK (rig.runUntil ([&] { return ! v.hotSpots().empty(); }, 3.0));
+        CHECK (v.hotSpots().front().hz > 900.0);
+        CHECK (v.hotSpots().front().hz < 1100.0);
+    }
+    SECTION ("a preset picked during the silence")
+    {
+        rig.play();
+        rig.run (0.3);
+        REQUIRE (v.applyFactoryPresetById ("track-acoustic-guitar-band-strum-complete"));
+        CHECK (rig.runUntil ([&] { return ! v.hotSpots().empty(); }, 3.0));
+    }
+    SECTION ("Watch turned off and on again after playing")
+    {
+        rig.play();
+        CHECK (rig.runUntil ([&] { return ! v.hotSpots().empty(); }, 3.0));
+        rig.stop();
+        CHECK (rig.runUntil ([&] { return ! v.isTimerRunningForTest(); }, 6.0));
+        v.setWatching (false);
+        v.setWatching (true);
+        rig.play();
+        CHECK (rig.runUntil ([&] { return ! v.hotSpots().empty(); }, 3.0));
+    }
+}
+
+TEST_CASE ("Studio EQ: every built-in preset can be heard, picked and drawn while the song plays", "[ui][live][studioEq]")
+{
+    LiveSoundRig rig (tone);
+    StudioEqView v (rig.studio, rig.add ("studioEq"));
+    Window window (v);
+    REQUIRE (window.show());
+    rig.play();
+    rig.run (0.1);
+
+    v.openOverlay (StudioEqView::OverlayKind::presetBrowser);
+    const auto count = v.presetBrowserShownCount();
+    REQUIRE (count >= 152);
+    for (int i = 0; i < count; ++i)
+    {
+        INFO ("preset " << i);
+        v.openOverlay (StudioEqView::OverlayKind::presetBrowser);
+        v.presetBrowserHoverPreview (i);
+        rig.run (0.004, 1);
+        if (i % 12 == 0)
+            CHECK (v.createComponentSnapshot (v.getLocalBounds()).isValid());
+        REQUIRE (v.presetBrowserCommit (i));
+        CHECK (v.currentOverlay() == StudioEqView::OverlayKind::none);
+        rig.run (0.012, 1);
+        CHECK (v.createComponentSnapshot (v.getLocalBounds()).isValid());
+    }
+}
+
+TEST_CASE ("Studio EQ: closing a panel is safe after the control that had the focus is gone", "[ui][live][studioEq]")
+{
+    LiveSoundRig rig (tone);
+    StudioEqView v (rig.studio, rig.add ("studioEq"));
+    Window window (v);
+    window.focused = true;
+    REQUIRE (window.show());
+
+    auto field = std::make_unique<juce::TextEditor>();
+    window.holder.addAndMakeVisible (*field);
+    field->grabKeyboardFocus();
+    REQUIRE (juce::Component::getCurrentlyFocusedComponent() == field.get());
+    v.openOverlay (StudioEqView::OverlayKind::presetBrowser);
+    field.reset();
+    REQUIRE (v.presetBrowserCommit (0));
+    CHECK (v.currentOverlay() == StudioEqView::OverlayKind::none);
+}
+
 TEST_CASE ("Live displays: watching an effect does not change its sound", "[ui][live]")
 {
     LiveSoundRig rig (tone);
