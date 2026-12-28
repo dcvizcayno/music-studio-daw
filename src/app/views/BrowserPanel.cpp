@@ -43,6 +43,7 @@ namespace ms::app
         static const std::vector<BuiltinSound> sounds = []
         {
             std::vector<BuiltinSound> s {
+                { "Mr Drummer", "drummer:studio", "drum pads", true },
                 { "Kick", "kick", "drum", true }, { "Snare", "snare", "drum", true }, { "Clap", "clap", "drum", true },
                 { "Closed hat", "hat", "drum", true }, { "Open hat", "openHat", "drum", true }, { "Tom", "tom", "drum", true },
                 { "Bass synth", "synth:bass", "synth", false }, { "Keys", "synth:keys", "synth", false },
@@ -1392,7 +1393,7 @@ namespace ms::app
                     using K = model::InstrumentKind;
                     i.detail = instrumentBrand::forRack (inst.kind);
                     i.icon = inst.kind == K::sampler  ? icons::wave()
-                             : model::isDrum (inst.kind) ? icons::drum()
+                             : model::isDrum (inst.kind) || inst.kind == K::drummer ? icons::drum()
                              : inst.kind == K::plugin ? icons::plug()
                                                       : icons::keys();
                     i.colour = contentColour (inst.colour);
@@ -1416,8 +1417,14 @@ namespace ms::app
                         if (clip.kind == model::ClipKind::audio)
                             use (clip.audioFile);
                 for (const auto& inst : studio.project().instruments)
+                {
                     if (inst.kind == model::InstrumentKind::sampler)
                         use (inst.sampler.file);
+                    if (inst.drummer)
+                        for (const auto& pad : inst.drummer->pads)
+                            for (const auto& layer : pad.layers)
+                                use (layer.file);
+                }
                 std::vector<Item> files;
                 for (const auto& f : used)
                     collect (files, fileItem (f));

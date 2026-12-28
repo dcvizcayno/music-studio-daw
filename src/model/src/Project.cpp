@@ -25,13 +25,14 @@ namespace ms::model
             0xff94a3b8u   // slate
         };
 
-        constexpr std::array<std::pair<InstrumentKind, const char*>, 12> kindNames { {
+        constexpr std::array<std::pair<InstrumentKind, const char*>, 13> kindNames { {
             { InstrumentKind::kick, "kick" }, { InstrumentKind::snare, "snare" },
             { InstrumentKind::hat, "hat" },   { InstrumentKind::openHat, "openHat" },
             { InstrumentKind::clap, "clap" }, { InstrumentKind::tom, "tom" },
             { InstrumentKind::synth, "synth" }, { InstrumentKind::plugin, "plugin" },
             { InstrumentKind::soundfont, "soundfont" }, { InstrumentKind::sampler, "sampler" },
-            { InstrumentKind::plucked, "plucked" }, { InstrumentKind::mrInstrument, "mrInstrument" } } };
+            { InstrumentKind::plucked, "plucked" }, { InstrumentKind::mrInstrument, "mrInstrument" },
+            { InstrumentKind::drummer, "drummer" } } };
     }
 
     std::uint32_t paletteColour (int index) noexcept
@@ -468,6 +469,31 @@ namespace ms::model
                         f.value (sm.reverse);
                         f.value (sm.cutGroup);
                     }
+                    if (inst.kind == InstrumentKind::drummer && inst.drummer)
+                    {
+                        const bool anySolo = std::any_of (inst.drummer->pads.begin(), inst.drummer->pads.end(), [] (const auto& p) { return p.solo; });
+                        for (const auto& p : inst.drummer->pads)
+                        {
+                            f.value (p.note);
+                            f.num (p.volume); f.num (p.pan); f.num (p.pitch);
+                            f.value (p.muted || (anySolo && ! p.solo));
+                            f.value (p.scaleVolume);
+                            f.value (p.cut); f.value (p.cutBy); f.value (p.output);
+                            f.value (static_cast<int> (p.layerPlay));
+                            for (const auto* e : { &p.volumeEnv, &p.panEnv })
+                            {
+                                f.value (e->on);
+                                f.num (e->attack); f.num (e->decay); f.num (e->sustain); f.num (e->release);
+                                f.num (e->attackBend); f.num (e->decayBend); f.num (e->releaseBend); f.num (e->amount);
+                            }
+                            for (const auto& l : p.layers)
+                            {
+                                f.text (l.file); f.text (l.sound);
+                                f.num (l.volume); f.num (l.pan); f.num (l.tune);
+                                f.value (l.reverse); f.value (l.lowVelocity); f.value (l.highVelocity);
+                            }
+                        }
+                    }
                     f.num (inst.volume);
                     f.num (inst.pan);
                     f.value (inst.muted);
@@ -546,6 +572,8 @@ namespace ms::model
         inst.kind = kind;
         inst.pluginPath = std::move (pluginPath);
         inst.colour = paletteColour (static_cast<int> (instruments.size()));
+        if (kind == InstrumentKind::drummer)
+            inst.drummer = drummer::makeKit ("studio");
 
         // Give every instrument its own mixer channel while there is room.
         if (static_cast<int> (mixer.size()) < maxMixerChannels)

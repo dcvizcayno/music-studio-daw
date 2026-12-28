@@ -155,7 +155,7 @@ namespace ms::model::analysis
     Id splitIntoHands (Project& project, Id instrument)
     {
         const auto* source = project.findInstrument (instrument);
-        if (source == nullptr || isDrum (source->kind) || (source->kind == InstrumentKind::soundfont && source->bank == 128))
+        if (source == nullptr || isDrum (source->kind) || isKit (*source))
             return invalidId;
 
         // Decide every pattern first, so nothing changes when there is nothing to split.

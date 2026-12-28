@@ -723,7 +723,7 @@ namespace ms::assistant::mixtools
                     if (const auto* inst = p.findInstrument (id))
                     {
                         addWords (inst->name);
-                        drumSounds = drumSounds || inst->bank == model::gm::drumBank || model::isDrum (inst->kind);
+                        drumSounds = drumSounds || model::isKit (*inst) || model::isDrum (inst->kind);
                     }
             }
 

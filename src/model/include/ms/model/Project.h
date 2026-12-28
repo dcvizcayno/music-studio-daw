@@ -13,6 +13,7 @@
 
 #include "Articulations.h"
 #include "MrInstruments.h"
+#include "PadDrummer.h"
 #include "RoutingLayout.h"
 #include "SongInfo.h"
 #include "Synth.h"
@@ -33,7 +34,8 @@ namespace ms::model
         soundfont,                             // a General MIDI sound from a SoundFont (GeneralMidi.h)
         sampler,                               // plays one audio file, pitched by the key (ADR-0065)
         plucked,                               // physical-modeled plucked strings (F14, ADR-0165)
-        mrInstrument                           // native Mr Instrument collection (65 leads / 6 shared engines, ADR-0207)
+        mrInstrument,                          // native Mr Instrument collection (65 leads / 6 shared engines, ADR-0207)
+        drummer                                // Mr Drummer: 32 velocity-layered pads (PadDrummer.h, ADR-0226)
     };
 
     [[nodiscard]] const char* toString (InstrumentKind) noexcept;
@@ -42,7 +44,8 @@ namespace ms::model
     [[nodiscard]] inline bool isDrum (InstrumentKind k) noexcept
     {
         return k != InstrumentKind::synth && k != InstrumentKind::plugin && k != InstrumentKind::soundfont
-            && k != InstrumentKind::sampler && k != InstrumentKind::plucked && k != InstrumentKind::mrInstrument;
+            && k != InstrumentKind::sampler && k != InstrumentKind::plucked && k != InstrumentKind::mrInstrument
+            && k != InstrumentKind::drummer;
     }
 
     /** Guitar tablature techniques on a note (ADR-0205). Independent of `slide`/`porta`
@@ -271,11 +274,19 @@ namespace ms::model
         PluckedSettings plucked;    ///< InstrumentKind::plucked only (F14, ADR-0165)
         /** Native Mr Instrument collection state (ADR-0207); empty on legacy kinds. */
         std::optional<instruments::MrInstrumentState> mrInstrument;
+        /** Mr Drummer's kit (ADR-0226); always set for InstrumentKind::drummer. */
+        std::optional<drummer::Kit> drummer;
         bool solo = false;          ///< while any instrument is soloed, only soloed ones play (the rack's solo, ADR-0065)
         float swingMix = 1.0f;      ///< how much of the song's main swing its rack steps get, 0..1 (FL's channel swing, ADR-0075)
         /** How its sound library switches playing techniques (ADR-0106); none = notes play as they are. */
         std::optional<articulation::Map> articulationMap;
     };
+
+    /** True for an instrument whose keys are different drums: a General MIDI kit or Mr Drummer. */
+    [[nodiscard]] inline bool isKit (const Instrument& i) noexcept
+    {
+        return i.kind == InstrumentKind::drummer || (i.kind == InstrumentKind::soundfont && i.bank == 128);
+    }
 
     /** The Studio Synth sound an instrument plays: its edited patch, or its preset as it ships. */
     [[nodiscard]] inline synth::Patch synthPatchOf (const Instrument& i) { return i.synth ? *i.synth : synth::presetPatch (i.preset); }

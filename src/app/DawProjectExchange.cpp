@@ -227,7 +227,7 @@ namespace ms::app::dawproject
                 return true;
         for (const auto& inst : song.instruments)
             if (inst.kind == model::InstrumentKind::plugin || inst.kind == model::InstrumentKind::synth
-                || inst.kind == model::InstrumentKind::sampler)
+                || inst.kind == model::InstrumentKind::sampler || inst.kind == model::InstrumentKind::drummer)
                 return true;
         return false;
     }

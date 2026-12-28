@@ -9,6 +9,7 @@ namespace ms::app::instrumentBrand
     inline constexpr auto poly = "Mr Poly";
     inline constexpr auto pluck = "Mr Pluck";
     inline constexpr auto drums = "Mr Drums";
+    inline constexpr auto drummer = "Mr Drummer";
     inline constexpr auto bank = "Mr SoundBank";
     inline constexpr auto sampler = "Mr Sampler";
     inline constexpr auto collection = "Mr Instruments";
@@ -21,6 +22,7 @@ namespace ms::app::instrumentBrand
         if (kind == K::sampler) return sampler;
         if (kind == K::soundfont) return bank;
         if (kind == K::mrInstrument) return collection;
+        if (kind == K::drummer) return drummer;
         if (model::isDrum (kind)) return drums;
         return "plugin";
     }
@@ -31,6 +33,7 @@ namespace ms::app::instrumentBrand
         if (spec.startsWith ("synth:")) return poly;
         if (spec.startsWith ("plucked:")) return pluck;
         if (spec.startsWith ("mr:")) return collection;
+        if (spec.startsWith ("drummer:")) return drummer;
         return isDrum ? drums : "";
     }
 
@@ -39,6 +42,7 @@ namespace ms::app::instrumentBrand
         if (family == poly) fields.add ("Studio Synth Built-in synth");
         else if (family == pluck) fields.add ("Modeled Plucked Strings");
         else if (family == drums) fields.add ("Built-in drum voices");
+        else if (family == drummer) fields.add ("Pad drum machine MPC pads kit AKAI");
         else if (family.startsWith (bank)) fields.add ("GM General MIDI SoundFont");
         else if (family == sampler) fields.add ("Sampler Playable Instrument Auto-Sampler");
     }

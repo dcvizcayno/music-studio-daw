@@ -1,6 +1,7 @@
 #include "ProjectFile.h"
 
 #include "ArticulationMapFile.h"
+#include "DrummerFile.h"
 
 #include <ms/model/Files.h>
 #include <ms/model/TrackGroups.h>
@@ -692,6 +693,8 @@ namespace ms::app
                 set (mo, "seed", static_cast<juce::int64> (m.seed));
                 set (o, "mrInstrument", mo);
             }
+            if (i.kind == model::InstrumentKind::drummer && i.drummer)
+                set (o, "drummer", ms::app::drummerFile::toVar (*i.drummer));
             if (i.kind == model::InstrumentKind::sampler)
             {
                 const auto& sm = i.sampler;
@@ -1853,6 +1856,8 @@ namespace ms::app
                     model::instruments::clampState (m);
                     i.mrInstrument = std::move (m);
                 }
+                if (i.kind == model::InstrumentKind::drummer)
+                    i.drummer = v["drummer"].isObject() ? ms::app::drummerFile::fromVar (v["drummer"]) : model::drummer::makeKit ("studio");
                 i.pluginPath = str (v["plugin"]);
                 if (i.kind == model::InstrumentKind::plugin)
                     i.pluginState = pluginState (v["pluginState"]);

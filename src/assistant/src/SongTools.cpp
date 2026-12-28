@@ -312,6 +312,20 @@ namespace ms::assistant
                     put (o, "gm_program", i.program + 1);
                 }
             }
+            if (i.drummer)
+            {
+                put (o, "kit", utf8 (i.drummer->name));
+                juce::Array<var> pads;   // the notes that play its drums
+                for (const auto& pad : i.drummer->pads)
+                    if (! pad.layers.empty())
+                    {
+                        auto entry = obj();
+                        put (entry, "note", pad.note);
+                        put (entry, "sound", utf8 (pad.name));
+                        pads.add (entry);
+                    }
+                put (o, "pads", pads);
+            }
             put (o, "volume_db", round2 (gainToDb (i.volume)));
             put (o, "pan", round2 (i.pan));
             put (o, "muted", i.muted);
@@ -2775,7 +2789,7 @@ namespace ms::assistant
             // The song's key, from every pitched instrument's notes.
             std::vector<model::Note> all;
             for (const auto& i : p.instruments)
-                if (! model::isDrum (i.kind) && ! (i.kind == model::InstrumentKind::soundfont && i.bank == 128))
+                if (! model::isDrum (i.kind) && ! model::isKit (i))
                 {
                     auto notes = model::notation::arrangedNotes (p, i.id);
                     all.insert (all.end(), notes.begin(), notes.end());

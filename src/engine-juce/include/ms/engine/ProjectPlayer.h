@@ -77,6 +77,13 @@ namespace ms::engine
         }
     };
 
+    /** Mr Drummer's pads as they are played (ADR-0226): hits so far and the last velocity, per pad. */
+    struct DrummerHits
+    {
+        std::array<std::uint32_t, static_cast<size_t> (model::drummer::padCount)> counts {};
+        std::array<int, static_cast<size_t> (model::drummer::padCount)> velocities {};
+    };
+
     /** Plays a model::Project: pattern clips through instruments, audio clips from
         memory, a 125-channel mixer with effects, sends, buses and sidechain keys,
         metering (peak per channel, EBU R 128 loudness on the master) and a metronome.
@@ -271,6 +278,11 @@ namespace ms::engine
         void setMrInstrumentTelemetryEnabled (model::Id instrument, bool enabled);
         [[nodiscard]] dsp::mrinstruments::Telemetry mrInstrumentTelemetry (model::Id instrument) const;
         void updateMrInstrumentLive (model::Id instrument, const model::instruments::MrInstrumentState& state);
+        /** Mr Drummer (ADR-0226): the sound of a layer (the user's file or a built-in drum), or null. */
+        [[nodiscard]] std::shared_ptr<const AudioAsset> drummerSound (const model::drummer::Layer& layer, std::string& error);
+        /** Mr Drummer: a kit being edited, heard at once. Ringing drums carry on. */
+        void updateDrummerLive (model::Id instrument, const model::drummer::Kit& kit);
+        [[nodiscard]] DrummerHits drummerHits (model::Id instrument) const;
         /** True when the insert's plugin turned out to be an instrument at the last
             setProject(): mixer effect slots run effects only, so it is not played. */
         [[nodiscard]] bool isInstrumentInEffectSlot (model::Id effect) const;

@@ -68,6 +68,7 @@ namespace ms::app
         std::function<void (model::Id instrument)> onOpenPlayableInstrument;
         std::function<void (model::Id instrument)> onOpenPluckedEditor;
         std::function<void (model::Id instrument)> onOpenMrInstrumentEditor;
+        std::function<void (model::Id instrument)> onOpenDrummer;   ///< Mr Drummer's window (ADR-0226)
 
         [[nodiscard]] int playingStep() const noexcept { return currentStep; }
 
