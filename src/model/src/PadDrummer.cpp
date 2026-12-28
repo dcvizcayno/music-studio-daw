@@ -113,6 +113,50 @@ namespace ms::model::drummer
             return r.ec == std::errc() && r.ptr == text.data() + text.size() ? value : fallback;
         }
 
+        /** Pairs every pad of `from` with one pad of `to`, each used once: the same drum first, by name
+            and then by what it is, on the same pad where there is a choice. Returns indices into `to`. */
+        std::vector<int> matchPads (const std::vector<Pad>& from, const std::vector<Pad>& to)
+        {
+            std::vector<int> place (from.size(), -1);
+            std::vector<bool> used (std::max (from.size(), to.size()), false);
+            const auto pass = [&] (bool samePad, auto&& fits)
+            {
+                for (size_t i = 0; i < from.size(); ++i)
+                    for (size_t j = samePad ? i : 0; j < (samePad ? i + 1 : used.size()) && place[i] < 0; ++j)
+                        if (! used[j] && fits (i, j))
+                        {
+                            place[i] = static_cast<int> (j);
+                            used[j] = true;
+                        }
+            };
+            const auto samePart = [&] (size_t i, size_t j) { return j < to.size() && from[i].part == to[j].part; };
+            const auto sameDrum = [&] (size_t i, size_t j) { return samePart (i, j) && from[i].name == to[j].name; };
+            const auto known = [&] (size_t i, size_t j) { return samePart (i, j) && from[i].part != "other"; };
+            const auto any = [] (size_t, size_t) { return true; };
+            pass (true, sameDrum);
+            pass (false, sameDrum);
+            pass (true, samePart);
+            pass (false, known);
+            pass (true, any);
+            pass (false, any);
+            return place;
+        }
+
+        /** Gives this instrument's written notes the keys in `moved` (old -> new). Returns how many changed. */
+        int moveWritten (Project& song, std::uint64_t instrumentId, const std::map<int, int>& moved)
+        {
+            int count = 0;
+            for (auto& pattern : song.patterns)
+                if (const auto it = pattern.notes.find (instrumentId); it != pattern.notes.end())
+                    for (auto& n : it->second)
+                        if (const auto m = moved.find (n.key); m != moved.end() && m->second != n.key)
+                        {
+                            n.key = m->second;
+                            ++count;
+                        }
+            return count;
+        }
+
         float finite (float v, float lo, float hi, float fallback) noexcept
         {
             return std::isfinite (v) ? std::clamp (v, lo, hi) : fallback;
@@ -220,12 +264,37 @@ namespace ms::model::drummer
     void changeSounds (Kit& kit, const Kit& sounds)
     {
         const auto before = kit.pads;
+        // Where the user's pads sit in the starter kit they came from: that is the order to keep.
+        const auto place = matchPads (before, makeKit (kit.preset).pads);
         kit = sounds;
         for (size_t i = 0; i < kit.pads.size() && i < before.size(); ++i)
         {
+            if (const auto from = static_cast<size_t> (place[i]); from < sounds.pads.size())
+                kit.pads[i] = sounds.pads[from];
             kit.pads[i].note = before[i].note;
             kit.pads[i].output = before[i].output;
         }
+    }
+
+    int loadKit (Project& song, std::uint64_t instrumentId, const Kit& loaded)
+    {
+        auto* inst = song.findInstrument (instrumentId);
+        if (inst == nullptr || ! inst->drummer)
+            return 0;
+        const auto before = inst->drummer->pads;
+        auto kit = loaded;
+        sanitise (kit);
+        const auto place = matchPads (before, kit.pads);
+        std::map<int, int> moved;
+        for (size_t i = 0; i < before.size() && i < kit.pads.size(); ++i)
+        {
+            const auto to = static_cast<size_t> (place[i]);
+            kit.pads[i].note = before[i].note;
+            kit.pads[to].output = before[i].output;
+            moved.emplace (before[i].note, before[to].note);
+        }
+        *inst->drummer = std::move (kit);
+        return moveWritten (song, instrumentId, moved);
     }
 
     bool parseFactorySound (std::string_view id, FactorySound& out)
@@ -375,16 +444,27 @@ namespace ms::model::drummer
             moved.emplace (pads[i].note, to);
             pads[i].note = to;
         }
-        int count = 0;
-        for (auto& pattern : song.patterns)
-            if (const auto it = pattern.notes.find (instrumentId); it != pattern.notes.end())
-                for (auto& n : it->second)
-                    if (const auto m = moved.find (n.key); m != moved.end() && m->second != n.key)
-                    {
-                        n.key = m->second;
-                        ++count;
-                    }
-        return count;
+        return moveWritten (song, instrumentId, moved);
+    }
+
+    int swapPads (Project& song, std::uint64_t instrumentId, int a, int b)
+    {
+        auto* inst = song.findInstrument (instrumentId);
+        if (inst == nullptr || ! inst->drummer || a == b || std::min (a, b) < 0
+            || std::max (a, b) >= static_cast<int> (inst->drummer->pads.size()))
+            return 0;
+        auto& kit = *inst->drummer;
+        auto& first = kit.pads[static_cast<size_t> (a)];
+        auto& second = kit.pads[static_cast<size_t> (b)];
+        // A note that several pads share belongs to the first of them.
+        std::map<int, int> moved;
+        if (padForNote (kit, first.note) == a)
+            moved.emplace (first.note, second.note);
+        if (padForNote (kit, second.note) == b)
+            moved.emplace (second.note, first.note);
+        std::swap (first, second);
+        std::swap (first.note, second.note);
+        return moveWritten (song, instrumentId, moved);
     }
 
     void spreadEven (Pad& pad)

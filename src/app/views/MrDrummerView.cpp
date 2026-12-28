@@ -116,7 +116,7 @@ namespace ms::app
             setWantsKeyboardFocus (true);
             setTitle ("Pads");
             setDescription ("Arrow keys pick a pad, Space or Enter plays it");
-            setTooltip ("Click a pad to pick and play it: softer near its top, harder near its bottom. Right-click only plays it. Drop samples on a pad to load them");
+            setTooltip ("Click a pad to pick and play it: softer near its top, harder near its bottom. Right-click only plays it. Drag a pad onto another to swap their drums. Drop samples on a pad to load them");
         }
 
         /** Pad 1 is at the bottom left, as on an MPC. */
@@ -196,11 +196,36 @@ namespace ms::app
             const auto index = padAt (e.getPosition());
             if (index < 0)
                 return;
-            if (! e.mods.isPopupMenu())
+            const bool picks = ! e.mods.isPopupMenu();
+            dragFrom = picks && ! owner.isLearning() ? index : -1;
+            if (picks)
                 owner.selectPad (index);
             owner.playPad (index, velocityAt (e.getPosition(), index), true);
         }
-        void mouseUp (const juce::MouseEvent&) override { owner.releasePad(); }
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            if (dragFrom < 0 || (! swapping && e.getDistanceFromDragStart() < 8))
+                return;
+            if (! std::exchange (swapping, true))
+            {
+                owner.releasePad();
+                setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+            }
+            const auto over = padAt (e.getPosition());
+            owner.setDropPad (over == dragFrom ? -1 : over);
+        }
+        void mouseUp (const juce::MouseEvent&) override
+        {
+            owner.releasePad();
+            const auto from = std::exchange (dragFrom, -1);
+            if (! std::exchange (swapping, false))
+                return;
+            setMouseCursor (juce::MouseCursor::NormalCursor);
+            const auto to = owner.dropPad;
+            owner.setDropPad (-1);
+            if (from >= 0 && to >= 0)
+                owner.swapPads (from, to);
+        }
         void mouseMove (const juce::MouseEvent& e) override { setHover (padAt (e.getPosition())); }
         void mouseExit (const juce::MouseEvent&) override { setHover (-1); }
         void focusGained (FocusChangeType) override { repaint(); }
@@ -261,8 +286,8 @@ namespace ms::app
         MrDrummerView& owner;
         std::array<float, static_cast<size_t> (dr::padCount)> levels {};
         decltype (engine::DrummerHits::counts) counts {};
-        bool seen = false;
-        int hover = -1;
+        bool seen = false, swapping = false;
+        int hover = -1, dragFrom = -1;
     };
 
     // A captioned dial with its value ------------------------------------------------
@@ -897,7 +922,7 @@ namespace ms::app
         addAndMakeVisible (*envelope);
 
         midiSeen = studio.engine().midiMonitor().count();
-        setStatus ("Play the pads with your controller, the mouse, or the piano roll. Drop samples on any pad.");
+        setStatus ("Play the pads with your controller, the mouse, or the piano roll. Drag a pad onto another to swap them. Drop samples on any pad.");
         studio.addListener (this);
         setSize (defaultWidth, defaultHeight);
         refresh();
@@ -1182,7 +1207,7 @@ namespace ms::app
             setStatus (error);
             return;
         }
-        editKit ([&] (dr::Kit& k) { dr::changeSounds (k, *loaded); });
+        editKit ([&] (dr::Kit&) { (void) dr::loadKit (studio.project(), instrumentId, *loaded); });
         setStatus (file.getFileNameWithoutExtension() + " loaded. Your pad notes are unchanged.");
     }
 
@@ -1199,16 +1224,51 @@ namespace ms::app
     void MrDrummerView::loadPadSound (const juce::String& presetId, int source)
     {
         const auto from = dr::makeKit (presetId.toStdString());
-        if (source < 0 || source >= static_cast<int> (from.pads.size()))
+        const auto* k = kit();
+        if (k == nullptr || source < 0 || source >= static_cast<int> (from.pads.size()))
             return;
+        const auto& s = from.pads[static_cast<size_t> (source)];
+        const auto same = [&] (const dr::Pad& p) { return p.part == s.part && p.name == s.name && ! p.layers.empty(); };
+        const auto there = std::find_if (k->pads.begin(), k->pads.end(), same);
+        const auto other = there == k->pads.end() || same (k->pads[static_cast<size_t> (pad)]) ? -1 : static_cast<int> (there - k->pads.begin());
         layer = 0;
-        editPad ([&] (dr::Pad& p)
+        editKit ([&] (dr::Kit& edited)
         {
-            const auto& s = from.pads[static_cast<size_t> (source)];
+            if (other >= 0)
+                (void) dr::swapPads (studio.project(), instrumentId, pad, other);
+            auto& p = edited.pads[static_cast<size_t> (pad)];
             p.name = s.name;
             p.part = s.part;
             p.colour = s.colour;
             p.layers = s.layers;
+        });
+        if (other >= 0)
+            setStatus (utf8 (s.name) + " was on pad " + juce::String (other + 1) + ", so the two pads traded places. Your beats keep their drums.");
+    }
+
+    void MrDrummerView::swapPads (int from, int to)
+    {
+        const auto* k = kit();
+        if (k == nullptr || from == to || ! juce::isPositiveAndBelow (from, dr::padCount) || ! juce::isPositiveAndBelow (to, dr::padCount))
+            return;
+        editKit ([&] (dr::Kit&) { (void) dr::swapPads (studio.project(), instrumentId, from, to); });
+        selectPad (to);
+        const auto& pads = kit()->pads;
+        const auto placed = [&] (int i) { return utf8 (pads[static_cast<size_t> (i)].name) + " is on pad " + juce::String (i + 1); };
+        setStatus (placed (to) + " and " + placed (from) + ". Your beats keep their drums.");
+    }
+
+    void MrDrummerView::copyPadSound (int from)
+    {
+        if (kit() == nullptr || from == pad || ! juce::isPositiveAndBelow (from, dr::padCount))
+            return;
+        layer = 0;
+        editKit ([&] (dr::Kit& k)
+        {
+            auto& p = k.pads[static_cast<size_t> (pad)];
+            const auto note = p.note;
+            p = k.pads[static_cast<size_t> (from)];
+            p.note = note;
         });
     }
 
@@ -1568,7 +1628,20 @@ namespace ms::app
 
     void MrDrummerView::showSoundMenu()
     {
-        juce::PopupMenu m;
+        const auto* k = kit();
+        if (k == nullptr)
+            return;
+        juce::PopupMenu m, swap, copy;
+        for (int i = 0; i < dr::padCount; ++i)
+        {
+            const auto& p = k->pads[static_cast<size_t> (i)];
+            const auto text = "Pad " + juce::String (i + 1) + (p.layers.empty() ? juce::String (" (empty)") : ", " + utf8 (p.name));
+            swap.addItem (6000 + i, text, i != pad);
+            copy.addItem (7000 + i, text, i != pad && ! p.layers.empty());
+        }
+        m.addSubMenu ("Swap with", swap);
+        m.addSubMenu ("Copy from", copy);
+        m.addSeparator();
         const auto& presets = dr::kitPresets();
         for (size_t i = 0; i < presets.size(); ++i)
         {
@@ -1584,7 +1657,11 @@ namespace ms::app
         m.addItem (5000, "Empty this pad", currentPad() != nullptr && ! currentPad()->layers.empty());
         showMenu (m, soundButton, [this] (int r)
         {
-            if (r == 5000)
+            if (r >= 7000)
+                copyPadSound (r - 7000);
+            else if (r >= 6000)
+                swapPads (pad, r - 6000);
+            else if (r == 5000)
                 editPad ([i = pad] (dr::Pad& p) { p = dr::emptyPad (i, p.note); });
             else
                 loadPadSound (dr::kitPresets()[static_cast<size_t> ((r - 1) / 100)].id, (r - 1) % 100);
