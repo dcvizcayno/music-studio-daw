@@ -54,8 +54,13 @@ namespace ms::app
         void loadStarterKit (const juce::String& presetId);
         void loadKitFile (const juce::File&);
         void saveKitFile (const juce::File&);
-        /** Puts one built-in pad (its name, colour and layers) on the picked pad. */
+        /** Puts one built-in pad (its name, colour and layers) on the picked pad. When another pad has
+            that drum already, the two pads trade places first, so the beats follow it. */
         void loadPadSound (const juce::String& presetId, int sourcePad);
+        /** Two pads trade drums; beats already written keep theirs. Picks pad `to`. */
+        void swapPads (int from, int to);
+        /** Puts another pad's drum on the picked pad as well; written notes stay as they are. */
+        void copyPadSound (int from);
         void addSamplesTo (int targetPad, const juce::Array<juce::File>&, bool replace);
         /** Writes a starter beat over this instrument's notes in the selected pattern. */
         void writeBeat (const juce::String& beatId);

@@ -194,3 +194,70 @@ TEST_CASE ("Mr Drummer: pads follow their mixer channel when one is removed", "[
     CHECK (song.findInstrument (id)->drummer->pads[0].output == 4);
     CHECK (song.findInstrument (id)->drummer->pads[1].output == (unused == 2 ? 2 : 3));
 }
+
+TEST_CASE ("Mr Drummer: beats follow drums that move to other pads", "[drummer]")
+{
+    model::Project song;
+    const auto id = song.addInstrument ("Mr Drummer", model::InstrumentKind::drummer);
+    const auto pattern = song.addPattern ("Beat");
+    const auto kit = [&]() -> dr::Kit& { return *song.findInstrument (id)->drummer; };
+    REQUIRE (dr::setPadNotes (song, id, dr::layoutNotes ("chromatic")) == 0);
+    int steps = 0;
+    const auto hits = dr::hitsOf (dr::beats().front(), steps);
+    REQUIRE (dr::writeHits (song, pattern, id, hits, steps) > 0);
+    const auto drumsHit = [&]
+    {
+        std::vector<std::string> out;
+        for (const auto& n : song.findPattern (pattern)->notes[id])
+            out.push_back (kit().pads[static_cast<size_t> (dr::padForNote (kit(), n.key))].part);
+        return out;
+    };
+    const auto before = drumsHit();
+    REQUIRE (std::find (before.begin(), before.end(), "kick") != before.end());
+    const auto notes = dr::notesOf (kit());
+    REQUIRE (kit().pads[0].part == "sideStick");
+    REQUIRE (kit().pads[1].part == "kick");
+    kit().pads[1].output = 3;
+
+    // The drums trade places, the pads keep their notes, and the beat keeps its drums.
+    CHECK (dr::swapPads (song, id, 0, 1) > 0);
+    CHECK (kit().pads[0].part == "kick");
+    CHECK (kit().pads[0].output == 3);
+    CHECK (kit().pads[1].part == "sideStick");
+    CHECK (dr::notesOf (kit()) == notes);
+    CHECK (drumsHit() == before);
+
+    // Another starter kit keeps the user's arrangement.
+    dr::changeSounds (kit(), dr::makeKit ("hiphop"));
+    CHECK (kit().pads[0].name == "Sub Kick");
+    CHECK (kit().pads[1].name == "Rim");
+    dr::changeSounds (kit(), dr::makeKit ("room"));
+    CHECK (kit().pads[0].name == "Kick Drum");
+    CHECK (kit().pads[0].output == 3);
+    CHECK (kit().pads[2].name == dr::makeKit ("room").pads[2].name);
+    CHECK (dr::notesOf (kit()) == notes);
+    CHECK (drumsHit() == before);
+
+    // A saved kit brings its own arrangement, and the beat follows.
+    CHECK (dr::loadKit (song, id, dr::makeKit ("jazz")) > 0);
+    CHECK (kit().pads[1].part == "kick");
+    CHECK (kit().pads[1].output == 3);
+    CHECK (dr::notesOf (kit()) == notes);
+    CHECK (drumsHit() == before);
+
+    CHECK (dr::swapPads (song, id, 4, 4) == 0);
+    CHECK (dr::swapPads (song, id, -1, 4) == 0);
+    CHECK (dr::swapPads (song, id, 4, dr::padCount) == 0);
+}
+
+TEST_CASE ("Mr Drummer: a starter kit loads as it is when no pad was moved", "[drummer]")
+{
+    for (const auto& from : dr::kitPresets())
+        for (const auto& to : dr::kitPresets())
+        {
+            CAPTURE (from.id, to.id);
+            auto kit = dr::makeKit (from.id);
+            dr::changeSounds (kit, dr::makeKit (to.id));
+            CHECK (kit == dr::makeKit (to.id));
+        }
+}

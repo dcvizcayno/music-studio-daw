@@ -104,8 +104,13 @@ namespace ms::model::drummer
     [[nodiscard]] const std::vector<KitPreset>& kitPresets();
     /** The starter kit ("studio" when the id is unknown). */
     [[nodiscard]] Kit makeKit (std::string_view presetId);
-    /** Puts another kit's sounds, names and colours on `kit`, keeping its pad notes and pad outputs. */
+    /** Puts a starter kit's sounds, names and colours on `kit`, keeping its pad notes and pad outputs.
+        Drums the user moved to other pads stay where the user put them. */
     void changeSounds (Kit& kit, const Kit& sounds);
+    /** Loads a kit of the user's, with the drums on the pads it was saved with. The instrument keeps
+        its pad notes, and notes already written move to the pad that now has their drum. Returns how
+        many moved. The caller calls changed(). */
+    int loadKit (Project&, std::uint64_t instrumentId, const Kit& loaded);
     /** An empty pad that keeps `pad`'s note. */
     [[nodiscard]] Pad emptyPad (int index, int note);
 
@@ -147,6 +152,10 @@ namespace ms::model::drummer
     /** Gives pads new notes. Notes already written for this instrument move along, so a beat keeps
         its sounds. Returns how many written notes moved. The caller calls changed(). */
     int setPadNotes (Project&, std::uint64_t instrumentId, const std::vector<int>& notes);
+
+    /** Two pads trade drums (sounds, settings and mixer channels) and keep their notes. Notes already
+        written follow their drum. Returns how many moved. The caller calls changed(). */
+    int swapPads (Project&, std::uint64_t instrumentId, int a, int b);
 
     // Layers -------------------------------------------------------------------------
     /** Shares the velocities evenly between the layers, with no overlap. */

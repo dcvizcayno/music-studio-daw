@@ -10,6 +10,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <set>
 
 using namespace ms;
@@ -204,6 +205,68 @@ TEST_CASE ("Mr Drummer: clicking pads and turning a dial", "[drummer][view]")
     CHECK (std::abs (rig.kit().pads[2].volume - 0.2f) < 1.0e-6f);
     REQUIRE (rig.studio.undo());   // the whole drag is one step
     CHECK (std::abs (rig.kit().pads[2].volume - before) < 1.0e-6f);
+}
+
+TEST_CASE ("Mr Drummer: a drum moved to another pad takes its beat along", "[drummer][view]")
+{
+    Rig rig;
+    rig.view.setLayout ("chromatic");
+    rig.view.writeBeat (dr::beats().front().id);
+    const auto kicks = [&]
+    {
+        const auto kick = rig.kit().pads[static_cast<size_t> (dr::padForPart (rig.kit(), "kick"))].note;
+        const auto& notes = rig.studio.project().findPattern (rig.studio.selectedPattern())->notes[rig.id];
+        return std::count_if (notes.begin(), notes.end(), [&] (const auto& n) { return n.key == kick; });
+    };
+    const auto expected = kicks();
+    REQUIRE (expected > 0);
+
+    // Dragging pad 2 (the kick) onto pad 1.
+    auto* pads = child<juce::Component> (rig.view, "Pads");
+    REQUIRE (pads != nullptr);
+    const juce::Point<int> one { pads->getWidth() / 8, pads->getHeight() - 20 }, two { pads->getWidth() * 3 / 8, pads->getHeight() - 20 };
+    const auto dragTo = [&] (juce::Point<int> p)
+    {
+        const auto now = juce::Time::getCurrentTime();
+        return juce::MouseEvent { juce::Desktop::getInstance().getMainMouseSource(), p.toFloat(), juce::ModifierKeys::leftButtonModifier, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                  pads, pads, now, two.toFloat(), now, 1, true };
+    };
+    const auto before = rig.kit();
+    pads->mouseDown (clickAt (*pads, two));
+    pads->mouseDrag (dragTo (one));
+    pads->mouseUp (dragTo (one));
+    CHECK (rig.kit().pads[0].part == "kick");
+    CHECK (rig.kit().pads[1].part == "sideStick");
+    CHECK (rig.view.selectedPad() == 0);
+    CHECK (dr::notesOf (rig.kit()) == dr::notesOf (before));
+    CHECK (kicks() == expected);
+    REQUIRE (rig.studio.undo());
+    CHECK (rig.kit() == before);
+    CHECK (kicks() == expected);
+
+    // A click that hardly moves swaps nothing.
+    pads->mouseDown (clickAt (*pads, two));
+    pads->mouseDrag (dragTo (two + juce::Point<int> (3, 0)));
+    pads->mouseUp (dragTo (two + juce::Point<int> (3, 0)));
+    CHECK (rig.kit() == before);
+
+    // Picking a drum under Pad sound that another pad has: the two trade places, in one undo step.
+    rig.view.selectPad (0);
+    rig.view.loadPadSound ("room", 1);
+    CHECK (rig.kit().pads[0].name == "Kick Drum");
+    CHECK (rig.kit().pads[0].layers == dr::makeKit ("room").pads[1].layers);
+    CHECK (rig.kit().pads[1].part == "sideStick");
+    CHECK (kicks() == expected);
+    REQUIRE (rig.studio.undo());
+    CHECK (rig.kit() == before);
+
+    // A copy leaves the first one and the written notes alone.
+    rig.view.selectPad (15);
+    rig.view.copyPadSound (1);
+    CHECK (rig.kit().pads[15].part == "kick");
+    CHECK (rig.kit().pads[15].note == before.pads[15].note);
+    CHECK (rig.kit().pads[1] == before.pads[1]);
+    CHECK (kicks() == expected);
 }
 
 TEST_CASE ("Mr Drummer: samples and kit files load, and a deleted instrument is harmless", "[drummer][view]")
