@@ -37,6 +37,12 @@ namespace ms::app::drummerFile
             }
         }
 
+        /** A full path of any system: a kit made on a Mac keeps its outside samples' paths on Windows. */
+        bool isFullPath (const juce::String& path)
+        {
+            return juce::File::isAbsolutePath (path) || path.startsWithChar ('/') || path.startsWith ("\\\\") || path.substring (1, 2) == ":";
+        }
+
         const char* playId (drums::LayerPlay p) noexcept
         {
             switch (p)
@@ -202,7 +208,7 @@ namespace ms::app::drummerFile
         {
             p.output = drums::ownOutput;   // mixer channels belong to the song
             for (auto& l : p.layers)
-                if (const juce::File sample (utf8 (l.file)); ! l.file.empty() && sample.isAChildOf (folder))
+                if (const auto sample = juce::File::createFileWithoutCheckingPath (utf8 (l.file)); ! l.file.empty() && sample.isAChildOf (folder))
                     l.file = sample.getRelativePathFrom (folder).replaceCharacter ('\\', '/').toStdString();
         }
         if (! folder.createDirectory())
@@ -236,7 +242,7 @@ namespace ms::app::drummerFile
         {
             p.output = drums::ownOutput;
             for (auto& l : p.layers)
-                if (! l.file.empty() && ! juce::File::isAbsolutePath (utf8 (l.file)))
+                if (! l.file.empty() && ! isFullPath (utf8 (l.file)))
                     l.file = file.getParentDirectory().getChildFile (utf8 (l.file)).getFullPathName().toStdString();
         }
         return kit;

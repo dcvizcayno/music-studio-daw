@@ -54,6 +54,7 @@ TEST_CASE ("Mr Drummer kit files keep samples that sit beside them, wherever the
     REQUIRE (a.getChildFile ("samples").createDirectory());
     REQUIRE (a.getChildFile ("samples/kick.wav").replaceWithText ("x"));
     auto kit = editedKit();
+    kit.pads[6].layers = { { "C:\\samples\\snare.wav" } };   // another system's path is left alone
     kit.pads[0].layers = { { a.getChildFile ("samples/kick.wav").getFullPathName().toStdString() } };
     const auto file = a.getChildFile ("Mine.msdrumkit");
     REQUIRE (app::drummerFile::save (kit, file).ok());
@@ -66,6 +67,7 @@ TEST_CASE ("Mr Drummer kit files keep samples that sit beside them, wherever the
     CHECK (juce::File (juce::String (loaded->pads[0].layers[0].file)) == b.getChildFile ("samples/kick.wav"));
     CHECK (loaded->pads[5].output == dr::ownOutput);   // mixer channels belong to the song
     CHECK (loaded->pads[5].layers == kit.pads[5].layers);
+    CHECK (loaded->pads[6].layers == kit.pads[6].layers);
 
     const auto bad = a.getChildFile ("bad.msdrumkit");
     REQUIRE (bad.replaceWithText ("{\"hello\": 1}"));
