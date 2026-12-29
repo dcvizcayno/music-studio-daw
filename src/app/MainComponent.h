@@ -12,6 +12,7 @@
 #include "views/AudioEditorView.h"
 #include "views/BrowserPanel.h"
 #include "views/CommandPaletteDialog.h"
+#include "views/DawProjectExportDialog.h"
 #include "views/PluginPicker.h"
 #include "views/MasterView.h"
 #include "views/MixerView.h"
@@ -132,6 +133,7 @@ namespace ms::app
         void saveNewVersion();
         void saveZipped();
         void exportDawProjectFile();
+        void showDawProjectExportOutcome (const DawProjectExportDialog::Outcome&);
         void importDawProjectFile();
         void openPlayableInstrument (model::Id instrumentId);
         void openPluckedStringEditor (model::Id instrumentId);

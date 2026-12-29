@@ -1234,6 +1234,16 @@ Use a fresh QA profile, a writable project folder and **copies** of the audio fi
 
 **Pass when** Zero files are written outside the extraction directory, malformed/oversized archives fail cleanly with actionable errors, executable entries are never extracted or launched, missing media is explicitly listed, and cancelled operations leave no partial archives.
 
+### DP-03 · Export progress, Cancel and a responsive window on a full song
+
+**P0 | Setup.** A song of 3 minutes or more with at least 10 audio tracks, most with inserts.
+
+1. Run **File > Export DAWproject (.dawproject)...** and choose **Export with rendered fallbacks**. Watch the window: file name, current track, bar and percentage.
+2. Run it again and click **Cancel** half way.
+3. Run it again with **Export editable XML/media only**.
+
+**Pass when** the percentage only goes up, playback and the window never freeze, Cancel leaves no `.dawproject` file, and both exports end with the Compatibility Report.
+
 ## PI Create a Playable Instrument (F09)
 
 ### PI-01 · Multi-zone soft/hard layers, round robins, sustain, release trigger and portable package
