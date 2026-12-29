@@ -1,5 +1,6 @@
 #include "BrowserPanel.h"
 #include "InstrumentBrand.h"
+#include "../ItemTips.h"
 #include "PatternActions.h"
 #include "../ui/InstrumentIcons.h"
 
@@ -164,7 +165,7 @@ namespace ms::app
     }
 
     // =================================================================================
-    class BrowserPanel::List final : public juce::Component
+    class BrowserPanel::List final : public juce::Component, public juce::TooltipClient
     {
     public:
         explicit List (BrowserPanel& o) : owner (o)
@@ -285,6 +286,20 @@ namespace ms::app
             const auto* item = itemAt (i);
             setMouseCursor (item != nullptr && isUsable (*item) ? juce::MouseCursor::DraggingHandCursor
                                                                 : juce::MouseCursor::PointingHandCursor);
+        }
+
+        /** The row under the mouse: what the sound or effect is for and how to start with it (ADR-0227). */
+        juce::String getTooltip() override
+        {
+            const auto* item = itemAt (hover);
+            if (item == nullptr)
+                return {};
+            if (item->type == Item::Type::builtin)
+                return itemtips::tooltipText (itemtips::forSound (item->payload));
+            if (item->type == Item::Type::plugin && item->payload.startsWith ("builtin:"))
+                if (const auto type = dsp::effectTypeFromString (item->payload.substring (8).toStdString()))
+                    return itemtips::tooltipText (itemtips::forEffect (*type));
+            return {};
         }
 
         void mouseExit (const juce::MouseEvent&) override

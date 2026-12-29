@@ -167,7 +167,7 @@ target_link_libraries(ms_build_info PUBLIC ms_juce)
 ms_enable_warnings(ms_build_info)
 
 # Shared Add Effect call-out picker (ADR-0042, ADR-0167), linked by MusicStudio and its UI regression tests.
-add_library(ms_effect_picker STATIC Theme.cpp views/EffectPicker.cpp)
+add_library(ms_effect_picker STATIC Theme.cpp ItemTips.cpp views/EffectPicker.cpp)
 target_include_directories(ms_effect_picker PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(ms_effect_picker PUBLIC ms_dsp ms_engine_juce ms_model ms_juce PRIVATE ms_app_fonts)
 ms_enable_warnings(ms_effect_picker)

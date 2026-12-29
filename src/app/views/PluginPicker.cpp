@@ -2,6 +2,7 @@
 #include "InstrumentBrand.h"
 
 #include "BrowserPanel.h"
+#include "../ItemTips.h"
 
 #include <ms/dsp/Effects.h>
 #include <ms/model/GeneralMidi.h>
@@ -20,7 +21,7 @@ namespace ms::app
     }
 
     // =================================================================================
-    class PluginPicker::Grid final : public juce::Component
+    class PluginPicker::Grid final : public juce::Component, public juce::TooltipClient
     {
     public:
         explicit Grid (PluginPicker& o) : owner (o) {}
@@ -148,6 +149,18 @@ namespace ms::app
                 repaint();
             }
             setMouseCursor (i >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        }
+
+        /** The tile under the mouse, with the browser's text (ADR-0227). */
+        juce::String getTooltip() override
+        {
+            if (hover < 0 || hover >= static_cast<int> (boxes.size()))
+                return {};
+            const auto& tile = tileOf (boxes[static_cast<size_t> (hover)]);
+            if (! tile.effect)
+                return itemtips::tooltipText (itemtips::forSound (tile.spec));
+            const auto type = tile.spec.startsWith ("builtin:") ? dsp::effectTypeFromString (tile.spec.substring (8).toStdString()) : std::nullopt;
+            return type ? itemtips::tooltipText (itemtips::forEffect (*type)) : juce::String();
         }
 
         void mouseExit (const juce::MouseEvent&) override

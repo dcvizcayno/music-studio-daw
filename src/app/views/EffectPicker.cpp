@@ -1,5 +1,7 @@
 #include "EffectPicker.h"
 
+#include "../ItemTips.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -632,6 +634,12 @@ namespace ms::app
                              + e.format + " plugin";
             g.drawText (sub, textArea, juce::Justification::centredLeft, true);
         }
+    }
+
+    juce::String EffectPicker::getTooltipForRow (int row)
+    {
+        const auto* item = itemAt (row);
+        return item != nullptr && item->builtIn ? itemtips::tooltipText (itemtips::forEffect (*item->builtIn)) : juce::String();
     }
 
     void EffectPicker::selectedRowsChanged (int lastRowSelected)

@@ -113,6 +113,7 @@ namespace ms::app
         // juce::ListBoxModel
         int getNumRows() override;
         void paintListBoxItem (int row, juce::Graphics&, int width, int height, bool rowIsSelected) override;
+        juce::String getTooltipForRow (int row) override;
         void selectedRowsChanged (int lastRowSelected) override;
         void listBoxItemClicked (int row, const juce::MouseEvent&) override;
         void returnKeyPressed (int lastRowSelected) override;

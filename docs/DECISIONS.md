@@ -3063,3 +3063,17 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Security:** no network access, telemetry or new dependency. Kit files are limited to 4 MB, and every number read from one is clamped.
 - **Rollback:** revert the code; songs without Mr Drummer are unchanged.
 - **Tests:** `[drummer]` in `tests/model/PadDrummerTests.cpp`, `tests/engine/DrummerTests.cpp`, `tests/app/DrummerFileTests.cpp` and `tests/app/MrDrummerViewTests.cpp`.
+
+## ADR-0227: Tooltip Cards For Every Instrument And Built-in Effect
+
+- **Status:** Accepted (29 Dec 2026). The owner asked for a tooltip on all Instruments, Mr Instruments and Built-in effects, in one format: a title, then a description with tips.
+- **Decision:**
+  - **Text in one place:** `ItemTips.h/.cpp` holds a title, one line on what the sound or effect is for, and one "Tip:" line on how to start, in plain words. It covers the 49 effects, 65 Mr Instruments, 11 built-in instruments, the kick and snare styles, 128 General MIDI sounds and 13 kits, so results that only a search shows have a card too.
+  - **Where it shows:** rows in the browser, tiles in the F8 plugin picker and rows in the Add effect list. All three use the cards of ADR-0223.
+  - **Titles for rows:** a list is one component with many rows, so a tip may now bring its own title (`ui::tooltip::join`). `describe` splits such a tip instead of guessing a title from its text. That also keeps names such as "Mr. Fab-pi" whole.
+  - **Cards over call-outs:** the tooltip window lived inside the main view, so its cards opened behind a call-out such as the Add effect list. It now moves up to the window both share when that happens. The "Plugin file..." button's card there was hidden the same way.
+  - `dsp::describe` is unchanged. The co-producer and the lists' second line still use it.
+- **Limits:** the drop-down menus of the "+ Track" and "Instrument" buttons have no cards, because JUCE menus do not support tooltips. Third-party plugins have none. The descriptions were written from each instrument's settings and tags, and nobody has checked them by ear yet.
+- **Security:** no network access, telemetry or new dependency.
+- **Rollback:** revert the code. Nothing is saved in songs or settings.
+- **Tests:** `[itemtips]` in `tests/app/ItemTipsTests.cpp` and `tests/app/TooltipCardTests.cpp`. A new effect, Mr Instrument or drum style without a card fails them.
