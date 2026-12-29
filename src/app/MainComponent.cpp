@@ -1725,33 +1725,11 @@ namespace ms::app
                                   {
                                       if (safe == nullptr)
                                           return;
-                                      dawproject::ExportOptions opts;
-                                      opts.renderUnsupportedFallbacks = renderFallbacks;
-                                      dawproject::CompatibilityReport report;
-                                      const auto r = dawproject::exportDawProject (safe->studio.project(), file, report, opts);
-                                      if (r.failed())
+                                      DawProjectExportDialog::show (safe->studio, file, renderFallbacks, [safe] (const DawProjectExportDialog::Outcome& outcome)
                                       {
-                                          juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
-                                                                                  "DAWproject export failed",
-                                                                                  juce::String::fromUTF8 (r.message().c_str()));
-                                          return;
-                                      }
-                                      safe->studio.setMessage ("Exported DAWproject: " + file.getFileName());
-                                      juce::DialogWindow::LaunchOptions d;
-                                      d.dialogTitle = "DAWproject Export Report";
-                                      d.dialogBackgroundColour = ui::colour::panel;
-                                      d.useNativeTitleBar = true;
-                                      d.resizable = true;
-                                      auto* content = new DawProjectReportView (report, file.getFileName(), false,
-                                                                                [] (bool)
-                                                                                {
-                                                                                    if (auto* top = juce::TopLevelWindow::getActiveTopLevelWindow())
-                                                                                        if (auto* dw = dynamic_cast<juce::DialogWindow*> (top))
-                                                                                            dw->exitModalState (0);
-                                                                                });
-                                      content->setSize (580, 380);
-                                      d.content.setOwned (content);
-                                      d.launchAsync();
+                                          if (safe != nullptr)
+                                              safe->showDawProjectExportOutcome (outcome);
+                                      });
                                   };
 
                                   if (dawproject::hasUnsupportedDevices (safe->studio.project()))
@@ -1777,6 +1755,37 @@ namespace ms::app
                                       runExport (false);
                                   }
                               });
+    }
+
+    void MainComponent::showDawProjectExportOutcome (const DawProjectExportDialog::Outcome& outcome)
+    {
+        if (outcome.report.cancelled)
+        {
+            studio.setMessage ("DAWproject export cancelled. No file was written.");
+            return;
+        }
+        if (outcome.result.failed())
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "DAWproject export failed",
+                                                    juce::String::fromUTF8 (outcome.result.message().c_str()));
+            return;
+        }
+        studio.setMessage ("Exported DAWproject: " + outcome.file.getFileName());
+        juce::DialogWindow::LaunchOptions d;
+        d.dialogTitle = "DAWproject Export Report";
+        d.dialogBackgroundColour = ui::colour::panel;
+        d.useNativeTitleBar = true;
+        d.resizable = true;
+        auto* content = new DawProjectReportView (outcome.report, outcome.file.getFileName(), false,
+                                                  [] (bool)
+                                                  {
+                                                      if (auto* top = juce::TopLevelWindow::getActiveTopLevelWindow())
+                                                          if (auto* dw = dynamic_cast<juce::DialogWindow*> (top))
+                                                              dw->exitModalState (0);
+                                                  });
+        content->setSize (580, 380);
+        d.content.setOwned (content);
+        d.launchAsync();
     }
 
     void MainComponent::importDawProjectFile()

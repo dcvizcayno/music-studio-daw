@@ -3077,3 +3077,19 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Security:** no network access, telemetry or new dependency.
 - **Rollback:** revert the code. Nothing is saved in songs or settings.
 - **Tests:** `[itemtips]` in `tests/app/ItemTipsTests.cpp` and `tests/app/TooltipCardTests.cpp`. A new effect, Mr Instrument or drum style without a card fails them.
+
+## ADR-0228: DAWproject Export In The Background, With Progress
+
+- **Status:** Accepted (29 Dec 2026). The owner reported that **Export editable XML/media only** timed out and **Export with rendered fallbacks** hung until the app was force closed, and asked for a progress bar.
+- **Cause:** the export ran on the message thread, so the whole window froze until it ended. It was also slow: each fallback stem was rendered from the whole song, with every effect of every channel running and every audio file read again, so the time grew with the square of the number of tracks. Packing compressed all audio.
+- **Decision:**
+  - **Background thread:** `DawProjectExportDialog` runs `exportDawProject` from a copy of the song, like the Export window does. It shows the file name, the current step, a bar with the percentage and Cancel. Closing the window cancels too, and a cancelled export leaves no file.
+  - **Only what a track needs:** a fallback stem renders its own clips, the instruments they play, and the effects on the channels its signal reaches (outputs and sends). It uses `renderSong`, so the notes stop at the end of the song, look-ahead is compensated, and plugin rules (disabled, quarantined, Safe Recovery) apply as in other exports.
+  - **Audio is stored, not compressed**, in the archive.
+  - **Clear errors instead of waiting:** an audio file that ends early or cannot be read stops the export. JUCE's zip writer would ask for the missing bytes forever. More than 4 GB of audio is refused at the start, because the archive's sizes are 32-bit, and so is a disk without enough room.
+- **Also fixed:** two tracks with the same name shared one fallback stem, and a track inside a muted folder got a silent one. A stem that could not be rendered is now listed in the report.
+- **Measured** (Linux, 4 cores, 20 s of audio, four effects per track): 6 tracks with fallbacks 10.6 s before and 2.4 s after; 12 tracks 38.2 s before and 5.2 s after. Media only, 12 tracks of 60 s: 4.4 s before and 0.3 s after. In the running app the message thread never paused for more than 7 ms during an export.
+- **Limits:** loading a track's audio cannot be cancelled half way, so Cancel may take a moment. Importing a DAWproject still runs on the message thread. Tracks whose only unsupported part is a built-in instrument still get no fallback stem, as before.
+- **Security:** no network access, telemetry or new dependency.
+- **Rollback:** revert the code. The file format is unchanged.
+- **Tests:** `[dawproject]` in `tests/app/DawProjectExchangeTests.cpp`: stems match the song's own track stems, progress never goes back, cancelling while rendering and while packing leaves no file, and a file that ends early fails.

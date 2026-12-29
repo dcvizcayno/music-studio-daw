@@ -262,6 +262,7 @@ target_sources(MusicStudio PRIVATE
     views/MrVocalRiderView.cpp
     views/StudioEqView.cpp
     views/InstrumentPicker.cpp
+    views/DawProjectExportDialog.cpp
     views/ExportDialog.cpp
     views/ControlRoomDialog.cpp
     views/PhaseAlignDialog.cpp

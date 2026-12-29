@@ -1,4 +1,5 @@
 #include "DawProjectExchange.h"
+#include "Export.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -7,6 +8,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <vector>
 
 using namespace ms;
 using Catch::Approx;
@@ -328,4 +330,135 @@ TEST_CASE ("F10 DAWproject rejects path traversal, malformed XML, oversized arch
         CHECK (app::dawproject::importDawProject (valid, tmp.dir.getChildFile ("out5"), p, iRep, iOpts).failed());
         CHECK (iRep.cancelled);
     }
+}
+
+namespace
+{
+    /** Four audio tracks, each with effects: two share a name, one sits in a muted folder, one feeds a reverb send. */
+    model::Project buildFallbackSong (const TempDir& tmp, double seconds)
+    {
+        model::Project p;
+        p.bpm = 120.0;
+        while (p.mixer.size() < 6)
+            p.mixer.emplace_back();
+        const auto folder = p.addTrack ("Vocals", model::TrackKind::folder);
+        for (int i = 1; i <= 4; ++i)
+        {
+            const auto wav = writeToneWav (tmp.dir.getChildFile ("t" + juce::String (i) + ".wav"), seconds, 110.0 * i);
+            const auto id = p.addTrack (i <= 2 ? "Double" : "Track " + std::to_string (i), model::TrackKind::audio);
+            p.findTrack (id)->mixerChannel = i;
+            REQUIRE (p.addEffect (i, "compressor") != model::invalidId);
+            REQUIRE (p.addEffect (i, "studioEq") != model::invalidId);
+            (void) p.addAudioClip (id, wav.getFullPathName().toStdString(), 0.0, seconds * 2.0);
+            if (i == 3)
+                p.findTrack (id)->folder = folder;
+        }
+        p.mixer[5].name = "Reverb";
+        REQUIRE (p.addEffect (5, "reverb") != model::invalidId);
+        p.mixer[4].sends.push_back ({ 5, 0.5f });
+        return p;
+    }
+
+    juce::AudioBuffer<float> readWav (std::unique_ptr<juce::InputStream> in)
+    {
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatReader> r (wav.createReaderFor (in.release(), true));
+        REQUIRE (r != nullptr);
+        juce::AudioBuffer<float> b (2, static_cast<int> (r->lengthInSamples));
+        r->read (&b, 0, b.getNumSamples(), 0, true, true);
+        return b;
+    }
+}
+
+TEST_CASE ("DAWproject fallback stems sound like the song's own track stems, one per track", "[dawproject][fallback]")
+{
+    TempDir tmp;
+    const auto song = buildFallbackSong (tmp, 2.0);
+
+    app::ExportOptions stems;
+    stems.stems = app::StemMode::tracks;
+    stems.masterEffectsOnStems = true;
+    stems.tailSeconds = 1.0;
+    stems.dither = false;
+    stems.stemNames = "{n}";
+    REQUIRE (app::exportSong (song, tmp.dir.getChildFile ("mix.wav"), stems).result.ok());
+
+    auto exported = song;
+    exported.tracks[0].muted = true;   // a muted folder must not silence the track inside it
+    app::dawproject::ExportOptions options;
+    options.renderUnsupportedFallbacks = true;
+    app::dawproject::CompatibilityReport report;
+    const auto archive = tmp.dir.getChildFile ("song.dawproject");
+    REQUIRE (app::dawproject::exportDawProject (exported, archive, report, options).ok());
+    CHECK (report.fallbackStemsRendered == 4);
+    CHECK (report.warnings.empty());
+
+    juce::ZipFile zip (archive);
+    const char* names[] { "audio/Double_fallback.wav", "audio/Double_fallback_2.wav", "audio/Track 3_fallback.wav", "audio/Track 4_fallback.wav" };
+    for (int i = 0; i < 4; ++i)
+    {
+        INFO (names[i]);
+        const int index = zip.getIndexOfFileName (names[i]);
+        REQUIRE (index >= 0);
+        const auto got = readWav (std::unique_ptr<juce::InputStream> (zip.createStreamForEntry (index)));
+        const auto want = readWav (tmp.dir.getChildFile ("0" + juce::String (i + 1) + ".wav").createInputStream());
+        CHECK (want.getMagnitude (0, want.getNumSamples()) > 0.05f);
+        REQUIRE (std::abs (got.getNumSamples() - want.getNumSamples()) <= 1);
+        float worst = 0.0f;
+        for (int s = 0; s < std::min (got.getNumSamples(), want.getNumSamples()); ++s)
+            worst = std::max (worst, std::abs (got.getSample (0, s) - want.getSample (0, s)));
+        CHECK (worst < 1.0e-4f);
+    }
+}
+
+TEST_CASE ("DAWproject export reports progress in order and can be cancelled in every step without leaving files", "[dawproject][progress]")
+{
+    TempDir tmp;
+    const auto song = buildFallbackSong (tmp, 4.0);
+    const auto archive = tmp.dir.getChildFile ("out").getChildFile ("song.dawproject");
+
+    std::vector<std::pair<float, juce::String>> seen;
+    app::dawproject::ExportOptions options;
+    options.renderUnsupportedFallbacks = true;
+    options.progress = [&] (float p, const juce::String& stage) { seen.emplace_back (p, stage); };
+    app::dawproject::CompatibilityReport report;
+    REQUIRE (app::dawproject::exportDawProject (song, archive, report, options).ok());
+    REQUIRE (seen.size() > 20);
+    for (size_t i = 1; i < seen.size(); ++i)
+        REQUIRE (seen[i].first >= seen[i - 1].first);
+    CHECK (seen.back().first == Approx (1.0f));
+    REQUIRE (archive.deleteFile());
+
+    for (const auto* step : { "Rendering Double (2 of 4)", "Packing t1.wav" })
+    {
+        INFO (step);
+        std::atomic<bool> cancel { false };
+        options.cancel = &cancel;
+        options.progress = [&] (float, const juce::String& stage) { if (stage == step) cancel = true; };
+        CHECK (app::dawproject::exportDawProject (song, archive, report, options).failed());
+        CHECK (cancel.load());
+        CHECK (report.cancelled);
+        CHECK (archive.getParentDirectory().getNumberOfChildFiles (juce::File::findFiles) == 0);
+    }
+}
+
+TEST_CASE ("DAWproject export stops with an error when an audio file ends early, instead of waiting forever", "[dawproject][progress]")
+{
+    TempDir tmp;
+    const auto song = buildFallbackSong (tmp, 4.0);
+    const auto archive = tmp.dir.getChildFile ("song.dawproject");
+    app::dawproject::ExportOptions options;
+    options.progress = [&] (float, const juce::String& stage)
+    {
+        if (stage != "Packing t1.wav")
+            return;
+        juce::FileOutputStream shorter (tmp.dir.getChildFile ("t2.wav"));   // as when a sync app swaps the file
+        (void) shorter.setPosition (1000);
+        (void) shorter.truncate();
+    };
+    app::dawproject::CompatibilityReport report;
+    const auto r = app::dawproject::exportDawProject (song, archive, report, options);
+    CHECK (r.failed());
+    CHECK_FALSE (report.cancelled);
+    CHECK_FALSE (archive.exists());
 }

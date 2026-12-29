@@ -1,7 +1,7 @@
 #include "DawProjectExchange.h"
+#include "Export.h"
 
 #include <ms/dsp/Effects.h>
-#include <ms/engine/ProjectPlayer.h>
 
 #include <juce_audio_formats/juce_audio_formats.h>
 
@@ -96,74 +96,169 @@ namespace ms::app::dawproject
             return end;
         }
 
-        /** Renders a single track's wet signal offline as a 24-bit WAV fallback stem using a private ProjectPlayer. */
-        bool renderTrackFallbackWav (const model::Project& song,
-                                     size_t trackIndex,
-                                     const juce::File& wavOut,
-                                     double sampleRate,
-                                     const std::atomic<bool>* cancel)
+        /** The song with only what `track` needs to sound: its own clips, the instruments they play
+            and the effects its signal goes through. The player runs every effect of every channel,
+            also silent ones, so rendering each track from the whole song took (tracks x all
+            effects) and read every audio file again for every track. */
+        model::Project songForTrack (const model::Project& song, size_t trackIndex)
         {
-            if (trackIndex >= song.tracks.size() || isCancelled (cancel))
-                return false;
-
             auto copy = song;
             copy.clearListeners();
             copy.loopEnabled = false;
-            const int targetCh = copy.tracks[trackIndex].mixerChannel;
+
+            // Other tracks keep their automation clips, which may move this track's channel. Nothing
+            // stays muted: a muted folder would silence the track inside it.
             for (size_t i = 0; i < copy.tracks.size(); ++i)
             {
-                copy.tracks[i].solo = (i == trackIndex);
-                copy.tracks[i].muted = (i != trackIndex);
+                auto& t = copy.tracks[i];
+                if (i != trackIndex)
+                {
+                    const bool audible = song.isTrackAudible (song.tracks[i]);
+                    std::erase_if (t.clips, [audible] (const model::Clip& c) { return ! audible || c.kind != model::ClipKind::automation; });
+                    t.frozenStems.clear();
+                }
+                t.solo = false;
+                t.muted = false;
             }
-            for (size_t c = 1; c < copy.mixer.size(); ++c)
-                copy.mixer[c].solo = (static_cast<int> (c) == targetCh);
 
-            const double endBeat = songEndBeat (copy);
-            const double totalSec = std::clamp (copy.secondsAt (endBeat) + 1.0, 0.25, 1800.0);
-            const int totalFrames = static_cast<int> (std::ceil (totalSec * sampleRate));
-            constexpr int blockSize = 512;
+            std::set<model::Id> played;
+            for (const auto& c : copy.tracks[trackIndex].clips)
+                if (c.kind == model::ClipKind::pattern)
+                    if (const auto* p = song.findPattern (c.patternId))
+                    {
+                        for (const auto& entry : p->steps)    played.insert (entry.first);
+                        for (const auto& entry : p->notes)    played.insert (entry.first);
+                        for (const auto& entry : p->controls) played.insert (entry.first);
+                    }
+            std::erase_if (copy.instruments, [&played] (const model::Instrument& i) { return played.count (i.id) == 0; });
 
-            engine::ProjectPlayer player;
-            player.prepare (sampleRate, blockSize);
-            player.setProject (copy);
-            player.setPlayheadBeat (0.0);
-            player.play();
+            // Channels the signal can reach: the track's own, then its outputs and sends.
+            const int channels = static_cast<int> (copy.mixer.size());
+            const int target = copy.tracks[trackIndex].mixerChannel;
+            std::set<int> reached { 0 };
+            std::vector<int> next { target };
+            while (! next.empty())
+            {
+                const int c = next.back();
+                next.pop_back();
+                if (c <= 0 || c >= channels || ! reached.insert (c).second)
+                    continue;
+                next.push_back (copy.mixer[static_cast<size_t> (c)].output);
+                for (const auto& send : copy.mixer[static_cast<size_t> (c)].sends)
+                    next.push_back (send.target);
+                for (const auto& lane : copy.automation)
+                    if (lane.target == model::AutomationTarget::sendLevel && lane.channel == c)
+                        next.push_back (lane.sendTarget);
+            }
+            for (int c = 1; c < channels; ++c)
+            {
+                auto& mc = copy.mixer[static_cast<size_t> (c)];
+                mc.solo = c == target;
+                if (c == target)
+                    mc.muted = false;
+                if (reached.count (c) == 0)
+                {
+                    mc.effects.clear();
+                    mc.sends.clear();
+                }
+            }
+            return copy;
+        }
 
+        constexpr double fallbackTailSeconds = 1.0;
+
+        /** Renders a single track's wet signal offline as a 24-bit WAV fallback stem. `progress`
+            gets 0..1 of this stem. */
+        core::Result renderTrackFallbackWav (const model::Project& song, size_t trackIndex, const juce::File& wavOut,
+                                             const ExportOptions& options, const std::function<void (float)>& progress)
+        {
             (void) wavOut.getParentDirectory().createDirectory();
-            (void) wavOut.deleteFile();
-            juce::WavAudioFormat wav;
             std::unique_ptr<juce::OutputStream> outStream = wavOut.createOutputStream();
             if (outStream == nullptr)
-                return false;
+                return core::Result::failure ("cannot write a temporary file");
+            juce::WavAudioFormat wav;
             auto writer = wav.createWriterFor (
                 outStream,
                 juce::AudioFormatWriterOptions {}
-                    .withSampleRate (sampleRate)
+                    .withSampleRate (options.fallbackSampleRate)
                     .withNumChannels (2)
                     .withBitsPerSample (24));
             if (writer == nullptr)
-                return false;
+                return core::Result::failure ("cannot write 24-bit WAV at this sample rate");
 
-            juce::AudioBuffer<float> block (2, blockSize);
-            juce::MidiBuffer emptyMidi;
-            int done = 0;
-            while (done < totalFrames)
+            const auto only = songForTrack (song, trackIndex);
+            const double endBeat = songEndBeat (song);
+            const double total = std::max (1.0, (song.secondsAt (endBeat) + fallbackTailSeconds) * options.fallbackSampleRate);
+            double done = 0.0;
+            bool writeFailed = false;
+            const bool finished = renderSong (only, 0.0, endBeat, fallbackTailSeconds, options.fallbackSampleRate,
+                                              [&] (juce::AudioBuffer<float>& block, int n)
+                                              {
+                                                  if (isCancelled (options.cancel))
+                                                      return false;
+                                                  writeFailed = ! writer->writeFromAudioSampleBuffer (block, 0, n);
+                                                  done += n;
+                                                  progress (static_cast<float> (std::min (1.0, done / total)));
+                                                  return ! writeFailed;
+                                              },
+                                              options.pluginPolicy);
+            if (writeFailed)
+                return core::Result::failure ("writing failed (is the disk full?)");
+            return finished ? core::Result::success() : core::Result::failure ("cancelled");
+        }
+
+        /** An audio file on its way into the archive. It reports each piece it hands over, stops
+            when `onRead` returns false, and turns a file that ends early or cannot be read into an
+            error: JUCE's zip writer would otherwise ask for the missing bytes forever. */
+        class MediaStream final : public juce::InputStream
+        {
+        public:
+            MediaStream (const juce::File& f, std::function<bool (int)> callback)
+                : file (f), length (f.getSize()), onRead (std::move (callback)) {}
+
+            juce::int64 getTotalLength() override { return length; }
+            juce::int64 getPosition() override { return position; }
+            bool setPosition (juce::int64) override { return false; }
+            bool isExhausted() override { return position >= length; }
+
+            int read (void* dest, int maxBytes) override
             {
-                if (isCancelled (cancel))
-                {
-                    writer.reset();
-                    (void) wavOut.deleteFile();
-                    return false;
-                }
-                const int n = std::min (blockSize, totalFrames - done);
-                block.clear (0, n);
-                float* chans[2] { block.getWritePointer (0), block.getWritePointer (1) };
-                player.process (chans, 2, n, emptyMidi);
-                if (! writer->writeFromAudioSampleBuffer (block, 0, n))
-                    return false;
-                done += n;
+                if (in == nullptr)   // opened when its turn comes, so a big song does not hold hundreds open
+                    in = file.createInputStream();
+                if (in == nullptr)
+                    return -1;
+                const int n = in->read (dest, static_cast<int> (std::min<juce::int64> (maxBytes, length - position)));
+                if (n <= 0 || ! onRead (n))
+                    return -1;
+                position += n;
+                if (isExhausted())
+                    in.reset();
+                return n;
             }
-            return true;
+
+        private:
+            juce::File file;
+            juce::int64 length = 0, position = 0;
+            std::function<bool (int)> onRead;
+            std::unique_ptr<juce::FileInputStream> in;
+        };
+
+        struct ScopedFolder
+        {
+            juce::File dir;
+            ~ScopedFolder() { (void) dir.deleteRecursively(); }
+        };
+
+        juce::String gigabytes (std::int64_t bytes)
+        {
+            return juce::String (static_cast<double> (bytes) / (1024.0 * 1024.0 * 1024.0), 1) + " GB";
+        }
+
+        bool wantsFallback (const model::Project& song, const model::Track& t)
+        {
+            return t.kind != model::TrackKind::folder && t.kind != model::TrackKind::bus && ! t.clips.empty()
+                && t.mixerChannel >= 0 && t.mixerChannel < static_cast<int> (song.mixer.size())
+                && ! song.mixer[static_cast<size_t> (t.mixerChannel)].effects.empty();
         }
     }
 
@@ -245,6 +340,37 @@ namespace ms::app::dawproject
             report.cancelled = true;
             return core::Result::failure ("DAWproject export cancelled.");
         }
+
+        // What there is to do: a stem for each track that needs one, then packing the audio.
+        int fallbacksWanted = 0;
+        std::int64_t expectedBytes = 0;
+        {
+            std::set<std::string> counted;
+            for (const auto& t : song.tracks)
+            {
+                if (options.renderUnsupportedFallbacks && wantsFallback (song, t))
+                    ++fallbacksWanted;
+                for (const auto& c : t.clips)
+                    if (c.kind == model::ClipKind::audio && counted.insert (c.audioFile).second)
+                        expectedBytes += juce::File (u (c.audioFile)).getSize();
+            }
+            constexpr double bytesPerFrame = 6.0;   // 24-bit stereo
+            const auto stemBytes = static_cast<std::int64_t> ((song.secondsAt (songEndBeat (song)) + fallbackTailSeconds) * options.fallbackSampleRate * bytesPerFrame);
+            expectedBytes += stemBytes * fallbacksWanted;
+        }
+        if (expectedBytes > maxArchiveBytes)
+            return core::Result::failure (("This song needs about " + gigabytes (expectedBytes) + " of audio, and a .dawproject file holds at most 4 GB. "
+                                           + (fallbacksWanted > 0 ? "Choose \"Export editable XML/media only\", or export stems from the Export window instead."
+                                                                  : "Export stems from the Export window instead.")).toStdString());
+
+        constexpr float renderShare = 0.9f;   // of the bar, when there are stems to render
+        const float packFrom = fallbacksWanted > 0 ? renderShare : 0.0f;
+        const auto report01 = [&options] (float p, const juce::String& stage)
+        {
+            if (options.progress)
+                options.progress (std::clamp (p, 0.0f, 1.0f), stage);
+        };
+        report01 (0.0f, "Reading the song");
 
         juce::AudioFormatManager formats;
         formats.registerBasicFormats();
@@ -337,7 +463,20 @@ namespace ms::app::dawproject
         std::map<std::string, juce::String> embeddedMedia;
         std::set<juce::String> takenNames;
         std::vector<std::pair<juce::File, juce::String>> filesToZip;
-        std::vector<juce::File> tempFallbacksToClean;
+
+        // Channels, rate and length of each audio file, read once however many clips use it.
+        struct MediaInfo { int channels = 2; double sampleRate = 0.0, seconds = 0.0; };
+        std::map<std::string, MediaInfo> mediaInfo;
+        auto infoFor = [&] (const std::string& path) -> const MediaInfo&
+        {
+            const auto [it, isNew] = mediaInfo.try_emplace (path);
+            if (isNew)
+                if (const juce::File f (u (path)); f.existsAsFile())
+                    if (std::unique_ptr<juce::AudioFormatReader> r (formats.createReaderFor (f)); r != nullptr && r->sampleRate > 0.0)
+                        it->second = { static_cast<int> (std::max (1u, r->numChannels)), r->sampleRate,
+                                       static_cast<double> (r->lengthInSamples) / r->sampleRate };
+            return it->second;
+        };
 
         auto ensureMediaEntry = [&] (const std::string& absPath) -> juce::String
         {
@@ -371,14 +510,14 @@ namespace ms::app::dawproject
             if (t.kind == model::TrackKind::midi)
                 midiTrackChannels.insert (t.mixerChannel);
 
-        const auto fallbackDir = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                                     .getChildFile ("ms-dawproj-fb-" + juce::Uuid().toString());
+        const ScopedFolder fallbacks { juce::File::getSpecialLocation (juce::File::tempDirectory)
+                                           .getChildFile ("ms-dawproj-fb-" + juce::Uuid().toString()) };
+        int fallbackNumber = 0;
 
         for (size_t ti = 0; ti < song.tracks.size(); ++ti)
         {
             if (isCancelled (options.cancel))
             {
-                (void) fallbackDir.deleteRecursively();
                 report.cancelled = true;
                 return core::Result::failure ("DAWproject export cancelled.");
             }
@@ -424,10 +563,8 @@ namespace ms::app::dawproject
             panEl->setAttribute ("value", std::clamp ((static_cast<double> (mc.pan) + 1.0) * 0.5, 0.0, 1.0));
             panEl->setAttribute ("unit", "normalized");
 
-            bool trackHasUnsupported = false;
             if (! mc.effects.empty())
             {
-                trackHasUnsupported = true;
                 auto* devsEl = chEl->createNewChildElement ("Devices");
                 for (const auto& fx : mc.effects)
                 {
@@ -476,13 +613,12 @@ namespace ms::app::dawproject
                     int channels = 2;
                     double fileSr = 48000.0;
                     double fileDurSec = std::max (0.0, song.secondsAt (clip.endBeat()) - song.secondsAt (clip.startBeat));
-                    if (srcFile.existsAsFile())
-                        if (std::unique_ptr<juce::AudioFormatReader> r (formats.createReaderFor (srcFile)); r != nullptr && r->sampleRate > 0.0)
-                        {
-                            channels = static_cast<int> (std::max (1u, r->numChannels));
-                            fileSr = r->sampleRate;
-                            fileDurSec = static_cast<double> (r->lengthInSamples) / r->sampleRate;
-                        }
+                    if (const auto& info = infoFor (clip.audioFile); info.sampleRate > 0.0)
+                    {
+                        channels = info.channels;
+                        fileSr = info.sampleRate;
+                        fileDurSec = info.seconds;
+                    }
 
                     auto* audioEl = clipEl->createNewChildElement ("Audio");
                     audioEl->setAttribute ("channels", channels);
@@ -548,14 +684,21 @@ namespace ms::app::dawproject
             ++report.tracksMapped;
 
             // Optional rendered audio fallback stem for tracks with unsupported inserts/devices.
-            if (options.renderUnsupportedFallbacks && trackHasUnsupported && ! track.clips.empty())
+            if (options.renderUnsupportedFallbacks && wantsFallback (song, track))
             {
+                const auto stage = "Rendering " + u (track.name) + " (" + juce::String (++fallbackNumber) + " of " + juce::String (fallbacksWanted) + ")";
+                const auto stemProgress = [&] (float p)
+                {
+                    report01 (renderShare * (static_cast<float> (fallbackNumber - 1) + p) / static_cast<float> (fallbacksWanted), stage);
+                };
+                stemProgress (0.0f);
                 const auto stemName = juce::File::createLegalFileName (u (track.name.empty() ? ("track_" + std::to_string (ti + 1)) : track.name))
                                       + "_fallback.wav";
-                const auto fbFile = fallbackDir.getChildFile (stemName);
-                if (renderTrackFallbackWav (song, ti, fbFile, options.fallbackSampleRate, options.cancel))
+                // A folder each: two tracks may have the same name.
+                const auto fbFile = fallbacks.dir.getChildFile (juce::String (static_cast<int> (ti + 1))).getChildFile (stemName);
+                const auto rendered = renderTrackFallbackWav (song, ti, fbFile, options, stemProgress);
+                if (rendered.ok())
                 {
-                    tempFallbacksToClean.push_back (fbFile);
                     const auto entryPath = ensureMediaEntry (fbFile.getFullPathName().toStdString());
                     if (entryPath.isNotEmpty())
                     {
@@ -596,9 +739,12 @@ namespace ms::app::dawproject
                 }
                 else if (isCancelled (options.cancel))
                 {
-                    (void) fallbackDir.deleteRecursively();
                     report.cancelled = true;
                     return core::Result::failure ("DAWproject export cancelled.");
+                }
+                else
+                {
+                    report.warnings.push_back ("No fallback stem for track '" + track.name + "': " + rendered.message());
                 }
             }
         }
@@ -624,41 +770,68 @@ namespace ms::app::dawproject
                           9, "metadata.xml", juce::Time::getCurrentTime());
         builder.addEntry (std::make_unique<juce::MemoryInputStream> (projText.toRawUTF8(), projText.getNumBytesAsUTF8(), true),
                           9, "project.xml", juce::Time::getCurrentTime());
+
+        // Audio is stored, not compressed: deflate saves little on 24-bit audio and made
+        // packing about 15 times slower (ADR-0228).
+        std::int64_t packTotal = 0, packed = 0, lastReport = 0;
         for (const auto& [file, entry] : filesToZip)
-            builder.addFile (file, 1, entry);
+            packTotal += file.getSize();
+        if (packTotal > ImportOptions {}.limits.maxUncompressedBytes)
+            report.warnings.push_back ("This file holds " + gigabytes (packTotal).toStdString() + " of audio. Other DAWs can open it, but Music Studio imports DAWproject files up to 2 GB.");
+        const auto destinationFolder = destinationFile.getParentDirectory();
+        (void) destinationFolder.createDirectory();
+        if (const auto room = destinationFolder.getBytesFreeOnVolume(); room > 0 && room < packTotal + Limits {}.headroomBytes)
+            return core::Result::failure (("Not enough free disk space: the export needs about " + gigabytes (packTotal + Limits {}.headroomBytes)
+                                           + " and the disk has " + gigabytes (room) + ".").toStdString());
+        for (const auto& [file, entry] : filesToZip)
+        {
+            const auto name = file.getFileName();
+            builder.addEntry (std::make_unique<MediaStream> (file, [&, name] (int bytes)
+                              {
+                                  packed += bytes;
+                                  if (packed - lastReport >= 1024 * 1024 || packed >= packTotal)
+                                  {
+                                      lastReport = packed;
+                                      report01 (packFrom + (1.0f - packFrom) * static_cast<float> (static_cast<double> (packed) / static_cast<double> (std::max<std::int64_t> (1, packTotal))),
+                                                "Packing " + name);
+                                  }
+                                  return ! isCancelled (options.cancel);
+                              }),
+                              0, entry, file.getLastModificationTime());
+        }
 
         if (isCancelled (options.cancel))
         {
-            (void) fallbackDir.deleteRecursively();
             report.cancelled = true;
             return core::Result::failure ("DAWproject export cancelled.");
         }
 
-        (void) destinationFile.getParentDirectory().createDirectory();
+        report01 (packFrom, "Packing the audio files");
         juce::TemporaryFile tempZip (destinationFile);
         {
             juce::FileOutputStream out (tempZip.getFile());
             if (! out.openedOk())
             {
-                (void) fallbackDir.deleteRecursively();
                 return core::Result::failure ("Cannot write " + destinationFile.getFullPathName().toStdString());
             }
-            if (! builder.writeToStream (out, nullptr))
+            const bool written = builder.writeToStream (out, nullptr);
+            if (isCancelled (options.cancel))
             {
-                (void) fallbackDir.deleteRecursively();
-                return core::Result::failure ("Could not write DAWproject archive.");
+                report.cancelled = true;
+                return core::Result::failure ("DAWproject export cancelled.");
             }
+            if (! written)
+                return core::Result::failure ("Could not pack the audio: a file the song uses could not be read to its end.");
             out.flush();
             if (out.getStatus().failed())
             {
-                (void) fallbackDir.deleteRecursively();
                 return core::Result::failure (out.getStatus().getErrorMessage().toStdString());
             }
         }
-        (void) fallbackDir.deleteRecursively();
 
         if (! tempZip.overwriteTargetFileWithTemporary())
             return core::Result::failure ("Cannot finalize " + destinationFile.getFullPathName().toStdString());
+        report01 (1.0f, "Done");
 
         return core::Result::success();
     }

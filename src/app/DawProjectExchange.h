@@ -1,12 +1,14 @@
 #pragma once
 
 #include <ms/core/Result.h>
+#include <ms/engine/PluginPolicy.h>
 #include <ms/model/Project.h>
 
 #include <juce_core/juce_core.h>
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -27,11 +29,18 @@ namespace ms::app::dawproject
         std::int64_t headroomBytes = 64LL * 1024 * 1024;                ///< 64 MiB free disk headroom
     };
 
+    /** The most audio one archive holds: ZIP sizes are 32-bit here, less room for the XML and headers. */
+    inline constexpr std::int64_t maxArchiveBytes = 4LL * 1024 * 1024 * 1024 - 64LL * 1024 * 1024;
+
     struct ExportOptions
     {
         bool renderUnsupportedFallbacks = false;   ///< render 24-bit WAV reference stems for tracks with unsupported inserts/devices
         double fallbackSampleRate = 48000.0;
         std::atomic<bool>* cancel = nullptr;
+        engine::PluginLoadPolicy pluginPolicy;     ///< which plugins the fallback stems may load, as for song exports
+        /** Called on the exporting thread while it works: 0..1, never going back, and what it is
+            doing in plain words ("Rendering Lead Vocal (2 of 9)"). */
+        std::function<void (float, const juce::String&)> progress;
     };
 
     struct ImportOptions
@@ -68,7 +77,8 @@ namespace ms::app::dawproject
     [[nodiscard]] bool hasUnsupportedDevices (const model::Project& song) noexcept;
 
     /** Exports `song` to a standards-compliant .dawproject ZIP/XML archive without mutating `song`
-        or any original audio file. Writes atomically via a temporary file; cancellation leaves no
+        or any original audio file. It can take minutes for a long song, so the app runs it on a
+        background thread with its own copy of the song (ADR-0228). Writes atomically via a temporary file; cancellation leaves no
         partial archive behind. */
     [[nodiscard]] core::Result exportDawProject (const model::Project& song,
                                                  const juce::File& destinationFile,
