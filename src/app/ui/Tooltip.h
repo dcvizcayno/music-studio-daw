@@ -25,7 +25,8 @@ namespace ms::ui::tooltip
         bool operator== (const Text&) const = default;
     };
 
-    /** Between title and body, only inside the tooltip window (tips may contain line breaks). */
+    /** Between title and body, inside the tooltip window and in tips that bring their own title, such as
+        a row of a list (join). Tips may contain line breaks. */
     inline constexpr juce::juce_wchar marker = 0x1f;
 
     [[nodiscard]] inline juce::String join (const Text& t) { return t.title.isEmpty() ? t.body : t.title + juce::String::charToString (marker) + t.body; }
@@ -99,6 +100,8 @@ namespace ms::ui::tooltip
     {
         if (tip.isEmpty())
             return {};
+        if (tip.containsChar (marker))
+            return split (tip);   // it came from join, title included
         const auto usable = [&tip] (const juce::String& s)
         { return s.length() > 2 && s.length() <= 48 && ! s.containsChar ('\n') && s.containsAnyOf ("abcdefghijklmnopqrstuvwxyz") && (s != tip || s.length() <= 34); };
         const auto make = [&tip] (const juce::String& title) { return Text { capitalised (title), without (tip, title) }; };
@@ -225,7 +228,21 @@ namespace ms::ui::tooltip
         juce::String getTipFor (juce::Component& c) override
         {
             const auto tip = juce::TooltipWindow::getTipFor (c);
-            return tip.isEmpty() ? tip : join (describe (c, tip));
+            if (tip.isEmpty())
+                return tip;
+            shareWindowWith (c);
+            return join (describe (c, tip));
+        }
+
+        /** A call-out (the Add effect list) sits beside our parent, in front of it. Its cards would open
+            behind it, so move up to the window they share, where a card can come to the front. */
+        void shareWindowWith (juce::Component& c)
+        {
+            auto* parent = getParentComponent();
+            if (parent == nullptr || parent == &c || parent->isParentOf (&c))
+                return;
+            if (auto* top = c.getTopLevelComponent(); top != parent && top->isParentOf (parent))
+                top->addChildComponent (this);
         }
     };
 }

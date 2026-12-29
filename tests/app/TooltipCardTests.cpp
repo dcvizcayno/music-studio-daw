@@ -1,10 +1,15 @@
+#include <ItemTips.h>
 #include <MainComponent.h>
 #include <ui/LookAndFeel.h>
 #include <ui/Tooltip.h>
+#include <views/BrowserPanel.h>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <ms/model/MrInstruments.h>
+
 #include <functional>
+#include <set>
 
 using namespace ms;
 using ui::tooltip::Text;
@@ -171,4 +176,75 @@ TEST_CASE ("The app shows titled cards for tabs and mixer channels (ADR-0223)", 
             juce::File (folder).getChildFile ("tips.txt").replaceWithText (lines.joinIntoString ("\n"));
     }
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+}
+
+TEST_CASE ("Every instrument and built-in effect in the browser shows its card (ADR-0227)", "[app][tooltip][itemtips]")
+{
+    ui::StudioLookAndFeel laf;
+    ui::applyLook ("studio-night");
+    laf.applyTokens();
+    juce::LookAndFeel::setDefaultLookAndFeel (&laf);
+    {
+        app::MainComponent app;
+        app.setSize (1500, 900);
+        auto* browser = dynamic_cast<app::BrowserPanel*> (findNamed (app, [] (auto& c) { return dynamic_cast<app::BrowserPanel*> (&c) != nullptr; }));
+        REQUIRE (browser != nullptr);
+        auto* list = findNamed (*browser, [] (auto& c) { return c.getTitle() == "Browser items"; });
+        REQUIRE (list != nullptr);
+        auto* client = dynamic_cast<juce::TooltipClient*> (list);
+        REQUIRE (client != nullptr);
+
+        /** The cards met when the mouse goes down the whole list. */
+        const auto cards = [&]
+        {
+            std::set<juce::String> out;
+            for (int y = 2; y < list->getHeight(); y += 8)
+            {
+                moveOver (*list, { 60.0f, static_cast<float> (y) });
+                if (const auto tip = client->getTooltip(); tip.isNotEmpty())
+                    out.insert (tip);
+            }
+            return out;
+        };
+
+        const auto all = cards();
+        for (const auto& sound : app::builtinSounds())
+            CHECK (all.count (app::itemtips::tooltipText (app::itemtips::forSound (sound.spec))) == 1);
+        for (const auto& lead : model::instruments::leads())
+            CHECK (all.count (app::itemtips::tooltipText (app::itemtips::forSound ("mr:" + juce::String (lead.familyId)))) == 1);
+        for (const auto type : dsp::allEffectTypes)
+            CHECK (all.count (app::itemtips::tooltipText (app::itemtips::forEffect (type))) == 1);
+
+        // A search lists the drum styles too.
+        browser->setSearchText ("kick");
+        const auto kicks = cards();
+        for (const auto& style : app::builtinDrumStyles())
+            if (style.spec.startsWith ("kick:"))
+                CHECK (kicks.count (app::itemtips::tooltipText (app::itemtips::forSound (style.spec))) == 1);
+        browser->setSearchText ({});
+
+        // Section headers have no card.
+        moveOver (*list, { 60.0f, 12.0f });
+        CHECK (client->getTooltip().isEmpty());
+    }
+    juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+}
+
+TEST_CASE ("Cards for a call-out open in front of it (ADR-0227)", "[app][tooltip][itemtips]")
+{
+    juce::Component frame, content, callOut, inContent, inCallOut;
+    frame.addAndMakeVisible (content);
+    frame.addAndMakeVisible (callOut);
+    content.addAndMakeVisible (inContent);
+    callOut.addAndMakeVisible (inCallOut);
+
+    ui::tooltip::Window window (&content);
+    window.shareWindowWith (inContent);
+    CHECK (window.getParentComponent() == &content);
+    window.shareWindowWith (inCallOut);
+    CHECK (window.getParentComponent() == &frame);
+    window.toFront (false);
+    CHECK (frame.getIndexOfChildComponent (&window) > frame.getIndexOfChildComponent (&callOut));
+    window.shareWindowWith (inContent);
+    CHECK (window.getParentComponent() == &frame);
 }

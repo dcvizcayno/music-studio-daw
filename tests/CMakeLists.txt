@@ -242,7 +242,7 @@ target_link_libraries(ms_build_info_tests PRIVATE ms_build_info Catch2::Catch2Wi
 catch_discover_tests(ms_build_info_tests)
 
 # Add Effect call-out picker: bounds, scrolling, policy filtering, keyboard/mouse navigation (ADR-0167).
-add_executable(ms_effect_picker_tests app/EffectPickerTests.cpp)
+add_executable(ms_effect_picker_tests app/EffectPickerTests.cpp app/ItemTipsTests.cpp)
 target_link_libraries(ms_effect_picker_tests PRIVATE ms_effect_picker Catch2::Catch2WithMain)
 catch_discover_tests(ms_effect_picker_tests)
 
