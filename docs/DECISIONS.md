@@ -3093,3 +3093,16 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Security:** no network access, telemetry or new dependency.
 - **Rollback:** revert the code. The file format is unchanged.
 - **Tests:** `[dawproject]` in `tests/app/DawProjectExchangeTests.cpp`: stems match the song's own track stems, progress never goes back, cancelling while rendering and while packing leaves no file, and a file that ends early fails.
+
+## ADR-0229: Mr Translate Turns On When A Device Is Chosen
+
+- **Status:** Accepted (1 Jan 2027). Amends ADR-0200. The owner chose devices while the **Active** button was off, heard no difference and could not tell why.
+- **Decision:**
+  - Choosing a device tile, a factory preset or a user preset (also through **Restore preset**) turns Mr Translate on.
+  - The **Active** button now reads **On** or **Off**, and the status card says **Bypassed** while it is off.
+  - It still opens off, so opening the panel never changes what is heard.
+- **Also fixed:** recording, a song change or an audio device restart disengaged the engine while the button stayed lit. The panel now follows the engine and shows why.
+- **Unchanged:** the sound processing, saved preferences, exports and the rule that the on state is never saved.
+- **Security:** no network access, telemetry or new dependency.
+- **Rollback:** revert the code. No file format changed.
+- **Tests:** `[ux08]` in `tests/app/MrTranslateViewTests.cpp`.

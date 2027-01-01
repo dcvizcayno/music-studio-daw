@@ -215,3 +215,64 @@ TEST_CASE ("Mr Translate tile click preserves Match/Level while factory preset l
         }
     }
 }
+
+TEST_CASE ("Mr Translate opens Off, turns On when a device is chosen, and never shows On while the engine is off", "[ui][translate][ux08]")
+{
+    ScopedJuceGui gui;
+    ms::app::Studio studio;
+    studio.keepTranslatePrefsInMemory();
+    studio.newSong (false);
+
+    ms::app::MrTranslatePanel panel (studio);
+    panel.setBounds (0, 0, 1680, 660);
+    auto& power = panel.activeButtonComponent();
+
+    const auto checkState = [&] (bool on)
+    {
+        CHECK (panel.isActiveAudition() == on);
+        CHECK (studio.translateState().active == on);
+        CHECK (power.getToggleState() == on);
+        CHECK (power.getButtonText() == (on ? "On" : "Off"));
+    };
+
+    panel.enterWorkspace (false);
+    checkState (false);
+
+    // A click on a device tile is heard straight away, with that device's sound.
+    REQUIRE (panel.deviceTile (1).onClick != nullptr);
+    panel.deviceTile (1).onClick();   // Phone
+    checkState (true);
+    CHECK (studio.translateState().profile.lowCutHz == Catch::Approx (280.0f));
+    CHECK (studio.translateState().profile.mono);
+
+    // The button still switches it off and on.
+    REQUIRE (power.onClick != nullptr);
+    power.onClick();
+    checkState (false);
+    power.onClick();
+    checkState (true);
+
+    // The preset menu acts like the tiles.
+    power.onClick();
+    panel.selectFactoryPreset ("small_phone");
+    checkState (true);
+    panel.saveCurrentAsUserPreset ("Mine");
+    const auto mine = studio.translatePreferences().userPresets.back().id;
+    power.onClick();
+    panel.selectUserPreset (mine);
+    checkState (true);
+
+    // Recording, a song change or an audio restart disengages the engine: the button must follow.
+    studio.disengageTranslate();
+    panel.syncLiveStateFromEngine();
+    checkState (false);
+    CHECK (studio.translateState().open);
+
+    // Leaving and coming back is always Off.
+    panel.deviceTile (2).onClick();
+    checkState (true);
+    panel.exitWorkspace (false);
+    CHECK_FALSE (studio.translateState().active);
+    panel.enterWorkspace (false);
+    checkState (false);
+}
