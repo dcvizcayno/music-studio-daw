@@ -1,5 +1,6 @@
 #include "PianoRollView.h"
 #include "KeyPanel.h"
+#include "PianoRollNoteControls.h"
 
 #include <ms/model/GeneralMidi.h>
 #include <ms/model/Groove.h>
@@ -21,6 +22,7 @@ namespace ms::app
         constexpr int keyboardWidth = 64;
         constexpr int velocityHeight = 96;
         constexpr int velocityLaneId = 1;
+        constexpr int narrowestGrid = 420;       // below this the Note controls fold by themselves
         constexpr int controllerIdBase = 1000;   // laneBox id = base + CC number (or pitch bend lane)
         constexpr int resizeHandle = 6;
 
@@ -1728,6 +1730,20 @@ namespace ms::app
             addAndMakeVisible (*sb);
         }
 
+        noteControls = std::make_unique<NoteControls> (*this);
+        noteControls->onFold = [this]
+        {
+            if (noteControlsWanted && noteControls->isFolded())
+            {
+                studio.setMessage ("The Note controls need a wider window to open");
+                return;
+            }
+            showNoteControls (! noteControlsWanted);
+            if (onNoteControlsShown)
+                onNoteControlsShown (noteControlsWanted);
+        };
+        addAndMakeVisible (*noteControls);
+
         studio.addListener (this);
         refreshHeader();
         startTimerHz (40);
@@ -1892,7 +1908,10 @@ namespace ms::app
     void PianoRollView::paint (juce::Graphics& g)
     {
         drawPanelHeader (g, getLocalBounds().removeFromTop (headerBarHeight), {});
-        auto corner = getLocalBounds().withTrimmedTop (headerBarHeight).removeFromBottom (velocityHeight + 10).removeFromLeft (keyboardWidth);
+        if (secondRow)
+            drawPanelHeader (g, getLocalBounds().withTrimmedTop (headerBarHeight).removeFromTop (headerBarHeight), {});
+        auto corner = getLocalBounds().withTrimmedTop (headerBarHeight).removeFromBottom (velocityHeight + 10)
+                          .withTrimmedLeft (noteControlsWidth()).removeFromLeft (keyboardWidth);
         g.setColour (colour::raised);
         g.fillRect (corner);
         g.setColour (colour::textFaint);
@@ -2490,6 +2509,19 @@ namespace ms::app
         grid->repaint();
     }
 
+    int PianoRollView::noteControlsWidth() const noexcept
+    {
+        const bool room = getWidth() - NoteControls::openWidth - keyboardWidth >= narrowestGrid;
+        return noteControlsWanted && room ? NoteControls::openWidth : NoteControls::foldedWidth;
+    }
+
+    void PianoRollView::showNoteControls (bool open)
+    {
+        noteControlsWanted = open;
+        resized();
+        repaint();
+    }
+
     void PianoRollView::resized()
     {
         auto r = getLocalBounds();
@@ -2515,20 +2547,63 @@ namespace ms::app
         }
         colourButton.setBounds (bar.removeFromLeft (bar.getHeight() + 20));
         bar.removeFromLeft (space::sm);
-        snapBox.setBounds (bar.removeFromRight (150));
-        bar.removeFromRight (space::sm);
-        quantizeButton.setBounds (bar.removeFromRight (104));
-        bar.removeFromRight (space::sm);
-        scaleButton.setBounds (bar.removeFromRight (112));
-        bar.removeFromRight (space::sm);
-        stepButton.setBounds (bar.removeFromRight (bar.getHeight()));
-        bar.removeFromRight (space::xs);
-        typingButton.setBounds (bar.removeFromRight (bar.getHeight()));
-        bar.removeFromRight (space::sm);
-        laneBox.setBounds (bar.removeFromRight (176));
-        bar.removeFromRight (space::sm);
+        // What the header has no room for goes to the open Note controls, so no control is squeezed away
+        // (ADR-0230): first the lane box, typing and step record, then Scale and Quantize, then Snap.
+        const bool controlsOpen = noteControlsWidth() == NoteControls::openWidth;
+        const int snapRoom = 150 + space::sm, actionRoom = 104 + 112 + 2 * space::sm, tightActionRoom = 104 + 76 + 2 * space::sm;
+        const int laneRoom = bar.getHeight() * 2 + space::xs + space::sm + 176 + space::sm;
+        NoteControls::Hosted hosted;
+        hosted.snap = bar.getWidth() < 120;
+        hosted.actions = bar.getWidth() < snapRoom + tightActionRoom;
+        hosted.lane = bar.getWidth() < snapRoom + actionRoom + laneRoom;
+        // Folded, they go to a second row under the header instead.
+        secondRow = ! controlsOpen && hosted.lane;
+        noteControls->setFolded (! controlsOpen);
+        noteControls->hostHeaderControls (controlsOpen ? hosted : NoteControls::Hosted {});
+        if (secondRow)
+        {
+            auto row = r.removeFromTop (headerBarHeight).reduced (space::sm, 4);
+            const auto put = [&row] (juce::Component& c, int width, int gap)
+            {
+                c.setBounds (row.removeFromLeft (width));
+                row.removeFromLeft (gap);
+            };
+            put (laneBox, 176, space::sm);
+            put (typingButton, row.getHeight(), space::xs);
+            put (stepButton, row.getHeight(), space::sm);
+            if (hosted.actions)
+            {
+                put (scaleButton, 112, space::sm);
+                put (quantizeButton, 104, space::sm);
+            }
+            if (hosted.snap)
+                put (snapBox, 150, 0);
+        }
+        if (! hosted.snap)
+        {
+            snapBox.setBounds (bar.removeFromRight (150));
+            bar.removeFromRight (space::sm);
+        }
+        if (! hosted.actions)
+        {
+            quantizeButton.setBounds (bar.removeFromRight (104));
+            bar.removeFromRight (space::sm);
+            scaleButton.setBounds (bar.removeFromRight (112));
+            bar.removeFromRight (space::sm);
+        }
+        if (! hosted.lane)
+        {
+            stepButton.setBounds (bar.removeFromRight (bar.getHeight()));
+            bar.removeFromRight (space::xs);
+            typingButton.setBounds (bar.removeFromRight (bar.getHeight()));
+            bar.removeFromRight (space::sm);
+            laneBox.setBounds (bar.removeFromRight (176));
+            bar.removeFromRight (space::sm);
+        }
         patternLabel.setBounds (bar.removeFromLeft (std::min (200, bar.getWidth())));   // the pattern name gives way first
+        patternLabel.setVisible (patternLabel.getWidth() >= 64);   // a sliver of a name says nothing
 
+        noteControls->setBounds (r.removeFromLeft (noteControlsWidth()));
         hScroll.setBounds (r.removeFromBottom (10).withTrimmedLeft (keyboardWidth).withTrimmedRight (10));
         auto velocityRow = r.removeFromBottom (velocityHeight);
         vScroll.setBounds (r.removeFromRight (10));
@@ -2576,6 +2651,7 @@ namespace ms::app
             selection = std::move (alive);
         }
         refreshHeader();
+        noteControls->sync();
         updateScrollBars();
         grid->repaint();
         velocity->repaint();
@@ -2584,6 +2660,7 @@ namespace ms::app
     void PianoRollView::selectionChanged()
     {
         refreshHeader();
+        noteControls->sync();
         updateScrollBars();
         repaint();
     }
@@ -2593,6 +2670,7 @@ namespace ms::app
         if (stepRecord)
             pollStepRecord();
         followRecording();
+        noteControls->syncSelection();   // the selection changes in many places, without an event
         if (typingButton.getToggleState() != studio.typingKeyboard())   // Ctrl+T works in every view
             typingButton.setToggleState (studio.typingKeyboard(), juce::dontSendNotification);
         double beat = -1.0;

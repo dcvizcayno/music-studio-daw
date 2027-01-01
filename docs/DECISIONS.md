@@ -3106,3 +3106,21 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Security:** no network access, telemetry or new dependency.
 - **Rollback:** revert the code. No file format changed.
 - **Tests:** `[ux08]` in `tests/app/MrTranslateViewTests.cpp`.
+
+## ADR-0230: Note Controls Beside The Piano Roll
+
+- **Status:** Accepted (1 Jan 2027). The owner could not find velocity in the piano roll, found the Quantize menu too limiting, and asked for sliders for articulation, time and velocity.
+- **Cause:** the velocity lane worked, but the header had run out of room. In a window about 1700 px wide, the lane box and the Musical typing and Step record buttons were squeezed to nothing, so there was no visible velocity control except the lane itself.
+- **Decision:**
+  - **Panel:** `PianoRollView::NoteControls`, 236 px beside the keys. It works on the selected notes, or on all of them when none is selected, and says which. It folds to a rail (remembered), folds by itself in a narrow dock, and scrolls in a low one.
+  - **Velocity:** Level moves the notes together and keeps their differences. It shows their average, with the lowest and highest above it. Make even gives them one value.
+  - **Time:** Grid, Strength and Swing. Strength pulls towards the grid. Swing moves the offbeats at any strength, 50% to 75% as in the Quantize menu.
+  - **Articulation:** styles Legato, Portato and Staccato, then Length, Gap, Variation (with New for another pattern) and Stop at the next note. Technique opens the articulation map menu (ADR-0106), which was only on the note menu before.
+  - **Always from the original:** the panel applies one `model::notes::NoteShape` to a copy of the notes taken when it met them, so the controls do not pile up and can go back. A drag, typed value or click is one undo step. Any other edit, undo or selection starts it again at rest.
+  - **Header controls:** when the header has no room, the lane box, typing and step record move into the panel, then Scale and Quantize, then Snap. With the panel folded, a second row under the header takes them instead. At the default window size Scale had been squeezed away too.
+- **Research:** the behaviour of common length tools comes from the public FL Studio manual, which does not define every control. The names, ranges, Gap and the layout are our own: Legato and Portato measure up to the next note, Staccato shortens the written length so a note before a rest stays short.
+- **Unchanged:** the Quantize menu, its keys, the lane, all tools, the song file and the engine.
+- **Limits:** the slider positions are not saved. Technique needs an instrument with an articulation map. In the smallest window (dock about 850 px) the Tools and note colour buttons are still squeezed, as before.
+- **Security:** no network access, telemetry or new dependency.
+- **Rollback:** revert the code. No file format changed.
+- **Tests:** `[noteshape]` in `tests/model/NoteShapeTests.cpp` and `[notecontrols]` in `tests/app/PianoNoteControlsTests.cpp`.

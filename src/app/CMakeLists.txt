@@ -277,6 +277,7 @@ target_sources(MusicStudio PRIVATE
     views/PatternView.cpp
     views/PianoRollView.cpp
     views/PianoRollTools.cpp
+    views/PianoRollNoteControls.cpp
     views/FretboardView.cpp
     views/TabEditor.cpp
     views/RhythmStarterView.cpp
