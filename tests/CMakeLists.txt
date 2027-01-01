@@ -32,6 +32,7 @@ add_executable(ms_model_tests
     model/PatternsTests.cpp
     model/RackTests.cpp
     model/PianoRollToolsTests.cpp
+    model/NoteShapeTests.cpp
     model/HarmonyTests.cpp
     model/HarmonyIdeasTests.cpp
     model/ArrangementsTests.cpp
@@ -427,6 +428,7 @@ add_executable(ms_take_lanes_tests
     app/KeyboardRecordTests.cpp
     app/AutomationLaneViewTests.cpp
     app/TooltipCardTests.cpp
+    app/PianoNoteControlsTests.cpp
     app/MixerStripTests.cpp
     "$<FILTER:$<TARGET_OBJECTS:MusicStudio>,EXCLUDE,/Main\\.cpp>")
 target_include_directories(ms_take_lanes_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/app)

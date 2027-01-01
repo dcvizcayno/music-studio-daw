@@ -31,7 +31,10 @@ namespace ms::app
         lit, its tonic is marked, notes outside the key carry a marker, and scale snap
         (on by default) keeps new, dragged and arrow-moved notes in the key. Alt held while
         adding or dragging places a chromatic note; the Scale button turns snap off. The
-        note menu adds the key's chords. Drum kits and drum voices ignore the key. */
+        note menu adds the key's chords. Drum kits and drum voices ignore the key.
+
+        Note controls (ADR-0230): a panel beside the keys with sliders for the velocity, time and
+        length of the selected notes, or of all notes. It folds to a slim rail. */
     class PianoRollView final : public juce::Component,
                                 private Studio::Listener,
                                 private juce::ScrollBar::Listener,
@@ -64,6 +67,11 @@ namespace ms::app
             others open their panel with a live preview. False when the action is not a tool. */
         bool runTool (keys::Action);
 
+        /** Opens the Note controls beside the keys, or folds them to a rail (ADR-0230). */
+        void showNoteControls (bool open);
+        [[nodiscard]] bool noteControlsOpen() const noexcept { return noteControlsWanted; }
+        std::function<void (bool open)> onNoteControlsShown;   ///< the user opened or folded them
+
         /** For screenshots: opens a tool's panel next to the Tools button. */
         /** Screenshots only: while set, tool and note panels are handed to this hook (with the
             area they would point at, in top-level coordinates) instead of opening, then closed. */
@@ -75,6 +83,7 @@ namespace ms::app
         class Keyboard;
         class Grid;
         class VelocityLane;
+        class NoteControls;
         friend class NoteToolPanel;
         friend class NotePropertiesPanel;
 
@@ -83,6 +92,8 @@ namespace ms::app
         void scrollBarMoved (juce::ScrollBar*, double) override;
         void timerCallback() override;
         void updateScrollBars();
+        /** Width of the Note controls: open, folded to a rail, or folded because the dock is narrow. */
+        [[nodiscard]] int noteControlsWidth() const noexcept;
         void refreshHeader();
         void centreOnNotes();
         void zoomBy (double factor, double anchorBeat);
@@ -204,6 +215,9 @@ namespace ms::app
         std::unique_ptr<Keyboard> keyboard;
         std::unique_ptr<Grid> grid;
         std::unique_ptr<VelocityLane> velocity;
+        std::unique_ptr<NoteControls> noteControls;
+        bool noteControlsWanted = true;
+        bool secondRow = false;   ///< Note controls folded and no room in the header: a second row takes the rest (ADR-0230)
         juce::ScrollBar hScroll { false }, vScroll { true };
         double lastPlayheadX = -1.0;
         bool updatingHeader = false;

@@ -138,6 +138,7 @@ Widgets live in src/app/ui/Widgets.h and are reused, never re-drawn per view.
 - **Mr ClarAir editor (ADR-0217):** The response graph draws Contour (dashed), Shine (dotted) and both together (solid accent) from the filters that run, over the live sound in (thin line) and out (filled). A pad moves both bands in one undo step. Dual mono and Mid-Side show one lane at a time, named in every heading. Under 75% the button rows become menus, so targets stay at least 24 px.
 - **Shared parts of both (`views/AirControls`):** dial look, button, typed value box, Help window and Match. Reuse them in a new editor before writing another set. With no audio device open, graphs are drawn at 48 kHz.
 - **Mr Drummer window (ADR-0226):** Pads on the left, the picked pad on the right (`1160 x 720`, resizable from `1040 x 660`). Token-only. A pad's colour is one of the seven band tokens, always with its icon and name, so colour never carries meaning alone; the picked pad has a `text` outline, the pad to tap next while learning an `accent` one. A hit lights its pad and fades. Pads take arrow keys and Space; velocity ranges take arrow keys. The line at the bottom says what the last action did or which note arrived.
+- **Note controls (ADR-0230):** a 236 px `panel` beside the piano roll's keys with a `hairline` right edge. Group titles in `text`, row names in `textDim`, 24 px rows, native sliders with a typed value at the right. Folded, it is a 26 px rail with its name sideways. The wheel scrolls it and never changes a value.
 
 ## 7. Rules for contributors (and agents)
 

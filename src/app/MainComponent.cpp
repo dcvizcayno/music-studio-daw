@@ -398,6 +398,8 @@ namespace ms::app
         studio.setFactoryRouting (appSettings->getBoolValue ("factoryRouting", Studio::factoryRoutingByDefault));   // ADR-0215
         studio.project().roleRules = studio.newSongRules();   // the song the app starts with is a new one
         mixer.onFactoryRoutingChanged = [this] (bool on) { appSettings->setValue ("factoryRouting", on); };
+        pianoRoll.showNoteControls (appSettings->getBoolValue ("pianoRollNoteControls", true));   // ADR-0230
+        pianoRoll.onNoteControlsShown = [this] (bool open) { appSettings->setValue ("pianoRollNoteControls", open); };
         studio.setAutoChains (appSettings->getBoolValue ("autoChains", true));
         mixer.onAutoChainsChanged = [this] (bool on) { appSettings->setValue ("autoChains", on); };
         // The sample library (ADR-0095) opens from its saved file at once; new and changed samples
