@@ -160,7 +160,7 @@ namespace
         // 2. All 5 factory presets
         const auto& specs = dsp::paramSpecs (dsp::EffectType::mrDoubler);
         const auto& presets = dsp::builtInPresets (dsp::EffectType::mrDoubler);
-        REQUIRE (presets.size() == 5u);
+        REQUIRE (presets.size() == 6u);
         for (const auto& preset : presets)
         {
             const auto vals = dsp::valuesFor (dsp::EffectType::mrDoubler, preset);
@@ -214,9 +214,9 @@ TEST_CASE ("Mr Doubler parameter contract, factory presets, math and DSP edge in
     CHECK (specs[dsp::mrDoubler::wetHpfIndex].logarithmic);
     CHECK (specs[dsp::mrDoubler::monoCheckIndex].toggle);
 
-    // 2. All 5 factory presets + Backing Vocal Return -14 dB send metadata + omitted monoCheck defaults to 0
+    // 2. All 6 factory presets + Backing Vocal Return -14 dB send metadata + omitted monoCheck defaults to 0
     const auto& presets = dsp::builtInPresets (dsp::EffectType::mrDoubler);
-    REQUIRE (presets.size() == 5u);
+    REQUIRE (presets.size() == 6u);
     bool sawReturn = false;
     for (const auto& p : presets)
     {

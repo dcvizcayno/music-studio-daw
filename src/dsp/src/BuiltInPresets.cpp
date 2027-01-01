@@ -67,6 +67,12 @@ namespace ms::dsp
               "Thickens the snare while the dry blend keeps the crack. Aim for 4 to 8 dB on the wet side.",
               "", { { "input", 7.5f }, { "output", -1.5f }, { "attack", 1.0f }, { "release", 6.5f }, { "ratio", 4.0f }, { "all", 0.0f }, { "keyCut", 100.0f }, { "colour", 0.3f }, { "mix", 0.6f }, { "compress", 1.0f } },
               std::nullopt, "", 0.0f },
+            // Percussion chains (ADR-0231).
+            { "tambourineFastCatch", "Tambourine Fast Catch", "Drums",
+              "Fast attack and release on the jingles. Aim for 3 to 5 dB.",
+              "", { { "input", 6.5f }, { "output", -3.5f }, { "attack", 2.2f }, { "release", 6.5f }, { "ratio", 4.0f }, { "all", 0.0f },
+                    { "keyCut", 20.0f }, { "colour", 0.3f }, { "mix", 1.0f }, { "compress", 1.0f } },
+              std::nullopt, "", 0.0f },
         };
 
         const std::vector<BuiltInPreset> optoPresets {
@@ -126,6 +132,12 @@ namespace ms::dsp
               "Keeps held piano and key chords from fading away. Aim for 4 to 8 dB.",
               "", { { "peakReduction", 46.0f }, { "gain", 47.5f }, { "limit", 0.0f }, { "emphasis", 0.0f }, { "keyCut", 70.0f }, { "mix", 1.0f } },
               std::nullopt, "", 0.0f },
+            // Percussion chains (ADR-0231).
+            { "shakerSmoothLevel", "Shaker Smooth Level", "Drums",
+              "Invisible leveling in place of the de-esser. Aim for 2 to 3 dB.",
+              "", { { "peakReduction", 44.0f }, { "gain", 42.5f }, { "limit", 0.0f }, { "emphasis", 0.0f }, { "keyCut", 20.0f }, { "colour", 0.2f },
+                    { "mix", 1.0f } },
+              std::nullopt, "", 0.0f },
         };
 
         // Return-bus presets (ADR-0102): 100% wet, with the send level to use from the source and, for
@@ -171,6 +183,37 @@ namespace ms::dsp
               "Very short ambience that glues a whole mix without sounding like reverb.",
               "", { { "type", 5.0f }, { "preDelay", 5.0f }, { "decay", 0.35f }, { "damping", 9000.0f }, { "modulation", 0.05f }, { "width", 0.7f }, { "lowCut", 250.0f }, { "highCut", 9000.0f }, { "duck", 0.0f }, { "mix", 1.0f } },
               -21.0f, "", 0.0f },
+            // Percussion chains (ADR-0231).
+            { "shakerRoom", "Shaker room", "Drums",
+              "Short, dark room that seats a shaker behind the beat.",
+              "", { { "type", 0.0f }, { "preDelay", 5.0f }, { "decay", 0.5f }, { "damping", 6000.0f }, { "modulation", 0.05f }, { "width", 0.8f },
+                    { "lowCut", 500.0f }, { "highCut", 6500.0f }, { "duck", 0.0f }, { "mix", 1.0f } },
+              -18.0f, "", 0.0f },
+            { "tambourinePlate", "Tambourine plate", "Drums",
+              "Classic plate sheen with the jingle highs held back.",
+              "", { { "type", 2.0f }, { "preDelay", 18.0f }, { "decay", 1.1f }, { "damping", 6000.0f }, { "modulation", 0.12f }, { "width", 0.9f },
+                    { "lowCut", 450.0f }, { "highCut", 6000.0f }, { "duck", 0.0f }, { "mix", 1.0f } },
+              -14.0f, "", 0.0f },
+            { "congaRoom", "Conga room", "Drums",
+              "Warm room around the congas, clear of the slap.",
+              "", { { "type", 0.0f }, { "preDelay", 20.0f }, { "decay", 0.75f }, { "damping", 5000.0f }, { "modulation", 0.05f }, { "width", 0.8f },
+                    { "lowCut", 250.0f }, { "highCut", 5500.0f }, { "duck", 0.0f }, { "mix", 1.0f } },
+              -17.0f, "", 0.0f },
+            { "bongoSmallRoom", "Bongo small room", "Drums",
+              "Small room that keeps fast rolls clear.",
+              "", { { "type", 0.0f }, { "preDelay", 16.0f }, { "decay", 0.6f }, { "damping", 6000.0f }, { "modulation", 0.05f }, { "width", 0.8f },
+                    { "lowCut", 300.0f }, { "highCut", 6500.0f }, { "duck", 0.0f }, { "mix", 1.0f } },
+              -18.0f, "", 0.0f },
+            { "clapPlate", "Clap plate", "Drums",
+              "Plate that starts after the clap, so the hit stays dry.",
+              "", { { "type", 2.0f }, { "preDelay", 28.0f }, { "decay", 1.1f }, { "damping", 6000.0f }, { "modulation", 0.12f }, { "width", 1.0f },
+                    { "lowCut", 350.0f }, { "highCut", 6500.0f }, { "duck", 0.0f }, { "mix", 1.0f } },
+              -15.0f, "", 0.0f },
+            { "snapLongPlate", "Snap long plate", "Drums",
+              "Long plate that blooms after each snap.",
+              "", { { "type", 2.0f }, { "preDelay", 32.0f }, { "decay", 1.6f }, { "damping", 6000.0f }, { "modulation", 0.15f }, { "width", 1.0f },
+                    { "lowCut", 400.0f }, { "highCut", 7000.0f }, { "duck", 0.0f }, { "mix", 1.0f } },
+              -14.0f, "", 0.0f },
         };
 
         const std::vector<BuiltInPreset> echoPresets {
@@ -210,6 +253,13 @@ namespace ms::dsp
               "Narrow, crunchy quarter-note echo for ad-libs.",
               "", { { "mode", 0.0f }, { "character", 3.0f }, { "sync", 1.0f }, { "beatsLeft", 1.0f }, { "beatsRight", 1.0f }, { "offsetRight", 0.0f }, { "feedback", 0.25f }, { "saturation", 0.45f }, { "modulation", 0.1f }, { "width", 0.3f }, { "lowCut", 600.0f }, { "highCut", 2200.0f }, { "duck", -3.5f }, { "mix", 1.0f } },
               -13.0f, "", 0.0f },
+            // Percussion chains (ADR-0231).
+            { "snapSlapback", "Snap slapback", "Drums",
+              "One short echo for width. Starts silent: raise the send to hear it.",
+              "", { { "mode", 0.0f }, { "character", 0.0f }, { "sync", 0.0f }, { "beatsLeft", 0.5f }, { "beatsRight", 0.5f }, { "offsetRight", 0.0f },
+                    { "msLeft", 80.0f }, { "msRight", 80.0f }, { "feedback", 0.15f }, { "saturation", 0.0f }, { "modulation", 0.05f }, { "detune", 6.0f },
+                    { "width", 0.5f }, { "lowCut", 450.0f }, { "highCut", 3500.0f }, { "duck", 0.0f }, { "mix", 1.0f } },
+              std::nullopt, "", 0.0f },
         };
 
         const std::vector<BuiltInPreset> mrTonePresets {
@@ -310,6 +360,12 @@ namespace ms::dsp
               "4:1 with a 30 ms attack and the fastest release so hits stay in front. Aim for 2 to 4 dB GR.",
               "", { { "threshold", -23.0f }, { "ratio", 1.0f }, { "attack", 5.0f }, { "release", 0.0f }, { "scHpf", 90.0f }, { "makeup", 2.0f }, { "mix", 1.0f } },
               std::nullopt, "", 0.0f },
+            // Percussion chains (ADR-0231).
+            { "mrGluePercussionBusGlue", "Percussion Bus Glue", "Drums",
+              "Slow attack, Auto release. Aim for 1 to 2 dB.",
+              "", { { "threshold", -18.0f }, { "ratio", 0.0f }, { "attack", 5.0f }, { "release", 4.0f }, { "scHpf", 120.0f }, { "makeup", 1.5f },
+                    { "mix", 1.0f } },
+              std::nullopt, "", 0.0f },
         };
 
         const std::vector<BuiltInPreset> mrMultiCompPresets {
@@ -367,6 +423,12 @@ namespace ms::dsp
             { "mrDoublerAcousticGtr", "Acoustic Guitar Double", "Guitar",
               "Wide stereo acoustic shimmer with clean low end below 220 Hz.",
               "", { { "timeL", 12.0f }, { "detuneL", -7.0f }, { "timeR", 20.0f }, { "detuneR", 8.0f }, { "drift", 0.35f }, { "wetHpf", 220.0f }, { "width", 1.65f }, { "blend", 0.38f } },
+              std::nullopt, "", 0.0f },
+            // Percussion chains (ADR-0231).
+            { "mrDoublerClapMonoWidener", "Clap Mono Widener", "Drums",
+              "Widens a mono clap. Check it in mono.",
+              "", { { "timeL", 12.0f }, { "detuneL", -6.0f }, { "timeR", 19.0f }, { "detuneR", 6.0f }, { "drift", 0.35f }, { "wetHpf", 300.0f },
+                    { "width", 1.5f }, { "blend", 0.25f } },
               std::nullopt, "", 0.0f },
         };
 
@@ -587,6 +649,31 @@ namespace ms::dsp
               "Tight HPF/LPF framing with 2.4 kHz Black-curve forward bite that sits cleanly in dense mixes.",
               "", { { "mode", 1.0f }, { "hpfHz", 100.0f }, { "lpfHz", 9500.0f }, { "lfGain", 0.0f }, { "lfFreq", 120.0f }, { "lfBell", 0.0f }, { "lmfGain", -2.0f }, { "lmfFreq", 350.0f }, { "lmfQ", 1.4f }, { "hmfGain", 3.0f }, { "hmfFreq", 2400.0f }, { "hmfQ", 1.3f }, { "hfGain", 0.0f }, { "hfFreq", 8000.0f }, { "hfBell", 0.0f }, { "driveDb", 2.5f }, { "outputDb", -0.5f }, { "oversample", 0.0f } },
               std::nullopt, "", 0.0f },
+            // Percussion chains (ADR-0231).
+            { "mrSolidEqCongaWoodAndSlap", "Conga Wood and Slap", "Drums",
+              "Warm body and a clear slap, with the boxy range pulled back.",
+              "", { { "mode", 0.0f }, { "hpfHz", 90.0f }, { "lpfHz", 11000.0f }, { "lfGain", 2.0f }, { "lfFreq", 185.0f }, { "lfBell", 1.0f },
+                    { "lmfGain", -3.2f }, { "lmfFreq", 450.0f }, { "lmfQ", 1.5f }, { "hmfGain", 2.0f }, { "hmfFreq", 3200.0f }, { "hmfQ", 1.2f },
+                    { "hfGain", 0.0f }, { "hfFreq", 10000.0f }, { "hfBell", 0.0f }, { "driveDb", 0.0f }, { "outputDb", 0.0f }, { "oversample", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrSolidEqBongoFingerSnap", "Bongo Finger Snap", "Drums",
+              "Sits above the congas, with less hollow tone and more finger.",
+              "", { { "mode", 0.0f }, { "hpfHz", 155.0f }, { "lpfHz", 13000.0f }, { "lfGain", 1.5f }, { "lfFreq", 300.0f }, { "lfBell", 1.0f },
+                    { "lmfGain", -2.5f }, { "lmfFreq", 775.0f }, { "lmfQ", 1.8f }, { "hmfGain", 2.0f }, { "hmfFreq", 4200.0f }, { "hmfQ", 1.2f },
+                    { "hfGain", 0.0f }, { "hfFreq", 10000.0f }, { "hfBell", 0.0f }, { "driveDb", 0.0f }, { "outputDb", 0.0f }, { "oversample", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrSolidEqClapSmackAndAir", "Clap Smack and Air", "Drums",
+              "Less mud, more smack at 2 kHz and a little air.",
+              "", { { "mode", 0.0f }, { "hpfHz", 200.0f }, { "lpfHz", 20000.0f }, { "lfGain", 0.0f }, { "lfFreq", 80.0f }, { "lfBell", 0.0f },
+                    { "lmfGain", -2.5f }, { "lmfFreq", 500.0f }, { "lmfQ", 1.4f }, { "hmfGain", 2.5f }, { "hmfFreq", 2000.0f }, { "hmfQ", 1.1f },
+                    { "hfGain", 1.5f }, { "hfFreq", 9000.0f }, { "hfBell", 0.0f }, { "driveDb", 0.0f }, { "outputDb", 0.0f }, { "oversample", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrSolidEqPercussionBusTidy", "Percussion Bus Tidy", "Drums",
+              "A small low-mid cut and a touch of air for the whole section.",
+              "", { { "mode", 0.0f }, { "hpfHz", 20.0f }, { "lpfHz", 20000.0f }, { "lfGain", 0.0f }, { "lfFreq", 80.0f }, { "lfBell", 0.0f },
+                    { "lmfGain", -1.0f }, { "lmfFreq", 350.0f }, { "lmfQ", 1.2f }, { "hmfGain", 0.0f }, { "hmfFreq", 2500.0f }, { "hmfQ", 1.2f },
+                    { "hfGain", 0.5f }, { "hfFreq", 12000.0f }, { "hfBell", 0.0f }, { "driveDb", 0.0f }, { "outputDb", 0.0f }, { "oversample", 0.0f } },
+              std::nullopt, "", 0.0f },
         };
 
         const std::vector<BuiltInPreset> mrTapePresets {
@@ -613,6 +700,32 @@ namespace ms::dsp
             { "mrTapeParallelCrunch", "Parallel Tape Crunch", "Bass",
               "Heavy +18 dB tape drive blended 45% in parallel for thick harmonic sustain with dry punch.",
               "", { { "speed", 0.0f }, { "driveDb", 18.0f }, { "bumpDb", 2.4f }, { "hfRollHz", 12000.0f }, { "wowFlutter", 0.0f }, { "noiseOn", 0.0f }, { "mix", 0.45f }, { "outputDb", -1.0f } },
+              std::nullopt, "", 0.0f },
+            // Percussion chains (ADR-0231).
+            { "mrTapeShakerSoftTop", "Shaker Soft Top", "Drums",
+              "Gentle tape that smooths the metallic edge.",
+              "", { { "speed", 1.0f }, { "driveDb", 5.0f }, { "bumpDb", 1.5f }, { "hfRollHz", 14500.0f }, { "wowFlutter", 0.0f }, { "noiseOn", 0.0f },
+                    { "mix", 1.0f }, { "outputDb", -0.5f } },
+              std::nullopt, "", 0.0f },
+            { "mrTapeTambourineGlue", "Tambourine Glue", "Drums",
+              "Tape that rounds the top and holds the part together.",
+              "", { { "speed", 1.0f }, { "driveDb", 6.0f }, { "bumpDb", 1.5f }, { "hfRollHz", 13500.0f }, { "wowFlutter", 0.0f }, { "noiseOn", 0.0f },
+                    { "mix", 1.0f }, { "outputDb", -1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrTapeSnapWarmBody", "Snap Warm Body", "Drums",
+              "Light tape for a fuller click.",
+              "", { { "speed", 1.0f }, { "driveDb", 5.0f }, { "bumpDb", 1.5f }, { "hfRollHz", 15000.0f }, { "wowFlutter", 0.0f }, { "noiseOn", 0.0f },
+                    { "mix", 1.0f }, { "outputDb", -1.5f } },
+              std::nullopt, "", 0.0f },
+            { "mrTapePercussionBusTape", "Percussion Bus Tape", "Drums",
+              "Light tape that rounds the combined highs.",
+              "", { { "speed", 1.0f }, { "driveDb", 3.5f }, { "bumpDb", 1.5f }, { "hfRollHz", 16000.0f }, { "wowFlutter", 0.0f }, { "noiseOn", 0.0f },
+                    { "mix", 1.0f }, { "outputDb", -1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrTapeBongoWarmTape", "Bongo Warm Tape", "Drums",
+              "Tape warmth in place of Mr Boss.",
+              "", { { "speed", 1.0f }, { "driveDb", 5.0f }, { "bumpDb", 1.5f }, { "hfRollHz", 15000.0f }, { "wowFlutter", 0.0f }, { "noiseOn", 0.0f },
+                    { "mix", 1.0f }, { "outputDb", -1.0f } },
               std::nullopt, "", 0.0f },
         };
 
@@ -1000,6 +1113,12 @@ namespace ms::dsp
               "5 ms attack brings up the body and ring behind the crack. Aim for 4 to 8 dB.",
               "", { { "threshold", -20.0f }, { "ratio", 5.0f }, { "attack", 5.0f }, { "release", 160.0f }, { "knee", 5.0f }, { "makeup", 3.5f }, { "mix", 1.0f } },
               std::nullopt, "", 0.0f },
+            // Percussion chains (ADR-0231).
+            { "mrCompressorSnapEvenOut", "Snap Even Out", "Drums",
+              "Evens out soft and loud snaps. Aim for 2 to 4 dB.",
+              "", { { "threshold", -17.5f }, { "ratio", 3.5f }, { "attack", 3.0f }, { "release", 80.0f }, { "knee", 6.0f }, { "makeup", 2.0f },
+                    { "mix", 1.0f } },
+              std::nullopt, "", 0.0f },
         };
 
         // Mr EQ (40)
@@ -1169,6 +1288,17 @@ namespace ms::dsp
               "270 Hz low cut, +1.5 dB at 900 Hz. Use a level-matched comparison on the full section.",
               "", { { "lowCut", 270.0f }, { "lowGain", -1.0f }, { "midFreq", 900.0f }, { "midGain", 1.5f }, { "midQ", 0.9f }, { "highGain", -2.0f }, { "highCut", 4200.0f } },
               std::nullopt, "", 0.0f },
+            // Percussion chains (ADR-0231).
+            { "mrEqShakerCleanUp", "Shaker Clean-up", "Rhythm",
+              "Clears the low clutter and eases 4.2 kHz so the vocal stays in front.",
+              "", { { "lowCut", 500.0f }, { "lowGain", 0.0f }, { "midFreq", 4200.0f }, { "midGain", -2.5f }, { "midQ", 1.5f }, { "highGain", 0.0f },
+                    { "highCut", 15000.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrEqTambourineRingCut", "Tambourine Ring Cut", "Rhythm",
+              "Narrow cut where the jingles ring. Lower the low cut if you want the palm hit.",
+              "", { { "lowCut", 375.0f }, { "lowGain", 0.0f }, { "midFreq", 7000.0f }, { "midGain", -3.2f }, { "midQ", 2.5f }, { "highGain", 0.0f },
+                    { "highCut", 20000.0f } },
+              std::nullopt, "", 0.0f },
         };
 
         // Mr De-esser (20)
@@ -1256,6 +1386,15 @@ namespace ms::dsp
             { "mrDeEsserMixAirGuard", "Mix Air Guard", "Music",
               "Highs only at 10000 Hz, up to 2 dB reduction. Check the brightest attacks and listen for lost detail.",
               "", { { "freq", 10000.0f }, { "threshold", -20.0f }, { "range", -2.0f }, { "wide", 0.0f }, { "listen", 0.0f } },
+              std::nullopt, "", 0.0f },
+            // Percussion chains (ADR-0231).
+            { "mrDeEsserShakerAccentTamer", "Shaker Accent Tamer", "Music",
+              "Highs only. Catches loud accents and leaves the quiet strokes bright.",
+              "", { { "freq", 7200.0f }, { "threshold", -17.0f }, { "range", -3.5f }, { "wide", 0.0f }, { "listen", 0.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrDeEsserTambourineJingleControl", "Tambourine Jingle Control", "Music",
+              "Highs only. Holds back the brightest hits.",
+              "", { { "freq", 8000.0f }, { "threshold", -18.5f }, { "range", -4.0f }, { "wide", 0.0f }, { "listen", 0.0f } },
               std::nullopt, "", 0.0f },
         };
 
@@ -1640,6 +1779,11 @@ namespace ms::dsp
               "60 ms hold, 120 ms release, 36 dB attenuation. Listen for chopped note tails in the quietest section.",
               "", { { "threshold", -40.0f }, { "attack", 2.0f }, { "hold", 60.0f }, { "release", 120.0f }, { "range", -36.0f } },
               std::nullopt, "", 0.0f },
+            // Percussion chains (ADR-0231).
+            { "mrGateCongaLiveMic", "Conga Live Mic", "Drums",
+              "Gentle gate for live mics. The long release keeps the open tones whole.",
+              "", { { "threshold", -45.0f }, { "attack", 1.0f }, { "hold", 50.0f }, { "release", 250.0f }, { "range", -12.0f } },
+              std::nullopt, "", 0.0f },
         };
 
 
@@ -1857,6 +2001,19 @@ namespace ms::dsp
               "11 dB drive, 93% softness. Deliberate distortion. Start at low monitor level.",
               "", { { "drive", 11.0f }, { "ceiling", -2.0f }, { "softness", 0.93f }, { "output", -9.0f }, { "mix", 0.55f }, { "oversample", 1.0f } },
               std::nullopt, "", 0.0f },
+            // Percussion chains (ADR-0231).
+            { "mrSoftClipperTambourinePeakTrim", "Tambourine Peak Trim", "Drums",
+              "Trims the extreme jingle peaks before the compressor.",
+              "", { { "drive", 2.5f }, { "ceiling", -1.5f }, { "softness", 0.6f }, { "output", -2.5f }, { "mix", 1.0f }, { "oversample", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrSoftClipperClapSpikeTrim", "Clap Spike Trim", "Drums",
+              "Trims needle-thin spikes so claps can sit louder.",
+              "", { { "drive", 3.0f }, { "ceiling", -1.0f }, { "softness", 0.42f }, { "output", -2.5f }, { "mix", 1.0f }, { "oversample", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrSoftClipperSnapRoundOff", "Snap Round Off", "Drums",
+              "Rounds off the sharp one-millisecond peaks.",
+              "", { { "drive", 2.2f }, { "ceiling", -1.5f }, { "softness", 0.6f }, { "output", -2.0f }, { "mix", 1.0f }, { "oversample", 1.0f } },
+              std::nullopt, "", 0.0f },
         };
 
         // Mr Transient shaper (20)
@@ -1944,6 +2101,27 @@ namespace ms::dsp
             { "mrTransientShaperRoundedLoop", "Rounded Loop", "Bus",
               "Attack -20%, sustain -14%. Compare the groove with the bypassed bus.",
               "", { { "attack", -0.2f }, { "sustain", -0.14f }, { "output", 0.0f }, { "mix", 0.85f } },
+              std::nullopt, "", 0.0f },
+            // Percussion chains (ADR-0231).
+            { "mrTransientShaperShakerEvenGroove", "Shaker Even Groove", "Drums",
+              "Rounds the sharp grains and fills the gaps between strokes.",
+              "", { { "attack", -0.25f }, { "sustain", 0.15f }, { "output", 5.0f }, { "mix", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrTransientShaperCongaTightSlap", "Conga Tight Slap", "Drums",
+              "A clearer slap and a shorter ring for busy arrangements.",
+              "", { { "attack", 0.18f }, { "sustain", -0.15f }, { "output", -2.0f }, { "mix", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrTransientShaperBongoCrispRolls", "Bongo Crisp Rolls", "Drums",
+              "Keeps fast rolls crisp and tight.",
+              "", { { "attack", 0.2f }, { "sustain", -0.12f }, { "output", -5.0f }, { "mix", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrTransientShaperClapTightSnap", "Clap Tight Snap", "Drums",
+              "A snappier front and a shorter tail. Use a negative attack behind a snare.",
+              "", { { "attack", 0.22f }, { "sustain", -0.1f }, { "output", -6.5f }, { "mix", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrTransientShaperSnapNaturalTail", "Snap Natural Tail", "Drums",
+              "Softer front and more of the natural tail.",
+              "", { { "attack", -0.18f }, { "sustain", 0.2f }, { "output", 4.5f }, { "mix", 1.0f } },
               std::nullopt, "", 0.0f },
         };
 
@@ -2642,6 +2820,28 @@ namespace ms::dsp
                     { "s2_vca", 0.0f }, { "s2_fet", 0.0f }, { "s2_opto", 0.0f }, { "s2_ext", 0.0f }, { "input_gain", 0.0f },
                     { "mix", 1.0f }, { "oversample_4x", 0.0f }, { "power", 1.0f } },
               std::nullopt, "", 0.0f },
+            // Percussion chains (ADR-0231).
+            { "mrComperoCongaGroove", "Conga Groove", "Drums",
+              "One FET stage that lets the slap through first. Aim for 3 to 5 dB.",
+              "", { { "s1_threshold", 0.5f }, { "s1_ratio", 4.0f }, { "s1_attack", 15.0f }, { "s1_release", 0.11f }, { "s1_hpf", 110.0f }, { "s1_makeup", 4.0f },
+                    { "s1_vca", 0.0f }, { "s1_fet", 1.0f }, { "s1_opto", 0.0f }, { "s2_threshold", 0.0f }, { "s2_ratio", 2.0f }, { "s2_attack", 20.0f },
+                    { "s2_release", 0.4f }, { "s2_hpf", 20.0f }, { "s2_makeup", 0.0f }, { "s2_vca", 0.0f }, { "s2_fet", 0.0f }, { "s2_opto", 0.0f },
+                    { "s2_ext", 0.0f }, { "input_gain", 0.0f }, { "mix", 1.0f }, { "oversample_4x", 0.0f }, { "power", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrComperoBongoQuickControl", "Bongo Quick Control", "Drums",
+              "One quick FET stage for the high drum. Aim for 3 to 5 dB.",
+              "", { { "s1_threshold", 0.5f }, { "s1_ratio", 4.0f }, { "s1_attack", 8.0f }, { "s1_release", 0.08f }, { "s1_hpf", 160.0f }, { "s1_makeup", 3.0f },
+                    { "s1_vca", 0.0f }, { "s1_fet", 1.0f }, { "s1_opto", 0.0f }, { "s2_threshold", 0.0f }, { "s2_ratio", 2.0f }, { "s2_attack", 20.0f },
+                    { "s2_release", 0.4f }, { "s2_hpf", 20.0f }, { "s2_makeup", 0.0f }, { "s2_vca", 0.0f }, { "s2_fet", 0.0f }, { "s2_opto", 0.0f },
+                    { "s2_ext", 0.0f }, { "input_gain", 0.0f }, { "mix", 1.0f }, { "oversample_4x", 0.0f }, { "power", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrComperoClapPunch", "Clap Punch", "Drums",
+              "One FET stage with a slow attack for punch. Aim for 3 to 6 dB.",
+              "", { { "s1_threshold", -0.5f }, { "s1_ratio", 5.0f }, { "s1_attack", 15.0f }, { "s1_release", 0.07f }, { "s1_hpf", 20.0f }, { "s1_makeup", 3.5f },
+                    { "s1_vca", 0.0f }, { "s1_fet", 1.0f }, { "s1_opto", 0.0f }, { "s2_threshold", 0.0f }, { "s2_ratio", 2.0f }, { "s2_attack", 20.0f },
+                    { "s2_release", 0.4f }, { "s2_hpf", 20.0f }, { "s2_makeup", 0.0f }, { "s2_vca", 0.0f }, { "s2_fet", 0.0f }, { "s2_opto", 0.0f },
+                    { "s2_ext", 0.0f }, { "input_gain", 0.0f }, { "mix", 0.85f }, { "oversample_4x", 0.0f }, { "power", 1.0f } },
+              std::nullopt, "", 0.0f },
         };
         const std::vector<BuiltInPreset> mrOssPresets {
             { "mrOssInitDefault", "00 - Init (Default)", "Utility",
@@ -2769,6 +2969,13 @@ namespace ms::dsp
               "", { { "input_db", 8.0f }, { "output_db", 0.0f }, { "ratio", 0.0f }, { "attack_ms", 2.0f }, { "release_ms", 572.0f },
                     { "mix_pct", 1.0f }, { "sc_hpf_hz", 500.0f }, { "sc_mid_freq_hz", 500.0f }, { "sc_mid_gain_db", -6.0f },
                     { "sc_hf_db", 0.0f }, { "ext_sc", 0.0f }, { "interstage", 1.0f }, { "power", 1.0f }, { "oversample_4x", 1.0f } },
+              std::nullopt, "", 0.0f },
+            // Percussion chains (ADR-0231).
+            { "mrOssTambourineHFLimiter", "Tambourine HF Limiter", "Drums",
+              "Listens mostly to the highs, so only bright hits are held back.",
+              "", { { "input_db", 14.5f }, { "output_db", 4.0f }, { "ratio", 1.0f }, { "attack_ms", 0.6f }, { "release_ms", 160.0f }, { "mix_pct", 1.0f },
+                    { "sc_hpf_hz", 20.0f }, { "sc_mid_freq_hz", 2500.0f }, { "sc_mid_gain_db", 0.0f }, { "sc_hf_db", -5.0f }, { "ext_sc", 0.0f }, { "interstage", 1.0f },
+                    { "power", 1.0f }, { "oversample_4x", 0.0f } },
               std::nullopt, "", 0.0f },
         };
         // BEGIN mrBritie (ADR-0189): 41 original factory rows. Every row sets all 34 parameters explicitly.
@@ -3473,6 +3680,27 @@ namespace ms::dsp
               "Heavy vintage midrange warmth and damped highs for room mics that you want to hear as a hazy wall.",
               "", { { "type", 5.0f }, { "drive", 0.76f }, { "mix", 0.80f }, { "out_db", -2.5f },
                     { "oversample_4x", 1.0f }, { "active", 1.0f } },
+              std::nullopt, "", 0.0f },
+            // Percussion chains (ADR-0231).
+            { "mrBossCongaWoodyWeight", "Conga Woody Weight", "Drums",
+              "Warm harmonics that give the shell more weight.",
+              "", { { "type", 4.0f }, { "drive", 0.38f }, { "mix", 0.48f }, { "out_db", 0.0f }, { "oversample_4x", 1.0f }, { "active", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrBossBongoCutThrough", "Bongo Cut-through", "Drums",
+              "Midrange harmonics that help the drum cut through guitars.",
+              "", { { "type", 1.0f }, { "drive", 0.32f }, { "mix", 0.42f }, { "out_db", 0.0f }, { "oversample_4x", 1.0f }, { "active", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrBossClapEdge", "Clap Edge", "Drums",
+              "Edgy harmonics, blended with the dry clap.",
+              "", { { "type", 0.0f }, { "drive", 0.42f }, { "mix", 0.5f }, { "out_db", 0.0f }, { "oversample_4x", 1.0f }, { "active", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrBossTambourineSilk", "Tambourine Silk", "Drums",
+              "Silky harmonics in place of tape.",
+              "", { { "type", 3.0f }, { "drive", 0.3f }, { "mix", 0.45f }, { "out_db", -0.5f }, { "oversample_4x", 1.0f }, { "active", 1.0f } },
+              std::nullopt, "", 0.0f },
+            { "mrBossSnapSilk", "Snap Silk", "Drums",
+              "Silky harmonics in place of tape.",
+              "", { { "type", 3.0f }, { "drive", 0.3f }, { "mix", 0.4f }, { "out_db", 0.0f }, { "oversample_4x", 1.0f }, { "active", 1.0f } },
               std::nullopt, "", 0.0f },
             { "mrBossB01BassGuitarBassyGrowl", "B01 Bass Guitar - Bassy Growl", "Bass",
               "Warm low-end weight with a growling 250-900 Hz midrange so a bass guitar is heard on small speakers.",

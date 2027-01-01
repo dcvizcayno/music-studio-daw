@@ -251,8 +251,8 @@ TEST_CASE ("Echo delay modes", "[dsp][echo]")
 
 TEST_CASE ("Return-bus presets are complete and linked", "[dsp][space][presets]")
 {
-    CHECK (builtInPresets (EffectType::spaceReverb).size() == 10);
-    CHECK (builtInPresets (EffectType::echoDelay).size() == 9);
+    CHECK (builtInPresets (EffectType::spaceReverb).size() == 16);
+    CHECK (builtInPresets (EffectType::echoDelay).size() == 10);
     int throws = 0;
     for (auto type : { EffectType::spaceReverb, EffectType::echoDelay })
         for (const auto& p : builtInPresets (type))
@@ -280,7 +280,7 @@ TEST_CASE ("Return-bus presets are complete and linked", "[dsp][space][presets]"
                 CHECK (p.feedsIntoDb < 0.0f);
             }
         }
-    CHECK (throws == 2);   // the two throw delays start with the send off
+    CHECK (throws == 3);   // the throw delays and the snap slapback start with the send off
 }
 
 TEST_CASE ("Space mix glides smoothly and Echo blocks feedback DC across sample rates (ADR-0127)", "[dsp][space]")

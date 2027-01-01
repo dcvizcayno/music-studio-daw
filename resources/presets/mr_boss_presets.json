@@ -172,6 +172,81 @@
       }
     },
     {
+      "id": "mrBossCongaWoodyWeight",
+      "name": "Conga Woody Weight",
+      "group": "Drums",
+      "description": "Warm harmonics that give the shell more weight.",
+      "readOnly": true,
+      "params": {
+        "type": 4.0,
+        "drive": 0.38,
+        "mix": 0.48,
+        "out_db": 0.0,
+        "oversample_4x": 1.0,
+        "active": 1.0
+      }
+    },
+    {
+      "id": "mrBossBongoCutThrough",
+      "name": "Bongo Cut-through",
+      "group": "Drums",
+      "description": "Midrange harmonics that help the drum cut through guitars.",
+      "readOnly": true,
+      "params": {
+        "type": 1.0,
+        "drive": 0.32,
+        "mix": 0.42,
+        "out_db": 0.0,
+        "oversample_4x": 1.0,
+        "active": 1.0
+      }
+    },
+    {
+      "id": "mrBossClapEdge",
+      "name": "Clap Edge",
+      "group": "Drums",
+      "description": "Edgy harmonics, blended with the dry clap.",
+      "readOnly": true,
+      "params": {
+        "type": 0.0,
+        "drive": 0.42,
+        "mix": 0.5,
+        "out_db": 0.0,
+        "oversample_4x": 1.0,
+        "active": 1.0
+      }
+    },
+    {
+      "id": "mrBossTambourineSilk",
+      "name": "Tambourine Silk",
+      "group": "Drums",
+      "description": "Silky harmonics in place of tape.",
+      "readOnly": true,
+      "params": {
+        "type": 3.0,
+        "drive": 0.3,
+        "mix": 0.45,
+        "out_db": -0.5,
+        "oversample_4x": 1.0,
+        "active": 1.0
+      }
+    },
+    {
+      "id": "mrBossSnapSilk",
+      "name": "Snap Silk",
+      "group": "Drums",
+      "description": "Silky harmonics in place of tape.",
+      "readOnly": true,
+      "params": {
+        "type": 3.0,
+        "drive": 0.3,
+        "mix": 0.4,
+        "out_db": 0.0,
+        "oversample_4x": 1.0,
+        "active": 1.0
+      }
+    },
+    {
       "id": "mrBossB01BassGuitarBassyGrowl",
       "name": "B01 Bass Guitar - Bassy Growl",
       "group": "Bass",

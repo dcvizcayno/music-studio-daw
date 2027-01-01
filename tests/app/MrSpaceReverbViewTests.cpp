@@ -153,7 +153,7 @@ TEST_CASE ("Mr Space Reverb v5.1 parameter contract, tap timing, time span, form
 
     // 2. All 10 factory presets exist, are 100% wet, and retain send metadata
     const auto& presets = dsp::builtInPresets (dsp::EffectType::spaceReverb);
-    REQUIRE (presets.size() == 10);
+    REQUIRE (presets.size() == 16);
     for (const auto& p : presets)
     {
         const auto vals = dsp::valuesFor (dsp::EffectType::spaceReverb, p);

@@ -185,7 +185,7 @@ TEST_CASE ("Mr Tape v5.1 parameter contract, speed physics, filter math, VU cali
     CHECK (fx->latencySamples() == 16);
 
     const auto& presets = dsp::builtInPresets (dsp::EffectType::mrTape);
-    REQUIRE (presets.size() == 6);
+    REQUIRE (presets.size() == 11);
 
     // 2. Speed physics tables & effective HF roll-off clamping
     CHECK (MrTapeView::speedHpfHz (0) == Approx (22.0));

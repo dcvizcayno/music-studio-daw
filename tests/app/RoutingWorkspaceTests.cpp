@@ -256,3 +256,120 @@ TEST_CASE ("Switching a variant is one undo step, and asking changes nothing", "
     REQUIRE (studio.undo());
     CHECK (studio.project().mixer == edited);
 }
+
+namespace
+{
+    /** Saves a picture of the view when MS_SHOTS names a folder (reviews only). */
+    void shot (app::RoutingView& view, const juce::String& name)
+    {
+        const auto folder = juce::SystemStats::getEnvironmentVariable ("MS_SHOTS", {});
+        if (folder.isEmpty())
+            return;
+        juce::FileOutputStream out (juce::File (folder).getChildFile (name + ".png"));
+        REQUIRE (out.openedOk());
+        out.setPosition (0);
+        out.truncate();
+        juce::PNGImageFormat().writeImageToStream (view.createComponentSnapshot (view.getLocalBounds(), true, 1.5f), out);
+    }
+
+    /** Six percussion tracks, added the way the app adds a track. */
+    std::vector<int> addPercussion (app::Studio& studio)
+    {
+        std::vector<int> channels;
+        for (const auto* name : { "Shakers", "Tambourines", "Congas", "Bongos", "Claps", "Snaps" })
+        {
+            const auto before = studio.project().mixer.size();
+            const auto c = model::routing::giveTrackChannel (studio.project(), studio.project().addTrack (name));
+            REQUIRE (c > 0);
+            studio.project().mixer[static_cast<size_t> (c)].name = name;
+            studio.autoChainNewChannels (before);
+            channels.push_back (c);
+        }
+        return channels;
+    }
+}
+
+TEST_CASE ("Six percussion tracks load their chains and share the Percussion bus (ADR-0231)", "[routing][percussion]")
+{
+    ScopedJuceGui gui;
+    app::Studio studio;
+    app::RoutingView view (studio);
+    view.setSize (1600, 900);
+    view.setVisible (true);
+
+    SECTION ("new song")
+    {
+        studio.setFactoryRouting (true);
+        studio.newSong (false);
+        const auto channels = addPercussion (studio);
+        auto& song = studio.project();
+        const auto bus = model::chains::factoryChannel (song, "bus.percussion");
+        REQUIRE (bus > 0);
+        for (const auto c : channels)
+            CHECK (song.mixer[static_cast<size_t> (c)].output == bus);
+        CHECK (song.mixer[static_cast<size_t> (bus)].effects.size() == 3);
+        view.tidyLayout();
+        view.fitAll();
+        view.refreshNow();
+        shot (view, "new-song-graph");
+        view.showLanes();
+        view.tick();
+        shot (view, "new-song-lanes");
+    }
+
+    SECTION ("an earlier song, chain by chain")
+    {
+        // As in the app today: the setting is on, and the song keeps the original rules.
+        studio.setFactoryRouting (true);
+        model::Project start;
+        REQUIRE (start.roleRules == model::RoleRules::original);
+        studio.newSongFrom (start, {});
+        const auto channels = addPercussion (studio);
+        for (const auto c : channels)   // "Shakers" and "Tambourines" got nothing before
+            CHECK_FALSE (studio.project().mixer[static_cast<size_t> (c)].effects.empty());
+
+        view.tidyLayout();
+        view.fitAll();
+        view.refreshNow();
+        shot (view, "earlier-song-before");
+        size_t i = 0;
+        for (const auto* id : { "factory.shaker", "factory.tambourine", "factory.conga", "factory.bongo", "factory.clap", "factory.snap" })
+        {
+            INFO (id);
+            const auto c = channels[i++];
+            // A send the track has already is the user's: it stays, and no new one is added.
+            if (const auto had = studio.project().mixer[static_cast<size_t> (c)].sends; ! had.empty())
+            {
+                REQUIRE (studio.switchChain (c, { id, {}, {} }, true).changedSomething());
+                CHECK (studio.project().mixer[static_cast<size_t> (c)].sends == had);
+                REQUIRE (studio.undo());
+                studio.project().mixer[static_cast<size_t> (c)].sends.clear();   // removed: the chain's own can load
+            }
+            CHECK (studio.switchChain (c, { id, {}, {} }).needsYes);   // it has effects already
+            CHECK_FALSE (studio.switchChain (c, { id, {}, {} }, true).refused);
+            const auto m = studio.project().mixer[static_cast<size_t> (c)];
+            CHECK (m.factoryChain.chainId == id);
+            CHECK (m.effects.size() == app::signalChains::factory().chainFor (std::string (id).substr (8))->inserts.size());
+            const auto* chain = app::signalChains::factory().chainFor (std::string (id).substr (8));
+            REQUIRE (m.sends.size() == chain->sends.size());
+            for (size_t n = 0; n < m.sends.size(); ++n)
+            {
+                CHECK (m.sends[n].target == model::chains::factoryChannel (studio.project(), "return." + chain->sends[n].returnId));
+                CHECK ((m.sends[n].level == 0.0f) == chain->sends[n].isThrow);
+            }
+            CHECK (studio.project().mixer[static_cast<size_t> (m.output)].name == "Drums bus");   // a chain never moves a routed track
+            model::chains::Options routing;
+            routing.loadChains = false;
+            CHECK_FALSE (studio.switchChain (c, { id, {}, {} }, true, routing).refused);
+            CHECK (studio.project().mixer[static_cast<size_t> (c)].output == model::chains::factoryChannel (studio.project(), "bus.percussion"));
+        }
+        view.tidyLayout();
+        view.fitAll();
+        view.refreshNow();
+        shot (view, "earlier-song-after");
+        for (size_t u = 0; u < 13; ++u)
+            studio.undo();
+        for (const auto c : channels)
+            CHECK (studio.project().mixer[static_cast<size_t> (c)].factoryChain.chainId.empty());
+    }
+}

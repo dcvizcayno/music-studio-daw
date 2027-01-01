@@ -23,7 +23,7 @@ namespace
 TEST_CASE ("Studio EQ presets: unique ids, known groups, every band fits", "[dsp][studioEq][presets]")
 {
     const auto& list = studioEq::presets();
-    REQUIRE (list.size() == 152);
+    REQUIRE (list.size() == 153);
     std::set<std::string> ids, names;
     const auto& groups = studioEq::presetGroups();
     for (const auto& p : list)

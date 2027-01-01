@@ -161,7 +161,7 @@ namespace
     }
 }
 
-TEST_CASE ("Mr OSS 14-parameter contract, 21 factory presets, latencies, VU knots and deterministic audio", "[ui][mrOss]")
+TEST_CASE ("Mr OSS 14-parameter contract, 22 factory presets, latencies, VU knots and deterministic audio", "[ui][mrOss]")
 {
     const auto& specs = dsp::paramSpecs (dsp::EffectType::mrOss);
     REQUIRE (specs.size() == 14u);
@@ -191,7 +191,7 @@ TEST_CASE ("Mr OSS 14-parameter contract, 21 factory presets, latencies, VU knot
     CHECK (MrOssView::vuNormForGrDb (  0.0f) == Approx (1.00f));
 
     const auto& presets = dsp::builtInPresets (dsp::EffectType::mrOss);
-    REQUIRE (presets.size() == 21u);
+    REQUIRE (presets.size() == 22u);
     CHECK (presets[0].name == "00 - Init (Default)");
 
     const auto kickVals  = presetValuesByName ("Kick Drum - Thump & Beater Snap");

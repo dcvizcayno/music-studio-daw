@@ -136,7 +136,7 @@ TEST_CASE ("Signal chains edited in the app save and read back the same", "[chai
 TEST_CASE ("Chains can use built-in presets and send to returns", "[chains][returns]")
 {
     const auto& set = app::signalChains::builtIn();
-    CHECK (set.returns.size() == 19);   // every Space and Echo preset
+    CHECK (set.returns.size() == 26);   // every Space and Echo preset
     const auto* plate = set.returnSpec ("vocalLeadPlate");
     REQUIRE (plate != nullptr);
     CHECK (plate->name == "Lead vocal plate");

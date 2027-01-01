@@ -235,7 +235,7 @@ TEST_CASE ("Mr Transient Shaper v5.1 contract, model equations, presets, interac
 
     // 2. All 20 factory presets across 4 groups (Drums 10, Strings 6, Keys 2, Bus 2)
     const auto& presets = dsp::builtInPresets (dsp::EffectType::transientShaper);
-    REQUIRE (presets.size() == 20u);
+    REQUIRE (presets.size() == 25u);
     int drums = 0, strings = 0, keys = 0, bus = 0;
     for (const auto& p : presets)
     {
@@ -248,7 +248,7 @@ TEST_CASE ("Mr Transient Shaper v5.1 contract, model equations, presets, interac
         for (float v : vals)
             CHECK (std::isfinite (v));
     }
-    CHECK (drums == 10);
+    CHECK (drums == 15);
     CHECK (strings == 6);
     CHECK (keys == 2);
     CHECK (bus == 2);

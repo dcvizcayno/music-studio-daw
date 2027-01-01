@@ -267,7 +267,7 @@ TEST_CASE ("Mr Gate v5.1 contract, DSP extremes, meter/transfer math, interactiv
 
     // 4. All 20 factory presets (7 Vocals, 7 Drums, 6 Music) execute cleanly & deterministically
     const auto& presets = dsp::builtInPresets (dsp::EffectType::gate);
-    REQUIRE (presets.size() == 20u);
+    REQUIRE (presets.size() == 21u);
     int vocals = 0, drums = 0, music = 0;
     for (const auto& p : presets)
     {
@@ -281,7 +281,7 @@ TEST_CASE ("Mr Gate v5.1 contract, DSP extremes, meter/transfer math, interactiv
         REQUIRE (std::isfinite (audio.back()));
     }
     CHECK (vocals == 7);
-    CHECK (drums == 7);
+    CHECK (drums == 8);
     CHECK (music == 6);
 
     // 5. Real EffectEditor interaction: views, readouts, graph drags + Escape cancel + undo/redo, history ring, Looks & zoom

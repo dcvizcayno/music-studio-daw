@@ -488,6 +488,29 @@
         "power": 1.0,
         "oversample_4x": 1.0
       }
+    },
+    {
+      "id": "mrOssTambourineHFLimiter",
+      "name": "Tambourine HF Limiter",
+      "group": "Drums",
+      "description": "Listens mostly to the highs, so only bright hits are held back.",
+      "readOnly": true,
+      "params": {
+        "input_db": 14.5,
+        "output_db": 4.0,
+        "ratio": 1.0,
+        "attack_ms": 0.600000024,
+        "release_ms": 160.0,
+        "mix_pct": 1.0,
+        "sc_hpf_hz": 20.0,
+        "sc_mid_freq_hz": 2500.0,
+        "sc_mid_gain_db": 0.0,
+        "sc_hf_db": -5.0,
+        "ext_sc": 0.0,
+        "interstage": 1.0,
+        "power": 1.0,
+        "oversample_4x": 0.0
+      }
     }
   ]
 }

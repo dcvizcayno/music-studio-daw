@@ -3124,3 +3124,22 @@ Short records of decisions that shape the project. Newest last. Status is one of
 - **Security:** no network access, telemetry or new dependency.
 - **Rollback:** revert the code. No file format changed.
 - **Tests:** `[noteshape]` in `tests/model/NoteShapeTests.cpp` and `[notecontrols]` in `tests/app/PianoNoteControlsTests.cpp`.
+
+## ADR-0231: Percussion Roles, Chains And Presets
+
+- **Status:** Accepted (31 Dec 2026). The owner gave settings for shakers, tambourines, congas, bongos, claps, snaps and a percussion bus, asked that each effect be saved as a reusable preset, and approved the plan and its mockup before any code changed.
+- **Cause:** all percussion shared one chain. Its 500 Hz cut in the original set thins congas and bongos, and the original names missed "Shakers" and "Tambourines", so those tracks got no chain at all.
+- **Decision:**
+  - **Names:** new roles shaker, tambourine, conga, bongo and snap, singular and plural. Songs with the original rules also accept the two missing plurals, as percussion. Two kinds on one track keep the broader role.
+  - **Chains:** one each for the five new roles and a new one for clap, all in `factory_chains.json`. Every control is set when the chain loads. Nine variants cover the alternatives in the owner's notes.
+  - **Percussion bus:** Mr Solid-EQ, Mr Glue, Mr Tape. All six tracks feed it, so claps and snaps leave the Drums bus.
+  - **Returns:** six reverbs of their own, and a slapback for snaps whose send starts silent.
+  - **Presets:** 44, one for each effect in the chains and five for the alternatives (43 shared, one for Mr Studio EQ). The chains point at the presets, so the two cannot drift apart.
+  - **Levels:** compressor and de-esser thresholds were measured on sound font percussion trimmed to -18 dB RMS, then rounded to 0.5 dB. The bus threshold is a middle value: 0.9 to 2.0 dB of reduction across four mixes of the finished tracks. Make-up levels match each step to its input. Clipper drives are the owner's numbers, not measured: on the test claps the clipper takes 4 to 5 dB.
+- **Different from the notes:** Mr Compero's FET stage replaces Mr FET on congas, bongos and claps, because Mr FET's slowest attack is 0.8 ms. Mr EQ replaces Mr Solid-EQ on shakers and tambourines, because its high-pass stops at 350 Hz. The optional 2.5 to 3.5 kHz dip on tambourines is left out, because Mr EQ has one mid band.
+- **Existing songs:** opening one changes nothing. The set's revision is now 2, so the next chain or version change on any track with a factory chain from before, percussion or not, asks first and replaces the whole chain. A song's own Percussion group keeps the effects it has. In a song with the original rules, a track without a factory chain that already feeds a bus or has a send keeps both when its chain changes, as for every chain: its routing is a second choice in the same panel, and the new reverb comes only when the track had no send. The whole outgoing set is in `shipped_chains.json`.
+- **Unchanged:** the general Percussion chain and its variant, the original chain set, all existing presets and parameters, the song format and the engine.
+- **Limits:** the values are starting points, measured on sampled sounds. Snaps were measured on a made-up click, because the sound font has none. Conga, bongo and clap tracks can peak a little above 0 dBFS inside the mixer at that level.
+- **Security:** no network access, telemetry or new dependency.
+- **Rollback:** revert the code. A song saved with one of the new roles keeps its effects and sends, which are ordinary channel data.
+- **Tests:** `[roles]` in `tests/model/RolesTests.cpp`, `[percussion]` in `tests/app/FactoryChainsTests.cpp`, `RoutingWorkspaceTests.cpp` and `ChainSwitchPanelTests.cpp`, and the approved values in `tests/fixtures/factory-routing/`.

@@ -333,7 +333,7 @@ TEST_CASE ("Mr Solid-EQ v5.1 static geometry, exact DSP response parity & source
         CHECK (std::string (specs[i].id) == expectedIds[i]);
 
     const auto& presets = dsp::builtInPresets (dsp::EffectType::mrSolidEq);
-    REQUIRE (presets.size() == 6u);
+    REQUIRE (presets.size() == 10u);
     CHECK (presets[0].id == "mrSolidEqSnarePunch");
     CHECK (presets[1].id == "mrSolidEqVocalAir");
     CHECK (presets[2].id == "mrSolidEqKickSubClick");

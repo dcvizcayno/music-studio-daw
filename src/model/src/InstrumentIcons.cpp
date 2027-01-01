@@ -203,13 +203,16 @@ namespace ms::model::icons
             case R::backingVocal: return find ("backing-vocals");
             case R::kick: return find ("kick");
             case R::snare: return find ("snare");
-            case R::clap: return find ("clap");
+            case R::clap: case R::snap: return find ("clap");
             case R::hiHat: return find ("closed-hi-hat");
             case R::openHat: return find ("open-hi-hat");
             case R::toms: return find ("rack-tom");
             case R::ride: return find ("ride");
             case R::cymbals: return find ("crash");
-            case R::percussion: return find ("tambourine");
+            case R::percussion: case R::tambourine: return find ("tambourine");
+            case R::shaker: return find ("shaker");
+            case R::conga: return find ("floor-tom");
+            case R::bongo: return find ("rack-tom");
             case R::room: case R::drumBus: return find ("drum-kit");
             case R::bass: case R::sub: case R::synthBass: return find ("bass-guitar");
             case R::piano: return find ("piano");

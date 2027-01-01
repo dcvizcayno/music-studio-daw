@@ -949,7 +949,7 @@ namespace ms::model::chains
                 report.edits.push_back ("The pan is one you set");
             pan = wantPan;
         }
-        if (from.chain.mono != target->chain.mono)
+        if (from.chain.mono != target->chain.mono || older)   // an older chain's own setting is not known here
             plan.at (channel).mono = target->chain.mono;
 
         std::vector<std::string> unused;

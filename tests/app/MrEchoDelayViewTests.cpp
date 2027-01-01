@@ -388,7 +388,7 @@ TEST_CASE ("Mr Echo Delay v5.1 native UI interactions, modes, presets, ordinary 
 
     // A/B & Restore & all 9 factory presets
     const auto& presets = dsp::builtInPresets (dsp::EffectType::echoDelay);
-    REQUIRE (presets.size() == 9u);
+    REQUIRE (presets.size() == 10u);
     view.selectBank (1);
     CHECK (view.activeBankIndex() == 1);
     CHECK (view.commitValueText (dsp::echo::mixIndex, "66%"));

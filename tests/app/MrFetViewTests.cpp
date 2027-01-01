@@ -161,7 +161,7 @@ namespace
         append (renderFetDeterministic ({ 0.0f, 0.0f, 3.0f, 5.0f, 4.0f, 0.0f, 20.0f, 0.3f, 1.0f, 1.0f }, false));
 
         const auto& presets = dsp::builtInPresets (dsp::EffectType::fetCompressor);
-        REQUIRE (presets.size() == 14u);
+        REQUIRE (presets.size() == 15u);
         for (const auto& p : presets)
         {
             const auto vals = dsp::valuesFor (dsp::EffectType::fetCompressor, p);
@@ -320,7 +320,7 @@ TEST_CASE ("Mr FET v5.1 contract, DSP math, meter/history/curve, controls, A/B, 
 
     // 2. The 10 original factory presets keep their places (14 with ADR-0225) + paired follow-up IDs + Amp colour only defaults
     const auto& presets = dsp::builtInPresets (dsp::EffectType::fetCompressor);
-    REQUIRE (presets.size() == 14u);
+    REQUIRE (presets.size() == 15u);
     const std::array<std::pair<const char*, const char*>, 10> expectedPresets { {
         { "vocalLeadCatch",   "vocalLeadLevel"  },
         { "vocalRapBite",     "vocalRapLocked"  },

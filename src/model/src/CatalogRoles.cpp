@@ -36,8 +36,16 @@ namespace ms::model::roles
             { Role::cymbals,
               "D49 D52 D55 D57" },
             { Role::percussion,
-              "D54 D56 D58 D60 D61 D62 D63 D64 D65 D66 D67 D68 D69 D70 D71 D72 D73 D74 D75 D76 D77 D78 "
+              "D56 D58 D65 D66 D67 D68 D69 D71 D72 D73 D74 D75 D76 D77 D78 "
               "D79 D80 D81 G048 G113 G114 G115 G116 G119" },
+            { Role::shaker,
+              "D70" },
+            { Role::tambourine,
+              "D54" },
+            { Role::conga,
+              "D62 D63 D64" },
+            { Role::bongo,
+              "D60 D61" },
             { Role::drumBus,
               "K000 K001 K002 K008 K016 K024 K025 K026 K032 K040 K048 K127 N03 P09 P15 P25 P26" },
             { Role::bass,
@@ -152,9 +160,9 @@ namespace ms::model::roles
             case InstrumentKind::kick:    return Role::kick;
             case InstrumentKind::snare:   return Role::snare;
             case InstrumentKind::clap:    return Role::clap;
-            case InstrumentKind::hat:     return Role::hiHat;
+            case InstrumentKind::hat:     return inst.preset == "shaker" ? Role::shaker : Role::hiHat;
             case InstrumentKind::openHat: return Role::openHat;
-            case InstrumentKind::tom:     return Role::toms;
+            case InstrumentKind::tom:     return inst.preset == "conga" ? Role::conga : Role::toms;
             case InstrumentKind::drummer: return Role::drumBus;
             default:                      return std::nullopt;
         }

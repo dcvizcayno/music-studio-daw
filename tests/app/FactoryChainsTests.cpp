@@ -3,6 +3,7 @@
 
 #include <ms/dsp/BuiltInPresets.h>
 #include <ms/dsp/Effects.h>
+#include <ms/dsp/StudioEqPresets.h>
 #include <ms/model/Project.h>
 #include <ms/model/Roles.h>
 #include <ms/model/Routing.h>
@@ -102,8 +103,8 @@ TEST_CASE ("The factory chains read with no problems and have every approved rec
     const auto problems = app::signalChains::parse (app::signalChains::factoryText(), set);
     INFO (problems.joinIntoString ("\n"));
     REQUIRE (problems.isEmpty());
-    CHECK (set.revision == 1);
-    CHECK (set.chains.size() == 48);
+    CHECK (set.revision == 2);
+    CHECK (set.chains.size() == 53);
     CHECK (set.buses.size() == 17);   // and the master, which every song already has
 
     size_t inserts = 0, on = 0, sends = 0, returns = 0, most = 0;
@@ -135,10 +136,10 @@ TEST_CASE ("The factory chains read with no problems and have every approved rec
             else
                 count (r.inserts);
         }
-    CHECK (returns == 30);
-    CHECK (sends == 53);
-    CHECK (inserts == 244);
-    CHECK (on == 141);      // 142 in the workbook; Vocal PitchTune starts off (O1)
+    CHECK (returns == 37);
+    CHECK (sends == 59);
+    CHECK (inserts == 269);
+    CHECK (on == 165);      // 142 in the workbook less Vocal PitchTune (O1); 24 more with ADR-0231
     CHECK (most == 10);
     CHECK (most <= static_cast<size_t> (model::MixerChannel::maxEffects));
 
@@ -178,7 +179,7 @@ TEST_CASE ("Every factory insert matches its approved row, value for value", "[c
 {
     const auto& set = app::signalChains::factory();
     const auto rows = approvedRows ("insert");
-    REQUIRE (rows.size() == 244 + 26);   // and the 26 reverb and delay returns
+    REQUIRE (rows.size() == 269 + 33);   // and the 33 reverb and delay returns
     int exact = 0, read = 0;
     for (const auto& row : rows)
     {
@@ -240,8 +241,8 @@ TEST_CASE ("Every factory insert matches its approved row, value for value", "[c
             }
         }
     }
-    CHECK (exact == 69 + 13);
-    CHECK (read == 175 + 13);
+    CHECK (exact == 69 + 13 + 39);
+    CHECK (read == 175 + 13 - 7);
 }
 
 TEST_CASE ("Factory roles, groups, returns and sends match their approved rows", "[chains][factory]")
@@ -250,7 +251,7 @@ TEST_CASE ("Factory roles, groups, returns and sends match their approved rows",
     std::map<juce::String, std::string> returnId { { "None", {} } };
     for (const auto& row : approvedRows ("return"))
         returnId[cells (row)[6]] = cells (row)[2].toStdString();
-    CHECK (returnId.size() == 31);
+    CHECK (returnId.size() == 38);
 
     for (const auto& row : approvedRows ("role"))
     {
@@ -325,7 +326,7 @@ TEST_CASE ("The factory chains save and read back the same, and are not in use y
     juce::StringArray problems;
     const auto nowhere = juce::File::createTempFile ("no-chains");
     CHECK (app::signalChains::toJson (app::signalChains::load (nowhere, problems)) == app::signalChains::toJson (app::signalChains::builtIn()));
-    CHECK (app::signalChains::loadLayered (nowhere, problems).set.chains.size() == 48);
+    CHECK (app::signalChains::loadLayered (nowhere, problems).set.chains.size() == 53);
 }
 
 TEST_CASE ("A personal lead vocal goes over the factory chains and feeds the Vocals group", "[chains][factory]")
@@ -340,7 +341,7 @@ TEST_CASE ("A personal lead vocal goes over the factory chains and feeds the Voc
     CHECK (over.set.chainFor ("leadVocal")->bus == "vocals");
     CHECK (over.set.bus ("vocals")->name == "Vocals");   // the old bus of that id was never edited
     CHECK (over.set.bus ("vocals")->parent == "mix");
-    CHECK (over.set.chains.size() == 48);
+    CHECK (over.set.chains.size() == 53);
     CHECK (over.set.buses.size() == 17);
 }
 
@@ -387,7 +388,7 @@ TEST_CASE ("Every factory role reaches the master through its groups, and a seco
     }
     const auto report = model::chains::applyFactory (all, set, channels);
     REQUIRE_FALSE (report.refused);
-    CHECK (report.chained.size() == 48);
+    CHECK (report.chained.size() == 53);
     CHECK (static_cast<int> (all.mixer.size()) <= model::Project::maxMixerChannels);
     for (size_t i = 0; i < set.chains.size(); ++i)
         check (all, channels[i], set.chains[i]);
@@ -479,16 +480,16 @@ namespace
     float gain (float db) { return std::pow (10.0f, db / 20.0f); }
 }
 
-TEST_CASE ("All 39 approved alternatives are packaged, by name", "[chains][factory][variants]")
+TEST_CASE ("All 48 approved alternatives are packaged, by name", "[chains][factory][variants]")
 {
     const auto& set = app::signalChains::factory();
     const auto rows = approvedRows ("variant");
-    CHECK (rows.size() == 75);
+    CHECK (rows.size() == 84);
     std::set<juce::String> sources;
     size_t packaged = 0;
     for (const auto& c : set.chains)  packaged += c.variants.size();
     for (const auto& r : set.returns) packaged += r.variants.size();
-    CHECK (packaged == 75);
+    CHECK (packaged == 84);
     for (const auto& row : rows)
     {
         const auto c = cells (row);
@@ -500,7 +501,7 @@ TEST_CASE ("All 39 approved alternatives are packaged, by name", "[chains][facto
         REQUIRE (it != list.end());
         CHECK (juce::String::fromUTF8 (it->name.c_str()) == c[4]);
     }
-    CHECK (sources.size() == 39);
+    CHECK (sources.size() == 48);
 }
 
 TEST_CASE ("Every variant goes on and comes off without a trace", "[chains][factory][variants]")
@@ -554,7 +555,7 @@ TEST_CASE ("Every variant goes on and comes off without a trace", "[chains][fact
             CHECK_FALSE (pick (opened, channel, { chain.id, {}, {} }).needsYes);
         }
     }
-    CHECK (tried == 74 + 2 + 1 + 1);   // three of them have choices
+    CHECK (tried == 74 + 2 + 1 + 1 + 9);   // three of them have choices
 }
 
 TEST_CASE ("Approved variants set what the approved rows say", "[chains][factory][variants]")
@@ -853,4 +854,167 @@ TEST_CASE ("Saving one edited chain leaves the rest of the user's file alone", "
     CHECK (sc::saveUserChain (folder, edited, shown).failed());
     CHECK (file.loadFileAsString() == "{ not json");
     folder.deleteRecursively();
+}
+
+namespace
+{
+    const char* const percussionRoles[] { "shaker", "tambourine", "conga", "bongo", "clap", "snap" };
+}
+
+TEST_CASE ("Every effect of the percussion chains is a preset that can be used again (ADR-0231)", "[chains][factory][percussion]")
+{
+    const auto& set = app::signalChains::factory();
+    std::vector<Step> steps = set.bus ("percussion")->inserts;
+    for (const auto* role : percussionRoles)
+    {
+        const auto* chain = set.chainFor (role);
+        REQUIRE (chain != nullptr);
+        CHECK (chain->bus == "percussion");
+        steps.insert (steps.end(), chain->inserts.begin(), chain->inserts.end());
+        for (const auto& s : chain->sends)
+        {
+            const auto* ret = set.returnSpec (s.returnId);
+            REQUIRE (ret != nullptr);
+            CHECK (ret->parent == "mix");
+            CHECK (dsp::findBuiltInPreset (s.returnId) != nullptr);
+        }
+    }
+    CHECK (steps.size() == 32);
+    for (const auto& step : steps)
+    {
+        INFO (step.label);
+        const auto type = *dsp::effectTypeFromString (step.effect);
+        const auto& specs = dsp::paramSpecs (type);
+        std::vector<float> values;
+        if (type == dsp::EffectType::studioEq)
+        {
+            for (const auto& p : dsp::studioEq::presets())
+                if (p.name == step.label)
+                    values = dsp::studioEq::valuesFor (p, 0.0f);
+        }
+        else
+            for (const auto& p : dsp::builtInPresets (type))
+                if (p.name == step.label)
+                    values = dsp::valuesFor (type, p);
+        REQUIRE (values.size() == specs.size());
+        for (size_t i = 0; i < specs.size(); ++i)
+        {
+            INFO (specs[i].id);
+            const auto it = step.params.find (specs[i].id);
+            CHECK (near (it != step.params.end() ? it->second : specs[i].defaultValue, values[i]));
+        }
+    }
+}
+
+TEST_CASE ("A new song sets up all six percussion tracks by their names (ADR-0231)", "[chains][factory][percussion]")
+{
+    const auto& set = app::signalChains::factory();
+    model::Project p;
+    p.roleRules = model::RoleRules::catalog;
+    std::vector<int> channels;
+    for (const auto* name : { "Shakers", "Tambourines", "Congas", "Bongos", "Claps", "Snaps" })
+    {
+        const auto c = model::routing::giveTrackChannel (p, p.addTrack (name));
+        REQUIRE (c > 0);
+        p.mixer[static_cast<size_t> (c)].name = name;
+        channels.push_back (c);
+    }
+    REQUIRE_FALSE (model::chains::applyFactory (p, set, channels).refused);
+    const auto bus = model::chains::factoryChannel (p, "bus.percussion");
+    REQUIRE (bus > 0);
+    CHECK (at (p, bus).name == "Percussion");
+    CHECK (at (p, bus).output == model::chains::factoryChannel (p, "bus.mix"));
+    CHECK (model::chains::factoryChannel (p, "bus.drums") < 0);
+    for (size_t i = 0; i < channels.size(); ++i)
+    {
+        INFO (percussionRoles[i]);
+        const auto& m = at (p, channels[i]);
+        CHECK (m.factoryChain.chainId == std::string ("factory.") + percussionRoles[i]);
+        CHECK (m.output == bus);
+        CHECK (m.pan == set.chainFor (percussionRoles[i])->pan);
+        CHECK (m.effects.size() == set.chainFor (percussionRoles[i])->inserts.size());
+        CHECK (m.sends.size() == set.chainFor (percussionRoles[i])->sends.size());
+    }
+    CHECK (sendTo (p, channels[5], "snapSlapback") == 0.0f);   // silent until it is raised
+}
+
+TEST_CASE ("An earlier song can load the percussion chains on a track of its own (ADR-0231)", "[chains][factory][percussion]")
+{
+    model::Project p;   // the original rules, as the owner's songs from before the factory groups
+    REQUIRE (p.roleRules == model::RoleRules::original);
+    const auto c = model::routing::giveTrackChannel (p, p.addTrack ("Shakers"));
+    REQUIRE (c > 0);
+    at (p, c).name = "Shakers";
+    CHECK (model::roles::channelRole (p, c).role == model::roles::Role::percussion);
+    const auto report = pick (p, c, { "factory.shaker", {}, {} });
+    CHECK_FALSE (report.refused);
+    CHECK_FALSE (report.needsYes);
+    CHECK (at (p, c).effects.size() == 4);
+    CHECK (at (p, c).output == model::chains::factoryChannel (p, "bus.percussion"));
+    CHECK (near (sendTo (p, c, "shakerRoom"), gain (-18.0f)));
+    CHECK (p.roleRules == model::RoleRules::original);
+
+    model::Project saved, opened;   // levels are saved as decimal text, so only the first save may round them
+    REQUIRE (app::projectFromJson (app::projectToJson (p, {}), saved).ok());
+    REQUIRE (app::projectFromJson (app::projectToJson (saved, {}), opened).ok());
+    CHECK (plain (opened.mixer) == plain (saved.mixer));
+    CHECK (at (opened, c).factoryChain == at (p, c).factoryChain);
+    CHECK (at (opened, c).output == at (p, c).output);
+}
+
+TEST_CASE ("A song with the earlier clap chain and Percussion group keeps them (ADR-0231)", "[chains][factory][percussion]")
+{
+    // The set as it was before, from the copies the app keeps of what it shipped.
+    const auto root = juce::JSON::parse (juce::File (MS_SOURCE_DIR).getChildFile ("resources/chains/shipped_chains.json").loadFileAsString());
+    const auto last = root["sets"].getArray()->getLast();
+    model::chains::ChainSet old;
+    const auto problems = app::signalChains::parse (juce::JSON::toString (last), old);
+    INFO (problems.joinIntoString ("\n"));
+    REQUIRE (problems.isEmpty());
+    REQUIRE (old.revision == 1);
+    REQUIRE (old.chainFor ("clap") != nullptr);
+    CHECK (old.chains.size() == 48);   // the whole file, as it was published
+    for (const auto& chain : old.chains)
+        CHECK (app::signalChains::wasShipped (chain));
+    for (const auto& group : old.buses)
+        CHECK (app::signalChains::wasShipped (group));
+
+    model::Project song;
+    song.roleRules = model::RoleRules::catalog;
+    const auto clap = model::routing::giveTrackChannel (song, song.addTrack ("Claps"));
+    at (song, clap).name = "Claps";
+    at (song, clap).role = "clap";
+    REQUIRE_FALSE (model::chains::applyFactory (song, old, { clap }).refused);
+    REQUIRE (at (song, clap).factoryChain.revision == 1);
+
+    model::Project saved, opened;   // levels are saved as decimal text, so only the first save may round them
+    REQUIRE (app::projectFromJson (app::projectToJson (song, {}), saved).ok());
+    REQUIRE (app::projectFromJson (app::projectToJson (saved, {}), opened).ok());
+    CHECK (plain (opened.mixer) == plain (saved.mixer));   // opening changes nothing
+    CHECK (at (opened, clap).effects.size() == old.chainFor ("clap")->inserts.size());
+    CHECK (at (opened, clap).factoryChain == at (song, clap).factoryChain);
+    const auto& set = app::signalChains::factory();
+    CHECK_FALSE (model::chains::applyFactory (opened, set, { clap }).changedSomething());
+    CHECK (plain (opened.mixer) == plain (saved.mixer));
+
+    // The new chain goes on only when the user says yes, and the song's own group stays in place.
+    const auto facts = app::signalChains::effectFacts();
+    const auto asked = model::chains::switchChain (opened, set, clap, { "factory.clap", {}, {} }, false, {}, {}, facts);
+    CHECK (asked.needsYes);
+    CHECK (plain (opened.mixer) == plain (saved.mixer));
+    REQUIRE_FALSE (model::chains::switchChain (opened, set, clap, { "factory.clap", {}, {} }, true, {}, {}, facts).refused);
+    CHECK (at (opened, clap).effects.size() == 6);
+    CHECK (at (opened, clap).factoryChain.revision == 2);
+
+    // An earlier mono chain does not leave the stereo one that replaces it in mono.
+    model::Project drums;
+    drums.roleRules = model::RoleRules::catalog;
+    const auto kick = model::routing::giveTrackChannel (drums, drums.addTrack ("Kick"));
+    at (drums, kick).name = "Kick";
+    at (drums, kick).role = "kick";
+    REQUIRE_FALSE (model::chains::applyFactory (drums, old, { kick }).refused);
+    REQUIRE (at (drums, kick).mono);
+    REQUIRE_FALSE (set.chainFor ("clap")->mono);
+    REQUIRE_FALSE (model::chains::switchChain (drums, set, kick, { "factory.clap", {}, {} }, true, {}, {}, facts).refused);
+    CHECK_FALSE (at (drums, kick).mono);
 }

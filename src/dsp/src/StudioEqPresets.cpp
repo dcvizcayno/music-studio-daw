@@ -30,7 +30,7 @@ namespace ms::dsp::studioEq
         std::vector<Preset> makePresets()
         {
             // The first 23 are the curves of the presets plan; the seven Mid and side, Hits and tails ones use free
-            // bands (ADR-0108). The 129 after them are the owner's own preset files (ADR-0225). Append only.
+            // bands (ADR-0108). The 129 after them are the owner's own preset files (ADR-0225), and the last one belongs to the Snap chain (ADR-0231). Append only.
             return {
                 { "analog-midrange", "Analog Midrange", "Midrange", "Rounded lows, a softer low-mid and a touch of forward presence.",
                   { lc (25, 12), bell (60, 2, 0.7f), bell (180, -1.5f, 1.2f), bell (2500, 1, 0.8f) } },
@@ -341,6 +341,9 @@ namespace ms::dsp::studioEq
                   { lc (82, 12), bell (365, -1, 1), bell (3250, 1.25f, 0.95f), hs (11200, 1) } },
                 { "danyel-oz-vocal-quiet-verse", "Vocal - Quiet Verse", "Danyel OZ", "Single EQ. Keep the storyteller close. Compare soft words with bypass.",
                   { lc (68, 12), bell (295, -0.75f, 1.2f), bell (2650, 0.75f, 1), hs (12000, 0.75f) } },
+                // Percussion chains (ADR-0231).
+                { "snap-body", "Snap Body", "Instrument", "Body for thin finger snaps, with the piercing range eased. Made for the Snap chain.",
+                  { lc (300, 12), bell (1250, 2, 1.2f), bell (4200, -2.5f, 2.5f), hs (11000, 1) } },
             };
         }
     }

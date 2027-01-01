@@ -260,6 +260,41 @@ TEST_CASE ("The catalog rules find the new roles by name, the original rules nev
     }
 }
 
+TEST_CASE ("Percussion names give their own role, singular and plural (ADR-0231)", "[roles]")
+{
+    struct Row { const char* name; Role original, catalog; };
+    for (const auto& r : std::initializer_list<Row> {
+             { "Shaker", Role::percussion, Role::shaker },         { "Shakers", Role::percussion, Role::shaker },
+             { "Tambourine", Role::percussion, Role::tambourine }, { "Tambourines", Role::percussion, Role::tambourine },
+             { "Tamb 2", Role::percussion, Role::tambourine },
+             { "Conga", Role::percussion, Role::conga },           { "Congas", Role::percussion, Role::conga },
+             { "Bongo", Role::percussion, Role::bongo },           { "Bongos", Role::percussion, Role::bongo },
+             { "Clap", Role::clap, Role::clap },                   { "Claps", Role::clap, Role::clap },
+             { "Snap", Role::clap, Role::snap },                   { "Snaps", Role::clap, Role::snap },
+             { "Finger Snaps L", Role::clap, Role::snap },         { "SHAKERS 01", Role::percussion, Role::shaker },
+             // Two kinds on one track, or no kind: the broader role.
+             { "Congas and bongos", Role::percussion, Role::percussion }, { "Clap and snap", Role::clap, Role::clap },
+             { "Shaker and cowbell", Role::percussion, Role::percussion }, { "Conga and clave", Role::percussion, Role::percussion },
+             { "Percussion", Role::percussion, Role::percussion }, { "Cowbell", Role::percussion, Role::percussion },
+             { "Congested", Role::none, Role::none } })
+    {
+        INFO (r.name);
+        CHECK (guessFromName (r.name) == r.original);
+        CHECK (guessFromName (r.name, RoleRules::catalog) == r.catalog);
+    }
+
+    // The app's own drum sounds.
+    Instrument hat, tom;
+    hat.kind = InstrumentKind::hat;
+    hat.preset = "shaker";
+    tom.kind = InstrumentKind::tom;
+    tom.preset = "conga";
+    CHECK (guessFromInstrument (hat, RoleRules::catalog) == Role::shaker);
+    CHECK (guessFromInstrument (tom, RoleRules::catalog) == Role::conga);
+    CHECK (guessFromInstrument (hat, RoleRules::original) == Role::hiHat);
+    CHECK (guessFromInstrument (tom, RoleRules::original) == Role::toms);
+}
+
 TEST_CASE ("Several instruments of one family on a channel give the broader role", "[roles]")
 {
     const auto roleOf = [] (std::initializer_list<const char*> names, RoleRules rules = RoleRules::catalog)
@@ -288,9 +323,9 @@ TEST_CASE ("Several instruments of one family on a channel give the broader role
     CHECK (roleOf ({ "Violin", "Viola" }, RoleRules::original) == Role::strings);
 }
 
-TEST_CASE ("All 48 roles are in every table that lists roles", "[roles]")
+TEST_CASE ("All 53 roles are in every table that lists roles", "[roles]")
 {
-    CHECK (all().size() == 48);
+    CHECK (all().size() == 53);
     int added = 0;
     for (const auto& r : all())
     {
@@ -314,7 +349,7 @@ TEST_CASE ("All 48 roles are in every table that lists roles", "[roles]")
             CHECK (roleFamilyFor (p, 1) == RoutingRoleFamily::drums);
         }
     }
-    CHECK (added == 19);
+    CHECK (added == 24);
     CHECK (std::string (info (*fromId ("drumBus")).name) == "Full drum stem");
 }
 
