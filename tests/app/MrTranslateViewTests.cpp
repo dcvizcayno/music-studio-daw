@@ -65,8 +65,8 @@ TEST_CASE ("Mr Translate opens from MasterView and ControlRoom shortcut without 
     master.openTranslateButtonComponent().onClick();
     CHECK (openCalls == 1);
     CHECK (master.isMrTranslateOpen());
-    // Opens bypassed in clean Mix!
-    CHECK_FALSE (master.translatePanelComponent().isActiveAudition());
+    // Opens On, with Mix as the source (ADR-0229).
+    CHECK (master.translatePanelComponent().isActiveAudition());
     CHECK (master.translatePanelComponent().currentSource() == ms::dsp::TranslateSource::mix);
 
     // 2. Entry from Control Room shortcut focuses the same editor (single instance)
@@ -216,7 +216,7 @@ TEST_CASE ("Mr Translate tile click preserves Match/Level while factory preset l
     }
 }
 
-TEST_CASE ("Mr Translate opens Off, turns On when a device is chosen, and never shows On while the engine is off", "[ui][translate][ux08]")
+TEST_CASE ("Mr Translate opens On, turns On when a device is chosen, and never shows On while the engine is off", "[ui][translate][ux08]")
 {
     ScopedJuceGui gui;
     ms::app::Studio studio;
@@ -236,6 +236,8 @@ TEST_CASE ("Mr Translate opens Off, turns On when a device is chosen, and never 
     };
 
     panel.enterWorkspace (false);
+    checkState (true);
+    power.onClick();
     checkState (false);
 
     // A click on a device tile is heard straight away, with that device's sound.
@@ -268,11 +270,12 @@ TEST_CASE ("Mr Translate opens Off, turns On when a device is chosen, and never 
     checkState (false);
     CHECK (studio.translateState().open);
 
-    // Leaving and coming back is always Off.
-    panel.deviceTile (2).onClick();
-    checkState (true);
+    // Leaving always releases the speakers; coming back is always On, even if it was switched off.
+    CHECK_FALSE (panel.isActiveAudition());
     panel.exitWorkspace (false);
     CHECK_FALSE (studio.translateState().active);
     panel.enterWorkspace (false);
-    checkState (false);
+    checkState (true);
+    panel.exitWorkspace (false);
+    CHECK_FALSE (studio.translateState().active);
 }

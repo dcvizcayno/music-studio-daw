@@ -193,6 +193,8 @@ namespace ms::dsp
         aActive.store (false, std::memory_order_release);
         aSource.store (static_cast<std::uint8_t> (TranslateSource::mix), std::memory_order_relaxed);
         aOpen.store (false, std::memory_order_relaxed);
+        // A reason from an earlier session must not switch off the next one before its first block.
+        tSafetyReason.store (static_cast<std::uint8_t> (TranslateSafetyReason::none), std::memory_order_relaxed);
         tActiveEngaged.store (false, std::memory_order_relaxed);
         tReferenceAudible.store (false, std::memory_order_relaxed);
     }
