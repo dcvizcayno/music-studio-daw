@@ -296,3 +296,13 @@ TEST_CASE ("Mr Translate complementary crossfade avoids midpoint boost and stays
     }
     CHECK (maxPeak <= 0.501f);
 }
+
+TEST_CASE ("Mr Translate forgets an old safety reason when it is closed", "[dsp][translate]")
+{
+    ms::dsp::TranslateMonitor monitor;
+    monitor.prepare (48000.0, 128);
+    monitor.notifySafetyDisengage (ms::dsp::TranslateSafetyReason::recording);
+    REQUIRE (monitor.telemetry().safetyReason == ms::dsp::TranslateSafetyReason::recording);
+    monitor.disengage();
+    CHECK (monitor.telemetry().safetyReason == ms::dsp::TranslateSafetyReason::none);
+}

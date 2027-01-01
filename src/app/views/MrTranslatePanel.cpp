@@ -1142,7 +1142,7 @@ namespace ms::app
     {
         workspaceOpen = true;
         prefs = studio.translatePreferences();
-        liveActive = false;   // Always open bypassed (Spec §4)
+        liveActive = true;   // Opens On, like the other Mr plugins (ADR-0229)
         liveSource = dsp::TranslateSource::mix;
         transientNotice.clear();
 
@@ -1150,7 +1150,7 @@ namespace ms::app
         {
             studio.stopPreview();
             if (studio.masterReference().valid())
-                transientNotice = "Stopped standalone Ref preview; switched to clean Mix at the DAW playhead.";
+                transientNotice = "Stopped standalone Ref preview; switched to Mix at the DAW playhead.";
         }
 
         analysis.clearHistory();

@@ -168,7 +168,7 @@ namespace ms::app
         explicit MrTranslatePanel (Studio&);
         ~MrTranslatePanel() override;
 
-        /** Enters expanded monitor-only Mr Translate workspace (opens bypassed in clean Mix by default). */
+        /** Enters expanded monitor-only Mr Translate workspace (opens On, with Mix as the source). */
         void enterWorkspace (bool transferFromLegacyRef = false);
         /** Exits cleanly: disengages audition, returns to Mix + bypass, stops analysis, keeps transport. */
         void exitWorkspace (bool invokeBackCallback = true);
