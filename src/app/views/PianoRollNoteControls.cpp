@@ -90,7 +90,7 @@ namespace ms::app
         caption (lengthTitle, "Articulation");
 
         slider (velocity, velocityName, "Level", "Velocity: how hard the notes play, 1 to 127. Drag to move them together and keep their differences; "
-                                                 "the number is their average", 1.0, 127.0, 1.0, 100.0);
+                                                 "the number starts at their average", 1.0, 127.0, 1.0, 100.0);
         slider (strength, strengthName, "Strength", "Time strength: how far each note moves to the grid. 0% leaves it as played, 100% puts it exactly on the grid",
                 0.0, 1.0, 0.01, 0.0);
         slider (swing, swingName, "Swing", "Swing: moves every second grid step later. 50% is straight, 67% is a triplet feel, 75% is hard swing",
@@ -257,8 +257,17 @@ namespace ms::app
 
     void PianoRollView::NoteControls::rebase()
     {
-        if (dragging)
+        if (dragging && ! lost)
+        {
             lost = true;   // the notes changed under the mouse: this drag does nothing more
+            // Another selection, pattern or instrument: what the drag did so far stays, as its undo step.
+            // After an edit or undo the history has moved on, so nothing is added to it.
+            const auto* p = owner.studio.project().findPattern (patternId);
+            if (const auto it = p != nullptr ? p->notes.find (instrumentId) : decltype (p->notes.end()) {};
+                p != nullptr && it != p->notes.end() && it->second == shown && shown != gestureStart && before)
+                owner.studio.checkpointFrom (std::move (*before));
+            before.reset();
+        }
         const auto* list = owner.notes();
         base = list != nullptr ? *list : std::vector<model::Note> {};
         shown = base;
@@ -378,6 +387,11 @@ namespace ms::app
                 count += shown[i] == gestureStart[i] ? 0 : 1;
             owner.studio.checkpointFrom (std::move (*before));
             owner.studio.setMessage (what + ": " + noteCount (count) + " changed");
+        }
+        if (lost)   // the mouse moved the slider on after the drag was dropped
+        {
+            showAtRest();
+            refreshTexts();
         }
         before.reset();
         gestureStart.clear();

@@ -188,3 +188,29 @@ TEST_CASE ("Lengths: legato, a part of it, gaps and stopping at the next note", 
         }
     }
 }
+
+TEST_CASE ("Moving notes in time keeps their ends inside the pattern", "[model][noteshape]")
+{
+    notes::NoteShape s;
+    s.gridBeats = 0.25;
+    s.strength = 1.0;
+    s.endBeat = 4.0;
+    for (const double swing : { 0.5, 0.66, 0.75 })
+        for (const double length : { 0.01, 0.05, 0.1, 0.4, 1.0 })
+            for (double start = 2.9; start + length <= 4.0; start += 0.05)
+            {
+                INFO ("start " << start << " length " << length << " swing " << swing);
+                std::vector<Note> l { note (1, start, length) };
+                s.swing = swing;
+                notes::shape (l, {}, s);
+                CHECK (l[0].startBeat >= 0.0);
+                CHECK (l[0].startBeat + l[0].lengthBeats <= 4.0 + 1e-9);
+                CHECK (l[0].lengthBeats >= std::min (length, 1.0 / 64.0) - 1e-12);
+                CHECK (l[0].lengthBeats <= length + 1e-9);
+            }
+    // A note that already rang past the end keeps its length.
+    std::vector<Note> over { note (1, 3.55, 1.0) };
+    s.swing = 0.5;
+    notes::shape (over, {}, s);
+    CHECK (over[0].lengthBeats == 1.0);
+}

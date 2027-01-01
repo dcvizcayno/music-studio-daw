@@ -237,6 +237,10 @@ TEST_CASE ("An edit, another instrument or undo starts the controls again", "[ap
     s.setValue (0.2, juce::sendNotificationSync);
     s.onDragEnd();
     CHECK (r.notes() == after);
+    CHECK (s.getValue() == 1.0);   // and the slider does not keep the value it never applied
+    r.drag ("noteVelocity", { 80.0 });
+    for (size_t i = 0; i < after.size(); ++i)
+        CHECK (r.notes()[i].lengthBeats == after[i].lengthBeats);
 
     REQUIRE (r.studio.project().instruments.size() > 1);
     r.studio.selectInstrument (r.studio.project().instruments[1].id);
@@ -244,6 +248,25 @@ TEST_CASE ("An edit, another instrument or undo starts the controls again", "[ap
     r.studio.project().findPattern (r.pattern)->notes.erase (r.studio.selectedInstrument());
     r.studio.changed();
     CHECK_FALSE (r.slider ("noteVelocity").isEnabled());   // no notes, nothing to move
+}
+
+TEST_CASE ("A drag that loses its selection can still be undone", "[app][pianoroll][notecontrols]")
+{
+    Rig r;
+    const auto original = r.notes();
+    auto& s = r.slider ("noteVelocity");
+    s.onDragStart();
+    s.setValue (90.0, juce::sendNotificationSync);
+    const auto partial = r.notes();
+    REQUIRE (partial != original);
+    r.click (1);   // another selection under the drag
+    s.setValue (20.0, juce::sendNotificationSync);
+    s.onDragEnd();
+    CHECK (r.notes() == partial);
+    r.studio.undo();
+    CHECK (r.notes() == original);
+    r.studio.redo();
+    CHECK (r.notes() == partial);
 }
 
 TEST_CASE ("Lengthening stays inside the pattern", "[app][pianoroll][notecontrols]")

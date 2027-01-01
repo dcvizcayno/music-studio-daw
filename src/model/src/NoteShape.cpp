@@ -38,12 +38,14 @@ namespace ms::model::notes
             if (offbeat)
                 start += (swing - 0.5) * 2.0 * grid;
             if (s.endBeat > 0.0)
-                start = std::min (start, std::max (n.startBeat, s.endBeat - shortest));
+                start = std::min (start, std::max (n.startBeat, s.endBeat - std::clamp (n.lengthBeats, shortest, std::max (shortest, grid * 0.5))));
             start = std::max (0.0, start);
             // A late offbeat does not run into the next beat when it did not before.
             const auto pairEnd = (line + 1.0) * grid;
             if (offbeat && swing > 0.5 && end <= pairEnd + epsilon)
-                n.lengthBeats = std::max (shortest, std::min (n.lengthBeats, pairEnd - start));
+                n.lengthBeats = std::max (std::min (shortest, n.lengthBeats), std::min (n.lengthBeats, pairEnd - start));
+            if (s.endBeat > 0.0 && end <= s.endBeat + epsilon)   // a note that ended inside the pattern still does
+                n.lengthBeats = std::min (n.lengthBeats, std::max (std::min (shortest, n.lengthBeats), s.endBeat - start));
             n.startBeat = start;
         }
     }
