@@ -214,3 +214,25 @@ TEST_CASE ("Moving notes in time keeps their ends inside the pattern", "[model][
     notes::shape (over, {}, s);
     CHECK (over[0].lengthBeats == 1.0);
 }
+
+TEST_CASE ("A chord stays together at the pattern's end", "[model][noteshape]")
+{
+    notes::NoteShape s;
+    s.endBeat = 4.0;
+    for (const double grid : { 0.125, 0.25, 0.5, 1.0 })
+        for (const double strength : { 0.5, 1.0 })
+            for (const double swing : { 0.5, 0.75 })
+                for (double start = 3.0; start < 3.95; start += 0.05)
+                {
+                    INFO ("grid " << grid << " strength " << strength << " swing " << swing << " start " << start);
+                    s.gridBeats = grid;
+                    s.strength = strength;
+                    s.swing = swing;
+                    std::vector<Note> l { note (1, start, 0.01), note (2, start, 0.05), note (3, start, 4.0 - start) };
+                    notes::shape (l, {}, s);
+                    CHECK (l[0].startBeat == l[1].startBeat);
+                    CHECK (l[1].startBeat == l[2].startBeat);
+                    for (const auto& n : l)
+                        CHECK (n.startBeat + n.lengthBeats <= 4.0 + 1e-9);
+                }
+}

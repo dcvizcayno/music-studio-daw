@@ -37,8 +37,8 @@ namespace ms::model::notes
             auto start = n.startBeat + (line * grid - n.startBeat) * strength;
             if (offbeat)
                 start += (swing - 0.5) * 2.0 * grid;
-            if (s.endBeat > 0.0)
-                start = std::min (start, std::max (n.startBeat, s.endBeat - std::clamp (n.lengthBeats, shortest, std::max (shortest, grid * 0.5))));
+            if (s.endBeat > 0.0)   // the same limit whatever the length, so a chord stays together
+                start = std::min (start, std::max (n.startBeat, s.endBeat - std::max (shortest, grid * 0.5)));
             start = std::max (0.0, start);
             // A late offbeat does not run into the next beat when it did not before.
             const auto pairEnd = (line + 1.0) * grid;

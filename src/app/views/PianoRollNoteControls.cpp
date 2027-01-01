@@ -260,12 +260,14 @@ namespace ms::app
         if (dragging && ! lost)
         {
             lost = true;   // the notes changed under the mouse: this drag does nothing more
-            // Another selection, pattern or instrument: what the drag did so far stays, as its undo step.
-            // After an edit or undo the history has moved on, so nothing is added to it.
+            // What the drag did so far stays, as its own undo step below any step added meanwhile.
+            // After an undo the history has moved back past the drag, so nothing is added.
             const auto* p = owner.studio.project().findPattern (patternId);
-            if (const auto it = p != nullptr ? p->notes.find (instrumentId) : decltype (p->notes.end()) {};
-                p != nullptr && it != p->notes.end() && it->second == shown && shown != gestureStart && before)
-                owner.studio.checkpointFrom (std::move (*before));
+            const auto it = p != nullptr ? p->notes.find (instrumentId) : decltype (p->notes.end()) {};
+            const bool untouched = p != nullptr && it != p->notes.end() && it->second == shown;
+            const auto now = owner.studio.undoPosition();
+            if (before && shown != gestureStart && (now > undoPosition || (now == undoPosition && untouched)))
+                owner.studio.checkpointAt (std::move (*before), undoPosition);
             before.reset();
         }
         const auto* list = owner.notes();
@@ -341,6 +343,7 @@ namespace ms::app
         sync();
         lost = false;
         before = owner.studio.project();
+        undoPosition = owner.studio.undoPosition();
         gestureStart = shown;
     }
 
@@ -385,7 +388,7 @@ namespace ms::app
             int count = 0;
             for (size_t i = 0; i < shown.size() && i < gestureStart.size(); ++i)
                 count += shown[i] == gestureStart[i] ? 0 : 1;
-            owner.studio.checkpointFrom (std::move (*before));
+            owner.studio.checkpointAt (std::move (*before), undoPosition);
             owner.studio.setMessage (what + ": " + noteCount (count) + " changed");
         }
         if (lost)   // the mouse moved the slider on after the drag was dropped
