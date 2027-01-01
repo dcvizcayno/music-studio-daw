@@ -128,7 +128,7 @@ namespace
         else if (kind.rfind ("hits:", 0) == 0)   // "hits:62,63": a sixteenth-note groove on these drum keys
         {
             const auto keys = juce::StringArray::fromTokens (juce::String (kind).fromFirstOccurrenceOf (":", false, false), ",", "");
-            for (int i = 0; i < 32; ++i)
+            for (int i = 0; i < 32 && ! keys.isEmpty(); ++i)
                 note (i * 0.25, 0.2, keys[i % keys.size()].getIntValue(), i % 4 == 0 ? 0.95f : i % 2 == 0 ? 0.75f : 0.55f);
         }
         else if (kind.rfind ("beats:", 0) == 0)   // "beats:39": on beats two and four

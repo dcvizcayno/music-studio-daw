@@ -274,6 +274,7 @@ TEST_CASE ("Percussion names give their own role, singular and plural (ADR-0231)
              { "Finger Snaps L", Role::clap, Role::snap },         { "SHAKERS 01", Role::percussion, Role::shaker },
              // Two kinds on one track, or no kind: the broader role.
              { "Congas and bongos", Role::percussion, Role::percussion }, { "Clap and snap", Role::clap, Role::clap },
+             { "Shaker and cowbell", Role::percussion, Role::percussion }, { "Conga and clave", Role::percussion, Role::percussion },
              { "Percussion", Role::percussion, Role::percussion }, { "Cowbell", Role::percussion, Role::percussion },
              { "Congested", Role::none, Role::none } })
     {

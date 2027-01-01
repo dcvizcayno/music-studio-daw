@@ -1005,4 +1005,16 @@ TEST_CASE ("A song with the earlier clap chain and Percussion group keeps them (
     REQUIRE_FALSE (model::chains::switchChain (opened, set, clap, { "factory.clap", {}, {} }, true, {}, {}, facts).refused);
     CHECK (at (opened, clap).effects.size() == 6);
     CHECK (at (opened, clap).factoryChain.revision == 2);
+
+    // An earlier mono chain does not leave the stereo one that replaces it in mono.
+    model::Project drums;
+    drums.roleRules = model::RoleRules::catalog;
+    const auto kick = model::routing::giveTrackChannel (drums, drums.addTrack ("Kick"));
+    at (drums, kick).name = "Kick";
+    at (drums, kick).role = "kick";
+    REQUIRE_FALSE (model::chains::applyFactory (drums, old, { kick }).refused);
+    REQUIRE (at (drums, kick).mono);
+    REQUIRE_FALSE (set.chainFor ("clap")->mono);
+    REQUIRE_FALSE (model::chains::switchChain (drums, set, kick, { "factory.clap", {}, {} }, true, {}, {}, facts).refused);
+    CHECK_FALSE (at (drums, kick).mono);
 }

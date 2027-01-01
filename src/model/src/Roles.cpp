@@ -258,6 +258,8 @@ namespace ms::model::roles
         consider (Role::tambourine, hasAny (t, { "tamb", "tambourine", "tambourines" }));
         consider (Role::conga, hasAny (t, { "conga", "congas" }));
         consider (Role::bongo, hasAny (t, { "bongo", "bongos" }));
+        // These have no role of their own, so beside a shaker or a conga they make it a mixed track.
+        consider (Role::percussion, hasAny (t, { "cowbell", "clave" }));
         // "Clap and snap" is a layered clap.
         consider (Role::snap, hasAny (t, { "snap", "snaps" }) && ! hasAny (t, { "clap", "claps" }));
         if (several)   // "Violins and violas": the section they share, if the rules know one
