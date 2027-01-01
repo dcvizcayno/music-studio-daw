@@ -1003,8 +1003,8 @@ namespace ms::app
         copyBankButton.onClick = [this] { copyActiveBankToOther(); };
         addAndMakeVisible (copyBankButton);
 
-        activeButton.setTitle ("Active");
-        activeButton.setTooltip ("Engage or bypass all Mr Translate monitor processing (including Level)");
+        activeButton.setTitle ("Device simulation");
+        activeButton.setTooltip ("Turn all Mr Translate monitor processing on or off (including Level). Choosing a device turns it on.");
         activeButton.onClick = [this] { setActiveAudition (! liveActive); };
         addAndMakeVisible (activeButton);
 
@@ -1266,6 +1266,7 @@ namespace ms::app
         bank.profile.levelDb = keepLevel;
         bank.profile.matchLevels = keepMatch;
         studio.setTranslatePreferences (prefs);
+        engageForChosenDevice();
         pushLiveStateToEngine();
         refreshUiFromState();
     }
@@ -1284,6 +1285,7 @@ namespace ms::app
         bank.profile.matchLevels = true;
         bank.profile.levelDb = 0.0f;
         studio.setTranslatePreferences (prefs);
+        engageForChosenDevice();
         pushLiveStateToEngine();
         refreshUiFromState();
     }
@@ -1300,11 +1302,38 @@ namespace ms::app
                 bank.presetKey = "user:" + up.id;
                 bank.profile = dsp::sanitizeTranslateProfile (up.profile);
                 studio.setTranslatePreferences (prefs);
+                engageForChosenDevice();
                 pushLiveStateToEngine();
                 refreshUiFromState();
                 return;
             }
         }
+    }
+
+    void MrTranslatePanel::engageForChosenDevice()
+    {
+        // Choosing a device means "let me hear it" (ADR-0229). The caller pushes the state to the engine.
+        if (! workspaceOpen || liveActive)
+            return;
+        liveActive = true;
+        transientNotice.clear();
+    }
+
+    void MrTranslatePanel::syncLiveStateFromEngine()
+    {
+        if (! workspaceOpen)
+            return;
+        const auto engine = studio.translateState();
+        if (engine.open && engine.active == liveActive)
+            return;
+
+        // Recording, a song change or an audio device restart switched the engine off: never keep showing On.
+        if (liveActive || liveSource == dsp::TranslateSource::reference)
+            transientNotice = "Turned off by recording, a song change or an audio restart.";
+        liveActive = false;
+        liveSource = dsp::TranslateSource::mix;
+        pushLiveStateToEngine();   // reopens the analysis tap, so the graph keeps running
+        refreshUiFromState();
     }
 
     void MrTranslatePanel::setActiveAudition (bool on)
@@ -1460,6 +1489,7 @@ namespace ms::app
         presetButton.setButtonText (activePresetDisplayName() + "  v");
 
         styleAccentToggle (activeButton, liveActive);
+        activeButton.setButtonText (liveActive ? "On" : "Off");
         styleAccentToggle (matchButton, p.matchLevels);
         styleAccentToggle (monoButton, p.mono);
         monoButton.setButtonText (lastTelemetry.hostMonoActive ? "Mono (Host)" : "Mono");
@@ -1581,7 +1611,12 @@ namespace ms::app
             transientNotice = safetyReasonMessage (lastTelemetry.safetyReason);
             refreshUiFromState();
         }
-        else if (lastTelemetry.referencePastEof && liveSource == dsp::TranslateSource::reference)
+        else
+        {
+            syncLiveStateFromEngine();
+        }
+
+        if (lastTelemetry.referencePastEof && liveSource == dsp::TranslateSource::reference)
         {
             transientNotice = "Reference ended — faded smoothly back to Mix.";
         }
@@ -1890,9 +1925,9 @@ namespace ms::app
             g.setColour (colour::text);
             g.setFont (font (type::title, Weight::semibold));
             g.drawFittedText (activeDeviceTitle(), topRow.removeFromLeft (topRow.getWidth() - 96), juce::Justification::centredLeft, 1);
-            g.setColour (colour::textDim);
+            g.setColour (liveActive ? colour::textDim : colour::warning);
             g.setFont (font (type::caption, Weight::medium));
-            g.drawFittedText ("Approximation", topRow, juce::Justification::centredRight, 1);
+            g.drawFittedText (liveActive ? "Approximation" : "Bypassed", topRow, juce::Justification::centredRight, 1);
 
             s.removeFromTop (36); // space occupied by Match levels & Mono buttons
 

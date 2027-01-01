@@ -187,6 +187,8 @@ namespace ms::app
         void selectFactoryPreset (const std::string& key);
         void selectUserPreset (const std::string& id);
         void setActiveAudition (bool on);
+        /** Shows Off when recording, a song change or an audio restart switched the engine off (timer). */
+        void syncLiveStateFromEngine();
         void setSource (dsp::TranslateSource source);
         void setActiveBank (int bankIndex);
         void copyActiveBankToOther();
@@ -231,6 +233,7 @@ namespace ms::app
         [[nodiscard]] juce::String activeDeviceTitle() const;
         [[nodiscard]] juce::String activeListeningPrompt() const;
         void styleAccentToggle (juce::TextButton& b, bool on);
+        void engageForChosenDevice();
 
         Studio& studio;
         TranslatePreferences prefs;
@@ -261,7 +264,7 @@ namespace ms::app
         ui::Segmented bankSeg { { { "A", {}, "Monitor bank A" },
                                   { "B", {}, "Monitor bank B" } } };
         juce::TextButton copyBankButton { "A -> B" };
-        juce::TextButton activeButton { "Active" };
+        juce::TextButton activeButton { "Off" };
         juce::TextButton moreButton { "..." };
 
         // Compact-height tab switcher (Graph | Controls) shown only when viewport height is tight
