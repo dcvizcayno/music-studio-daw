@@ -155,7 +155,7 @@ namespace
         // 2. All 18 factory presets
         const auto& specs = dsp::paramSpecs (dsp::EffectType::mrBoss);
         const auto& presets = dsp::builtInPresets (dsp::EffectType::mrBoss);
-        REQUIRE (presets.size() == 18u);
+        REQUIRE (presets.size() == 23u);
         for (const auto& preset : presets)
         {
             const auto vals = dsp::valuesFor (dsp::EffectType::mrBoss, preset);
@@ -234,7 +234,7 @@ namespace
     }
 }
 
-TEST_CASE ("Mr Boss v5.1 parameter contract, 18 presets, DSP display math and formatting", "[ui][mrBoss]")
+TEST_CASE ("Mr Boss v5.1 parameter contract, 23 presets, DSP display math and formatting", "[ui][mrBoss]")
 {
     // 1. Exact 6-parameter contract
     const auto& specs = dsp::paramSpecs (dsp::EffectType::mrBoss);
@@ -255,7 +255,7 @@ TEST_CASE ("Mr Boss v5.1 parameter contract, 18 presets, DSP display math and fo
 
     // 2. All 18 factory presets preserved in exact order; Init recalls Silky at 30% Drive
     const auto& presets = dsp::builtInPresets (dsp::EffectType::mrBoss);
-    REQUIRE (presets.size() == 18u);
+    REQUIRE (presets.size() == 23u);
     CHECK (presets[0].id == "mrBossInitDefault");
     CHECK (presets[0].name == "Init - Default");
     const auto initVals = dsp::valuesFor (dsp::EffectType::mrBoss, presets[0]);

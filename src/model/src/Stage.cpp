@@ -53,6 +53,10 @@ namespace ms::model::stage
             { roles::Role::trombones, 0.7f, 0.8f },          { roles::Role::saxophones, -0.4f, 0.5f },
             { roles::Role::flutes, -0.15f, 0.65f },          { roles::Role::oboes, 0.1f, 0.65f },
             { roles::Role::clarinets, -0.15f, 0.82f },       { roles::Role::bassoons, 0.1f, 0.82f },
+            // ADR-0231: percussion on the sides its chains pan to.
+            { roles::Role::shaker, 0.35f, 0.5f },            { roles::Role::tambourine, -0.35f, 0.58f },
+            { roles::Role::conga, -0.25f, 0.42f },           { roles::Role::bongo, 0.2f, 0.4f },
+            { roles::Role::snap, 0.15f, 0.25f },
         };
 
         bool crowds (Placement a, Placement b) noexcept

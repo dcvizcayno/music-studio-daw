@@ -303,7 +303,7 @@ TEST_CASE ("Mr Machinist v5.1 parameter contract, 82 noise steps, VU math, 45 pr
     // 6. All 45 factory presets & separate Mr Tape untouched
     const auto& bank = dsp::builtInPresets (dsp::EffectType::mrMachinist);
     REQUIRE (bank.size() == 45);
-    CHECK (dsp::builtInPresets (dsp::EffectType::mrTape).size() == 6);
+    CHECK (dsp::builtInPresets (dsp::EffectType::mrTape).size() == 11);
 
     // 7. Static source invariants (zero juce::Colours::, zero hex literals, pure ASCII)
     const std::filesystem::path root (MS_SOURCE_DIR);

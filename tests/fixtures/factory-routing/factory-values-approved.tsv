@@ -24,10 +24,6 @@ insert	26	Role	Snare	3	Mr FET	On	exact	input 6.5 • output -4 • attack 1.5 �
 insert	27	Role	Snare	4	Mr Studio EQ	On	text	Bell +1.5 dB at 4 kHz, Q 1. High shelf +0.5 dB at 9 kHz.
 insert	28	Role	Snare	5	Mr Saturator	On	text	Drive +3 dB, tone 12000 Hz, output −1.5 dB, mix 35%.
 insert	29	Role	Snare	6	Mr Soft Clipper	Off	text	Drive +1.5 dB, ceiling −1 dB, softness 60%. Aim for under 2 dB peak reduction.
-insert	30	Role	Clap or snap	1	Mr Studio EQ	On	text	HP 180 Hz, 12 dB/oct. Bell A 750 Hz, -1.5 dB, Q 1.2. Bell B 3200 Hz, 1 dB, Q 1.
-insert	31	Role	Clap or snap	2	Mr Transient Shaper	On	text	Attack -8%, sustain -5%, output 0 dB.
-insert	32	Role	Clap or snap	3	Mr Compressor	On	text	-16 dB, 2:1, attack 12 ms, release 80 ms, knee 6 dB, makeup 0 dB, mix 100%.
-insert	33	Role	Clap or snap	4	Mr Saturator	On	text	Drive +3 dB, tone 12000 Hz, output −1.5 dB, mix 35%.
 insert	34	Role	Toms	1	Mr Gate	On	text	Threshold −38 dB, attack 0.5 ms, hold 90 ms, release 260 ms, range −18 dB.
 insert	35	Role	Toms	2	Mr Studio EQ	On	text	HP 55 Hz, 12 dB/oct. Bell A 430 Hz, -2 dB, Q 1.2. Bell B 110 Hz, 1 dB, Q 1.
 insert	36	Role	Toms	3	Mr Compressor	On	text	-18 dB, 3:1, attack 25 ms, release 120 ms, knee 6 dB, makeup 0 dB, mix 100%.
@@ -195,9 +191,6 @@ insert	197	Bus	Drums	2	Mr Studio EQ	On	text	HP 30 Hz, 12 dB/oct. Cut 0.8 dB at 3
 insert	198	Bus	Drums	3	Mr Tape	On	text	15 IPS, drive +1 dB, bump 0 dB, HF roll 15000 Hz, wow/flutter 0%, hiss off, mix 40%, output 0 dB.
 insert	199	Bus	Drums	4	Mr Boss	Off	exact	type 1 • drive 0.44 • mix 0.42 • out_db -1 • oversample_4x 1 • active 1
 insert	200	Bus	Drums	5	Mr Soft Clipper	On	text	Drive +1.5 dB, ceiling −1 dB, softness 60%. Aim for under 2 dB peak reduction.
-insert	201	Bus	Percussion	1	Mr Studio EQ	On	text	Cuts off, all gains 0 dB, dynamic range 0 dB, output 0 dB.
-insert	202	Bus	Percussion	2	Mr Glue	On	text	Threshold -14 dB, 2:1, attack 30 ms, release Auto, sidechain HP 100 Hz, makeup 0 dB, mix 100%.
-insert	203	Bus	Percussion	3	Mr Saturator	Off	text	Drive +3 dB, tone 12000 Hz, output −1.5 dB, mix 35%.
 insert	204	Bus	Bass	1	Mr Studio EQ	On	text	Cuts off, all gains 0 dB, dynamic range 0 dB, output 0 dB.
 insert	205	Bus	Bass	2	Mr Lovendor	Off	text	DI off. ND on, 100 Hz, boost 1.5 dB, ND out −1 dB, master 0 dB.
 insert	206	Bus	Bass	3	Mr MultiComp	Off	exact	xoverLow 140 • xoverHigh 2500 • b1Thresh -24 • b1Ratio 4.5 • b1Attack 15 • b1Release 120 • b1Makeup 1.5 • b2On 0 • b3On 0
@@ -324,7 +317,6 @@ send	9	kick	P01	Silent	-∞
 send	10	snare	R03	On	-15
 send	11	snare	D04	Silent	-∞
 send	12	snare	P01	Silent	-∞
-send	13	clap	R03	On	-17
 send	14	toms	R04	On	-18
 send	15	toms	P01	Silent	-∞
 send	16	percussion	R12	On	-22
@@ -372,7 +364,6 @@ role	4	leadVocal	Close lead	Lead vocals	Center	Yes	-18
 role	5	backingVocal	Stacked harmony	Backing vocals	Center	No	-18
 role	6	kick	Kick punch	Drums	Center	Yes	-18
 role	7	snare	Snare crack	Drums	Center	Yes	-18
-role	8	clap	Layered clap	Drums	Center	No	-18
 role	9	toms	Tom fill	Drums	Center	No	-18
 role	10	hiHat	Closed hat	Drums	30% R	No	-18
 role	11	openHat	Open hat	Drums	30% R	No	-18
@@ -491,3 +482,72 @@ variant	Variants row 39	parallelDrumCrush	hardParallelDrumBlend	Hard parallel dr
 variant	Preset choices row 5	room	naturalRoom	Natural room	Slots 2 and 3 off. No sends.
 variant	Preset choices row 17	leadGuitar	drivenLead	Driven lead	Slot 4 on, mix 20%. D03 -17 dB. R13 -22 dB.
 variant	Preset choices row 18	leadGuitar	distortedLead	Distorted lead	Slot 2: LP 8 kHz. D03 -19 dB. R13 silent.
+# Percussion chains, approved on 31 Dec 2026 (ADR-0231). Thresholds and make-up levels as measured.
+insert	P	Role	Shaker	1	Mr EQ	On	exact	lowCut 500 • midFreq 4200 • midGain -2.5 • midQ 1.5 • highCut 15000
+insert	P	Role	Shaker	2	Mr Transient Shaper	On	exact	attack -0.25 • sustain 0.15 • output 5
+insert	P	Role	Shaker	3	Mr De-esser	On	exact	freq 7200 • range -3.5 • wide 0 • threshold -17
+insert	P	Role	Shaker	4	Mr Tape	On	exact	speed 1 • driveDb 5 • hfRollHz 14500 • outputDb -0.5
+insert	P	Role	Tambourine	1	Mr EQ	On	exact	lowCut 375 • midFreq 7000 • midGain -3.2 • midQ 2.5
+insert	P	Role	Tambourine	2	Mr Soft Clipper	On	exact	drive 2.5 • ceiling -1.5 • softness 0.6 • oversample 1 • output -2.5
+insert	P	Role	Tambourine	3	Mr FET	On	exact	ratio 4 • attack 2.2 • release 6.5 • input 6.5 • output -3.5
+insert	P	Role	Tambourine	4	Mr De-esser	On	exact	freq 8000 • range -4 • wide 0 • threshold -18.5
+insert	P	Role	Tambourine	5	Mr Tape	On	exact	speed 1 • driveDb 6 • hfRollHz 13500 • outputDb -1
+insert	P	Role	Conga	1	Mr Gate	Off	exact	range -12 • attack 1 • release 250 • threshold -45
+insert	P	Role	Conga	2	Mr Solid-EQ	On	exact	hpfHz 90 • lfBell 1 • lfFreq 185 • lfGain 2 • lmfFreq 450 • lmfGain -3.2 • lmfQ 1.5 • hmfFreq 3200 • hmfGain 2 • hmfQ 1.2 • lpfHz 11000
+insert	P	Role	Conga	3	Mr Transient Shaper	On	exact	attack 0.18 • sustain -0.15 • output -2
+insert	P	Role	Conga	4	Mr Compero	On	exact	s1_threshold 0.5 • s1_ratio 4 • s1_attack 15 • s1_release 0.11 • s1_hpf 110 • s1_vca 0 • s1_fet 1 • s1_opto 0 • s2_vca 0 • s2_fet 0 • s2_opto 0 • s1_makeup 4
+insert	P	Role	Conga	5	Mr Boss	On	exact	type 4 • drive 0.38 • mix 0.48 • oversample_4x 1 • out_db 0
+insert	P	Role	Bongo	1	Mr Solid-EQ	On	exact	hpfHz 155 • lfBell 1 • lfFreq 300 • lfGain 1.5 • lmfFreq 775 • lmfGain -2.5 • lmfQ 1.8 • hmfFreq 4200 • hmfGain 2 • hmfQ 1.2 • lpfHz 13000
+insert	P	Role	Bongo	2	Mr Transient Shaper	On	exact	attack 0.2 • sustain -0.12 • output -5
+insert	P	Role	Bongo	3	Mr Compero	On	exact	s1_threshold 0.5 • s1_ratio 4 • s1_attack 8 • s1_release 0.08 • s1_hpf 160 • s1_vca 0 • s1_fet 1 • s1_opto 0 • s2_vca 0 • s2_fet 0 • s2_opto 0 • s1_makeup 3
+insert	P	Role	Bongo	4	Mr Boss	On	exact	type 1 • drive 0.32 • mix 0.42 • oversample_4x 1 • out_db 0
+insert	P	Role	Clap	1	Mr Solid-EQ	On	exact	hpfHz 200 • lmfFreq 500 • lmfGain -2.5 • lmfQ 1.4 • hmfFreq 2000 • hmfGain 2.5 • hmfQ 1.1 • hfFreq 9000 • hfGain 1.5 • hfBell 0
+insert	P	Role	Clap	2	Mr Transient Shaper	On	exact	attack 0.22 • sustain -0.1 • output -6.5
+insert	P	Role	Clap	3	Mr Soft Clipper	On	exact	drive 3 • ceiling -1 • softness 0.42 • oversample 1 • output -2.5
+insert	P	Role	Clap	4	Mr Compero	On	exact	s1_threshold -0.5 • s1_ratio 5 • s1_attack 15 • s1_release 0.07 • s1_hpf 20 • s1_vca 0 • s1_fet 1 • s1_opto 0 • s2_vca 0 • s2_fet 0 • s2_opto 0 • mix 0.85 • s1_makeup 3.5
+insert	P	Role	Clap	5	Mr Boss	On	exact	type 0 • drive 0.42 • mix 0.5 • oversample_4x 1 • out_db 0
+insert	P	Role	Clap	6	Mr Doubler	Off	exact	timeL 12 • timeR 19 • detuneL -6 • detuneR 6 • wetHpf 300 • blend 0.25
+insert	P	Role	Snap	1	Mr Studio EQ	On	exact	lowCut 300 • f2 1250 • g2 2 • q2 1.2 • f3 4200 • g3 -2.5 • q3 2.5 • f7 11000 • g7 1
+insert	P	Role	Snap	2	Mr Soft Clipper	On	exact	drive 2.2 • ceiling -1.5 • softness 0.6 • oversample 1 • output -2
+insert	P	Role	Snap	3	Mr Transient Shaper	On	exact	attack -0.18 • sustain 0.2 • output 4.5
+insert	P	Role	Snap	4	Mr Compressor	On	exact	threshold -17.5 • ratio 3.5 • attack 3 • release 80 • makeup 2
+insert	P	Role	Snap	5	Mr Tape	On	exact	speed 1 • driveDb 5 • outputDb -1.5
+insert	P	Bus	Percussion	1	Mr Solid-EQ	On	exact	lmfFreq 350 • lmfGain -1 • hfFreq 12000 • hfGain 0.5 • hfBell 0
+insert	P	Bus	Percussion	2	Mr Glue	On	exact	ratio 0 • attack 5 • release 4 • scHpf 120 • threshold -18 • makeup 1.5
+insert	P	Bus	Percussion	3	Mr Tape	On	exact	speed 1 • driveDb 3.5 • hfRollHz 16000 • outputDb -1
+insert	P	Return	Shaker room	1	Mr Space Reverb	On	exact	type 0 • decay 0.5 • preDelay 5 • lowCut 500 • highCut 6500 • mix 1 • damping 6000 • modulation 0.05 • width 0.8
+return	P	shakerRoom	Shaker room	Mix	None	R18
+insert	P	Return	Tambourine plate	1	Mr Space Reverb	On	exact	type 2 • decay 1.1 • preDelay 18 • lowCut 450 • highCut 6000 • mix 1 • damping 6000 • modulation 0.12 • width 0.9
+return	P	tambourinePlate	Tambourine plate	Mix	None	R19
+insert	P	Return	Conga room	1	Mr Space Reverb	On	exact	type 0 • decay 0.75 • preDelay 20 • lowCut 250 • highCut 5500 • mix 1 • damping 5000 • modulation 0.05 • width 0.8
+return	P	congaRoom	Conga room	Mix	None	R20
+insert	P	Return	Bongo small room	1	Mr Space Reverb	On	exact	type 0 • decay 0.6 • preDelay 16 • lowCut 300 • highCut 6500 • mix 1 • damping 6000 • modulation 0.05 • width 0.8
+return	P	bongoSmallRoom	Bongo small room	Mix	None	R21
+insert	P	Return	Clap plate	1	Mr Space Reverb	On	exact	type 2 • decay 1.1 • preDelay 28 • lowCut 350 • highCut 6500 • mix 1 • damping 6000 • modulation 0.12 • width 1
+return	P	clapPlate	Clap plate	Mix	None	R22
+insert	P	Return	Snap long plate	1	Mr Space Reverb	On	exact	type 2 • decay 1.6 • preDelay 32 • lowCut 400 • highCut 7000 • mix 1 • damping 6000 • modulation 0.15 • width 1
+return	P	snapLongPlate	Snap long plate	Mix	None	R23
+insert	P	Return	Snap slapback	1	Mr Echo Delay	On	exact	mode 0 • sync 0 • msLeft 80 • msRight 80 • feedback 0.15 • lowCut 450 • highCut 3500 • mix 1 • modulation 0.05 • width 0.5
+return	P	snapSlapback	Snap slapback	Mix	None	D10
+send	P	shaker	R18	On	-18
+role	P	shaker	Shaker	Percussion	35% R	No	-18
+send	P	tambourine	R19	On	-14
+role	P	tambourine	Tambourine	Percussion	35% L	No	-18
+send	P	conga	R20	On	-17
+role	P	conga	Conga	Percussion	25% L	No	-18
+send	P	bongo	R21	On	-18
+role	P	bongo	Bongo	Percussion	25% R	No	-18
+send	P	clap	R22	On	-15
+role	P	clap	Clap	Percussion	Center	No	-18
+send	P	snap	R23	On	-14
+send	P	snap	D10	Silent	-60
+role	P	snap	Finger snap	Percussion	Center	No	-18
+variant	Percussion plan 1	shaker	smoothLevelling	Smooth levelling	Slot 3: Mr Opto.
+variant	Percussion plan 2	tambourine	palmHitThump	Palm-hit thump	Slot 1: HP 175 Hz.
+variant	Percussion plan 3	conga	liveMic	Live mic	Slot 1: On.
+variant	Percussion plan 4	conga	softerSlap	Softer slap	Slot 3: attack -10%, output +1.5 dB.
+variant	Percussion plan 5	bongo	tameHighDrum	Tame the high drum	Slot 2: attack -15%, output +4 dB.
+variant	Percussion plan 6	clap	behindSnare	Behind a snare	Slot 2: attack -15%, output +4 dB.
+variant	Percussion plan 7	clap	groupClaps	Group claps	Slot 2: sustain +15%. Slot 4: attack 2 ms, threshold +6 dB.
+variant	Percussion plan 8	clap	heavyPop	Heavy pop clap	Slot 1: HP 130 Hz.
+variant	Percussion plan 9	clap	monoWidener	Mono widener	Slot 6: On.

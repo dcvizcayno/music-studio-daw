@@ -240,8 +240,8 @@ TEST_CASE ("Opto levels slowly and its release slows after long compression", "[
 
 TEST_CASE ("Built-in dynamics presets are complete and in range", "[dsp][dynamics][presets]")
 {
-    CHECK (builtInPresets (EffectType::fetCompressor).size() == 14);
-    CHECK (builtInPresets (EffectType::optoLeveler).size() == 14);
+    CHECK (builtInPresets (EffectType::fetCompressor).size() == 15);
+    CHECK (builtInPresets (EffectType::optoLeveler).size() == 15);
     CHECK (builtInPresets (EffectType::reverb).size() == 40);   // Mr Reverb factory bank (40 presets)
     std::set<std::string> ids;
     for (auto type : { EffectType::fetCompressor, EffectType::optoLeveler })
@@ -523,7 +523,7 @@ TEST_CASE ("Mr Limiter presets match manual DSP, hold true-peak ceiling and keep
 // =================================================================================================
 // Mr De-esser v5.1 DSP tests (legacy contract, Focus, Tone, De-click, false-positive guard, Learn)
 // =================================================================================================
-TEST_CASE ("Mr De-esser v5.1 preserves legacy 5-param contract, neutral defaults, and 20 factory presets", "[dsp][deEsser]")
+TEST_CASE ("Mr De-esser v5.1 preserves legacy 5-param contract, neutral defaults, and 22 factory presets", "[dsp][deEsser]")
 {
     const auto& specs = paramSpecs (EffectType::deEsser);
     REQUIRE (specs.size() == static_cast<size_t> (deEsser::paramCount));
@@ -553,7 +553,7 @@ TEST_CASE ("Mr De-esser v5.1 preserves legacy 5-param contract, neutral defaults
 
     // Every factory preset resolves to neutral extensions even after an advanced state
     const auto& presets = builtInPresets (EffectType::deEsser);
-    REQUIRE (presets.size() == 20u);
+    REQUIRE (presets.size() == 22u);
     for (const auto& pr : presets)
     {
         const auto vals = valuesFor (EffectType::deEsser, pr);

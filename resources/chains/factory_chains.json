@@ -1,7 +1,7 @@
 {
-  "about": "The factory chains (ADR-0215): one chain per role, the groups they feed on the way to the master, and the returns they send to. \"source\" names the design workbook row each record came from. Groups without a parent feed the master. Variants are changes to a chain, made on a fresh copy of it; their notes are shown and never applied.",
+  "about": "The factory chains (ADR-0215): one chain per role, the groups they feed on the way to the master, and the returns they send to. \"source\" names the design workbook row each record came from, or the decision that added it. Groups without a parent feed the master. Variants are changes to a chain, made on a fresh copy of it; their notes are shown and never applied.",
   "version": 2,
-  "revision": 1,
+  "revision": 2,
   "buses": [
     {
       "id": "leadVocals",
@@ -55,9 +55,9 @@
       "parent": "mix",
       "source": "Buses row 8",
       "inserts": [
-        {"effect": "studioEq", "label": "Neutral group", "params": {"lowCut": 20, "highCut": 20000, "dynRange": 0, "output": 0}, "source": "Inserts row 201"},
-        {"effect": "mrGlue", "label": "Stereo cohesion", "params": {"threshold": -14, "ratio": 0, "attack": 5, "release": 4, "scHpf": 100, "makeup": 0, "mix": 1}, "source": "Inserts row 202"},
-        {"effect": "saturator", "label": "Harmonics", "params": {"drive": 3, "tone": 12000, "output": -1.5, "mix": 0.35}, "bypassed": true, "source": "Inserts row 203"}
+        {"effect": "mrSolidEq", "label": "Percussion Bus Tidy", "preset": "mrSolidEqPercussionBusTidy", "source": "ADR-0231"},
+        {"effect": "mrGlue", "label": "Percussion Bus Glue", "preset": "mrGluePercussionBusGlue", "source": "ADR-0231"},
+        {"effect": "mrTape", "label": "Percussion Bus Tape", "preset": "mrTapePercussionBusTape", "source": "ADR-0231"}
       ]
     },
     {
@@ -517,6 +517,76 @@
         {"effect": "mrDoubler", "label": "Backing Vocal Return (100% Wet)", "preset": "mrDoublerReturnWet", "source": "Inserts row 246"},
         {"effect": "studioEq", "label": "Return cleanup", "params": {"lowCut": 220, "highCut": 9000, "steep": 0}, "source": "Inserts row 247"}
       ]
+    },
+    {
+      "id": "shakerRoom",
+      "name": "Shaker room",
+      "parent": "mix",
+      "code": "R18",
+      "source": "ADR-0231",
+      "inserts": [
+        {"effect": "spaceReverb", "label": "Shaker room", "preset": "shakerRoom", "source": "ADR-0231"}
+      ]
+    },
+    {
+      "id": "tambourinePlate",
+      "name": "Tambourine plate",
+      "parent": "mix",
+      "code": "R19",
+      "source": "ADR-0231",
+      "inserts": [
+        {"effect": "spaceReverb", "label": "Tambourine plate", "preset": "tambourinePlate", "source": "ADR-0231"}
+      ]
+    },
+    {
+      "id": "congaRoom",
+      "name": "Conga room",
+      "parent": "mix",
+      "code": "R20",
+      "source": "ADR-0231",
+      "inserts": [
+        {"effect": "spaceReverb", "label": "Conga room", "preset": "congaRoom", "source": "ADR-0231"}
+      ]
+    },
+    {
+      "id": "bongoSmallRoom",
+      "name": "Bongo small room",
+      "parent": "mix",
+      "code": "R21",
+      "source": "ADR-0231",
+      "inserts": [
+        {"effect": "spaceReverb", "label": "Bongo small room", "preset": "bongoSmallRoom", "source": "ADR-0231"}
+      ]
+    },
+    {
+      "id": "clapPlate",
+      "name": "Clap plate",
+      "parent": "mix",
+      "code": "R22",
+      "source": "ADR-0231",
+      "inserts": [
+        {"effect": "spaceReverb", "label": "Clap plate", "preset": "clapPlate", "source": "ADR-0231"}
+      ]
+    },
+    {
+      "id": "snapLongPlate",
+      "name": "Snap long plate",
+      "parent": "mix",
+      "code": "R23",
+      "source": "ADR-0231",
+      "inserts": [
+        {"effect": "spaceReverb", "label": "Snap long plate", "preset": "snapLongPlate", "source": "ADR-0231"}
+      ]
+    },
+    {
+      "id": "snapSlapback",
+      "name": "Snap slapback",
+      "parent": "mix",
+      "code": "D10",
+      "source": "ADR-0231",
+      "inserts": [
+        {"effect": "echoDelay", "label": "Snap slapback", "preset": "snapSlapback", "source": "ADR-0231"}
+      ]
     }
   ],
   "chains": [
@@ -619,19 +689,77 @@
     },
     {
       "id": "factory.clap",
-      "name": "Layered clap",
+      "name": "Clap",
       "role": "clap",
-      "bus": "drums",
+      "bus": "percussion",
       "trimTargetDb": -18,
-      "source": "Roles row 8",
+      "source": "ADR-0231",
       "inserts": [
-        {"effect": "studioEq", "label": "Tone balance", "params": {"lowCut": 180, "steep": 0, "f3": 750, "g3": -1.5, "q3": 1.2, "f5": 3200, "g5": 1, "q5": 1}, "source": "Inserts row 30"},
-        {"effect": "transientShaper", "label": "Attack and tail", "params": {"attack": -0.08, "sustain": -0.05, "output": 0}, "source": "Inserts row 31"},
-        {"effect": "compressor", "label": "Level control", "params": {"threshold": -16, "ratio": 2, "attack": 12, "release": 80, "knee": 6, "makeup": 0, "mix": 1}, "source": "Inserts row 32"},
-        {"effect": "saturator", "label": "Harmonics", "params": {"drive": 3, "tone": 12000, "output": -1.5, "mix": 0.35}, "source": "Inserts row 33"}
+        {"effect": "mrSolidEq", "label": "Clap Smack and Air", "preset": "mrSolidEqClapSmackAndAir", "source": "ADR-0231"},
+        {"effect": "transientShaper", "label": "Clap Tight Snap", "preset": "mrTransientShaperClapTightSnap", "source": "ADR-0231"},
+        {"effect": "softClipper", "label": "Clap Spike Trim", "preset": "mrSoftClipperClapSpikeTrim", "source": "ADR-0231"},
+        {"effect": "mrCompero", "label": "Clap Punch", "preset": "mrComperoClapPunch", "source": "ADR-0231"},
+        {"effect": "mrBoss", "label": "Clap Edge", "preset": "mrBossClapEdge", "source": "ADR-0231"},
+        {"effect": "mrDoubler", "label": "Clap Mono Widener", "preset": "mrDoublerClapMonoWidener", "bypassed": true, "source": "ADR-0231"}
       ],
       "sends": [
-        {"return": "snarePlate", "levelDb": -17, "source": "Sends row 13"}
+        {"return": "clapPlate", "levelDb": -15, "source": "ADR-0231"}
+      ],
+      "variants": [
+        {
+          "id": "behindSnare",
+          "name": "Behind a snare",
+          "source": "ADR-0231",
+          "notes": "Move the clap a few milliseconds early or late if the two hits still clash.",
+          "changes": [
+            {"slot": 2, "params": {"attack": -0.15, "output": 4}}
+          ]
+        },
+        {
+          "id": "groupClaps",
+          "name": "Group claps",
+          "source": "ADR-0231",
+          "changes": [
+            {"slot": 2, "params": {"sustain": 0.15}},
+            {"slot": 4, "params": {"s1_attack": 2, "s1_threshold": 6}}
+          ]
+        },
+        {
+          "id": "heavyPop",
+          "name": "Heavy pop clap",
+          "source": "ADR-0231",
+          "changes": [
+            {"slot": 1, "params": {"hpfHz": 130}}
+          ]
+        },
+        {
+          "id": "monoWidener",
+          "name": "Mono widener",
+          "source": "ADR-0231",
+          "notes": "For mono claps only. Check it with Mono Check.",
+          "changes": [
+            {"slot": 6, "on": true}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.snap",
+      "name": "Finger snap",
+      "role": "snap",
+      "bus": "percussion",
+      "trimTargetDb": -18,
+      "source": "ADR-0231",
+      "inserts": [
+        {"effect": "studioEq", "label": "Snap Body", "params": {"lowCut": 300, "f2": 1250, "g2": 2, "q2": 1.2, "f3": 4200, "g3": -2.5, "q3": 2.5, "f7": 11000, "g7": 1}, "source": "ADR-0231"},
+        {"effect": "softClipper", "label": "Snap Round Off", "preset": "mrSoftClipperSnapRoundOff", "source": "ADR-0231"},
+        {"effect": "transientShaper", "label": "Snap Natural Tail", "preset": "mrTransientShaperSnapNaturalTail", "source": "ADR-0231"},
+        {"effect": "compressor", "label": "Snap Even Out", "preset": "mrCompressorSnapEvenOut", "source": "ADR-0231"},
+        {"effect": "mrTape", "label": "Snap Warm Body", "preset": "mrTapeSnapWarmBody", "source": "ADR-0231"}
+      ],
+      "sends": [
+        {"return": "snapLongPlate", "levelDb": -14, "source": "ADR-0231"},
+        {"return": "snapSlapback", "throw": true, "source": "ADR-0231"}
       ]
     },
     {
@@ -759,6 +887,131 @@
             {"slot": 1, "params": {"lowCut": 230}},
             {"slot": 2, "params": {"attack": -0.12, "sustain": -0.06}},
             {"return": "shortPercussionRoom", "levelDb": -24}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.shaker",
+      "name": "Shaker",
+      "role": "shaker",
+      "bus": "percussion",
+      "pan": 0.35,
+      "trimTargetDb": -18,
+      "source": "ADR-0231",
+      "inserts": [
+        {"effect": "eq", "label": "Shaker Clean-up", "preset": "mrEqShakerCleanUp", "source": "ADR-0231"},
+        {"effect": "transientShaper", "label": "Shaker Even Groove", "preset": "mrTransientShaperShakerEvenGroove", "source": "ADR-0231"},
+        {"effect": "deEsser", "label": "Shaker Accent Tamer", "preset": "mrDeEsserShakerAccentTamer", "source": "ADR-0231"},
+        {"effect": "mrTape", "label": "Shaker Soft Top", "preset": "mrTapeShakerSoftTop", "source": "ADR-0231"}
+      ],
+      "sends": [
+        {"return": "shakerRoom", "levelDb": -18, "source": "ADR-0231"}
+      ],
+      "variants": [
+        {
+          "id": "smoothLevelling",
+          "name": "Smooth levelling",
+          "source": "ADR-0231",
+          "notes": "Mr Opto takes the place of the de-esser. Aim for 2 to 3 dB.",
+          "changes": [
+            {"slot": 3, "effect": {"effect": "optoLeveler", "label": "Shaker Smooth Level", "preset": "shakerSmoothLevel", "source": "ADR-0231"}}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.tambourine",
+      "name": "Tambourine",
+      "role": "tambourine",
+      "bus": "percussion",
+      "pan": -0.35,
+      "trimTargetDb": -18,
+      "source": "ADR-0231",
+      "inserts": [
+        {"effect": "eq", "label": "Tambourine Ring Cut", "preset": "mrEqTambourineRingCut", "source": "ADR-0231"},
+        {"effect": "softClipper", "label": "Tambourine Peak Trim", "preset": "mrSoftClipperTambourinePeakTrim", "source": "ADR-0231"},
+        {"effect": "fetCompressor", "label": "Tambourine Fast Catch", "preset": "tambourineFastCatch", "source": "ADR-0231"},
+        {"effect": "deEsser", "label": "Tambourine Jingle Control", "preset": "mrDeEsserTambourineJingleControl", "source": "ADR-0231"},
+        {"effect": "mrTape", "label": "Tambourine Glue", "preset": "mrTapeTambourineGlue", "source": "ADR-0231"}
+      ],
+      "sends": [
+        {"return": "tambourinePlate", "levelDb": -14, "source": "ADR-0231"}
+      ],
+      "variants": [
+        {
+          "id": "palmHitThump",
+          "name": "Palm-hit thump",
+          "source": "ADR-0231",
+          "notes": "For backbeats, when you want to hear the palm.",
+          "changes": [
+            {"slot": 1, "params": {"lowCut": 175}}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.conga",
+      "name": "Conga",
+      "role": "conga",
+      "bus": "percussion",
+      "pan": -0.25,
+      "trimTargetDb": -18,
+      "source": "ADR-0231",
+      "inserts": [
+        {"effect": "gate", "label": "Conga Live Mic", "preset": "mrGateCongaLiveMic", "bypassed": true, "source": "ADR-0231"},
+        {"effect": "mrSolidEq", "label": "Conga Wood and Slap", "preset": "mrSolidEqCongaWoodAndSlap", "source": "ADR-0231"},
+        {"effect": "transientShaper", "label": "Conga Tight Slap", "preset": "mrTransientShaperCongaTightSlap", "source": "ADR-0231"},
+        {"effect": "mrCompero", "label": "Conga Groove", "preset": "mrComperoCongaGroove", "source": "ADR-0231"},
+        {"effect": "mrBoss", "label": "Conga Woody Weight", "preset": "mrBossCongaWoodyWeight", "source": "ADR-0231"}
+      ],
+      "sends": [
+        {"return": "congaRoom", "levelDb": -17, "source": "ADR-0231"}
+      ],
+      "variants": [
+        {
+          "id": "liveMic",
+          "name": "Live mic",
+          "source": "ADR-0231",
+          "notes": "Set the gate threshold just above the bleed.",
+          "changes": [
+            {"slot": 1, "on": true}
+          ]
+        },
+        {
+          "id": "softerSlap",
+          "name": "Softer slap",
+          "source": "ADR-0231",
+          "changes": [
+            {"slot": 3, "params": {"attack": -0.1, "output": 1.5}}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "factory.bongo",
+      "name": "Bongo",
+      "role": "bongo",
+      "bus": "percussion",
+      "pan": 0.25,
+      "trimTargetDb": -18,
+      "source": "ADR-0231",
+      "inserts": [
+        {"effect": "mrSolidEq", "label": "Bongo Finger Snap", "preset": "mrSolidEqBongoFingerSnap", "source": "ADR-0231"},
+        {"effect": "transientShaper", "label": "Bongo Crisp Rolls", "preset": "mrTransientShaperBongoCrispRolls", "source": "ADR-0231"},
+        {"effect": "mrCompero", "label": "Bongo Quick Control", "preset": "mrComperoBongoQuickControl", "source": "ADR-0231"},
+        {"effect": "mrBoss", "label": "Bongo Cut-through", "preset": "mrBossBongoCutThrough", "source": "ADR-0231"}
+      ],
+      "sends": [
+        {"return": "bongoSmallRoom", "levelDb": -18, "source": "ADR-0231"}
+      ],
+      "variants": [
+        {
+          "id": "tameHighDrum",
+          "name": "Tame the high drum",
+          "source": "ADR-0231",
+          "changes": [
+            {"slot": 2, "params": {"attack": -0.15, "output": 4}}
           ]
         }
       ]

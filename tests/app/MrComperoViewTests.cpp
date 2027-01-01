@@ -410,7 +410,7 @@ TEST_CASE ("Mr Compero v5.1 native UI interactions, key lifecycle, A/B copy, pre
     view.selectBank (0);
 
     // 5. All 17 factory presets, ordinary preset recall preserves bypass & key route, explicit Init enables power
-    REQUIRE (dsp::builtInPresets (dsp::EffectType::mrCompero).size() == 17u);
+    REQUIRE (dsp::builtInPresets (dsp::EffectType::mrCompero).size() == 20u);
     REQUIRE (view.selectSidechainChannel (2));
     view.togglePower(); // bypassed = true
     CHECK (view.isBypassedState());

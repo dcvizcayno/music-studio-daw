@@ -2263,7 +2263,7 @@ TEST_CASE ("Mr Compero saves and reloads all 23 parameters, windowScale, sidecha
         REQUIRE (arr != nullptr);
         const auto& codeBank = dsp::builtInPresets (dsp::EffectType::mrCompero);
         const auto& specs = dsp::paramSpecs (dsp::EffectType::mrCompero);
-        REQUIRE (codeBank.size() == 17);
+        REQUIRE (codeBank.size() == 20);
         REQUIRE (arr->size() == static_cast<int> (codeBank.size()));
 
         for (size_t i = 0; i < codeBank.size(); ++i)
@@ -2492,7 +2492,7 @@ TEST_CASE ("Mr OSS saves and reloads all 14 parameters, windowScale, sidechain, 
         REQUIRE (arr != nullptr);
         const auto& codeBank = dsp::builtInPresets (dsp::EffectType::mrOss);
         const auto& specs = dsp::paramSpecs (dsp::EffectType::mrOss);
-        REQUIRE (codeBank.size() == 21);
+        REQUIRE (codeBank.size() == 22);
         REQUIRE (arr->size() == static_cast<int> (codeBank.size()));
 
         for (size_t i = 0; i < codeBank.size(); ++i)
@@ -2807,7 +2807,7 @@ TEST_CASE ("Mr Boss saves and reloads all 6 parameters, bypass and window scale,
     SECTION ("every factory preset survives a save and reload unchanged")
     {
         const auto& bank = dsp::builtInPresets (dsp::EffectType::mrBoss);
-        REQUIRE (bank.size() == 18);
+        REQUIRE (bank.size() == 23);
         auto original = model::Project::createDemo();
         size_t placed = 0;
         for (const auto& preset : bank)
@@ -2890,7 +2890,7 @@ TEST_CASE ("Mr Boss saves and reloads all 6 parameters, bypass and window scale,
         CHECK (loaded.mixer[1].effects[0].params.at ("speed") == Approx (2.0f));
     }
 
-    SECTION ("resources/presets/mr_boss_presets.json has exact 18-for-18 parity with BuiltInPresets")
+    SECTION ("resources/presets/mr_boss_presets.json has exact 23-for-23 parity with BuiltInPresets")
     {
         const auto jsonFile = juce::File (__FILE__).getParentDirectory().getParentDirectory().getParentDirectory()
                                   .getChildFile ("resources").getChildFile ("presets").getChildFile ("mr_boss_presets.json");
@@ -2910,7 +2910,7 @@ TEST_CASE ("Mr Boss saves and reloads all 6 parameters, bypass and window scale,
         const auto* arr = parsed["presets"].getArray();
         REQUIRE (arr != nullptr);
         const auto& codeBank = dsp::builtInPresets (dsp::EffectType::mrBoss);
-        REQUIRE (codeBank.size() == 18);
+        REQUIRE (codeBank.size() == 23);
         REQUIRE (arr->size() == static_cast<int> (codeBank.size()));
 
         std::set<std::string> seen;

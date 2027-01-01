@@ -70,7 +70,8 @@ namespace ms::model::beats
             switch (roleOf (song, i))
             {
                 case Role::hiHat: case Role::openHat: case Role::ride: case Role::cymbals: return Group::hats;
-                case Role::kick: case Role::snare: case Role::clap: case Role::toms: case Role::percussion: case Role::room: case Role::drumBus: return Group::drums;
+                case Role::kick: case Role::snare: case Role::clap: case Role::toms: case Role::percussion: case Role::shaker: case Role::tambourine:
+                case Role::conga: case Role::bongo: case Role::snap: case Role::room: case Role::drumBus: return Group::drums;
                 default: return Group::melody;
             }
         }

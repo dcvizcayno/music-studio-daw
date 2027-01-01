@@ -15,7 +15,7 @@ namespace ms::model::frequency
 
         struct Entry { Role role; RoleAdvice advice; int priority; };
         // Our own starting points, from common mixing practice. Ranges in Hz.
-        const std::array<Entry, 49> table { {
+        const std::array<Entry, 54> table { {
             { Role::none,           { 0,   {},              {},             "" }, 0 },
             { Role::leadVocal,      { 90,  { 150, 1000 },   { 2000, 5000 },  "The words live between 2 and 5 kHz; clear room for them there before boosting anything." }, 10 },
             { Role::backingVocal,   { 150, { 200, 1500 },   { 3000, 8000 },  "Keep backing vocals thinner than the lead: a higher low cut and a little less around 3 kHz." }, 6 },
@@ -66,6 +66,12 @@ namespace ms::model::frequency
             { Role::clarinets,        { 120, { 150, 5000 },   { 1000, 3000 },  "A clarinet is woody at 200 to 500 Hz and can turn hollow; go easy on cuts there." }, 4 },
             { Role::oboes,            { 200, { 230, 6000 },   { 1000, 3000 },  "An oboe is nasal at 1 to 1.5 kHz; a small dip there helps it blend." }, 4 },
             { Role::bassoons,         { 50,  { 58, 3000 },    { 400, 1200 },   "A bassoon reaches the bass range; keep its lows when it carries the line, thin them when it doubles." }, 4 },
+            // ADR-0231: single percussion parts.
+            { Role::shaker,           { 400, { 3000, 14000 }, { 5000, 9000 },  "A shaker is all top; cut its lows high and ease 3.5 to 5 kHz so the vocal stays in front." }, 3 },
+            { Role::tambourine,       { 300, { 2000, 14000 }, { 6000, 9000 },  "The jingles ring at 6 to 8 kHz; a narrow cut there keeps them bright without tiring the ear." }, 3 },
+            { Role::conga,            { 90,  { 150, 4000 },   { 2500, 4000 },  "The body is at 150 to 220 Hz and the slap at 2.5 to 4 kHz; the boxy part is in between." }, 3 },
+            { Role::bongo,            { 150, { 250, 5000 },   { 3500, 5000 },  "Bongos sit above the congas; a hollow tone comes from 650 to 900 Hz." }, 3 },
+            { Role::snap,             { 300, { 1000, 9000 },  { 1000, 2000 },  "A snap needs some body at 1 to 1.5 kHz; the piercing part is at 3.5 to 5 kHz." }, 6 },
         } };
 
         const Entry& entryFor (Role r) noexcept

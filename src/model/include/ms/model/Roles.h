@@ -31,7 +31,9 @@ namespace ms::model::roles
         mutedGuitar, electricGuitarS, electricGuitarT,
         violins, cellos, violas,
         trumpets, trombones, saxophones,
-        flutes, clarinets, oboes, bassoons
+        flutes, clarinets, oboes, bassoons,
+        // Added in ADR-0231 (percussion chains), with the same rule.
+        shaker, tambourine, conga, bongo, snap
     };
 
     struct RoleInfo
@@ -39,7 +41,7 @@ namespace ms::model::roles
         Role role = Role::none;
         const char* id = "";     ///< saved in songs; never changes once released
         const char* name = "";   ///< shown to the user
-        Role parent = Role::none;   ///< the broader role of one added in ADR-0215; none for the first 29
+        Role parent = Role::none;   ///< the broader role of one added since ADR-0215; none for the first 29
     };
 
     /** Every role except none, in menu order. */

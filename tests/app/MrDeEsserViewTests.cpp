@@ -146,7 +146,7 @@ namespace
         appendDeEsserLegacyCase (out, { 6500.0f, -28.0f, -8.0f, 0.0f, 0.0f }, sr, len, false);
 
         const auto& presets = dsp::builtInPresets (dsp::EffectType::deEsser);
-        REQUIRE (presets.size() == 20u);
+        REQUIRE (presets.size() == 22u);
         for (const auto& pr : presets)
         {
             std::array<float, 5> p { 6500.0f, -28.0f, -8.0f, 0.0f, 0.0f };
@@ -315,7 +315,7 @@ TEST_CASE ("Mr De-esser v5.1 native editor: contract, legacy bit-exact parity, i
     // 1. Strict legacy audio parity vs baseline/audio_before.f32 (bit-identical maxDiff == 0.0f)
     {
         const auto afterAudio = renderFullDeEsserLegacyParitySuite();
-        REQUIRE (afterAudio.size() == 27u * 2048u * 2u);
+        REQUIRE (afterAudio.size() == 29u * 2048u * 2u);
         if (writeCaptures && std::filesystem::exists (baseDir / "audio_before.f32"))
         {
             std::ifstream bf (baseDir / "audio_before.f32", std::ios::binary);

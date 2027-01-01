@@ -165,7 +165,7 @@ TEST_CASE ("Mr EQ Classic renders match pre-change baseline bit-for-bit across a
     std::vector<float> currentAudio;
     appendClassicRender (currentAudio, { 20.0f, 0.0f, 1000.0f, 0.0f, 1.0f, 0.0f, 20000.0f }, 48000.0, 2048, false);
     const auto& presets = builtInPresets (EffectType::eq);
-    REQUIRE (presets.size() == 40u);
+    REQUIRE (presets.size() == 42u);
     for (const auto& preset : presets)
     {
         const auto vals = valuesFor (EffectType::eq, preset);

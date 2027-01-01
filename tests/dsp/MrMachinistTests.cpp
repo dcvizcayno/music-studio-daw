@@ -275,7 +275,7 @@ TEST_CASE ("Mr Machinist T01 registry, 7-param contract, aliases and Mr Tape lef
         CHECK (std::string (tapeSpecs[i].id) == tapeIds[i]);
     CHECK (tapeSpecs[mrTape::noiseOnIndex].defaultValue == 0.0f);
     CHECK (tapeSpecs[mrTape::driveIndex].defaultValue == 4.0f);
-    CHECK (builtInPresets (EffectType::mrTape).size() == 6);
+    CHECK (builtInPresets (EffectType::mrTape).size() == 11);
     auto tape = makeFx (48000.0, {}, EffectType::mrTape);
     CHECK (tape->latencySamples() == 16);
 

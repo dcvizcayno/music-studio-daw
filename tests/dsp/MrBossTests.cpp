@@ -845,11 +845,11 @@ TEST_CASE ("Mr Boss T05 bypassed from the start is an exact PDC-aligned dry null
 // =================================================================================================
 // T06: factory presets
 // =================================================================================================
-TEST_CASE ("Mr Boss T06 factory presets are 18 valid rows, level matched, finite and never clip a -12 dBFS sine", "[dsp][mrBoss][boss][presets]")
+TEST_CASE ("Mr Boss T06 factory presets are 23 valid rows, level matched, finite and never clip a -12 dBFS sine", "[dsp][mrBoss][boss][presets]")
 {
     const auto& bank = builtInPresets (EffectType::mrBoss);
     const auto& specs = paramSpecs (EffectType::mrBoss);
-    REQUIRE (bank.size() == 18);
+    REQUIRE (bank.size() == 23);
     REQUIRE (specs.size() == 6);
 
     std::map<std::string, size_t> groups;
@@ -908,9 +908,9 @@ TEST_CASE ("Mr Boss T06 factory presets are 18 valid rows, level matched, finite
         CHECK (peakOf (pr, settle) < 1.0f);
         CHECK (std::fabs (linToDb (rmsOf (pr, settle, settle + window)) - linToDb (programRms)) <= 5.0);
     }
-    CHECK (ids.size() == 18);
+    CHECK (ids.size() == 23);
 
-    const std::map<std::string, size_t> expectedGroups { { "Default", 1 }, { "Vocals", 6 }, { "Drums", 4 }, { "Bass", 2 }, { "Guitars", 3 }, { "Keys", 2 } };
+    const std::map<std::string, size_t> expectedGroups { { "Default", 1 }, { "Vocals", 6 }, { "Drums", 9 }, { "Bass", 2 }, { "Guitars", 3 }, { "Keys", 2 } };
     CHECK (groups == expectedGroups);
     CHECK (groupOrder == std::vector<std::string> { "Default", "Vocals", "Drums", "Bass", "Guitars", "Keys" });
 

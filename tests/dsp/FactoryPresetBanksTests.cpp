@@ -31,12 +31,12 @@ namespace
     {
         static const std::vector<BankExpectation> banks {
             { EffectType::limiter,    40, { { "Master", 8 }, { "Genre", 10 }, { "Vocals", 6 }, { "Bus", 8 }, { "Utility", 8 } } },
-            { EffectType::compressor, 52, { { "Vocals", 13 }, { "Drums", 12 }, { "Strings", 9 }, { "Bass", 8 }, { "Bus", 10 } }, true },
-            { EffectType::eq,         40, { { "Vocals", 12 }, { "Strings", 8 }, { "Rhythm", 10 }, { "Keys", 4 }, { "Bus", 6 } }, true },
-            { EffectType::deEsser,    20, { { "Vocals", 10 }, { "Stacks", 4 }, { "Speech", 2 }, { "Music", 4 } }, true },
+            { EffectType::compressor, 53, { { "Vocals", 13 }, { "Drums", 13 }, { "Strings", 9 }, { "Bass", 8 }, { "Bus", 10 } }, true },
+            { EffectType::eq,         42, { { "Vocals", 12 }, { "Strings", 8 }, { "Rhythm", 12 }, { "Keys", 4 }, { "Bus", 6 } }, true },
+            { EffectType::deEsser,    22, { { "Vocals", 10 }, { "Stacks", 4 }, { "Speech", 2 }, { "Music", 6 } }, true },
             { EffectType::reverb,     40, { { "Vocals", 12 }, { "Rooms", 8 }, { "Music", 12 }, { "Returns", 8 } }, true },
             { EffectType::delay,      30, { { "Slap", 8 }, { "Sync", 10 }, { "Stereo", 7 }, { "Returns", 5 } } },
-            { EffectType::gate,       20, { { "Vocals", 7 }, { "Drums", 7 }, { "Music", 6 } } },
+            { EffectType::gate,       21, { { "Vocals", 7 }, { "Drums", 8 }, { "Music", 6 } } },
         };
         return banks;
     }
@@ -45,8 +45,8 @@ namespace
     {
         static const std::vector<BankExpectation> banks {
             { EffectType::saturator,       30, { { "Vocals", 7 }, { "Rhythm", 9 }, { "Music", 9 }, { "Bus", 5 } } },
-            { EffectType::softClipper,     20, { { "Drums", 8 }, { "Bass", 4 }, { "Bus", 6 }, { "Texture", 2 } } },
-            { EffectType::transientShaper, 20, { { "Drums", 10 }, { "Strings", 6 }, { "Keys", 2 }, { "Bus", 2 } } },
+            { EffectType::softClipper,     23, { { "Drums", 11 }, { "Bass", 4 }, { "Bus", 6 }, { "Texture", 2 } } },
+            { EffectType::transientShaper, 25, { { "Drums", 15 }, { "Strings", 6 }, { "Keys", 2 }, { "Bus", 2 } } },
             { EffectType::chorus,          25, { { "Vocals", 7 }, { "Guitar", 7 }, { "Keys", 6 }, { "Texture", 5 } } },
             { EffectType::pitchShift,      20, { { "Doubles", 5 }, { "Intervals", 6 }, { "Octaves", 4 }, { "Shift", 5 } } },
         };
@@ -315,7 +315,7 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
     {
         if (type == EffectType::studioEq)
         {
-            REQUIRE (studioEq::presets().size() == 152);
+            REQUIRE (studioEq::presets().size() == 153);
             REQUIRE (builtInPresets (type).empty()); // Studio EQ stays on its dedicated provider
             ++effectsWithPresets;
             continue;
@@ -333,18 +333,18 @@ TEST_CASE ("Factory Preset Banks - Batch 3 (35 presets: Phaser, Low-pass filter)
     REQUIRE (allEffectTypes.size() == 49);
     REQUIRE (effectsWithPresets == 49);
 
-    // 14 new banks contribute exactly 392 presets (242 + 115 + 35).
+    // 14 new banks contribute exactly 406 presets (392, and 14 for the percussion chains, ADR-0231).
     size_t newBanksTotal = 0;
     for (const auto& b : batch1Banks()) newBanksTotal += builtInPresets (b.type).size();
     for (const auto& b : batch2Banks()) newBanksTotal += builtInPresets (b.type).size();
     for (const auto& b : batch3Banks()) newBanksTotal += builtInPresets (b.type).size();
-    REQUIRE (newBanksTotal == 392);
+    REQUIRE (newBanksTotal == 406);
 
-    // 49/49 built-in effects covered: 872 shared (895 - 111 retired Mr. Vocal Studio + 30 Mr Air + 30 Mr ClarAir + 28 compressor goals,
-    // ADR-0225) + 152 Studio EQ (23 + 129, ADR-0225) = 1024 total.
-    REQUIRE (sharedTotal == 872);
-    REQUIRE (sharedTotal + studioEq::presets().size() == 1024);
-    REQUIRE (allGlobalIds.size() == 1024);
+    // 49/49 built-in effects covered: 915 shared (895 - 111 retired Mr. Vocal Studio + 30 Mr Air + 30 Mr ClarAir + 28 compressor goals,
+    // ADR-0225, + 43 percussion, ADR-0231) + 153 Studio EQ (23 + 129, ADR-0225, + 1, ADR-0231) = 1068 total.
+    REQUIRE (sharedTotal == 915);
+    REQUIRE (sharedTotal + studioEq::presets().size() == 1068);
+    REQUIRE (allGlobalIds.size() == 1068);
 }
 
 TEST_CASE ("Mr Britie factory preset bank (41 presets) meets all invariants, ASCII hygiene, and DSP equivalence", "[dsp][presets][factoryBanks][britie]")
@@ -561,11 +561,11 @@ TEST_CASE ("Mr Machinist factory preset bank (45 presets) meets all invariants, 
         CHECK (iv[i] == Approx (specs[i].defaultValue));
 }
 
-TEST_CASE ("Mr Compero factory preset bank (17 presets) meets all invariants and DSP equivalence", "[dsp][presets][factoryBanks][compero]")
+TEST_CASE ("Mr Compero factory preset bank (20 presets) meets all invariants and DSP equivalence", "[dsp][presets][factoryBanks][compero]")
 {
     static const std::vector<BankExpectation> comperoBank {
-        { EffectType::mrCompero, 17,
-          { { "Vocals", 3 }, { "Drums", 5 }, { "Bass", 3 }, { "Mix Bus", 1 },
+        { EffectType::mrCompero, 20,
+          { { "Vocals", 3 }, { "Drums", 8 }, { "Bass", 3 }, { "Mix Bus", 1 },
             { "Mastering", 1 }, { "Parallel", 2 }, { "Color", 1 }, { "Sidechain", 1 } } },
     };
     verifyBanks (comperoBank);
@@ -647,11 +647,11 @@ TEST_CASE ("Compressor goal presets: punch waits, sustain holds, each says what 
     CHECK (value ("mrMuCompDrumBusGlue", "time_constant") == Approx (0.0f));
 }
 
-TEST_CASE ("Mr OSS factory preset bank (21 presets) meets all invariants, ASCII clean-room hygiene, and DSP equivalence", "[dsp][presets][factoryBanks][oss]")
+TEST_CASE ("Mr OSS factory preset bank (22 presets) meets all invariants, ASCII clean-room hygiene, and DSP equivalence", "[dsp][presets][factoryBanks][oss]")
 {
     static const std::vector<BankExpectation> ossBank {
-        { EffectType::mrOss, 21,
-          { { "Utility", 1 }, { "Vocals", 7 }, { "Drums", 5 }, { "Bass", 2 },
+        { EffectType::mrOss, 22,
+          { { "Utility", 1 }, { "Vocals", 7 }, { "Drums", 6 }, { "Bass", 2 },
             { "Guitars", 2 }, { "Keys & Synths", 2 }, { "Mix Bus & Color", 2 } } },
     };
     verifyBanks (ossBank);
@@ -723,22 +723,22 @@ TEST_CASE ("Mr OSS factory preset bank (21 presets) meets all invariants, ASCII 
     CHECK (toneVals[static_cast<size_t> (paramIndex (EffectType::mrOss, "oversample_4x"))] == Approx (1.0f));
 }
 
-TEST_CASE ("Mr Boss factory preset bank (18 presets) meets all invariants, group breakdown, recall and DSP equivalence", "[dsp][presets][factoryBanks][boss]")
+TEST_CASE ("Mr Boss factory preset bank (23 presets) meets all invariants, group breakdown, recall and DSP equivalence", "[dsp][presets][factoryBanks][boss]")
 {
     static const std::vector<BankExpectation> bossBank {
-        { EffectType::mrBoss, 18,
-          { { "Default", 1 }, { "Vocals", 6 }, { "Drums", 4 }, { "Bass", 2 }, { "Guitars", 3 }, { "Keys", 2 } } },
+        { EffectType::mrBoss, 23,
+          { { "Default", 1 }, { "Vocals", 6 }, { "Drums", 9 }, { "Bass", 2 }, { "Guitars", 3 }, { "Keys", 2 } } },
     };
     verifyBanks (bossBank);
     verifyRecallAndDspEquivalence (bossBank);
 
     const auto& bank = builtInPresets (EffectType::mrBoss);
-    REQUIRE (bank.size() == 18);
+    REQUIRE (bank.size() == 23);
     CHECK (bank.front().id == "mrBossInitDefault");
 
-    // Exact group order in the picker: 1 / 6 / 4 / 2 / 3 / 2.
+    // Exact group order in the picker: 1 / 6 / 9 / 2 / 3 / 2.
     const std::vector<std::pair<std::string, size_t>> expectedOrder {
-        { "Default", 1 }, { "Vocals", 6 }, { "Drums", 4 }, { "Bass", 2 }, { "Guitars", 3 }, { "Keys", 2 } };
+        { "Default", 1 }, { "Vocals", 6 }, { "Drums", 9 }, { "Bass", 2 }, { "Guitars", 3 }, { "Keys", 2 } };
     std::vector<std::pair<std::string, size_t>> seenOrder;
     for (const auto& p : bank)
     {
@@ -775,7 +775,7 @@ TEST_CASE ("Mr Boss factory preset bank (18 presets) meets all invariants, group
         CHECK (vals[0] == std::round (vals[0]));   // TYPE is a whole voicing index
         CHECK (vals[5] == 1.0f);                   // every preset is Active
     }
-    CHECK (vectors.size() == 18);
+    CHECK (vectors.size() == 23);
 
     // Init - Default equals the effect's own defaults: SILKY, 30 % DRIVE, 100 % MIX, 0 dB OUT, 4x On, Active.
     EffectType foundType = EffectType::eq;

@@ -8,18 +8,23 @@ namespace ms::model::roles
 {
     namespace
     {
-        constexpr std::array<RoleInfo, 48> table { {
+        constexpr std::array<RoleInfo, 53> table { {
             { Role::leadVocal, "leadVocal", "Lead vocal" },
             { Role::backingVocal, "backingVocal", "Backing vocal" },
             { Role::kick, "kick", "Kick" },
             { Role::snare, "snare", "Snare" },
-            { Role::clap, "clap", "Clap or snap" },
+            { Role::clap, "clap", "Clap" },
+            { Role::snap, "snap", "Snap", Role::clap },
             { Role::hiHat, "hiHat", "Hi-hat" },
             { Role::openHat, "openHat", "Open hi-hat" },
             { Role::toms, "toms", "Toms" },
             { Role::ride, "ride", "Ride" },
             { Role::cymbals, "cymbals", "Cymbals and overheads" },
             { Role::percussion, "percussion", "Percussion" },
+            { Role::shaker, "shaker", "Shaker", Role::percussion },
+            { Role::tambourine, "tambourine", "Tambourine", Role::percussion },
+            { Role::conga, "conga", "Conga", Role::percussion },
+            { Role::bongo, "bongo", "Bongo", Role::percussion },
             { Role::room, "room", "Room mics" },
             { Role::drumBus, "drumBus", "Full drum stem" },
             { Role::bass, "bass", "Bass" },
@@ -118,6 +123,7 @@ namespace ms::model::roles
     static_assert (table.back().role == Role::fx, "fill every row of the role table");
 
     // The original rules are frozen: songs without a saved role depend on them (ADR-0215).
+    // One exception, approved by the owner (ADR-0231): the plurals "shakers" and "tambourines".
     static Role originalGuessFromName (std::string_view name) noexcept
     {
         const auto t = lower (name);
@@ -155,7 +161,7 @@ namespace ms::model::roles
             return Role::room;
         if (hasAny (t, { "drums", "drum", "kit", "drumbus", "beat" }))
             return Role::drumBus;
-        if (hasAny (t, { "perc", "percussion", "shaker", "tamb", "tambourine", "conga", "congas", "bongo", "bongos", "cowbell", "clave" }))
+        if (hasAny (t, { "perc", "percussion", "shaker", "shakers", "tamb", "tambourine", "tambourines", "conga", "congas", "bongo", "bongos", "cowbell", "clave" }))
             return Role::percussion;
         if (hasAny (t, { "bass", "bassline", "pbass", "jbass" }))
             return Role::bass;
@@ -248,6 +254,12 @@ namespace ms::model::roles
         consider (Role::clarinets, hasAny (t, { "clarinet", "clarinets" }));
         consider (Role::oboes, hasAny (t, { "oboe", "oboes" }));
         consider (Role::bassoons, hasAny (t, { "bassoon", "bassoons" }));
+        consider (Role::shaker, hasAny (t, { "shaker", "shakers" }));
+        consider (Role::tambourine, hasAny (t, { "tamb", "tambourine", "tambourines" }));
+        consider (Role::conga, hasAny (t, { "conga", "congas" }));
+        consider (Role::bongo, hasAny (t, { "bongo", "bongos" }));
+        // "Clap and snap" is a layered clap.
+        consider (Role::snap, hasAny (t, { "snap", "snaps" }) && ! hasAny (t, { "clap", "claps" }));
         if (several)   // "Violins and violas": the section they share, if the rules know one
             return base;
         return found != Role::none ? found : base;

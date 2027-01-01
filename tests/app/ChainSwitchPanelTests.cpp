@@ -7,6 +7,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <set>
+
 using namespace ms;
 using app::ChainSwitchPanel;
 
@@ -276,4 +279,39 @@ TEST_CASE ("The new roles are tried on a copy, and the open song and its file st
     CHECK (text.contains ("\"roleRules\": 2"));
     CHECK_FALSE (studio.saveCopyWithNewRoles (temp.getFile()).ok());   // never over a file that exists
     CHECK (temp.getFile().loadFileAsString() == text);
+}
+
+TEST_CASE ("The chain panel loads the percussion chains in an earlier song (ADR-0231)", "[chains][factory][view][percussion]")
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    app::Studio studio;
+    studio.setFactoryRouting (true);
+    model::Project song;
+    REQUIRE (song.roleRules == model::RoleRules::original);
+    const auto c = model::routing::giveTrackChannel (song, song.addTrack ("Shakers"));
+    song.mixer[static_cast<size_t> (c)].name = "Shakers";
+    studio.newSongFrom (song, {});
+    ChainSwitchPanel panel (studio);
+    panel.setSize (900, 420);
+    panel.open (c);
+    panel.setVisible (true);
+
+    std::set<juce::String> offered;
+    for (auto* child : panel.getChildren())
+        if (auto* box = dynamic_cast<juce::ComboBox*> (child))
+            for (int i = 0; i < box->getNumItems(); ++i)
+                offered.insert (box->getItemText (i));
+    for (const auto* name : { "Shaker", "Tambourine", "Conga", "Bongo", "Clap", "Snap" })
+    {
+        INFO (name);
+        CHECK (std::any_of (offered.begin(), offered.end(), [name] (const juce::String& s) { return s.startsWith (name); }));
+    }
+
+    panel.choose ("factory.shaker", {});
+    panel.apply();
+    const auto& m = studio.project().mixer[static_cast<size_t> (c)];
+    CHECK (m.factoryChain.chainId == "factory.shaker");
+    CHECK (m.effects.size() == 4);
+    CHECK (m.output == model::chains::factoryChannel (studio.project(), "bus.percussion"));
+    CHECK (m.sends.size() == 1);
 }

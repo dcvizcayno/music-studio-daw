@@ -233,7 +233,7 @@ namespace
     }
 }
 
-TEST_CASE ("Mr Opto v5.1 contract, 9-anchor needle math, soft-knee curve, 14 presets and source invariants", "[ui][mrOpto][v51]")
+TEST_CASE ("Mr Opto v5.1 contract, 9-anchor needle math, soft-knee curve, 15 presets and source invariants", "[ui][mrOpto][v51]")
 {
     // 1. Exact 7 parameter IDs in order
     const auto& specs = dsp::paramSpecs (dsp::EffectType::optoLeveler);
@@ -286,7 +286,7 @@ TEST_CASE ("Mr Opto v5.1 contract, 9-anchor needle math, soft-knee curve, 14 pre
     CHECK (*EffectEditor::optoParseParamText (opto::mixIndex, "35%") == Approx (0.35f));
 
     // 5. All 14 factory presets present & 0% Mix still produces wet detector GR
-    CHECK (dsp::builtInPresets (dsp::EffectType::optoLeveler).size() == 14);
+    CHECK (dsp::builtInPresets (dsp::EffectType::optoLeveler).size() == 15);
     {
         auto fx = dsp::createEffect (dsp::EffectType::optoLeveler);
         fx->prepare (48000.0, 256);

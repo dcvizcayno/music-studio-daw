@@ -215,23 +215,23 @@ D50	High Tom	toms
 D51	Ride Cymbal 1	ride
 D52	Chinese Cymbal	cymbals
 D53	Ride Bell	ride
-D54	Tambourine	percussion
+D54	Tambourine	tambourine
 D55	Splash Cymbal	cymbals
 D56	Cowbell	percussion
 D57	Crash Cymbal 2	cymbals
 D58	Vibraslap	percussion
 D59	Ride Cymbal 2	ride
-D60	Hi Bongo	percussion
-D61	Low Bongo	percussion
-D62	Mute Hi Conga	percussion
-D63	Open Hi Conga	percussion
-D64	Low Conga	percussion
+D60	Hi Bongo	bongo
+D61	Low Bongo	bongo
+D62	Mute Hi Conga	conga
+D63	Open Hi Conga	conga
+D64	Low Conga	conga
 D65	High Timbale	percussion
 D66	Low Timbale	percussion
 D67	High Agogo	percussion
 D68	Low Agogo	percussion
 D69	Cabasa	percussion
-D70	Maracas	percussion
+D70	Maracas	shaker
 D71	Short Whistle	percussion
 D72	Long Whistle	percussion
 D73	Short Guiro	percussion
