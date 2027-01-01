@@ -57,7 +57,7 @@ jobs:
     name: ${{ matrix.name }}
     needs: plan
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 100   # Windows needs over an hour when its compiler cache has been evicted
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}

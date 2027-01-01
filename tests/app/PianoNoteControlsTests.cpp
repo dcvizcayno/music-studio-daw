@@ -269,6 +269,55 @@ TEST_CASE ("A drag that loses its selection can still be undone", "[app][pianoro
     CHECK (r.notes() == partial);
 }
 
+TEST_CASE ("An edit made during a drag is undone before the drag", "[app][pianoroll][notecontrols]")
+{
+    Rig r;
+    const auto original = r.notes();
+    const auto patterns = r.studio.project().patterns.size();
+    auto& s = r.slider ("noteVelocity");
+    s.onDragStart();
+    s.setValue (90.0, juce::sendNotificationSync);
+    const auto partial = r.notes();
+    REQUIRE (partial != original);
+
+    SECTION ("a new pattern, which also leaves the notes")
+    {
+        r.studio.selectNextEmptyPattern();
+        REQUIRE (r.studio.project().patterns.size() == patterns + 1);
+        s.setValue (20.0, juce::sendNotificationSync);
+        s.onDragEnd();
+        r.studio.undo();
+        CHECK (r.studio.project().patterns.size() == patterns);
+    }
+    SECTION ("an edit of the same notes")
+    {
+        r.studio.checkpoint();
+        r.notes().pop_back();
+        r.studio.changed();
+        s.onDragEnd();
+        r.studio.undo();
+    }
+    CHECK (r.notes() == partial);
+    r.studio.undo();
+    CHECK (r.notes() == original);
+    r.studio.redo();
+    CHECK (r.notes() == partial);
+}
+
+TEST_CASE ("An undo during a drag adds no step", "[app][pianoroll][notecontrols]")
+{
+    Rig r;
+    const auto original = r.notes();
+    r.drag ("noteVelocity", { 70.0 });
+    auto& s = r.slider ("noteVelocity");
+    s.onDragStart();
+    s.setValue (90.0, juce::sendNotificationSync);
+    r.studio.undo();
+    s.onDragEnd();
+    CHECK (r.notes() == original);
+    CHECK (r.studio.canRedo());
+}
+
 TEST_CASE ("Lengthening stays inside the pattern", "[app][pianoroll][notecontrols]")
 {
     Rig r;

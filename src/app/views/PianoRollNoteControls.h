@@ -80,6 +80,7 @@ namespace ms::app
 
         // One gesture.
         std::optional<model::Project> before;
+        size_t undoPosition = 0;   ///< where its undo step goes
         std::vector<model::Note> gestureStart;
         bool dragging = false, lost = false;
         bool updating = false;

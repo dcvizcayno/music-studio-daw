@@ -1096,12 +1096,35 @@ namespace ms::app
         if (undoStack.size() > maxUndo)
         {
             undoStack.pop_front();
+            ++undoDropped;
             undoKinds.pop_front();
             undoLabels.pop_front();
         }
         redoStack.clear();
         redoKinds.clear();
         redoLabels.clear();
+    }
+
+    void Studio::checkpointAt (model::Project before, size_t position)
+    {
+        if (position < undoDropped || position >= undoPosition())
+        {
+            checkpointFrom (std::move (before));
+            return;
+        }
+        // Newer steps, and what can be redone after them, stay as they are.
+        before.clearListeners();
+        const auto at = static_cast<std::ptrdiff_t> (position - undoDropped);
+        undoStack.insert (undoStack.begin() + at, std::move (before));
+        undoKinds.insert (undoKinds.begin() + at, HistoryKind::audio);
+        undoLabels.insert (undoLabels.begin() + at, std::string());
+        if (undoStack.size() > maxUndo)
+        {
+            undoStack.pop_front();
+            ++undoDropped;
+            undoKinds.pop_front();
+            undoLabels.pop_front();
+        }
     }
 
     void Studio::checkpointFrom (model::Project before)
@@ -1113,6 +1136,7 @@ namespace ms::app
         if (undoStack.size() > maxUndo)
         {
             undoStack.pop_front();
+            ++undoDropped;
             undoKinds.pop_front();
             undoLabels.pop_front();
         }
@@ -1138,6 +1162,7 @@ namespace ms::app
         if (undoStack.size() > maxUndo)
         {
             undoStack.pop_front();
+            ++undoDropped;
             undoKinds.pop_front();
             undoLabels.pop_front();
         }

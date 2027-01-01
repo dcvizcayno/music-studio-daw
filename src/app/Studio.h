@@ -69,6 +69,10 @@ namespace ms::app
         void checkpoint();
         /** Pushes a snapshot taken earlier (for edits that only checkpoint once they succeed). */
         void checkpointFrom (model::Project before);
+        /** Where the next undo step goes. Kept from before a long edit, it lets checkpointAt put that
+            edit's step below steps added meanwhile (ADR-0230). */
+        [[nodiscard]] size_t undoPosition() const noexcept { return undoDropped + undoStack.size(); }
+        void checkpointAt (model::Project before, size_t position);
         /** Commits a visual-only routing layout edit into the chronological undo history without
             rebuilding the audio playback snapshot or refitting tempo clips. */
         void commitRoutingLayout (model::Project before, const std::string& label = {});
@@ -1122,6 +1126,7 @@ namespace ms::app
         std::deque<HistoryKind> undoKinds, redoKinds;
         std::deque<std::string> undoLabels, redoLabels;
         static constexpr size_t maxUndo = 200;
+        size_t undoDropped = 0;   ///< steps that fell off the old end
 
         model::Id patternSel = model::invalidId, instrumentSel = model::invalidId,
                   trackSel = model::invalidId, clipSel = model::invalidId, chordSel = model::invalidId;
